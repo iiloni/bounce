@@ -1,0 +1,195 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+type SuccessContext = { response: Response; request: { url: string }; data: unknown };
+const mocks = vi.hoisted(() => ({
+  success: undefined as ((context: SuccessContext) => void) | undefined,
+  serverSignOut: vi.fn(async () => ({})),
+  clearLocalData: vi.fn(async (_userId: string) => {}),
+  assign: vi.fn((_url: string | URL) => {}),
+  reload: vi.fn(() => {}),
+}));
+vi.mock('./serverUrl', () => ({ getServerUrl: () => 'http://server' }));
+vi.mock('better-auth/react', () => ({
+  createAuthClient: (options: {
+    fetchOptions: { onSuccess: (context: SuccessContext) => void };
+  }) => {
+    mocks.success = options.fetchOptions.onSuccess;
+    return { signOut: mocks.serverSignOut };
+  },
+}));
+vi.mock('./localData', () => ({ clearLocalData: mocks.clearLocalData }));
+vi.mock('./pageLoad', () => ({ loadPage: mocks.assign, reloadPage: mocks.reload }));
+
+const first = { id: 'first-user', name: 'First', email: 'first@example.com' };
+const second = { id: 'second-user', name: '', email: 'second@example.com' };
+
+let auth: typeof import('./auth');
+let accounts: typeof import('./accounts');
+let reloads: typeof import('./useUpdateReloadBlocked');
+const { assign, reload } = mocks;
+
+/** Loads the page again, at `path`: a page keeps the account it was loaded for until then. */
+async function load(path = '/') {
+  window.history.replaceState(null, '', path);
+  vi.resetModules();
+  auth = await import('./auth');
+  accounts = await import('./accounts');
+  reloads = await import('./useUpdateReloadBlocked');
+}
+
+function signIn(token: string, user: typeof first) {
+  mocks.success?.({
+    response: new Response(null, { headers: { 'set-auth-token': token } }),
+    request: { url: 'http://server/api/auth/sign-in/email' },
+    data: { user },
+  });
+}
+
+/** Both accounts signed in, on a page loaded for the second. */
+async function signInBoth() {
+  await load();
+  signIn('first-token', first);
+  await load();
+  signIn('second-token', second);
+  await load();
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  vi.clearAllMocks();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response('{}')),
+  );
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe('signing out', () => {
+  it('signs out another account, deleting only its data, and stays on this page', async () => {
+    await signInBoth();
+    const fetchMock = vi.fn(async () => new Response('{}'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const account = auth.getAccounts().find(({ user }) => user.id === first.id);
+    if (!account) throw new Error('First account is not listed');
+    // Another tab most recently selected the account being removed.
+    auth.activateAccount(first.id);
+    await accounts.signOutAccount(account);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://server/api/auth/sign-out',
+      expect.objectContaining({
+        credentials: 'omit',
+        headers: expect.objectContaining({ Authorization: 'Bearer first-token' }),
+      }),
+    );
+    expect(mocks.clearLocalData.mock.calls).toEqual([[first.id]]);
+    expect(auth.getAccounts()).toEqual([{ user: second, token: 'second-token' }]);
+    expect(auth.getSignedInUser()).toEqual(second);
+    expect(assign).not.toHaveBeenCalled();
+    sessionStorage.clear();
+    await load();
+    expect(auth.getSignedInUser()).toEqual(second);
+  });
+
+  it('keeps a new session and its data when it replaces one still signing out', async () => {
+    await signInBoth();
+    const account = auth.getAccounts()[0];
+    if (!account) throw new Error('Missing account');
+    let finish = () => {};
+    const response = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => response),
+    );
+    const leaving = accounts.signOutAccount(account);
+    signIn('fresh-token', first);
+    finish();
+    await leaving;
+    expect(auth.getAccounts()).toContainEqual({ user: first, token: 'fresh-token' });
+    expect(mocks.clearLocalData).not.toHaveBeenCalled();
+  });
+
+  it('carries on as the account left after signing out the one in use', async () => {
+    await signInBoth();
+    await accounts.signOutCurrentAccount();
+    expect(mocks.serverSignOut).toHaveBeenCalledOnce();
+    expect(mocks.clearLocalData.mock.calls).toEqual([[second.id]]);
+    expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
+    expect(localStorage.getItem('bounce-auth-token')).toBe('first-token');
+    // One account left: its addresses carry no number.
+    expect(assign).toHaveBeenCalledWith('/');
+  });
+
+  it('goes to sign in once no account is left', async () => {
+    await load();
+    signIn('first-token', first);
+    await load();
+    await accounts.signOutCurrentAccount();
+    expect(auth.getAccounts()).toEqual([]);
+    expect(assign).toHaveBeenCalledWith('/login');
+  });
+});
+
+describe('switching', () => {
+  it('loads the other account’s address and says so once', async () => {
+    await signInBoth();
+    accounts.switchAccount(first.id, '/settings');
+    expect(String(assign.mock.calls[0]?.[0])).toBe(`${window.location.origin}/u/1/settings`);
+    expect(localStorage.getItem('bounce-auth-token')).toBe('first-token');
+    // The page keeps its own account until it loads again.
+    expect(auth.getAuthToken()).toBe('second-token');
+    await load('/u/1/settings');
+    expect(auth.getSignedInUser()).toEqual(first);
+    expect(accounts.arrivedBySwitching()).toBe(true);
+    expect(accounts.arrivedBySwitching()).toBe(false);
+  });
+
+  it('does nothing for the account showing or one not signed in', async () => {
+    await signInBoth();
+    accounts.switchAccount(second.id);
+    accounts.switchAccount('nobody');
+    expect(assign).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+describe('following other tabs', () => {
+  it('leaves an account signed out elsewhere once no draft is open, deleting its data', async () => {
+    await signInBoth();
+    const stop = accounts.followAccountChanges();
+    const release = reloads.holdUpdateReload();
+    // Another tab signs the second account out; it could not delete this page's database.
+    localStorage.setItem(`bounce-account-removed:${second.id}`, 'true');
+    localStorage.setItem(
+      'bounce-accounts',
+      JSON.stringify([{ user: first, token: 'first-token' }]),
+    );
+    localStorage.setItem('bounce-auth-token', 'first-token');
+    localStorage.setItem('bounce-user', JSON.stringify(first));
+    localStorage.setItem('bounce-active-account', first.id);
+    window.dispatchEvent(new StorageEvent('storage', { storageArea: localStorage }));
+    await vi.dynamicImportSettled();
+    expect(assign).not.toHaveBeenCalled();
+
+    expect(mocks.clearLocalData).not.toHaveBeenCalled();
+    release();
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/'));
+    expect(mocks.clearLocalData.mock.calls).toEqual([[second.id]]);
+    stop();
+  });
+
+  it('stays when another tab only switches account', async () => {
+    await signInBoth();
+    const stop = accounts.followAccountChanges();
+    auth.activateAccount(first.id);
+    window.dispatchEvent(new StorageEvent('storage', { storageArea: localStorage }));
+    await vi.dynamicImportSettled();
+    expect(assign).not.toHaveBeenCalled();
+    expect(auth.getSignedInUser()).toEqual(second);
+    stop();
+  });
+});

@@ -1,7 +1,11 @@
 import { createRootRoute, type ErrorComponentProps, Outlet } from '@tanstack/react-router';
+import { MotionConfig } from 'motion/react';
+import { Button } from '@/components/ui/button';
+import { Toaster } from '@/components/ui/sonner';
+import { TooltipProvider } from '@/components/ui/tooltip';
 
 export const Route = createRootRoute({
-  component: Outlet,
+  component: Root,
   errorComponent: RootError,
 });
 
@@ -12,13 +16,21 @@ function RootError({ error, reset }: ErrorComponentProps) {
       <p className="max-w-md text-muted-foreground text-sm">
         {error instanceof Error ? error.message : String(error)}
       </p>
-      <button
-        type="button"
-        onClick={reset}
-        className="min-h-11 rounded-md bg-primary px-5 font-medium text-primary-foreground text-sm"
-      >
-        Try again
-      </button>
+      <Button onClick={reset}>Try again</Button>
     </main>
+  );
+}
+
+// Toasts drop in at the top, clear of the status bar.
+const toastOffset = { top: 'calc(var(--safe-top) + 0.5rem)' };
+
+function Root() {
+  return (
+    <MotionConfig reducedMotion="user">
+      <TooltipProvider>
+        <Outlet />
+        <Toaster position="top-center" offset={toastOffset} mobileOffset={toastOffset} />
+      </TooltipProvider>
+    </MotionConfig>
   );
 }

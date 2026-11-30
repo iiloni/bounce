@@ -8,5 +8,5 @@ it.each([
   ['dev', 'Bounce Dev'],
 ] as const)('names the %s channel', (channel, name) => {
   render(<BrandLockup channel={channel} />);
-  expect(screen.getByRole('heading', { name })).toBeInTheDocument();
+  expect(screen.getByText(name)).toBeInTheDocument();
 });

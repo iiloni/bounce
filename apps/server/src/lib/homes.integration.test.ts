@@ -230,10 +230,11 @@ describe.skipIf(!testPostgres)('homes against Postgres', { timeout: 30_000 }, ()
       expect(await zoneOf(await request('home', { token: ada.token }))).toBe('Asia/Kathmandu');
       expect(await zoneOf(await request('home', { token: bob.token }))).toBe('Pacific/Chatham');
       // A browser with several accounts sends the cookie of the last one to sign in.
-      for (const headers of [
+      const others: Record<string, string>[] = [
         { Cookie: bob.cookie },
         { 'X-Bounce-Home': bob.homeId, 'X-Home-Id': bob.homeId, 'X-User-Id': bob.id },
-      ]) {
+      ];
+      for (const headers of others) {
         const response = await request('home', { token: ada.token, headers });
         expect(await zoneOf(response)).toBe('Asia/Kathmandu');
       }
