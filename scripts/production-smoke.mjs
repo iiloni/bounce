@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkOffline } from './production-offline.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const project = `bounce_smoke_${randomBytes(6).toString('hex')}`;
@@ -103,32 +104,61 @@ try {
       headers,
       body: { name, email: `${name}@example.com`, password: secret() },
     });
+  const homesOf = async (token) => {
+    const response = await api(homes, { token });
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const rows = new Map();
+    for (const { key, value } of await response.json()) if (key) rows.set(key, value);
+    return [...rows.values()];
+  };
   for (const missing of ['', 'nothing']) {
     assert.equal((await api(missing)).status, 404, `/api/${missing}`);
   }
-  assert.equal((await api('home')).status, 401);
-  assert.equal((await api('home', { headers: { 'X-Bounce-Protocol': '2' } })).status, 426);
-  assert.equal((await fetch(`${base}/api/home`)).status, 426);
+  const homes = 'shapes/homes?offset=-1';
+  assert.equal((await api(homes)).status, 401);
+  assert.equal((await api(homes, { headers: { 'X-Bounce-Protocol': '2' } })).status, 426);
+  assert.equal((await fetch(`${base}/api/${homes}`)).status, 426);
 
   // The first account is the admin. After it, registration is closed to anyone uninvited.
   const first = await signUp('first', { 'X-Bounce-Time-Zone': 'Europe/Berlin' });
   assert.equal(first.status, 200, await first.clone().text());
   assert.equal((await first.json()).user.role, 'admin');
   const admin = first.headers.get('set-auth-token');
-  assert.deepEqual(await (await api('home', { token: admin })).json(), {
-    timeZone: 'Europe/Berlin',
-  });
+  // Electric takes the secret it was given, through the proxy that knows whose rows to ask for.
+  assert.deepEqual(
+    (await homesOf(admin)).map((home) => home.time_zone),
+    ['Europe/Berlin'],
+  );
   const refused = await signUp('refused');
   assert.equal(refused.status, 403);
   assert.equal(
     (await refused.json()).message,
     'This server is not accepting new accounts. Ask its admin for an invite.',
   );
-  const { token: invite } = await (await api('admin/invites', { token: admin, body: {} })).json();
-  const invited = await signUp('invited', { 'X-Bounce-Invite': invite });
-  assert.equal(invited.status, 200, await invited.clone().text());
+  const join = async (name) => {
+    const { token } = await (await api('admin/invites', { token: admin, body: {} })).json();
+    let joined = await signUp(name, { 'X-Bounce-Invite': token });
+    // Sign-ups are limited in production, and this makes several in a row.
+    while (joined.status === 429) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      joined = await signUp(name, { 'X-Bounce-Invite': token });
+    }
+    assert.equal(joined.status, 200, await joined.clone().text());
+    return joined;
+  };
+  const invited = await join('invited');
   const member = invited.headers.get('set-auth-token');
-  assert.deepEqual(await (await api('home', { token: member })).json(), { timeZone: 'UTC' });
+  assert.deepEqual(
+    (await homesOf(member)).map((home) => home.time_zone),
+    ['UTC'],
+  );
+  const renamed = await api('home', {
+    method: 'PATCH',
+    token: member,
+    body: { timeZone: 'Asia/Tokyo' },
+  });
+  assert.equal(typeof (await renamed.json()).txid, 'number');
   assert.equal((await api('admin/users', { token: member })).status, 403);
 
   const page = await fetch(base);
@@ -144,6 +174,25 @@ try {
   const asset = await fetch(base + script);
   assert.equal(asset.status, 200);
   assert.match(asset.headers.get('content-type') ?? '', /javascript/);
+
+  // A browser asks for these on every check for an update, so nothing may keep old ones.
+  for (const [path, type] of [
+    ['/sw.js', /javascript/],
+    ['/build.json', /json/],
+  ]) {
+    const file = await fetch(base + path);
+    assert.equal(file.status, 200, path);
+    assert.equal(file.headers.get('cache-control'), 'no-store', path);
+    assert.match(file.headers.get('content-type') ?? '', type, path);
+  }
+  const manifest = await (await fetch(`${base}/manifest.webmanifest`)).json();
+  assert.equal(manifest.name, 'Bounce Preview');
+  for (const { src } of manifest.icons) {
+    const icon = await fetch(base + src);
+    assert.equal(icon.headers.get('content-type'), 'image/png', src);
+  }
+
+  await checkOffline({ upstream: base, origin: 'https://bounce.example.com', join });
 
   const migrations = dc(
     [
@@ -161,7 +210,7 @@ try {
   await new Promise((settled) => setImmediate(settled));
   assert.ok(!interrupted, 'interrupted');
   console.log(
-    'PASS: production build, boot, migrations, health, accounts, invites, the protocol gate, web app, security headers and shutdown.',
+    'PASS: production build, boot, migrations, health, accounts, invites, the protocol gate, sync, web app, offline use, updates, security headers and shutdown.',
   );
 } catch (error) {
   dc(['logs', '--tail', '80'], { allowFailure: true });
