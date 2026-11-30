@@ -19,6 +19,3 @@ export const ESCALATION_K: Record<Escalation, number> = { gentle: 5, standard: 2
 export const FRESHNESS_AT_DUE = 0.5;
 
 export const PRIORITY_WEIGHT: Record<Priority, number> = { low: 0.5, normal: 1, high: 2 };
-
-/** How much more a tracker weighs in Home Freshness % as it loses freshness. */
-export const LOST_FRESHNESS_WEIGHT = 3;

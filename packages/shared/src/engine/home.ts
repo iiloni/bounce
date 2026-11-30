@@ -1,4 +1,4 @@
-import { LOST_FRESHNESS_WEIGHT, PRIORITY_WEIGHT } from './constants';
+import { PRIORITY_WEIGHT } from './constants';
 import type { Priority } from './schedule';
 import type { TrackerState } from './state';
 
@@ -39,16 +39,19 @@ export interface WeighedTracker {
 /**
  * Home Freshness % (0 to 100), or null when nothing counts. Trackers that were deleted or
  * never completed are left out, whatever the caller passes.
+ *
+ * Lost freshness is squared so that fresh trackers do not hide a neglected one. It is not part
+ * of the weight, where a gain in freshness could lower the result.
  */
 export function homeFreshness(trackers: Iterable<WeighedTracker>): number | null {
-  let total = 0;
+  let lost = 0;
   let weights = 0;
   for (const { tracker, state } of trackers) {
     if (tracker.deletedAt || state.freshness === null) continue;
-    const lost = 1 - state.freshness;
-    const weight = PRIORITY_WEIGHT[tracker.priority] * (1 + LOST_FRESHNESS_WEIGHT * lost);
-    total += weight * state.freshness;
+    const weight = PRIORITY_WEIGHT[tracker.priority];
+    const own = 1 - state.freshness;
+    lost += weight * own * own;
     weights += weight;
   }
-  return weights === 0 ? null : (100 * total) / weights;
+  return weights === 0 ? null : 100 * (1 - Math.sqrt(lost / weights));
 }
