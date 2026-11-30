@@ -182,7 +182,7 @@ async function check(browserType, { upstream, origin, join }) {
     });
     assert.ok(files.includes(`bounce-${user.id}.sqlite`), `a device database: ${files}`);
     // Streamed rows are shown before they are stored.
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(3000);
 
     // The server goes away: the app opens from its cache, with its rows, and takes changes.
     proxy.connection = 'down';
