@@ -42,14 +42,35 @@ const CLIENT_PARAMS = [
 
 const opening = new Map<string, Promise<unknown>>();
 
+/** Much longer than a shape takes to build, and much shorter than Electric's 45 s. */
+const TURN_WAIT_MS = 5000;
+
+function settledWithin(promise: Promise<unknown>, ms: number) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    promise
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+  });
+}
+
 /**
  * Runs `open` once earlier calls with the same key are done. Electric can miss a request that
  * reaches a shape another request is still building: it leaves it waiting for the snapshot to
- * start and answers 500 after 45 s.
+ * start and answers 500 after 45 s. A call waits only so long for one that hangs, and one whose
+ * client is gone by its turn is not made.
  */
-export async function openInTurn<T>(key: string, open: () => Promise<T>) {
+export async function openInTurn<T>(key: string, signal: AbortSignal, open: () => Promise<T>) {
   const earlier = opening.get(key);
-  const turn = earlier ? earlier.then(open, open) : open();
+  const turn = earlier
+    ? settledWithin(earlier, TURN_WAIT_MS).then(() => {
+        signal.throwIfAborted();
+        return open();
+      })
+    : open();
   opening.set(key, turn);
   try {
     return await turn;
@@ -92,10 +113,19 @@ export const shapeRoutes = new Hono<AppEnv>()
     if (env.ELECTRIC_SECRET) upstream.searchParams.set('secret', env.ELECTRIC_SECRET);
 
     // Only a read from the start can build a shape, for the first of the user's devices and
-    // tabs to open it.
-    const response = await (upstream.searchParams.get('offset') === '-1'
-      ? openInTurn(`${user.id}/${name}`, () => fetch(upstream))
-      : fetch(upstream));
+    // tabs to open it. One that has started runs to its end, or the next would reach the shape
+    // it left half built.
+    const { signal } = c.req.raw;
+    let response: Response;
+    try {
+      response = await (upstream.searchParams.get('offset') === '-1'
+        ? openInTurn(`${user.id}/${name}`, signal, () => fetch(upstream))
+        : fetch(upstream, { signal }));
+    } catch (error) {
+      // Nobody is left to answer: the tab closed, or stopped waiting.
+      if (signal.aborted) return new Response(null, { status: 499 });
+      throw error;
+    }
     const headers = new Headers(response.headers);
     // fetch already decoded the body, so these no longer describe it.
     headers.delete('content-encoding');
