@@ -243,14 +243,16 @@ function isPast(a: string, b: string) {
 }
 
 /**
- * Keeps a collection's saved rows those of the offset saved with them, whichever tabs save.
+ * Makes an adapter keep a collection's saved rows those of the offset saved with them, whichever
+ * tabs save.
  * Every tab saves what it streams. Left to itself the package drops a save that another tab
  * numbered alike, and lets a slow tab put older rows back. The next offset saved would then
  * claim rows the device does not have, and Electric would never send them again.
  *
  * It relies on the collections syncing eagerly: then every full snapshot truncates.
  */
-function savesInOrder(adapter: PersistenceAdapter, name: string): PersistenceAdapter {
+function saveInOrder(adapter: PersistenceAdapter, name: string) {
+  const apply = adapter.applyCommittedTx.bind(adapter);
   /** Collections of which this page streamed rows that were not saved. */
   const behind = new Set<string>();
 
@@ -269,7 +271,7 @@ function savesInOrder(adapter: PersistenceAdapter, name: string): PersistenceAda
       }
     }
     const position = await adapter.getStreamPosition?.(id);
-    await adapter.applyCommittedTx(id, {
+    await apply(id, {
       ...transaction,
       ...(position && {
         term: Math.max(position.latestTerm, 1),
@@ -280,17 +282,15 @@ function savesInOrder(adapter: PersistenceAdapter, name: string): PersistenceAda
     if (transaction.truncate) behind.delete(id);
   }
 
-  return Object.assign(Object.create(adapter) as PersistenceAdapter, {
-    applyCommittedTx: async (id: string, transaction: PersistedTx) => {
-      try {
-        await navigator.locks.request(`${name}:${id}:save`, () => save(id, transaction));
-      } catch (error) {
-        // They are on screen all the same, and the next start streams them again.
-        behind.add(id);
-        console.warn('Could not keep rows on this device.', error);
-      }
-    },
-  });
+  adapter.applyCommittedTx = async (id, transaction) => {
+    try {
+      await navigator.locks.request(`${name}:${id}:save`, () => save(id, transaction));
+    } catch (error) {
+      // They are on screen all the same, and the next start streams them again.
+      behind.add(id);
+      console.warn('Could not keep rows on this device.', error);
+    }
+  };
 }
 
 async function openBrowserDatabase(name: string): Promise<LocalDatabase> {
@@ -330,20 +330,18 @@ async function openBrowserDatabase(name: string): Promise<LocalDatabase> {
   // older rows over newer ones, and after missing a message show nothing for up to half a
   // minute while it asked a leader that may not be there.
   coordinator.publish = () => {};
-  const saving = new Map<PersistenceAdapter, PersistenceAdapter>();
+  // The package makes one per schema version.
+  const ordered = new Set<PersistenceAdapter>();
   return {
     persistence: {
       ...persistence,
       coordinator,
       resolvePersistenceForCollection: (options) => {
         const resolved = persistence.resolvePersistenceForCollection?.(options) ?? persistence;
-        let adapter = saving.get(resolved.adapter);
-        if (!adapter) {
-          adapter = savesInOrder(resolved.adapter, name);
-          saving.set(resolved.adapter, adapter);
-        }
-        adapters.set(options.collectionId, adapter);
-        return { ...resolved, adapter, coordinator };
+        if (!ordered.has(resolved.adapter)) saveInOrder(resolved.adapter, name);
+        ordered.add(resolved.adapter);
+        adapters.set(options.collectionId, resolved.adapter);
+        return { ...resolved, coordinator };
       },
     },
     destroy: async () => {
