@@ -1,0 +1,74 @@
+# Developing Bounce
+
+This guide is for people changing Bounce's code. It covers the development environment,
+tests and how changes reach `main`. For how the code is organized and the conventions it
+follows, read [AGENTS.md](AGENTS.md).
+
+## What you need
+
+- Docker, which runs the app, Postgres and Electric.
+- Node 24 and pnpm (`corepack enable`) on the host, for end-to-end tests and editor support.
+
+## Start the app
+
+```bash
+./scripts/dev.sh up
+```
+
+This builds and starts a stack for this checkout and prints its URL. Hot reload is on. There
+are no accounts to sign in with yet.
+
+Each Git worktree gets its own stack with its own database and port, so several branches can
+run side by side. See [WORKTREES.md](WORKTREES.md).
+
+`./scripts/dev.sh help` lists every command, including `logs`, `psql`, `shell`, `seed` and
+`reset`.
+
+## Check your changes
+
+```bash
+./scripts/dev.sh check   # lint, typecheck, unit tests, build
+pnpm format              # apply formatting and import sorting
+```
+
+`check` must pass before a change is finished. `./scripts/dev.sh production-smoke` builds the
+production image and checks that it boots, migrates and serves the app, in a temporary Compose
+project it then removes.
+
+### End-to-end tests
+
+Playwright runs on the host against this checkout's stack. Set it up once:
+
+```bash
+pnpm install
+pnpm exec playwright install chromium
+```
+
+Then run the specs your change affects:
+
+```bash
+./scripts/dev.sh e2e e2e/app.spec.ts --workers=1
+./scripts/dev.sh e2e e2e/app.spec.ts --grep "reaches the server" --workers=1
+```
+
+The full suite runs in CI before a merge, so it is not a routine local check. Runs take a lock
+shared by all of Bounce's worktrees on the machine and need `flock`.
+
+## Pull requests
+
+Changes go through a draft pull request against `main`. Commits and PR titles use
+[Conventional Commits](https://www.conventionalcommits.org/).
+
+[Pull requests and CI](docs/ci.md) explains the labels that request the full test suite and
+approve a merge, and the checks a PR must pass. [AI code review](docs/ai-reviews.md) covers
+the optional review.
+
+## Build the production image
+
+```bash
+cp .env.example .env   # then fill it in and uncomment COMPOSE_FILE
+docker compose up -d --build --wait
+```
+
+It serves on port 3200 by default. Nothing is published yet, so a checkout has to build its own
+image. A build is on the `dev` channel unless `BOUNCE_CHANNEL` names `stable` or `preview`.
