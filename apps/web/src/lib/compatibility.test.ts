@@ -9,6 +9,7 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 const compatible = { min: API_PROTOCOL_VERSION, max: API_PROTOCOL_VERSION };
 const newer = { min: API_PROTOCOL_VERSION + 1, max: API_PROTOCOL_VERSION + 1 };
 const home = 'https://bounce.example/api/home';
+const shape = 'https://bounce.example/api/shapes/categories';
 beforeEach(() => {
   vi.resetModules();
   fetcher.mockReset();
@@ -81,6 +82,78 @@ describe('client compatibility transport', () => {
     expect(getSyncStatus().signedOut).toBe(false);
     await compatibleFetch(home, { headers: { Authorization: 'Bearer new' } });
     expect(getSyncStatus().signedOut).toBe(true);
+  });
+
+  it('pauses a refused shape, keeps what is pending, and resumes after sign-in', async () => {
+    fetcher.mockResolvedValueOnce(json(compatible)).mockResolvedValueOnce(json({}, 401));
+    const { compatibleShapeFetch } = await import('./compatibility');
+    const { addPendingWrite, getSyncStatus, updateSyncStatus } = await import('./syncStatus');
+    addPendingWrite('queued');
+    const pending = compatibleShapeFetch(shape);
+    await vi.waitFor(() => expect(getSyncStatus().signedOut).toBe(true));
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    fetcher.mockResolvedValueOnce(json([]));
+    updateSyncStatus({ signedOut: false });
+    expect((await pending).status).toBe(200);
+    expect(getSyncStatus().pending).toBe(1);
+  });
+
+  it('retries a shape refused for a replaced token with the current one', async () => {
+    auth.token = 'old';
+    fetcher.mockResolvedValueOnce(json(compatible)).mockImplementationOnce(async () => {
+      auth.token = 'new';
+      return json({}, 401);
+    });
+    fetcher.mockResolvedValueOnce(json([]));
+    const { compatibleShapeFetch } = await import('./compatibility');
+    const { getSyncStatus } = await import('./syncStatus');
+    const response = await compatibleShapeFetch(shape, {
+      headers: { Authorization: 'Bearer old' },
+    });
+    expect(response.status).toBe(200);
+    expect(getSyncStatus().signedOut).toBe(false);
+    const sent = fetcher.mock.calls.slice(1).map(([, init]) => init.headers.get('Authorization'));
+    expect(sent).toEqual(['Bearer old', 'Bearer new']);
+  });
+
+  it('reads a shape with the token alone, and never from the HTTP cache', async () => {
+    fetcher.mockResolvedValueOnce(json(compatible)).mockResolvedValueOnce(json([]));
+    const { compatibleShapeFetch } = await import('./compatibility');
+    await compatibleShapeFetch(shape, { credentials: 'include', cache: 'force-cache' });
+    expect(fetcher).toHaveBeenLastCalledWith(
+      shape,
+      expect.objectContaining({ credentials: 'omit', cache: 'no-store' }),
+    );
+  });
+
+  it('resumes a shape paused for a protocol once the server supports this client', async () => {
+    fetcher.mockResolvedValueOnce(json(newer));
+    const { compatibleShapeFetch, checkCompatibility } = await import('./compatibility');
+    const { addPendingWrite, getSyncStatus } = await import('./syncStatus');
+    addPendingWrite('queued');
+    const pending = compatibleShapeFetch(shape);
+    await vi.waitFor(() => expect(getSyncStatus().incompatibility).toBe('client-too-old'));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    fetcher.mockResolvedValueOnce(json(compatible)).mockResolvedValueOnce(json([]));
+    await checkCompatibility(true);
+    expect((await pending).status).toBe(200);
+    expect(getSyncStatus().pending).toBe(1);
+  });
+
+  it.each([
+    ['sign-in', 'signedOut', json({}, 401)],
+    ['an update', 'incompatibility', null],
+  ] as const)('aborts a shape waiting for %s', async (_, field, refusal) => {
+    fetcher.mockResolvedValueOnce(json(refusal ? compatible : newer));
+    if (refusal) fetcher.mockResolvedValueOnce(refusal);
+    const { compatibleShapeFetch } = await import('./compatibility');
+    const { getSyncStatus } = await import('./syncStatus');
+    const controller = new AbortController();
+    const pending = compatibleShapeFetch(shape, { signal: controller.signal });
+    const assertion = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(getSyncStatus()[field]).toBeTruthy());
+    controller.abort();
+    await assertion;
   });
 
   it.each([new Error('Offline'), json({ min: 2, max: 1 }), json({}, 503)])(
