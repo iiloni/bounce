@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   durable: true,
   // Outlives a page load, as IndexedDB does.
   stored: new Map<string, string>(),
+  storing: Promise.resolve(),
   toast: vi.fn(),
   send: vi.fn(),
 }));
@@ -27,7 +28,10 @@ vi.mock('./localStore', async (original) => ({
     durable: mocks.durable,
     storage: {
       get: async (key: string) => mocks.stored.get(key) ?? null,
-      set: async (key: string, value: string) => void mocks.stored.set(key, value),
+      set: async (key: string, value: string) => {
+        await mocks.storing;
+        mocks.stored.set(key, value);
+      },
       delete: async (key: string) => void mocks.stored.delete(key),
       keys: async () => [...mocks.stored.keys()],
       clear: async () => mocks.stored.clear(),
@@ -94,6 +98,7 @@ beforeEach(async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   localStorage.clear();
   mocks.stored.clear();
+  mocks.storing = Promise.resolve();
   mocks.durable = true;
   mocks.toast.mockReset();
   mocks.send.mockReset().mockResolvedValue(done);
@@ -147,7 +152,12 @@ describe('what the outbox keeps', () => {
       ignore(create('2', 'Garden'));
       await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen']));
       await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
-      expect(status.getSyncStatus()).toMatchObject({ pending: 2, ...shown });
+      expect(status.getSyncStatus()).toMatchObject({
+        pending: 2,
+        offline: false,
+        signedOut: false,
+        ...shown,
+      });
       expect(names()).toEqual(['Kitchen', 'Garden']);
 
       await vi.advanceTimersByTimeAsync(10_000);
@@ -215,6 +225,8 @@ describe('what it drops', () => {
     expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
       description: 'Invalid change',
     });
+    // Nor does it still count as waiting.
+    expect(status.getSyncStatus().pending).toBe(0);
   });
 });
 
@@ -256,14 +268,30 @@ describe('the order of the queue', () => {
     ignore(create('2', 'Garden'));
     await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
 
-    mocks.send.mockReset().mockResolvedValue(done);
     // And when it was set back before this page opened.
+    let reconnect = () => {};
+    const connected = new Promise<void>((resolve) => {
+      reconnect = resolve;
+    });
+    mocks.send.mockReset().mockImplementation(() => connected.then(() => done));
     await load();
     ignore(create('3', 'Attic'));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(3));
+    reconnect();
     await vi.waitFor(() =>
       expect(sent()).toEqual(['create Kitchen', 'create Garden', 'create Attic']),
     );
   });
+});
+
+it('sends the changes of one write in the order they were made', async () => {
+  ignore(
+    collections.write(() => {
+      collections.categoriesCollection.insert(category('2', 'Garden'));
+      collections.categoriesCollection.insert(category('3', 'Attic'));
+    }),
+  );
+  await vi.waitFor(() => expect(sent()).toEqual(['create Garden', 'create Attic']));
 });
 
 it('is done with a write once the server has it, not once it streams back', async () => {
@@ -301,6 +329,22 @@ describe('a write', () => {
     await collections.waitForPendingWritesStored();
     expect(mocks.stored.size).toBe(1);
     expect(closing()).toBe(false);
+  });
+
+  it('is waited for while storing it takes long', async () => {
+    let store = () => {};
+    mocks.storing = new Promise<void>((resolve) => {
+      store = resolve;
+    });
+    mocks.send.mockReturnValue(new Promise(() => {}));
+    ignore(create('1', 'Kitchen'));
+    const stored = vi.fn();
+    void collections.waitForPendingWritesStored().then(stored);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(stored).not.toHaveBeenCalled();
+    store();
+    await vi.waitFor(() => expect(stored).toHaveBeenCalled());
+    expect(mocks.stored.size).toBe(1);
   });
 
   it('holds the page open until it is sent where nothing can store it', async () => {

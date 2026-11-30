@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   deleteLocalDatabase: vi.fn(async (_userId: string) => {}),
   deleteOutbox: vi.fn(async (_userId: string) => {}),
   forgetAccount: vi.fn(),
+  lock: vi.fn(async (_userId: string) => {}),
 }));
 vi.mock('./localStore', () => ({
   deleteLocalDatabase: mocks.deleteLocalDatabase,
@@ -12,7 +13,10 @@ vi.mock('./localStore', () => ({
 vi.mock('./auth', () => ({
   forgetAccount: mocks.forgetAccount,
   removedKey: (userId: string) => `bounce-account-removed:${userId}`,
-  withAccountStorage: (_userId: string, operation: () => unknown) => operation(),
+  withAccountStorage: async (userId: string, operation: () => unknown) => {
+    await mocks.lock(userId);
+    return operation();
+  },
 }));
 
 let localData: typeof import('./localData');
@@ -48,8 +52,10 @@ describe('sign-outs left half done', () => {
   it('are finished, leaving out accounts that signed in again', async () => {
     localStorage.setItem('bounce-account-removed:ada', 'true');
     localStorage.setItem('bounce-account-removed:bob', 'true');
-    localStorage.setItem('bounce-accounts', '[]');
-    localStorage.removeItem('bounce-account-removed:bob');
+    // Signing in again holds the account's lock until it is listed.
+    mocks.lock.mockImplementation(async (userId) => {
+      if (userId === 'bob') localStorage.removeItem('bounce-account-removed:bob');
+    });
     await localData.finishSignOuts();
     expect(mocks.deleteOutbox.mock.calls).toEqual([['ada']]);
     expect(mocks.forgetAccount.mock.calls).toEqual([['ada']]);
