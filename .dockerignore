@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/dev-dist
+.git
+.env*
+**/.env*
+**/*.jks
+**/*.keystore
+test-results
+playwright-report
+
