@@ -122,12 +122,13 @@ it('resyncs an upgraded collection without resetting other collections during le
 });
 
 describe('saving rows from several tabs', () => {
-  const resume = (handle: string, offset: string) => ({
+  const resume = (handle: string, offset: string, requiresTagState = false) => ({
     kind: 'resume' as const,
     handle,
     offset,
     shapeId: 'shape',
     updatedAt: 0,
+    requiresTagState,
   });
   type Saved = { id: string; name: string };
   const put = (...rows: Saved[]): PersistedTx['mutations'] =>
@@ -248,6 +249,40 @@ describe('saving rows from several tabs', () => {
     await old.save(resume('old', '9_0'), put(a));
     expect(await tab.rows()).toEqual({ c: 'C' });
     expect(await tab.state()).toMatchObject({ handle: 'new', offset: '0_inf' });
+  });
+
+  it('goes on saving in one tab after another closed before it had its snapshot', async () => {
+    useSqlite();
+    const tab = await openTab();
+    await tab.snapshot(resume('h', '0_inf', true), a);
+    // Every page starts such rows over, and this one gets no further.
+    const closed = await openTab();
+    await closed.save({ kind: 'reset', updatedAt: 0 });
+    await tab.save(resume('h', '5_0', true), put(b));
+    expect(await tab.rows()).toEqual({ a: 'A', b: 'B' });
+    expect(await tab.state()).toMatchObject({ offset: '5_0' });
+    // One that does get its snapshot neither puts rows back nor keeps the first from saving.
+    const second = await openTab();
+    await second.save({ kind: 'reset', updatedAt: 0 });
+    await second.snapshot(resume('h', '4_0', true), a);
+    await tab.save(resume('h', '6_0', true), put(c));
+    await second.save(resume('h', '7_0', true), put({ id: 'a', name: 'A2' }));
+    expect(await tab.rows()).toEqual({ a: 'A2', b: 'B', c: 'C' });
+  });
+
+  it('starts over where rows could have been resumed and turned out wrong', async () => {
+    useSqlite();
+    const tab = await openTab();
+    await tab.snapshot(resume('h', '0_inf', false), a);
+    await tab.save({ kind: 'reset', updatedAt: 0 });
+    expect(await tab.state()).toMatchObject({ kind: 'reset' });
+    // Nor is a reset left out that brings rows, which would be lost with it.
+    for (const truncate of [false, true]) {
+      await tab.snapshot(resume('h', '9_0', true), a);
+      await tab.save({ kind: 'reset', updatedAt: 0 }, truncate ? [] : put(b), truncate);
+      expect(await tab.state()).toMatchObject({ kind: 'reset' });
+      expect(await tab.rows()).toEqual(truncate ? {} : { a: 'A', b: 'B' });
+    }
   });
 
   it('keeps a tab of the previous version out of an upgraded collection', async () => {

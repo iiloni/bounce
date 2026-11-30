@@ -231,7 +231,12 @@ async function removeBrowserDatabase(name: string) {
 
 /** How far along Electric's log of a shape the saved rows are, which it saves with them. */
 const resumeSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('resume'), handle: z.string(), offset: z.string() }),
+  z.object({
+    kind: z.literal('resume'),
+    handle: z.string(),
+    offset: z.string(),
+    requiresTagState: z.boolean().optional(),
+  }),
   z.object({ kind: z.literal('reset') }),
 ]);
 
@@ -264,8 +269,19 @@ function saveInOrder(adapter: PersistenceAdapter, name: string) {
 
   async function save(id: string, transaction: PersistedTx) {
     const next = resumeState(transaction.collectionMetadataMutations);
+    const saved = next && resumeState(await adapter.loadCollectionMetadata?.(id));
+    // A page that starts over from a snapshot says so before it has one. Of rows with tags no
+    // page ever resumes, so nothing is gained by saving that, and the tab that kept them up to
+    // date could not go on if this page closed first.
+    if (
+      next?.kind === 'reset' &&
+      saved?.kind === 'resume' &&
+      saved.requiresTagState !== false &&
+      transaction.mutations.length === 0 &&
+      !transaction.truncate
+    )
+      return;
     if (next?.kind === 'resume') {
-      const saved = resumeState(await adapter.loadCollectionMetadata?.(id));
       const sameLog = saved?.kind === 'resume' && saved.handle === next.handle;
       if (sameLog && !isPast(next.offset, saved.offset)) {
         behind.delete(id);
