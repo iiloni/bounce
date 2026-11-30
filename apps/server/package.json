@@ -13,11 +13,15 @@
     "db:seed": "tsx --env-file-if-exists=../../.env src/db/seed.ts"
   },
   "dependencies": {
+    "@better-auth/core": "1.7.6",
     "@bounce/shared": "workspace:*",
     "@hono/node-server": "^2.1.1",
+    "@hono/zod-validator": "^0.9.1",
+    "better-auth": "^1.7.6",
     "drizzle-orm": "^0.45.3",
     "hono": "^4.13.9",
     "postgres": "^3.4.9",
+    "uuidv7": "^1.2.1",
     "zod": "^4.6.5"
   },
   "devDependencies": {

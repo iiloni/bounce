@@ -36,13 +36,14 @@ Auth, session and invite tables are Throw's and are not described here.
 | Field | Who sets it | Notes |
 | --- | --- | --- |
 | `id` | Server, fixed | |
-| `timeZone` | Client | IANA name. The device's at signup, then editable. |
+| `timeZone` | Client | IANA name. The device's at signup, or UTC when it names none, then editable. |
 | `createdAt`, `updatedAt` | Server | |
 
 `homeMembers` has `homeId`, `userId` and `createdAt`, keyed by home and user. It is not
 synced.
 
-- Signup creates the account, its home and its membership in one transaction.
+- Signup creates the account, its home and its membership in one transaction. It is refused
+  when the device names a zone the server does not know.
 - In the first version every account has exactly one home and every home one member.
 - Deleting an account deletes its home with everything in it.
 - Changing `timeZone` rewrites no `completedOn` and no `dueOn`. It recomputes every

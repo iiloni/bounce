@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
 /*
  * Theme tokens use light-dark(), so switching theme only means changing
@@ -33,6 +34,8 @@
 
   /* Frosted material for floating surfaces. */
   --glass: light-dark(oklch(0.99 0.005 85 / 0.66), oklch(0.29 0.012 70 / 0.6));
+  /* For surfaces that carry text over busy content: sheets, menus and tooltips. */
+  --glass-thick: light-dark(oklch(0.99 0.005 85 / 0.9), oklch(0.27 0.012 70 / 0.92));
   --glass-border: light-dark(oklch(0 0 0 / 0.07), oklch(1 0 0 / 0.1));
   --glass-highlight: light-dark(oklch(1 0 0 / 0.9), oklch(1 0 0 / 0.08));
   --glass-shadow: light-dark(oklch(0.3 0.025 70 / 0.18), oklch(0.08 0.01 70 / 0.55));
@@ -102,6 +105,35 @@
   @media (prefers-reduced-transparency: reduce) {
     background-color: var(--popover);
     backdrop-filter: none;
+  }
+}
+
+@utility glass-thick {
+  background-color: var(--glass-thick);
+  backdrop-filter: blur(32px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    0 16px 40px -12px var(--glass-shadow);
+
+  @media (prefers-reduced-transparency: reduce) {
+    background-color: var(--popover);
+    backdrop-filter: none;
+  }
+}
+
+/* Toasts are as wide as their text and centered, where Sonner gives them one fixed width. */
+[data-sonner-toaster][data-y-position] [data-sonner-toast] {
+  left: 0;
+  right: 0;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+}
+/* Phones pin the column between side offsets; its full width would overhang the right one. */
+@media (max-width: 600px) {
+  [data-sonner-toaster][data-y-position] {
+    width: auto;
   }
 }
 

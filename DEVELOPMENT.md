@@ -15,8 +15,22 @@ follows, read [AGENTS.md](AGENTS.md).
 ./scripts/dev.sh up
 ```
 
-This builds and starts a stack for this checkout and prints its URL. Hot reload is on. There
-are no accounts to sign in with yet.
+This builds and starts a stack for this checkout and prints its URL. Hot reload is on. The
+stack seeds two accounts, each with its own home:
+
+| Account | Email | Password | Time zone |
+| --- | --- | --- | --- |
+| Admin | `admin@example.com` | `adminadmin` | Europe/Berlin |
+| User | `user@example.com` | `userpassword` | America/New_York |
+
+The sign-in form comes filled in for the admin. Development stacks run with `REGISTRATION=open`,
+so anyone can also sign up. To try first setup, where the first account becomes the admin, empty
+the stack and seed it again afterwards:
+
+```bash
+./scripts/dev.sh psql -c 'TRUNCATE "user", homes CASCADE'
+./scripts/dev.sh seed
+```
 
 Each Git worktree gets its own stack with its own database and port, so several branches can
 run side by side. See [WORKTREES.md](WORKTREES.md).
@@ -32,7 +46,7 @@ pnpm format              # apply formatting and import sorting
 ```
 
 `check` must pass before a change is finished. `./scripts/dev.sh production-smoke` builds the
-production image and checks that it boots, migrates and serves the app, in a temporary Compose
+production image and checks that it boots, migrates, serves the app and refuses uninvited accounts, in a temporary Compose
 project it then removes.
 
 ### End-to-end tests
@@ -47,8 +61,8 @@ pnpm exec playwright install chromium
 Then run the specs your change affects:
 
 ```bash
-./scripts/dev.sh e2e e2e/app.spec.ts --workers=1
-./scripts/dev.sh e2e e2e/app.spec.ts --grep "reaches the server" --workers=1
+./scripts/dev.sh e2e e2e/auth.spec.ts --workers=1
+./scripts/dev.sh e2e e2e/auth.spec.ts --grep "signing in again" --workers=1
 ```
 
 The full suite runs in CI before a merge, so it is not a routine local check. With
@@ -69,6 +83,9 @@ the optional review.
 cp .env.example .env   # then fill it in and uncomment COMPOSE_FILE
 docker compose up -d --build --wait
 ```
+
+`BETTER_AUTH_SECRET` signs sessions and has no default: Compose refuses to start without it.
+[README.md](README.md#who-can-make-an-account) covers who can make an account.
 
 It serves on port 3200 by default. Nothing is published yet, so a checkout has to build its own
 image. A build is on the `dev` channel unless `BOUNCE_CHANNEL` in `.env` names `stable` or `preview`.

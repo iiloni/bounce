@@ -13,12 +13,17 @@ it.
 
 ## What exists
 
-The repository is a scaffold of Throw's stack: the workspace, the development and production
-stacks, and CI. The web app is one page with a placeholder name mark that reports whether
-`/api/health` answers. The server serves that route, the built app and its security headers,
-and applies an empty set of migrations. Postgres and Electric run in every stack, but nothing
-reads or writes them yet. There is no auth, no sync, no service worker, no tables and no Android
-project. Update this section as those land, rather than describing what is planned.
+The stack, CI and accounts, ported from Throw. The server has Better Auth with bearer tokens,
+registration (`open` or `closed`), invite links, user administration, the protocol gate and the
+hidden home: signup makes the account, its `homes` row and its membership in one transaction
+(`auth.ts`). The web app has sign-in and sign-up, several accounts per device at `/u/<n>` with the
+switcher, and settings with an account page and an admin's users page. The home page is a
+placeholder that shows `GET /api/home`.
+
+The only tables are Better Auth's, `invites`, `homes` and `home_members`. Electric runs in every
+stack, but nothing syncs. There are no trackers, no device database or outbox, no service worker
+and no Android project. Update this section as those land, rather than describing what is
+planned.
 
 The time engine is in `packages/shared/src/engine`: schedules, occurrences, windows, tracker
 state, completion targets and Home Freshness % (ADRs 0003 to 0006). Nothing calls it yet.
@@ -269,6 +274,20 @@ a shared package: the apps release independently.
   "catch" are real; do not rename them.
 - `.env.worktree` is written once per checkout. A value added to `scripts/worktree.sh` later
   does not reach worktrees that already exist.
+- A route gets a home only from `requireHome` (`lib/requireHome.ts`), which reads it from the
+  signed-in user's membership. Requests never carry a home id; do not add one to a schema.
+- Development stacks run with `REGISTRATION: open`, because seeding and the E2E tests make
+  accounts. Production is `closed`, which `production-smoke` covers.
+- Every route under `/api` except `/api/auth`, `/api/compatibility` and `/api/health` answers 426
+  without `X-Bounce-Protocol`, unknown routes included. Clients go through `compatibleFetch`.
+- Signup hooks run inside Better Auth's transaction (`currentTransaction` in `auth.ts`). A write
+  that uses `db` there is not rolled back with the account.
+- A page belongs to one account for its whole life (`lib/auth.ts`). Changing account is a full
+  page load, and routes never see the `/u/<n>` prefix: use `accountPath` for a full load.
+- `lib/localData.ts` is where signing out will clear what the device keeps for an account. It is
+  empty until something is kept.
+- `.pnpmfile.mjs` drops Better Auth's optional peers on build tools. Without it their native
+  binaries end up in the production image, whose build refuses them.
 - The production server sends a content security policy (`lib/securityHeaders.ts`) that
   Vite's dev server does not. A script, frame or request to another origin works in
   development and is blocked in production until the policy allows it. Its WebAssembly and

@@ -17,6 +17,9 @@ services:
       # The container runs as the host UID, which may have no home directory in the image.
       HOME: /tmp
       BETTER_AUTH_URL: http://${BOUNCE_PUBLIC_HOST:-localhost}:${BOUNCE_PORT:-5173}
+      TRUSTED_ORIGINS: http://${BOUNCE_PUBLIC_HOST:-localhost}:${BOUNCE_PORT:-5173},http://localhost:${BOUNCE_PORT:-5173},http://127.0.0.1:${BOUNCE_PORT:-5173}
+      # Seeding and the E2E tests make accounts of their own.
+      REGISTRATION: open
       BOUNCE_SEED_PROFILE: ${BOUNCE_SEED_PROFILE:-demo}
       BOUNCE_DB_TESTS: '1'
       BOUNCE_DEV_HOST: 0.0.0.0

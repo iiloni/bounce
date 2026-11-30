@@ -30,8 +30,7 @@ lockfile supply-chain verification results.
 ```
 
 The first run writes an ignored, owner-only `.env.worktree` with the Compose project name,
-the host port, a generated `BETTER_AUTH_SECRET` (nothing reads it until sign-in exists, but
-the file is written only once) and the seed profile. `up` then builds the
+the host port, a generated `BETTER_AUTH_SECRET` (it signs sessions) and the seed profile. `up` then builds the
 dev image, installs dependencies into Docker volumes, applies migrations, seeds the database
 and waits until the app is healthy. It prints the URL; print it again with
 `./scripts/dev.sh url`.
@@ -41,9 +40,9 @@ URLs use the machine's Tailscale MagicDNS name when Tailscale is running (for ex
 interfaces; set `BOUNCE_DEV_BIND_ADDRESS=127.0.0.1` in `.env.worktree` and recreate the stack
 to keep one local-only.
 
-`up` also seeds the database. There are no tables to fill yet, so the `demo` (default), `basic`
-and `none` profiles all leave it empty. Rerun seeding with `./scripts/dev.sh seed [demo|basic|none]`;
-it must stay idempotent and never overwrite existing data.
+`up` also seeds the database. The `demo` profile (default) makes the two accounts in
+[DEVELOPMENT.md](DEVELOPMENT.md#start-the-app), `basic` only the admin and `none` neither. Rerun
+seeding with `./scripts/dev.sh seed [demo|basic|none]`; it must stay idempotent and never overwrite existing data.
 
 ## Create a worktree
 
