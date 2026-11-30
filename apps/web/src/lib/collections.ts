@@ -186,6 +186,9 @@ async function pushWrites({ transaction }: Parameters<OfflineConfig['mutationFns
   }
   updateSyncStatus({ offline: false, signedOut: false });
   settlePendingWrite(transaction.id);
+  // Now rather than once it streams back: a page that closed in between would send it again at
+  // its next start, over anything newer. The outbox removes it once more after this.
+  await executor.removeFromOutbox(transaction.id).catch(() => {});
   await Promise.all(
     waits.map(({ collection, txid }) =>
       // The server has the write; a slow stream only delays the hand-over.

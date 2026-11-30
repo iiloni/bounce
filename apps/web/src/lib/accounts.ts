@@ -94,9 +94,11 @@ export function arrivedBySwitching() {
 /** How many of an account's changes on this device have not reached the server. */
 export async function unsyncedChanges({ user }: Account) {
   const queued = await countQueuedWrites(user.id);
-  // Another tab may keep the outbox of the account this page shows, and this page may have
-  // writes it could not queue.
-  return user.id === getSignedInUser()?.id ? Math.max(queued, getSyncStatus().pending) : queued;
+  if (user.id !== getSignedInUser()?.id) return queued;
+  const { pending, sharedTab } = getSyncStatus();
+  // Another tab keeps the outbox, or this one does and its writes are in it. Those it could not
+  // store are in neither.
+  return sharedTab ? queued + pending : Math.max(queued, pending);
 }
 
 async function deleteData(userId: string) {

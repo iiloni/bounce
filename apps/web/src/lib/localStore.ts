@@ -1,9 +1,14 @@
-import type { PersistedCollectionPersistence } from '@tanstack/db-sqlite-persistence-core';
+import type {
+  PersistedCollectionPersistence,
+  PersistedTx,
+  PersistenceAdapter,
+} from '@tanstack/db-sqlite-persistence-core';
 import {
   type OnlineDetector,
   type StorageAdapter,
   WebOnlineDetector,
 } from '@tanstack/offline-transactions';
+import { z } from 'zod';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
 
 /**
@@ -218,6 +223,76 @@ async function removeBrowserDatabase(name: string) {
   }
 }
 
+/** How far along Electric's log of a shape the saved rows are, which it saves with them. */
+const resumeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('resume'), handle: z.string(), offset: z.string() }),
+  z.object({ kind: z.literal('reset') }),
+]);
+
+function resumeState(metadata: readonly { key: string; value?: unknown }[] = []) {
+  const state = metadata.find(({ key }) => key === 'electric:resume');
+  return resumeSchema.safeParse(state?.value).data;
+}
+
+/** Whether Electric's log offset `a` is past `b`. They look like `26800584_4` or `0_inf`. */
+function isPast(a: string, b: string) {
+  const parts = (offset: string) => offset.split('_').map((n) => (n === 'inf' ? Infinity : +n));
+  const [tx = 0, op = 0] = parts(a);
+  const [otherTx = 0, otherOp = 0] = parts(b);
+  return tx > otherTx || (tx === otherTx && op > otherOp);
+}
+
+/**
+ * Keeps a collection's saved rows those of the offset saved with them, whichever tabs save.
+ * Every tab saves what it streams. Left to itself the package drops a save that another tab
+ * numbered alike, and lets a slow tab put older rows back. The next offset saved would then
+ * claim rows the device does not have, and Electric would never send them again.
+ *
+ * It relies on the collections syncing eagerly: then every full snapshot truncates.
+ */
+function savesInOrder(adapter: PersistenceAdapter, name: string): PersistenceAdapter {
+  /** Collections of which this page streamed rows that were not saved. */
+  const behind = new Set<string>();
+
+  async function save(id: string, transaction: PersistedTx) {
+    const next = resumeState(transaction.collectionMetadataMutations);
+    if (next?.kind === 'resume') {
+      const saved = resumeState(await adapter.loadCollectionMetadata?.(id));
+      const sameLog = saved?.kind === 'resume' && saved.handle === next.handle;
+      if (sameLog && !isPast(next.offset, saved.offset)) {
+        behind.delete(id);
+        return;
+      }
+      if (!transaction.truncate && (!sameLog || behind.has(id))) {
+        behind.add(id);
+        return;
+      }
+    }
+    const position = await adapter.getStreamPosition?.(id);
+    await adapter.applyCommittedTx(id, {
+      ...transaction,
+      ...(position && {
+        term: Math.max(position.latestTerm, 1),
+        seq: position.latestSeq + 1,
+        rowVersion: position.latestRowVersion + 1,
+      }),
+    });
+    if (transaction.truncate) behind.delete(id);
+  }
+
+  return Object.assign(Object.create(adapter) as PersistenceAdapter, {
+    applyCommittedTx: async (id: string, transaction: PersistedTx) => {
+      try {
+        await navigator.locks.request(`${name}:${id}:save`, () => save(id, transaction));
+      } catch (error) {
+        // They are on screen all the same, and the next start streams them again.
+        behind.add(id);
+        console.warn('Could not keep rows on this device.', error);
+      }
+    },
+  });
+}
+
 async function openBrowserDatabase(name: string): Promise<LocalDatabase> {
   const {
     BrowserCollectionCoordinator,
@@ -235,7 +310,6 @@ async function openBrowserDatabase(name: string): Promise<LocalDatabase> {
     if (!adapter) throw new Error(`No persistence adapter for ${collectionId}`);
     return adapter;
   }
-  // Tabs share the database: one leader writes to it and relays changes to the others.
   // The package otherwise gives the coordinator the last-created schema adapter, which
   // resets unrelated collections when their schema versions differ. Route by collection.
   const coordinator = new BrowserCollectionCoordinator({
@@ -250,21 +324,26 @@ async function openBrowserDatabase(name: string): Promise<LocalDatabase> {
           latestSeq: 0,
           latestRowVersion: 0,
         },
-      pullSince: async (id, version) =>
-        (await adapterFor(id).pullSince?.(id, version)) ?? {
-          latestRowVersion: 0,
-          requiresFullReload: true,
-        },
     },
   });
+  // Every tab follows the server's rows by itself. Told what another tab saved, it would put
+  // older rows over newer ones, and after missing a message show nothing for up to half a
+  // minute while it asked a leader that may not be there.
+  coordinator.publish = () => {};
+  const saving = new Map<PersistenceAdapter, PersistenceAdapter>();
   return {
     persistence: {
       ...persistence,
       coordinator,
       resolvePersistenceForCollection: (options) => {
         const resolved = persistence.resolvePersistenceForCollection?.(options) ?? persistence;
-        adapters.set(options.collectionId, resolved.adapter);
-        return { ...resolved, coordinator };
+        let adapter = saving.get(resolved.adapter);
+        if (!adapter) {
+          adapter = savesInOrder(resolved.adapter, name);
+          saving.set(resolved.adapter, adapter);
+        }
+        adapters.set(options.collectionId, adapter);
+        return { ...resolved, adapter, coordinator };
       },
     },
     destroy: async () => {

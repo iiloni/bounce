@@ -266,6 +266,19 @@ describe('the order of the queue', () => {
   });
 });
 
+it('is done with a write once the server has it, not once it streams back', async () => {
+  mocks.send.mockResolvedValue({ txid: 7 });
+  ignore(create('1', 'Kitchen'));
+  await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+  await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+  // Still shown until the stream takes over.
+  expect(names()).toEqual(['Kitchen']);
+  // A page that closes meanwhile must not send it again, over somebody's newer edit.
+  await load();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(sent()).toEqual(['create Kitchen']);
+});
+
 describe('a write', () => {
   it('is refused while its account is signing out', async () => {
     localStorage.setItem('bounce-account-removed:user-1', 'true');

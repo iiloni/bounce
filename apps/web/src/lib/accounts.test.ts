@@ -157,11 +157,15 @@ describe('changes a sign-out would delete', () => {
     const [other, current] = auth.getAccounts();
     if (!other || !current) throw new Error('Missing accounts');
     expect(await accounts.unsyncedChanges(other)).toBe(2);
-    // Those of the account showing are only partly in its store while another tab keeps it.
+    // Those of the account showing may not be stored, as without IndexedDB.
     mocks.countQueuedWrites.mockResolvedValueOnce(2);
     expect(await accounts.unsyncedChanges(current)).toBe(5);
     mocks.countQueuedWrites.mockResolvedValueOnce(7);
     expect(await accounts.unsyncedChanges(current)).toBe(7);
+    // Or another tab keeps its outbox, and this one's are besides those in it.
+    updateSyncStatus({ sharedTab: true });
+    mocks.countQueuedWrites.mockResolvedValueOnce(7);
+    expect(await accounts.unsyncedChanges(current)).toBe(12);
     mocks.countQueuedWrites.mockRejectedValueOnce(new Error('Locked'));
     await expect(accounts.unsyncedChanges(current)).rejects.toThrow('Locked');
   });
