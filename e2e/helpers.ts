@@ -244,6 +244,17 @@ export async function endSession(request: APIRequestContext, account: TestAccoun
   expect(ended.ok()).toBeTruthy();
 }
 
+/** The account with a session of its own, whatever becomes of the one it had. */
+export async function newSession(request: APIRequestContext, account: TestAccount) {
+  const response = await request.post('/api/auth/sign-in/email', {
+    headers: { Origin: origin() },
+    data: { email: account.email, password: 'password123' },
+  });
+  expect(response.ok()).toBeTruthy();
+  const token = bearerToken(response);
+  return { ...account, token, headers: { Authorization: `Bearer ${token}` } };
+}
+
 /** What a browser keeps for accounts: the names of its databases, whichever kind. */
 export const keptData = (page: Page) =>
   page.evaluate(async () => {
