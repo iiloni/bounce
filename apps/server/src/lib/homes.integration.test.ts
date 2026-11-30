@@ -114,7 +114,7 @@ describe.skipIf(!testPostgres)('homes against Postgres', { timeout: 30_000 }, ()
     await migrate(client.db, { migrationsFolder });
     ({ homeOf } = await import('./homes'));
     app = (await import('../app')).createApp();
-    env.REGISTRATION = 'invite';
+    env.REGISTRATION = 'closed';
     admin = await account('Europe/Berlin');
   }, 60_000);
   beforeEach(() => {
@@ -132,7 +132,7 @@ describe.skipIf(!testPostgres)('homes against Postgres', { timeout: 30_000 }, ()
   describe('signing up', () => {
     it('makes a home for the first admin, and for an invited and an open account', async () => {
       expect(admin).toMatchObject({ role: 'admin', timeZone: 'Europe/Berlin' });
-      env.REGISTRATION = 'invite';
+      env.REGISTRATION = 'closed';
       expect((await signup()).status).toBe(403);
       const { token } = await invite();
       const invited = await account('Asia/Kathmandu', { invite: token });
@@ -151,7 +151,7 @@ describe.skipIf(!testPostgres)('homes against Postgres', { timeout: 30_000 }, ()
     it.each(['', 'Mars/Olympus', '+05:30', 'Etc/Unknown', 'x'.repeat(200)])(
       'refuses the time zone %j, leaving nothing behind and the invite usable',
       async (zone) => {
-        env.REGISTRATION = 'invite';
+        env.REGISTRATION = 'closed';
         const { token } = await invite();
         const before = await rows();
         expect((await signup({ zone, invite: token })).status).toBe(400);

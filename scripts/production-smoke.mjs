@@ -20,6 +20,7 @@ writeFileSync(
   `${Object.entries({
     BOUNCE_IMAGE: image,
     BETTER_AUTH_URL: 'https://bounce.example.com',
+    BETTER_AUTH_SECRET: secret(),
     POSTGRES_PASSWORD: secret(),
     ELECTRIC_SECRET: secret(),
   })
@@ -83,9 +84,52 @@ try {
     health.headers.get('content-security-policy'),
     "default-src 'none'; frame-ancestors 'none'",
   );
-  for (const missing of ['/api', '/api/nothing', '/assets/missing.js']) {
-    assert.equal((await fetch(base + missing)).status, 404, missing);
+  assert.equal((await fetch(`${base}/assets/missing.js`)).status, 404);
+
+  const api = (path, { token, headers, body, method = body ? 'POST' : 'GET' } = {}) =>
+    fetch(`${base}/api/${path}`, {
+      method,
+      headers: {
+        'X-Bounce-Protocol': '1',
+        'Content-Type': 'application/json',
+        Origin: 'https://bounce.example.com',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...headers,
+      },
+      body: body && JSON.stringify(body),
+    });
+  const signUp = (name, headers) =>
+    api('auth/sign-up/email', {
+      headers,
+      body: { name, email: `${name}@example.com`, password: secret() },
+    });
+  for (const missing of ['', 'nothing']) {
+    assert.equal((await api(missing)).status, 404, `/api/${missing}`);
   }
+  assert.equal((await api('home')).status, 401);
+  assert.equal((await api('home', { headers: { 'X-Bounce-Protocol': '2' } })).status, 426);
+  assert.equal((await fetch(`${base}/api/home`)).status, 426);
+
+  // The first account is the admin. After it, registration is closed to anyone uninvited.
+  const first = await signUp('first', { 'X-Bounce-Time-Zone': 'Europe/Berlin' });
+  assert.equal(first.status, 200, await first.clone().text());
+  assert.equal((await first.json()).user.role, 'admin');
+  const admin = first.headers.get('set-auth-token');
+  assert.deepEqual(await (await api('home', { token: admin })).json(), {
+    timeZone: 'Europe/Berlin',
+  });
+  const refused = await signUp('refused');
+  assert.equal(refused.status, 403);
+  assert.equal(
+    (await refused.json()).message,
+    'This server is not accepting new accounts. Ask its admin for an invite.',
+  );
+  const { token: invite } = await (await api('admin/invites', { token: admin, body: {} })).json();
+  const invited = await signUp('invited', { 'X-Bounce-Invite': invite });
+  assert.equal(invited.status, 200, await invited.clone().text());
+  const member = invited.headers.get('set-auth-token');
+  assert.deepEqual(await (await api('home', { token: member })).json(), { timeZone: 'UTC' });
+  assert.equal((await api('admin/users', { token: member })).status, 403);
 
   const page = await fetch(base);
   const html = await page.text();
@@ -117,7 +161,7 @@ try {
   await new Promise((settled) => setImmediate(settled));
   assert.ok(!interrupted, 'interrupted');
   console.log(
-    'PASS: production build, boot, migrations, health, web app, security headers and shutdown.',
+    'PASS: production build, boot, migrations, health, accounts, invites, the protocol gate, web app, security headers and shutdown.',
   );
 } catch (error) {
   dc(['logs', '--tail', '80'], { allowFailure: true });

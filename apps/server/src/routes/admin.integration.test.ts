@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import {
   API_PROTOCOL_HEADER,
   createInviteResponseSchema,
@@ -84,7 +84,11 @@ describe.skipIf(!testPostgres)('admin API against Postgres', { timeout: 30_000 }
     await migrate(client.db, { migrationsFolder });
     app = (await import('../app')).createApp();
     env.REGISTRATION = 'closed';
+    // Nobody can have invited the first account: a token it brings is refused like any other.
+    const invited = await signup('Admin', randomBytes(32).toString('base64url'));
+    expect(invited.status).toBe(403);
     admin = await account('Admin');
+    expect(admin.role).toBe('admin');
   }, 60_000);
   beforeEach(() => {
     env.REGISTRATION = 'open';
@@ -199,51 +203,100 @@ describe.skipIf(!testPostgres)('admin API against Postgres', { timeout: 30_000 }
     expect((await login(temporaryPassword)).status).toBe(401);
   });
 
-  it('enforces registration modes, expiry, revocation and a single successful claim', async () => {
-    const { invite, token } = await issue();
-    env.REGISTRATION = 'closed';
-    expect((await signup('Closed', token)).status).toBe(403);
-    env.REGISTRATION = 'invite';
-    expect((await signup('Missing')).status).toBe(403);
-    const attempts = await Promise.all([signup('Guest', token), signup('Other', token)]);
-    expect(attempts.map((r) => r.status).sort()).toEqual([200, 403]);
-    const winner = signupResponse.parse(await attempts.find((r) => r.ok)!.json()).user;
-    const list = await act('invites');
-    const text = await list.text();
-    expect(text).not.toContain(token);
-    expect(invitesResponseSchema.parse(JSON.parse(text)).invites).toContainEqual(
-      expect.objectContaining({
-        id: invite.id,
-        usedAt: expect.any(String),
-        usedBy: expect.objectContaining({ email: expect.any(String) }),
-      }),
-    );
-    await act(`invites/${invite.id}`, 'DELETE');
-    expect(await sql`SELECT id FROM "user" WHERE id=${winner.id}`).toHaveLength(1);
-    env.REGISTRATION = 'open';
-    const revoked = await issue();
-    await act(`invites/${revoked.invite.id}`, 'DELETE');
-    expect((await signup('Revoked', revoked.token)).status).toBe(403);
-    const expired = await issue();
-    await sql`UPDATE invites SET expires_at=now() WHERE id=${expired.invite.id}`;
-    expect((await signup('Expired', expired.token)).status).toBe(403);
-  });
+  describe.each(['closed', 'open'] as const)('sign-up while registration is %s', (mode) => {
+    const usable = (id: string) =>
+      sql`SELECT id FROM invites WHERE id=${id} AND used_at IS NULL AND used_by IS NULL`;
 
-  it('rolls back the invite and account when credential creation fails', async () => {
-    const { token, invite } = await issue();
-    await sql`ALTER TABLE account ADD CONSTRAINT reject_new_credentials CHECK (false) NOT VALID`;
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      expect((await signup('Retry', token)).ok).toBe(false);
-    } finally {
-      log.mockRestore();
-      await sql`ALTER TABLE account DROP CONSTRAINT reject_new_credentials`;
-    }
-    expect(await sql`SELECT used_at,used_by FROM invites WHERE id=${invite.id}`).toMatchObject([
-      { used_at: null, used_by: null },
-    ]);
-    expect(await sql`SELECT id FROM "user" WHERE name='Retry'`).toHaveLength(0);
-    expect((await signup('Retry', token)).status).toBe(200);
+    beforeEach(() => {
+      env.REGISTRATION = mode;
+    });
+
+    it('makes an account without an invite only while open', async () => {
+      const response = await signup('No invite');
+      if (mode === 'open') {
+        expect(response.status).toBe(200);
+      } else {
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({
+          message: 'This server is not accepting new accounts. Ask its admin for an invite.',
+        });
+      }
+    });
+
+    it('takes a good invite once, and lists the account it made', async () => {
+      const { invite, token } = await issue();
+      const attempts = await Promise.all([signup('Guest', token), signup('Other', token)]);
+      expect(attempts.map((r) => r.status).sort()).toEqual([200, 403]);
+      const winner = signupResponse.parse(await attempts.find((r) => r.ok)!.json()).user;
+      expect(winner.role).toBe('user');
+      const text = await (await act('invites')).text();
+      expect(text).not.toContain(token);
+      expect(invitesResponseSchema.parse(JSON.parse(text)).invites).toContainEqual(
+        expect.objectContaining({
+          id: invite.id,
+          usedAt: expect.any(String),
+          usedBy: expect.objectContaining({ email: expect.any(String) }),
+        }),
+      );
+      // Removing a used invite leaves the account it made.
+      await act(`invites/${invite.id}`, 'DELETE');
+      expect(await sql`SELECT id FROM "user" WHERE id=${winner.id}`).toHaveLength(1);
+    });
+
+    it.each(['used', 'revoked', 'expired', 'unknown', 'malformed', 'empty'])(
+      'refuses an invite that is %s',
+      async (kind) => {
+        const { invite, token } = await issue();
+        let sent = token;
+        if (kind === 'used') expect((await signup('First use', token)).status).toBe(200);
+        if (kind === 'revoked') await act(`invites/${invite.id}`, 'DELETE');
+        if (kind === 'expired') {
+          await sql`UPDATE invites SET expires_at=now() WHERE id=${invite.id}`;
+        }
+        if (kind === 'unknown') sent = randomBytes(32).toString('base64url');
+        if (kind === 'malformed') sent = token.slice(1);
+        if (kind === 'empty') sent = '';
+        const before = await sql`SELECT id FROM "user" ORDER BY id`;
+        const response = await signup('Refused', sent);
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({
+          message: 'This invite is invalid, expired or already used.',
+        });
+        expect(await sql`SELECT id FROM "user" ORDER BY id`).toEqual(before);
+      },
+    );
+
+    it('leaves the invite usable after a refused sign-up', async () => {
+      const { invite, token } = await issue();
+      const [taken] = await sql`SELECT email FROM "user" LIMIT 1`;
+      for (const body of [
+        { name: 'Taken', email: taken!.email, password: 'password123' },
+        { name: 'Short', email: `${randomUUID()}@example.com`, password: 'short' },
+      ]) {
+        const response = await request('auth/sign-up/email', 'POST', body, undefined, token);
+        expect(response.ok).toBe(false);
+        expect(await usable(invite.id)).toHaveLength(1);
+      }
+      expect((await signup('Retry', token)).status).toBe(200);
+    });
+
+    it.each(['account', 'homes', 'home_members', 'session'])(
+      'leaves the invite usable when the %s row cannot be saved',
+      async (table) => {
+        const { invite, token } = await issue();
+        await sql`ALTER TABLE ${sql(table)} ADD CONSTRAINT refuse_new CHECK (false) NOT VALID`;
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+          expect((await signup('Unsaved', token)).ok).toBe(false);
+        } finally {
+          log.mockRestore();
+          await sql`ALTER TABLE ${sql(table)} DROP CONSTRAINT refuse_new`;
+        }
+        expect(await usable(invite.id)).toHaveLength(1);
+        expect(await sql`SELECT id FROM "user" WHERE name='Unsaved'`).toHaveLength(0);
+        expect((await signup('Saved', token)).status).toBe(200);
+      },
+    );
   });
 
   it('counts unexpired invites after acquiring the admin lock', async () => {
@@ -268,4 +321,21 @@ describe.skipIf(!testPostgres)('admin API against Postgres', { timeout: 30_000 }
     const results = await Promise.all([act('invites', 'POST', {}), act('invites', 'POST', {})]);
     expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
   });
+
+  // Last, because each empties the server.
+  it.each(['open', 'closed'] as const)(
+    'makes the first account the admin while %s, and only the first of two at once',
+    async (mode) => {
+      await sql`TRUNCATE "user", homes CASCADE`;
+      env.REGISTRATION = mode;
+      const responses = await Promise.all([signup('One'), signup('Two')]);
+      expect(responses.map((r) => r.status).sort()).toEqual(
+        mode === 'open' ? [200, 200] : [200, 403],
+      );
+      const roles = await sql`SELECT role FROM "user" ORDER BY role`;
+      expect(roles.map(({ role }) => role)).toEqual(
+        mode === 'open' ? ['admin', 'user'] : ['admin'],
+      );
+    },
+  );
 });

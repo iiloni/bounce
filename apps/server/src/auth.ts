@@ -136,11 +136,8 @@ export const auth = betterAuth({
           await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('bounce-registration'))`);
           const [existing] = await tx.select({ id: schema.user.id }).from(schema.user).limit(1);
           const first = !existing;
-          if (!first && env.REGISTRATION === 'closed') {
-            throw new APIError('FORBIDDEN', {
-              message: 'This server is not accepting new accounts.',
-            });
-          }
+          // An invite is one account's way past closed registration. A token that is sent has
+          // to be good in every mode, so a link is never quietly reusable.
           const token = context?.headers?.get(INVITE_HEADER);
           if (token != null) {
             if (!(await claimInvite(tx, token))) {
@@ -148,8 +145,10 @@ export const auth = betterAuth({
                 message: 'This invite is invalid, expired or already used.',
               });
             }
-          } else if (!first && env.REGISTRATION === 'invite') {
-            throw new APIError('FORBIDDEN', { message: 'Ask the server admin for an invite.' });
+          } else if (!first && env.REGISTRATION === 'closed') {
+            throw new APIError('FORBIDDEN', {
+              message: 'This server is not accepting new accounts. Ask its admin for an invite.',
+            });
           }
           return { data: { ...user, role: first ? 'admin' : 'user' } };
         },
