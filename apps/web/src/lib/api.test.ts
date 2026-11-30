@@ -64,16 +64,6 @@ it.each([
   expect(error).toHaveProperty('name', 'Error');
 });
 
-it('marks a 401 for a token replaced while the write was under way', async () => {
-  compatibleFetch.mockImplementationOnce(async () => {
-    auth.token = 'new';
-    return json({ error: 'Unauthorized' }, 401);
-  });
-  expect(await failure(api.deleteCategory('id'))).toMatchObject({ staleToken: true });
-  compatibleFetch.mockResolvedValueOnce(json({ error: 'Unauthorized' }, 401));
-  expect(await failure(api.deleteCategory('id'))).toMatchObject({ staleToken: false });
-});
-
 it('gives up on a connection that hangs, so the writes behind it are not held up', async () => {
   const timeout = vi.spyOn(AbortSignal, 'timeout');
   compatibleFetch.mockResolvedValueOnce(json({ txid: 7 }));

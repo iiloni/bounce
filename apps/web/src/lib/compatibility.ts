@@ -64,15 +64,33 @@ export async function observeProtocolResponse(response: Response) {
   throw new CompatibilityError(issue);
 }
 
+/** The token the server last turned down. */
+let refusedToken: string | null = null;
+
 /**
- * Whether a request went with a token this device has since replaced, as a password change
- * does: its 401 is about that old session, not the current one.
+ * Says the session has ended, unless the request went with a token this device has since
+ * replaced, as a password change does: its 401 is about that old session.
  */
-function sentStaleToken(headers: Headers) {
+function noteRefusal(headers: Headers) {
   const sent = headers.get('authorization');
   const token = getAuthToken();
-  return sent !== null && token !== null && sent !== `Bearer ${token}`;
+  if (sent !== null && token !== null && sent !== `Bearer ${token}`) return;
+  refusedToken = token;
+  updateSyncStatus({ signedOut: true });
 }
+
+/**
+ * Carries on once another tab has signed this account in again or changed its password. The
+ * server can turn the old token down here before that tab has stored the new one.
+ */
+function noticeNewToken() {
+  const token = getAuthToken();
+  if (getSyncStatus().signedOut && token && token !== refusedToken)
+    updateSyncStatus({ signedOut: false });
+}
+window.addEventListener('storage', noticeNewToken);
+// A page kept in the back/forward cache hears of nothing meanwhile.
+window.addEventListener('pageshow', noticeNewToken);
 
 function headersOf(input: Parameters<typeof fetch>[0], init?: RequestInit) {
   const headers = new Headers(input instanceof Request ? input.headers : undefined);
@@ -87,7 +105,7 @@ export const compatibleFetch: typeof fetch = async (input, init) => {
   const headers = headersOf(input, init);
   headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
   const response = await fetch(input, { ...init, headers });
-  if (response.status === 401 && !sentStaleToken(headers)) updateSyncStatus({ signedOut: true });
+  if (response.status === 401) noteRefusal(headers);
   await observeProtocolResponse(response);
   return response;
 };
@@ -135,6 +153,28 @@ function waitForSync(ready: () => boolean, signal?: AbortSignal | null) {
   });
 }
 
+/** What Electric's client handles without giving up: a new log (409), and what it tries again. */
+const recoverable = (status: number) => status === 409 || status === 429 || status >= 500;
+
+/**
+ * The whole answer, once it is clear that Electric gave it and that all of it arrived. Electric's
+ * client ends the stream for good over another 4xx, an answer without its headers or one cut off
+ * halfway, and a proxy, a captive portal or a lost connection gives those. It tries again after
+ * an error.
+ */
+async function shapeAnswer(response: Response) {
+  if (!response.ok) {
+    if (recoverable(response.status)) return response;
+    throw new Error(`A shape was answered with ${response.status}`);
+  }
+  if (!response.headers.has('electric-handle')) throw new Error('Not an answer from Electric');
+  const body = await response.text();
+  // The server answers again. A write still waiting says so itself once it has tried, and an
+  // event says when the device has a connection.
+  if (navigator.onLine && getSyncStatus().pending === 0) updateSyncStatus({ offline: false });
+  return new Response(body || null, response);
+}
+
 /** Keep Electric's stream alive but idle; its default handling terminates on a 426. */
 export const compatibleShapeFetch: typeof fetch = async (input, init) => {
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
@@ -155,7 +195,7 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         await pause(1000, signal);
         continue;
       }
-      return response;
+      return await shapeAnswer(response);
     } catch (error) {
       if (!(error instanceof CompatibilityError)) throw error;
       await waitForSync(() => !getSyncStatus().incompatibility, signal);

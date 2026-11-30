@@ -14,8 +14,6 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
-    /** Refused because it went with a token this device has since replaced. */
-    readonly staleToken = false,
     /**
      * Whether the Bounce server itself turned the request down. A proxy or a captive portal
      * in front of it, or a server without the route, says nothing about the request.
@@ -54,9 +52,8 @@ async function write(method: string, path: string, body?: object): Promise<TxidR
     body: body && JSON.stringify(body),
   });
   if (!response.ok) {
-    const stale = response.status === 401 && token !== getAuthToken();
     const text = await response.text();
-    throw new ApiError(response.status, text, stale, isRefusal(text));
+    throw new ApiError(response.status, text, isRefusal(text));
   }
   // Something other than the server can answer, such as a proxy's sign-in page. That is no word
   // on the write, so it is an error to retry rather than a Zod one, which would drop it.

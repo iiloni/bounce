@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
 import {
   APP_LOAD_TIMEOUT,
@@ -10,6 +10,7 @@ import {
   expectCategories,
   expectHomeOf,
   expectStored,
+  newSession,
   renameCategory,
   SYNC_TIMEOUT,
   shapeRows,
@@ -186,6 +187,25 @@ test('a connection that drops under an open page resumes without a reload', asyn
   await expect(syncStatus(page)).toHaveCount(0);
 });
 
+test('rows keep arriving after something else answered for the server', async ({ page }) => {
+  const account = await signUp(page);
+  let answered = 0;
+  // What a proxy in front of it says during a deploy, and then a captive portal.
+  await page.route('**/api/shapes/**', async (route) => {
+    answered += 1;
+    if (answered % 2) await route.fulfill({ status: 403, body: 'Forbidden' });
+    else await route.fulfill({ contentType: 'text/html', body: '<html>Sign in</html>' });
+  });
+  await expect.poll(() => answered, { timeout: SYNC_TIMEOUT }).toBeGreaterThan(5);
+  await page.unroute('**/api/shapes/**');
+  const added = await page.request.post('/api/categories', {
+    headers: account.headers,
+    data: { id: crypto.randomUUID(), name: 'Kitchen', icon: null, color: null, position: 'a0' },
+  });
+  expect(added.ok()).toBeTruthy();
+  await expect(category(page, 'Kitchen')).toBeVisible({ timeout: SYNC_TIMEOUT });
+});
+
 const newer = { min: API_PROTOCOL_VERSION + 1, max: API_PROTOCOL_VERSION + 1 };
 
 test('a server that speaks another protocol gets no writes, and loses none', async ({
@@ -235,6 +255,25 @@ test('a server upgraded under an open page pauses the queue, and its return resu
   });
   await expectCategories(page, account, ['Garden', 'Kitchen']);
   await expect(syncStatus(page)).toHaveCount(0);
+});
+
+test('a tab carries on once another has signed the account in again', async ({ page, context }) => {
+  const account = await signUp(page);
+  const second = await context.newPage();
+  await second.goto('/');
+  await expectHomeOf(second, account);
+  await endSession(page.request, account);
+  const notice = (tab: Page) =>
+    tab.getByRole('alert').filter({ hasText: 'Your session has ended.' });
+  for (const tab of [page, second])
+    await expect(notice(tab)).toBeVisible({ timeout: SYNC_TIMEOUT });
+
+  // As a password change does: the new token replaces the old one in its place.
+  const again = await newSession(page.request, account);
+  await page.evaluate((token) => localStorage.setItem('bounce-auth-token', token), again.token);
+  await expect(notice(second)).toHaveCount(0);
+  await addCategory(second, 'Kitchen');
+  await expectCategories(second, again, ['Kitchen']);
 });
 
 test('an ended session keeps the queue until the same account signs in again', async ({
