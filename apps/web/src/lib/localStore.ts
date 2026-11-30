@@ -89,6 +89,7 @@ const OUTBOX_STORE = 'transactions';
  * a sign-out there is not held up, nor the next sign-in behind it.
  */
 class OutboxDatabase implements StorageAdapter {
+  private database: IDBDatabase | null = null;
   private opening: Promise<IDBDatabase> | null = null;
   private closed = false;
 
@@ -104,6 +105,7 @@ class OutboxDatabase implements StorageAdapter {
 
   close() {
     this.closed = true;
+    this.database = null;
     void this.opening?.then((database) => database.close()).catch(() => {});
   }
 
@@ -116,8 +118,10 @@ class OutboxDatabase implements StorageAdapter {
       request.onsuccess = () => {
         const database = request.result;
         const forget = () => {
+          this.database = null;
           this.opening = null;
         };
+        this.database = database;
         database.onclose = forget;
         database.onversionchange = () => {
           forget();
@@ -133,7 +137,8 @@ class OutboxDatabase implements StorageAdapter {
   }
 
   private async read<T>(ask: (store: IDBObjectStore) => IDBRequest<T>) {
-    const store = (await this.open()).transaction(OUTBOX_STORE).objectStore(OUTBOX_STORE);
+    const database = this.database ?? (await this.open());
+    const store = database.transaction(OUTBOX_STORE).objectStore(OUTBOX_STORE);
     return new Promise<T>((resolve, reject) => {
       const request = ask(store);
       request.onsuccess = () => resolve(request.result);
@@ -141,17 +146,18 @@ class OutboxDatabase implements StorageAdapter {
     });
   }
 
+  /** Asks the browser before it returns, so the change outlives a page that is killed then. */
   private async change(apply: (store: IDBObjectStore) => IDBRequest) {
+    const database = this.database ?? (await this.open());
     // A write the user was told is queued must survive the device losing power.
-    const transaction = (await this.open()).transaction(OUTBOX_STORE, 'readwrite', {
-      durability: 'strict',
-    });
+    const transaction = database.transaction(OUTBOX_STORE, 'readwrite', { durability: 'strict' });
     return new Promise<void>((resolve, reject) => {
       // A successful request can still be rolled back by its transaction.
       transaction.oncomplete = () => resolve();
       transaction.onabort = () =>
         reject(transaction.error ?? new DOMException('The write was rolled back', 'AbortError'));
       apply(transaction.objectStore(OUTBOX_STORE));
+      transaction.commit();
     });
   }
 }

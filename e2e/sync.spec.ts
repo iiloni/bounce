@@ -52,6 +52,31 @@ test('what was synced is read offline, and what is written there arrives once', 
   await expectCategories(page, account, ['Garden', 'Kitchen']);
 });
 
+test('a change is the device’s to keep before it is on screen', async ({ page, context }) => {
+  const account = await signUp(page);
+  const reconnect = await disconnect(context);
+  // A page killed right after this has nothing left to do.
+  const asked = await page.evaluate(async () => {
+    const { createCategory } = await import(/* @vite-ignore */ '/src/lib/categories.ts');
+    const put = IDBObjectStore.prototype.put;
+    let puts = 0;
+    IDBObjectStore.prototype.put = function (...values) {
+      puts += 1;
+      return put.apply(this, values);
+    };
+    createCategory('Kitchen');
+    return { puts, shown: document.body.innerText.includes('Kitchen') };
+  });
+  expect(asked).toEqual({ puts: 1, shown: false });
+  await page.close();
+
+  const next = await context.newPage();
+  await next.goto('/');
+  await expect(category(next, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await reconnect();
+  await expectCategories(next, account, ['Kitchen']);
+});
+
 test('creating, renaming and deleting a category offline arrive in that order', async ({
   page,
   context,

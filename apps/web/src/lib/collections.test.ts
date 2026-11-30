@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   durable: true,
   // Outlives a page load, as IndexedDB does.
   stored: new Map<string, string>(),
+  asked: vi.fn(),
   storing: Promise.resolve(),
   toast: vi.fn(),
   send: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('./localStore', async (original) => ({
     storage: {
       get: async (key: string) => mocks.stored.get(key) ?? null,
       set: async (key: string, value: string) => {
+        mocks.asked(key);
         await mocks.storing;
         mocks.stored.set(key, value);
       },
@@ -98,6 +100,7 @@ beforeEach(async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   localStorage.clear();
   mocks.stored.clear();
+  mocks.asked.mockReset();
   mocks.storing = Promise.resolve();
   mocks.durable = true;
   mocks.toast.mockReset();
@@ -325,10 +328,41 @@ describe('a write', () => {
 
   it('holds the page open only until it is stored', async () => {
     mocks.send.mockReturnValue(new Promise(() => {}));
+    let store = () => {};
+    mocks.storing = new Promise<void>((resolve) => {
+      store = resolve;
+    });
     ignore(create('1', 'Kitchen'));
+    expect(closing()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(closing()).toBe(true);
+    store();
     await collections.waitForPendingWritesStored();
     expect(mocks.stored.size).toBe(1);
+    await vi.waitFor(() => expect(closing()).toBe(false));
+  });
+
+  it('is on its way to the store before anything can show it', () => {
+    ignore(create('1', 'Kitchen'));
+    expect(mocks.asked).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^tx:/));
+  });
+
+  it('is not kept for later when it could not be stored, which is reported', async () => {
+    mocks.send.mockReturnValue(new Promise(() => {}));
+    // The first try stores it, and the one its sending waits for fails.
+    mocks.asked.mockReturnValueOnce(undefined).mockImplementation(() => {
+      throw new DOMException('Full', 'QuotaExceededError');
+    });
+    await expect(create('1', 'Kitchen').isPersisted.promise).rejects.toThrow('Full');
+    expect(mocks.stored.size).toBe(0);
+    expect(names()).toEqual([]);
     expect(closing()).toBe(false);
+    await vi.waitFor(() =>
+      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+        description: 'It could not be stored on this device.',
+      }),
+    );
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 
   it('is waited for while storing it takes long', async () => {

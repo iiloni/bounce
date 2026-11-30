@@ -319,9 +319,22 @@ function createWrite() {
   return new OfflineTransactionAPI(
     { mutationFnName: 'push', autoCommit: false },
     pushWrites,
-    (queued) =>
-      // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to set the time.
-      executor['persistTransaction']({ ...queued, createdAt: nextQueueTime() }),
+    async (queued) => {
+      const timed = { ...queued, createdAt: nextQueueTime() };
+      // At once, and once more by the executor, which only gets to it after the change is on
+      // screen: a page killed right then would lose what its user saw.
+      // biome-ignore lint/complexity/useLiteralKeys: private.
+      void executor['outbox']?.add(timed).catch(() => {});
+      try {
+        // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to set the time.
+        await executor['persistTransaction'](timed);
+      } catch (error) {
+        // It is undone, so it must not be sent by the next page.
+        await executor.removeFromOutbox(timed.id).catch(() => {});
+        throw error;
+      }
+      if (outbox.durable) unstoredWrites.delete(timed.id);
+    },
     executor,
   );
 }
@@ -340,11 +353,10 @@ export function write(mutate: () => void): Transaction {
     reportUnsaved(reason);
     throw new Error(reason);
   }
-  const queued = executor.isOfflineEnabled && outbox.durable;
   const offline = createWrite();
   const transaction = offline.mutate(mutate);
   addPendingWrite(transaction.id);
-  if (!queued) unstoredWrites.add(transaction.id);
+  unstoredWrites.add(transaction.id);
   const settle = () => {
     unstoredWrites.delete(transaction.id);
     settlePendingWrite(transaction.id);
