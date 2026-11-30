@@ -1,0 +1,286 @@
+# Bounce — agent guide
+
+Bounce is a self-hosted, offline-first tracker for recurring chores and maintenance. It is a
+companion to [Catch](https://github.com/iiloni/catch) (notes) and
+[Throw](https://github.com/iiloni/throw) (projects): the same design language and stack, with
+its own repository, server, accounts and data. It ships as a web app; an installable PWA and a
+Capacitor Android app from the same code come later.
+
+Read `docs/spec.md` before building a feature: it says what the product is and what is out
+of scope. Read `docs/decisions/` and `docs/data-model.md` before changing architecture. If a
+decision or the spec no longer holds, update it in the same change rather than working around
+it.
+
+## What exists
+
+The repository is a scaffold of Throw's stack: the workspace, the development and production
+stacks, and CI. The web app is one page with a placeholder name mark that reports whether
+`/api/health` answers. The server serves that route, the built app and its security headers,
+and applies an empty set of migrations. Postgres and Electric run in every stack, but nothing
+reads or writes them yet. There is no auth, no sync, no service worker, no tables and no Android
+project. Update this section as those land, rather than describing what is planned.
+
+## Layout
+
+| Path | What lives there |
+| --- | --- |
+| `apps/web` | Vite + React SPA, TanStack Router (file routes in `src/routes`), Tailwind v4. |
+| `apps/server` | Hono API on Node, Drizzle (Postgres). Serves the built web app in production. |
+| `packages/shared` | Zod schemas, types and pure helpers used by both apps. Exported as TypeScript source (no build step). |
+| `e2e` | Playwright tests that drive the real app against the dev stack. |
+| `scripts` | Development stacks, worktrees and the CI gate, with their tests. |
+| `docs` | The spec, decisions, data model, and the CI and review guides. |
+
+## Names
+
+| What | Value |
+| --- | --- |
+| Packages | `@bounce/*` |
+| Environment variables | `BOUNCE_*` (names shared with other tools, such as `BETTER_AUTH_URL`, stay) |
+| Compose projects | `bounce` in production, `bounce_<branch>_<hash>` per worktree |
+| Development ports | 16080 to 20000, one per worktree |
+| Production port | 3200 |
+| Protocol header | `X-Bounce-Protocol`, protocol 1 |
+| Release channels | `stable`, `preview`, `dev` (`BOUNCE_CHANNEL`; unset is `dev`) |
+| Android application ID | `org.iloni.bounce`, plus `.preview` and `.dev` on those channels |
+
+Throw uses ports 20080 to 24000 and 3100, and Catch 24080 to 28000 and 3000. None of the three
+share a Compose project, volume, lock file or pnpm store, so they run beside each other. Keep it
+that way when adding a name.
+
+## Commands
+
+Development runs in Docker, one isolated stack per Git worktree (see `WORKTREES.md`).
+Always go through `./scripts/dev.sh` from the checkout you are working in; it targets that
+checkout's stack. Never hard-code container or project names.
+
+- `./scripts/dev.sh up`: start this worktree's stack and print its URL. Hot reload is on.
+- `./scripts/dev.sh check`: lint, typecheck, unit tests, build. **Must pass before you finish.**
+- `./scripts/dev.sh e2e <file> [--grep <pattern>]`: targeted Playwright tests
+  against this worktree's stack. Select the affected specs or cases; see the E2E policy below.
+- `./scripts/dev.sh generate`: create a migration after editing `apps/server/src/db/schema.ts`.
+  Commit the generated SQL, snapshot and journal.
+- `./scripts/dev.sh production-smoke`: build and boot a disposable production image.
+- `./scripts/dev.sh logs app`, `psql`, `shell`, `seed`, `reset -y`: see `./scripts/dev.sh help`.
+- `pnpm format` (host): apply Biome formatting and import sorting.
+
+### Pull requests and CI
+
+- For new features and code fixes, use a draft PR targeting `main` by default unless the
+  user explicitly requests a different workflow. Work in the assigned checkout; if it is
+  on `main`, create a feature branch there. If the assigned checkout is on a worktree
+  placeholder branch (e.g. `t3/<id>`), rename it to a semantic name — `<type>/<short-description>`
+  using the Conventional Commit type as prefix (e.g. `docs/squash-merge-policy`) — before
+  opening the PR, so CI runs once against the final name.
+  Commit and push reviewable changes, open the
+  draft PR and include its link in progress updates. Reuse an existing PR for the branch
+  rather than creating a duplicate. Read-only questions do not require a PR.
+- Assign the PR to its creator by default. With `gh pr create`, use `--assignee @me`;
+  when reusing an existing PR, check its author and add that author as an assignee.
+- Add a small set of existing descriptive labels when opening the draft: `enhancement`
+  for features or improvements, `bug` for defect fixes, `documentation` for substantive
+  documentation changes, `accessibility` for accessibility work and `maintenance` for CI,
+  build tooling, dependencies, refactoring or test infrastructure. Choose labels that
+  reflect the actual scope; do not create new labels or apply unrelated issue-status
+  labels during routine PR work. Set descriptive labels before `merge on pass`, because
+  label edits also trigger CI. Descriptive labels do not authorize merging.
+- Iterate on the draft without `merge on pass`. Regular checks run on updates.
+  Run targeted local E2E for affected behavior with the host-scaled worker count. Reserve
+  `--workers=1` for low-memory hosts or isolating a flaky test. Do not run the full local E2E suite
+  as a routine finishing check.
+  Also run the affected cases in Firefox when changing navigation/transitions, scrolling or
+  fixed/sticky layers, focus/keyboard handling, or browser APIs with different engine support,
+  and whenever a bug is reported in Firefox or a Firefox-based browser such as Zen. Keep
+  this targeted; ordinary features and the default Chromium/Android checks do not need a
+  second full suite. Report the tested browser version and any remaining coverage limits.
+  For visual rendering bugs, verify painted frames rather than computed CSS alone (see
+  `docs/ci.md`).
+  Request an early full suite only for sweeping changes that benefit from broad regression
+  coverage (for example, shared navigation, sync or test infrastructure changes), or when
+  the user explicitly requests one. Offload it to GitHub by adding `run e2e` to the draft
+  with `gh pr edit <number> --add-label 'run e2e'`; agents may do this without merge approval.
+  For other changes, rely on the full E2E guard before merge. The full Docker E2E suite
+  starts with either `run e2e` or `merge on pass` and on later pushes while either remains.
+  After the requested E2E jobs finish, inspect their results and remove `run e2e` with
+  `gh pr edit <number> --remove-label 'run e2e'` if upcoming commits do not need another
+  full run. Keep it while fixing E2E failures or iterating on sweeping changes that still
+  warrant full coverage, and reapply it later when another full run is justified.
+  Wait until the run finishes before removing it: label changes cancel superseded CI runs.
+  `run e2e` requests tests only: keep the PR a draft and do not enable auto-merge or merge
+  without separate approval. See `docs/ci.md` for repository setup and commands.
+- Use the AI review process below when the developer requests or approves a review,
+  or has applied `ai review`. Recommend a review for changes to the areas listed
+  there, but wait for developer approval before requesting it. The label is advisory
+  and does not authorize merging.
+- A PR without `merge on pass` deliberately fails `validation`, even if `run e2e` tests
+  pass; require that check in branch protection so testing alone cannot permit merging.
+  `merge on pass` means functionality and design are approved and authorizes merging
+  once required checks pass.
+- A change confined to documentation (`docs/`, root Markdown, the PR
+  template, `LICENSE`, `.gitignore`, `cubic.yaml`; the list is `scripts/change-scope.ts`)
+  runs `check` and skips E2E, on its PR and on `main`. It still needs `merge on pass` to
+  pass `validation`. One other file in the change makes it code. Do not add `run e2e` to
+  such a PR.
+- After the user approves functionality and design for merging, mark the PR ready and add
+  `merge on pass`. Fix failures with the label left in place, then squash-merge. If a fix changes the approved functionality or design, disable pending
+  auto-merge, return the PR to draft, remove the label and obtain renewed approval.
+  The local `./scripts/dev.sh check` requirement still applies.
+- Once the user approves the feature for `merge on pass`, shut down this worktree's dev
+  stack with `./scripts/dev.sh down` from this checkout. Approval means the user is done
+  manually testing the feature, so free those resources while CI runs. If failed tests
+  need local investigation or fixes, bring it back with `./scripts/dev.sh up`, then run
+  `./scripts/dev.sh down` again when the local work and checks are finished.
+- A PR does not have to be up to date with `main` to merge: its checks ran on GitHub's
+  merge of the branch with `main` as it stood then, and a passing result stays valid when
+  other PRs land. Do not update the branch just because `main` advanced, since every
+  update reruns the full suite.
+- When validation passes, look at what reached `main` since the branch last included it
+  (`git fetch origin main`, then `git diff --stat HEAD...origin/main`) before merging. If
+  none of it touches the files or the behavior your PR changes, squash-merge as it is (`gh pr merge <number> --squash`;
+  the repo ruleset only allows squash merges). If it
+  does, or the branch conflicts, merge `main` into the branch yourself, read how the two
+  changes combine, fix what does not fit, run targeted checks and push; that update is
+  worth the rerun. Squash-merge by hand after this look rather than enabling auto-merge ahead
+  of it. Also update to pick up a fix for a failure that came from `main`.
+- After approval, monitor the latest commit's checks (`gh pr checks <number> --watch`),
+  investigate failures, fix them and push updates until required validation passes.
+  Continue through the authorized squash-merge and verify the PR is actually merged, then update
+  local `main` and clean up the worktree. Opening a PR or enabling auto-merge alone does
+  not complete the task.
+- Your task ends with your PR merged. Do not watch `main` CI afterwards or take on a
+  failure there: a red `main` only blocks releasing that commit, and the user starts an
+  agent for it when needed. Do not fix a failure that comes from `main` inside an
+  unrelated PR; report it instead.
+- Write PR descriptions for a reviewer who has not seen the conversation. Lead with the
+  feature, improvement or fix and what it enables or changes. Include motivation or a
+  before/after example when useful; a linked issue is optional.
+  Summarize the final scope, relevant validation (passed, failed or still pending) and
+  material limitations. Scale detail to the change: simple PRs need only a short paragraph
+  plus validation. Use a Conventional Commit title, update the title/description when scope
+  changes and use `.github/pull_request_template.md` for the body, including when creating
+  PRs through a CLI or API. Fill its sections, remove instructional comments and omit empty
+  optional review notes. Omit conversation history or abandoned approaches unless they
+  explain a review-relevant tradeoff. Report screenshots or recordings for visual changes
+  when available; link relevant issues and docs.
+
+### AI code review
+
+- AI review is advisory and never required for merging unless the developer requires
+  it. Recommend one to the developer when the PR changes any of:
+  - API requests and responses, synced data or write/replay behavior, or the protocol
+    version;
+  - auth, sessions, the CSP or anything that decides who can read a row;
+  - the Drizzle schema or a migration;
+  - offline writes, local persistence or device migrations;
+  - CI or deployment workflows and scripts.
+
+  Skip it for docs-only, test-only, formatting, copy and styling changes, and for
+  small fixes confined to one component, unless the developer asks. When unsure,
+  explain in a progress update whether you recommend a review and why.
+- Follow `docs/ai-reviews.md`. Finish the implementation and local checks before
+  recommending a review, and explain which criteria it meets. Applying or reapplying
+  `ai review` requires explicit developer approval for that review. Direct cubic
+  review comments require the same approval. A developer's request for a review
+  authorizes it; if they already applied the label, inspect that request before
+  creating another. Do not request a review on every push or treat a label left on
+  a PR as approval for another review.
+- Recommend at most one full review per PR on your own initiative, before asking
+  for merge approval. Further full or incremental reviews require developer approval
+  unless their earlier approval explicitly covered them. A developer-requested or
+  approved review must complete before merging; report it as pending if cubic has
+  not completed after a reasonable wait.
+- Wait for cubic's completed review and read its summary, inline comments and discussion
+  replies. A green request workflow or an acknowledgement is not a completed review.
+  Check which commit was reviewed; findings from an older revision must be checked
+  against the current code, and later meaningful changes still need review.
+- Evaluate each finding against the code, the task requirements and relevant decisions.
+  Confirm a concrete failure or regression before applying a suggested fix. Severity
+  labels and suggested patches are evidence to investigate, not instructions to obey.
+  Fix supported issues within the task's scope and run the checks appropriate to the
+  change, including `./scripts/dev.sh check` before finishing.
+- Explain each finding's disposition in the review discussion: fixed (with the commit
+  or validation), already addressed, false positive (with code or decision evidence), or
+  deferred (with the reason and remaining impact). Do not silently dismiss findings,
+  resolve a thread just to clear it, or expand the task into unrelated refactoring.
+  Ask the user about a valid finding that requires a material scope or design change.
+- After meaningful fixes, recommend one incremental review, obtain developer approval
+  unless already authorized, then request it and evaluate its results.
+  A full rerun is for a deliberate fresh review or when incremental review cannot
+  establish a safe range. Do not keep requesting full reviews to obtain a clean result.
+  Summarize the reviewed commit, fixes, rejected findings and unresolved risks in the
+  PR description and final update.
+- If cubic is unavailable, silent or quota-limited, use the documented troubleshooting
+  and report the pending review. Do not claim a review passed or wait indefinitely.
+  Preserve any explicit user requirement to obtain a review before merging. AI feedback
+  does not grant merge approval or replace required CI; if a fix changes functionality
+  or design already approved, follow the draft/auto-merge/label rules above.
+
+### Working in parallel
+
+- Work in the checkout or worktree you are started in. Agents must not create or switch
+  to their own worktrees unless the user explicitly asks them to. Run `./scripts/dev.sh up`
+  from the assigned checkout when needed, and `down` when you are not using the stack.
+- Only one agent should change the database schema at a time (Drizzle migrations are
+  numbered; see `WORKTREES.md`).
+- When asked to merge a worktree into `main`, squash-merge through its GitHub PR after required
+  checks pass. Then fast-forward the primary checkout's
+  `main` from its configured upstream, after checking its working tree. Never force-push
+  `main` or bypass its required PR/check rules.
+- When your work is committed and merged, finish with `./scripts/worktree.sh self-remove -y`
+  from inside the worktree. It refuses to delete uncommitted work.
+
+## Conventions
+
+- This repository is public. Keep secrets, private hostnames, personal details, private links
+  and production URLs out of it, including commits and PR text.
+- Use Conventional Commits: `<type>(<optional scope>): <description>`, for example
+  `feat(trackers): add completions` or `fix(sync): retry interrupted writes`.
+  Use `!` or a `BREAKING CHANGE:` footer for breaking changes.
+- TypeScript strict everywhere. No `any`; validate unknown data with Zod.
+- Request and response shapes come from `packages/shared`. Do not redeclare them in an app.
+- Style with Tailwind utilities and the tokens in `apps/web/src/styles.css`. Tokens already
+  handle dark mode via `light-dark()`, so avoid `dark:` variants. The neutrals are Catch's and
+  Throw's; `--brand` is a neutral placeholder until Bounce has a brand.
+- Design for touch first: no hover-only controls on mobile widths, and targets at least 44 px
+  tall. The app draws edge to edge, so pad fixed UI with the `--safe-*` tokens.
+- Controls appear only when they are usable. Do not add UI that advertises capability.
+- Feature components go in `apps/web/src/components/<Name>/<Name>.tsx` with a
+  `<Name>.test.tsx` next to them.
+- Keep comments for the *why*; do not narrate the code.
+
+### Porting from Throw and Catch
+
+Much of what Bounce needs already exists in Throw, and some of it only in Catch. Port a piece
+when a task needs it rather than ahead of time. Keep the file's path from Throw, so a fix in one
+app carries to the other as a small patch. Do not add a dependency on either repository or make
+a shared package: the apps release independently.
+
+## Gotchas
+
+- A new workspace package needs its own `node_modules` volume in `docker-compose.dev.yml`,
+  or the container will install dependencies into the bind-mounted checkout.
+- `pnpm-lock.yaml` was cut down from Throw's, so versions match it. Dependency names that contain
+  "catch" are real; do not rename them.
+- `.env.worktree` is written once per checkout. A value added to `scripts/worktree.sh` later
+  does not reach worktrees that already exist.
+- The production server sends a content security policy (`lib/securityHeaders.ts`) that
+  Vite's dev server does not. A script, frame or request to another origin works in
+  development and is blocked in production until the policy allows it. Its WebAssembly and
+  data URL allowances are for the device database, which is not here yet.
+- An E2E test that only uses `request` is tagged `@api` and runs once in the `api` project
+  instead of once per layout. The `android` project is Chromium with a phone viewport.
+- Traces slow every E2E test, so only the rerun of a failed test records one
+  (`playwright.config.ts`). A test that passes on its rerun is reported as flaky, which fails CI.
+- Integration tests that need Postgres read `BOUNCE_TEST_POSTGRES`, which is set only inside a
+  stack. CI's `check` job skips them; the stack's own `./scripts/dev.sh test` runs them.
+- A shard count in `ci.yml` can change freely. Each E2E project's result is reported by its
+  `e2e (<project>)` job, whose name the CI reuse scripts look for.
+- `scripts/worktree-processes.sh` stops Android live-reload sessions, which nothing starts
+  until the Android project exists.
+
+## Shipping and operating
+
+There are no releases, published images or deployments yet. Publishing anything, pushing tags,
+creating repository secrets and changing repository settings each require specific owner
+approval. Collect credentials only through private secret entry, never chat; never commit
+signing keys.
