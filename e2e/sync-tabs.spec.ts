@@ -4,6 +4,7 @@ import {
   addCategory,
   category,
   disconnect,
+  endSession,
   expectCategories,
   expectHomeOf,
   expectStored,
@@ -29,8 +30,10 @@ test('a second tab sends straight away, and says so when it cannot', async ({ pa
   await addCategory(second, 'Kitchen');
   await expectCategories(page, account, ['Kitchen']);
   await expect(category(page, 'Kitchen')).toBeVisible();
+  await expectStored(page, 'categories', 1);
+  await expectStored(page, 'homes', 1);
 
-  const reconnect = await disconnect(context, WRITES);
+  const reconnect = await disconnect(context);
   await addCategory(page, 'Garden');
   await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
   await second.getByLabel('New category').fill('Attic');
@@ -100,6 +103,53 @@ for (const [what, reached] of [
     await expectCategories(second, account, ['Attic', 'Garden', 'Pantry']);
   });
 }
+
+test('a second tab is offline no longer than it takes rows to arrive again', async ({
+  page,
+  context,
+}) => {
+  const account = await signUp(page);
+  const second = await openTab(page);
+  await expectHomeOf(second, account);
+  const reconnect = await disconnect(context);
+  await second.getByLabel('New category').fill('Attic');
+  await second.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(syncStatus(second)).toHaveText('Offline · use the other tab');
+  // Nothing is left to send here.
+  await reconnect();
+  await expect(syncStatus(second)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
+});
+
+test('a tab goes on keeping rows after another closed before it had any', async ({
+  page,
+  context,
+}) => {
+  const account = await signUp(page);
+  await addCategory(page, 'Kitchen');
+  await expectCategories(page, account, ['Kitchen']);
+  await expectStored(page, 'categories', 1);
+
+  const second = await context.newPage();
+  await second.route('**/api/shapes/**', (route) => route.abort('connectionrefused'));
+  await second.goto('/');
+  await expectHomeOf(second, account);
+  await expect(category(second, 'Kitchen')).toBeVisible();
+  // Long enough for the first tab to read on meanwhile.
+  await second.waitForTimeout(3000);
+  await second.close();
+  const added = await page.request.post('/api/categories', {
+    headers: account.headers,
+    data: { id: crypto.randomUUID(), name: 'Garden', icon: null, color: null, position: 'a9' },
+  });
+  expect(added.ok()).toBeTruthy();
+  await expect(category(page, 'Garden')).toBeVisible();
+  await expectStored(page, 'categories', 2);
+
+  await disconnect(context);
+  await page.reload();
+  for (const name of ['Kitchen', 'Garden'])
+    await expect(category(page, name)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+});
 
 test('tabs opened at once show the same rows, and keep them all', async ({ page, context }) => {
   const account = await signUp(page);
@@ -211,4 +261,29 @@ test('a browser without IndexedDB warns before a page with unsent writes closes'
   await page.reload();
   await expect(category(page, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   expect(warned).toBe(false);
+});
+
+test('a browser without IndexedDB asks before a new sign-in loses what it could not send', async ({
+  page,
+}) => {
+  await page.addInitScript(withoutIndexedDb);
+  const account = await signUp(page);
+  await endSession(page.request, account);
+  const notice = page.getByRole('alert').filter({ hasText: 'Your session has ended.' });
+  await expect(notice).toBeVisible({ timeout: SYNC_TIMEOUT });
+  await addCategory(page, 'Kitchen');
+  const answers = [false, true];
+  const asked: string[] = [];
+  page.on('dialog', async (dialog) => {
+    asked.push(dialog.type());
+    await (answers.shift() ? dialog.accept() : dialog.dismiss());
+  });
+  const signInAgain = notice.getByRole('button', { name: 'Sign in again' });
+  await signInAgain.click();
+  await expect(notice).toContainText('Some changes are only on this page.');
+  await expect(category(page, 'Kitchen')).toBeVisible();
+  await signInAgain.click();
+  await expect(page).toHaveURL(/\/login\?redirect=/, { timeout: APP_LOAD_TIMEOUT });
+  // Once each, and not by the browser as well.
+  expect(asked).toEqual(['confirm', 'confirm']);
 });

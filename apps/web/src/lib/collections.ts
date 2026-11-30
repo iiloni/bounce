@@ -32,6 +32,7 @@ import { z } from 'zod';
 import { ApiError, api } from './api';
 import { getAuthToken, removedKey, resolveSignedInUser } from './auth';
 import { CompatibilityError } from './compatibility';
+import { StayError } from './leavePage';
 import { registerLocalData } from './localData';
 import { createOnlineDetector, openLocalDatabase, openOutbox, outboxName } from './localStore';
 import { OutboxLeader } from './outboxLeader';
@@ -217,13 +218,11 @@ function classifyWriteError(error: unknown): Error {
   if (error instanceof NonRetriableError) return error;
   if (error instanceof z.ZodError) return reject('Invalid change');
   if (error instanceof ApiError) {
-    if (error.status === 401) {
-      // A replaced token says nothing about the current session; the retry sends the new one.
-      if (!error.staleToken) updateSyncStatus({ signedOut: true });
-      return new Error('Waiting for sign-in');
-    }
+    // `compatibleFetch` has said so, unless the token was replaced: the retry sends the new one.
+    if (error.status === 401) return new Error('Waiting for sign-in');
     // Only the server itself can say a write will never succeed.
     if (error.refused && error.status < 500 && error.status !== 408 && error.status !== 429) {
+      updateSyncStatus({ offline: false });
       // A 404 is an edit to something deleted on another device before it arrived.
       return reject(
         error.status === 404 ? 'It was deleted on another device.' : 'The server turned it down.',
@@ -283,6 +282,25 @@ const executor = startOfflineExecutor({
   },
 });
 
+/** The reading of what the outbox already held: until it is done, and for good if it failed. */
+let reading: Promise<void> | null = null;
+// biome-ignore lint/complexity/useLiteralKeys: private, as below.
+const readQueue = executor['loadAndReplayTransactions'].bind(executor);
+// Also when this tab takes the outbox over from another. The package sends new writes while it
+// still reads the older ones then, and after it has failed to.
+// biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of both.
+executor['loadAndReplayTransactions'] = () => {
+  const read = readQueue();
+  reading = read;
+  read.then(
+    () => {
+      if (reading === read) reading = null;
+    },
+    () => {},
+  );
+  return read;
+};
+
 function soleLeader() {
   return {
     requestLeadership: async () => true,
@@ -320,6 +338,7 @@ function createWrite() {
     { mutationFnName: 'push', autoCommit: false },
     pushWrites,
     async (queued) => {
+      if (reading) await reading;
       const timed = { ...queued, createdAt: nextQueueTime() };
       // At once, and once more by the executor, which only gets to it after the change is on
       // screen: a page killed right then would lose what its user saw.
@@ -400,6 +419,18 @@ if (user) {
 export async function waitForPendingWritesStored(): Promise<void> {
   const deadline = Date.now() + 10_000;
   const unstored = () => getPendingWriteIds().filter((id) => !restoredWrites.has(id));
+  const { signedOut, incompatibility } = getSyncStatus();
+  if (!outbox.durable && (signedOut || incompatibility) && unstored().length) {
+    // Nothing can store them, and sending them waits for what this page is left for.
+    if (
+      !window.confirm(
+        'This browser keeps no changes for later. Those not saved yet will be lost. Continue?',
+      )
+    )
+      throw new StayError('Some changes are only on this page.');
+    unstoredWrites.clear();
+    return;
+  }
   while (unstored().length) {
     const queued = new Set(outbox.durable ? (await executor.peekOutbox()).map(({ id }) => id) : []);
     if (unstored().every((id) => queued.has(id))) return;

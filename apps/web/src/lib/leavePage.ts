@@ -1,7 +1,7 @@
 import { isUpdateReloadBlocked } from './useUpdateReloadBlocked';
 
-/** Leaving would lose text that lives only in an open form. */
-export class DraftOpenError extends Error {}
+/** Leaving would lose something its user has to let go of first. The message says what. */
+export class StayError extends Error {}
 
 /**
  * Before the page goes away (an update's reload, signing in again): refuses while a draft
@@ -9,7 +9,7 @@ export class DraftOpenError extends Error {}
  */
 export async function prepareToLeavePage() {
   if (isUpdateReloadBlocked())
-    throw new DraftOpenError('Finish or close what you are editing first, so its text is kept.');
+    throw new StayError('Finish or close what you are editing first, so its text is kept.');
   const { waitForPendingWritesStored } = await import('./collections');
   await waitForPendingWritesStored();
 }

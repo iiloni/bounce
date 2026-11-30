@@ -8,6 +8,10 @@ const mocks = vi.hoisted(() => ({
   stored: new Map<string, string>(),
   asked: vi.fn(),
   storing: Promise.resolve(),
+  reading: Promise.resolve(),
+  /** Whether another tab keeps the outbox, and how it hands it over. */
+  follows: false,
+  handOver: () => {},
   toast: vi.fn(),
   send: vi.fn(),
 }));
@@ -35,7 +39,10 @@ vi.mock('./localStore', async (original) => ({
         mocks.stored.set(key, value);
       },
       delete: async (key: string) => void mocks.stored.delete(key),
-      keys: async () => [...mocks.stored.keys()],
+      keys: async () => {
+        await mocks.reading;
+        return [...mocks.stored.keys()];
+      },
       clear: async () => mocks.stored.clear(),
     },
     destroy: async () => {},
@@ -51,12 +58,22 @@ vi.mock('./api', async (original) => ({
   },
 }));
 
-/** One tab that keeps its outbox: the lock is granted at once. */
+/** The lock of the tab that keeps the outbox: granted at once, unless another tab has it. */
 Object.defineProperty(navigator, 'locks', {
   configurable: true,
   value: {
-    request: (_name: string, _options: object, callback: (lock: object) => unknown) =>
-      Promise.resolve(callback({})),
+    request: async (
+      _name: string,
+      options: LockOptions,
+      callback: (lock: object | null) => unknown,
+    ) => {
+      if (!mocks.follows) return callback({});
+      if (options.ifAvailable) return callback(null);
+      await new Promise<void>((resolve) => {
+        mocks.handOver = resolve;
+      });
+      return callback({});
+    },
   },
 });
 
@@ -102,6 +119,8 @@ beforeEach(async () => {
   mocks.stored.clear();
   mocks.asked.mockReset();
   mocks.storing = Promise.resolve();
+  mocks.reading = Promise.resolve();
+  mocks.follows = false;
   mocks.durable = true;
   mocks.toast.mockReset();
   mocks.send.mockReset().mockResolvedValue(done);
@@ -124,14 +143,10 @@ describe('what the outbox keeps', () => {
     ['a server that is down', () => new errors.ApiError(503, 'Unavailable'), { offline: true }],
     [
       'an error in the server',
-      () => new errors.ApiError(500, '{"error":"x"}', false, true),
+      () => new errors.ApiError(500, '{"error":"x"}', true),
       { offline: true },
     ],
-    [
-      'too many requests',
-      () => new errors.ApiError(429, '{"error":"x"}', false, true),
-      { offline: true },
-    ],
+    ['too many requests', () => new errors.ApiError(429, '{"error":"x"}', true), { offline: true }],
     ['a proxy’s 403', () => new errors.ApiError(403, 'Forbidden'), { offline: true }],
     ['a proxy’s 404', () => new errors.ApiError(404, 'Not Found'), { offline: true }],
     ['a proxy’s 400', () => new errors.ApiError(400, 'Bad Request 400 422'), { offline: true }],
@@ -140,12 +155,8 @@ describe('what the outbox keeps', () => {
       () => new Error('Unexpected answer to a write'),
       { offline: true },
     ],
-    [
-      'an ended session',
-      () => new errors.ApiError(401, '{"error":"x"}', false, true),
-      { signedOut: true },
-    ],
-    ['a token replaced meanwhile', () => new errors.ApiError(401, '{"error":"x"}', true, true), {}],
+    // `compatibleFetch` says so.
+    ['an ended session', () => new errors.ApiError(401, '{"error":"x"}', true), {}],
     ['another protocol', gate, {}],
   ] as const)(
     'retries after %s, in order and without reporting anything',
@@ -196,7 +207,7 @@ describe('what it drops', () => {
     [409, 'The server turned it down.'],
   ])('reports a %s, undoes that change and sends the rest', async (code, reason) => {
     mocks.send.mockImplementation(async (what: string) => {
-      if (what === 'create Kitchen') throw new errors.ApiError(code, '{"error":"x"}', false, true);
+      if (what === 'create Kitchen') throw new errors.ApiError(code, '{"error":"x"}', true);
       return done;
     });
     const refused = create('1', 'Kitchen');
@@ -285,6 +296,70 @@ describe('the order of the queue', () => {
       expect(sent()).toEqual(['create Kitchen', 'create Garden', 'create Attic']),
     );
   });
+});
+
+describe('taking the outbox over from a tab that closed', () => {
+  /** Opens a second tab while the first has a write it could not send. */
+  async function follow() {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    ignore(create('1', 'Kitchen'));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+    mocks.follows = true;
+    await load();
+    mocks.send.mockReset().mockResolvedValue(done);
+    expect(status.getSyncStatus().sharedTab).toBe(true);
+  }
+
+  it('sends what that tab left before anything new', async () => {
+    await follow();
+    let finish = () => {};
+    mocks.reading = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    // As if made before the clock of the other tab was put right.
+    vi.setSystemTime(Date.now() - 24 * 3_600_000);
+    mocks.handOver();
+    await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+    ignore(create('2', 'Garden'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sent()).toEqual([]);
+    expect(names()).toEqual(['Garden']);
+    mocks.send.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    finish();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.waitFor(() =>
+      expect(sent()).toEqual(['create Kitchen', 'create Kitchen', 'create Garden']),
+    );
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+  });
+
+  it('sends nothing ahead of what it could not read', async () => {
+    await follow();
+    mocks.reading = Promise.reject(new DOMException('Unreadable', 'UnknownError'));
+    mocks.reading.catch(() => {});
+    mocks.handOver();
+    await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+    await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow('Unreadable');
+    expect(names()).toEqual([]);
+    expect(sent()).toEqual([]);
+    expect(mocks.stored.size).toBe(1);
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+      description: 'It could not be stored on this device.',
+    });
+  });
+});
+
+it('is not offline when the server itself turns a write down', async () => {
+  mocks.send.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  const refused = create('1', 'Kitchen');
+  ignore(refused);
+  await vi.waitFor(() => expect(status.getSyncStatus().offline).toBe(true));
+  mocks.send.mockRejectedValueOnce(new errors.ApiError(404, '{"error":"x"}', true));
+  await vi.advanceTimersByTimeAsync(10_000);
+  await expect(refused.isPersisted.promise).rejects.toThrow('deleted');
+  expect(status.getSyncStatus().offline).toBe(false);
 });
 
 it('sends the changes of one write in the order they were made', async () => {
@@ -396,5 +471,25 @@ describe('a write', () => {
     finish(done);
     await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
     await vi.waitFor(() => expect(closing()).toBe(false));
+  });
+
+  it.each([
+    ['sign-in', { signedOut: true }],
+    ['an update', { incompatibility: 'client-too-old' }],
+  ] as const)('is lost for %s only with a yes, where nothing can store it', async (_, waitsFor) => {
+    mocks.durable = false;
+    await load();
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    ignore(create('1', 'Kitchen'));
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    status.updateSyncStatus(waitsFor);
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal('confirm', confirm);
+    await expect(collections.waitForPendingWritesStored()).rejects.toThrow('only on this page');
+    expect(closing()).toBe(true);
+    await collections.waitForPendingWritesStored();
+    expect(closing()).toBe(false);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
   });
 });

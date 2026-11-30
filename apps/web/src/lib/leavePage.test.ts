@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { DraftOpenError, prepareToLeavePage } from './leavePage';
+import { prepareToLeavePage, StayError } from './leavePage';
 import { holdUpdateReload } from './useUpdateReloadBlocked';
 
 const stored = vi.hoisted(() => vi.fn());
@@ -16,7 +16,7 @@ it('waits for writes to be stored, and passes on that they were not', async () =
 
 it('refuses while a draft is open', async () => {
   const release = holdUpdateReload();
-  await expect(prepareToLeavePage()).rejects.toBeInstanceOf(DraftOpenError);
+  await expect(prepareToLeavePage()).rejects.toBeInstanceOf(StayError);
   expect(stored).not.toHaveBeenCalled();
   release();
   await expect(prepareToLeavePage()).resolves.toBeUndefined();

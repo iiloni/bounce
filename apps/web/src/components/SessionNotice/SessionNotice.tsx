@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { endExpiredSession } from '@/lib/auth';
-import { DraftOpenError, prepareToLeavePage } from '@/lib/leavePage';
+import { prepareToLeavePage, StayError } from '@/lib/leavePage';
 import { useSyncStatus } from '@/lib/syncStatus';
 import { reloadForWebUpdate, useWebUpdates } from '@/lib/webUpdates';
 
@@ -51,7 +51,7 @@ function SignInNotice() {
     } catch (reason) {
       setLeaving(false);
       setError(
-        reason instanceof DraftOpenError
+        reason instanceof StayError
           ? reason.message
           : 'Changes are still being saved on this device. Try again in a moment.',
       );

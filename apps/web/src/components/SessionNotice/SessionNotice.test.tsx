@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { DraftOpenError } from '@/lib/leavePage';
+import { StayError } from '@/lib/leavePage';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { SessionNotice } from './SessionNotice';
 
@@ -40,7 +40,7 @@ it('offers to sign in again once the session has ended', async () => {
 });
 
 it.each([
-  [new DraftOpenError('Finish what you are editing first.'), 'Finish what you are editing first.'],
+  [new StayError('Finish what you are editing first.'), 'Finish what you are editing first.'],
   [new Error('peekOutbox failed'), 'Changes are still being saved on this device.'],
 ])('stays while leaving would lose something', async (reason, text) => {
   mocks.prepareToLeavePage.mockRejectedValueOnce(reason);
