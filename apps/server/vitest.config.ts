@@ -6,6 +6,7 @@ export default defineConfig({
       BOUNCE_TEST_POSTGRES:
         process.env.BOUNCE_DB_TESTS === '1' ? (process.env.DATABASE_URL ?? '') : '',
       DATABASE_URL: 'postgres://bounce:bounce@localhost:5432/bounce_test',
+      BETTER_AUTH_SECRET: 'test-secret-test-secret-test-secret',
       BETTER_AUTH_URL: 'http://localhost:3000',
     },
   },

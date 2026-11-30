@@ -1,10 +1,89 @@
-import type { Health } from '@bounce/shared';
-import { Hono } from 'hono';
+import {
+  API_PROTOCOL_HEADER,
+  type Health,
+  INVITE_HEADER,
+  SUPPORTED_API_PROTOCOLS,
+  TIME_ZONE_HEADER,
+} from '@bounce/shared';
+import { getConnInfo } from '@hono/node-server/conninfo';
+import { type Context, Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { auth } from './auth';
+import type { AppEnv } from './context';
+import { env, NATIVE_APP_ORIGINS } from './env';
+import { bodyLimit } from './lib/bodyLimit';
+import { CLIENT_IP_HEADER, clientIp, proxyList } from './lib/clientIp';
+import { requireCompatibleProtocol } from './lib/protocol';
+import { requestLogger } from './lib/requestLogger';
+import { adminRoutes } from './routes/admin';
+import { homeRoutes } from './routes/home';
+
+/** JSON bodies are read into memory whole. */
+export const MAX_JSON_BODY_BYTES = 1024 * 1024;
+
+const trustedProxies = proxyList(env.TRUSTED_PROXIES);
+
+function clientAddress(c: Context) {
+  let peer: string | undefined;
+  try {
+    peer = getConnInfo(c).remote.address;
+  } catch {
+    // No socket: a request made in a test.
+  }
+  return clientIp(peer, c.req.header('x-forwarded-for'), trustedProxies);
+}
+
+/** Better Auth trusts only the client address read from the connection and trusted proxies. */
+function withClientIp(c: Context) {
+  const headers = new Headers(c.req.raw.headers);
+  const ip = clientAddress(c);
+  headers.delete(CLIENT_IP_HEADER);
+  if (ip) headers.set(CLIENT_IP_HEADER, ip);
+  return new Request(c.req.raw, { headers });
+}
 
 export function createApp() {
-  const app = new Hono();
+  const app = new Hono<AppEnv>();
 
-  const api = app.basePath('/api').get('/health', (c) => c.json({ ok: true } satisfies Health));
+  if (env.NODE_ENV !== 'test') app.use(requestLogger);
+
+  app.use(
+    '/api/*',
+    cors({
+      origin: [...NATIVE_APP_ORIGINS, ...env.TRUSTED_ORIGINS],
+      credentials: true,
+      allowHeaders: [
+        'Content-Type',
+        'Authorization',
+        API_PROTOCOL_HEADER,
+        INVITE_HEADER,
+        TIME_ZONE_HEADER,
+      ],
+      exposeHeaders: ['set-auth-token', 'Retry-After'],
+    }),
+  );
+  app.use('/api/*', requireCompatibleProtocol);
+  app.use('/api/*', bodyLimit(MAX_JSON_BODY_BYTES));
+
+  app.get('/api/compatibility', (c) => {
+    c.header('Cache-Control', 'no-store');
+    return c.json(SUPPORTED_API_PROTOCOLS);
+  });
+
+  app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(withClientIp(c)));
+
+  app.use('/api/*', async (c, next) => {
+    const result = await auth.api.getSession({ headers: c.req.raw.headers });
+    c.set('user', result?.user ?? null);
+    c.set('session', result?.session ?? null);
+    await next();
+  });
+
+  const api = app
+    .basePath('/api')
+    .get('/health', (c) => c.json({ ok: true } satisfies Health))
+    .route('/admin', adminRoutes)
+    .route('/home', homeRoutes);
 
   return api;
 }

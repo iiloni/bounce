@@ -1,6 +1,6 @@
-# Self-hosted deployment. Copy .env.example to .env and set BETTER_AUTH_URL (your public
-# URL), POSTGRES_PASSWORD and ELECTRIC_SECRET first. No image is published yet: add
-# docker-compose.build.yml to build a checkout.
+# Self-hosted deployment. Copy .env.example to .env and set BETTER_AUTH_SECRET,
+# BETTER_AUTH_URL (your public URL), POSTGRES_PASSWORD and ELECTRIC_SECRET first. No image is
+# published yet: add docker-compose.build.yml to build a checkout.
 # Development uses this file plus docker-compose.dev.yml through scripts/dev.sh.
 name: bounce
 
@@ -14,6 +14,10 @@ services:
     environment:
       DATABASE_URL: postgres://bounce:${POSTGRES_PASSWORD:-bounce}@postgres:5432/bounce
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3200}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}
+      AUTH_RATE_LIMIT: ${AUTH_RATE_LIMIT:-true}
+      REGISTRATION: ${REGISTRATION:-invite}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
     healthcheck:
       test:
         - CMD
