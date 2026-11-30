@@ -146,7 +146,7 @@ The device sets `startsOn`:
 | `completedOn` | Client or server | The calendar date. See below. |
 | `zone` | Client | The home zone `completedOn` was read in. |
 | `dueOn` | Server | The target date; nullable. The device's optimistic row has its own computed value. |
-| `outsideWindow` | Server | Calendar only: logged before an early window or after a late one. |
+| `outsideWindow` | Server | Calendar only: logged before an early window, set or default, or after a late one. |
 | `initial` | Client, fixed | True for the Last Done entry made at creation. |
 | `note` | Client | Nullable, at most 500 characters **(default)**. |
 | `completedBy` | Server, fixed | The user. |
@@ -167,10 +167,12 @@ on a date is primary; the others on it are duplicates. The duplicate test is der
   has null.
 - `relative`: the previous completion date plus the interval, or null when there is none.
 - `fixed_calendar`: the occurrence the date satisfies ([ADR 0005](decisions/0005-fixed-calendar-windows.md)),
-  or null before an early window opens or before `startsOn`.
+  or null before an early window, set or default, opens or before `startsOn`. The default
+  window depends on the `completedOn` of the completions that name the previous occurrence.
 
 **Recompute.** Adding a completion in the past, editing a date, or removing one recomputes
-`dueOn` and `outsideWindow` only for the changed completion and the next one in order.
+`dueOn` and `outsideWindow` only for the changed completion and the next one in order, which
+after a date edit is the one after its new place.
 Duplicates follow their primary. Later ones are left alone. Recomputing uses the tracker's
 current schedule; a calendar completion dated before `startsOn` keeps what it has.
 
