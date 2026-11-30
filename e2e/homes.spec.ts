@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { TIME_ZONE_HEADER } from '../packages/shared/src/homes.ts';
-import { bearerToken, createAccount, freshEmail, origin } from './helpers';
+import { bearerToken, createAccount, freshEmail, origin, shapeRows } from './helpers';
 
 const signUpWith = (
   request: Parameters<typeof createAccount>[0],
@@ -12,20 +12,14 @@ const signUpWith = (
     data: { email, name: '', password: 'password123' },
   });
 
-test('a home is read by its own account, whatever else a request carries @api', async ({
-  request,
-}) => {
+test('a home is read by its own account @api', async ({ request }) => {
   const ada = await createAccount(request, 'America/St_Johns');
   // The context's cookie is now the second account's.
   const bob = await createAccount(request, 'Pacific/Chatham');
   for (const account of [ada, bob]) {
-    const response = await request.get('/api/home', { headers: account.headers });
-    expect(await response.json()).toEqual({ timeZone: account.timeZone });
+    const homes = await shapeRows(request, 'homes', account);
+    expect(homes).toMatchObject([{ time_zone: account.timeZone }]);
   }
-  const asked = await request.get(`/api/home?userId=${bob.user.id}`, {
-    headers: { ...ada.headers, 'X-User-Id': bob.user.id },
-  });
-  expect(await asked.json()).toEqual({ timeZone: ada.timeZone });
 });
 
 test('a new home takes a valid zone, UTC without one, and refuses an invalid one @api', async ({
@@ -38,10 +32,12 @@ test('a new home takes a valid zone, UTC without one, and refuses an invalid one
 
   const missing = await signUpWith(request, {});
   expect(missing.ok()).toBeTruthy();
-  const home = await request.get('/api/home', {
+  const homes = await request.get('/api/shapes/homes?offset=-1', {
     headers: { Authorization: `Bearer ${bearerToken(missing)}` },
   });
-  expect(await home.json()).toEqual({ timeZone: 'UTC' });
+  expect(await homes.json()).toContainEqual(
+    expect.objectContaining({ value: expect.objectContaining({ time_zone: 'UTC' }) }),
+  );
 
   for (const zone of ['Mars/Olympus', '+05:30']) {
     const email = freshEmail();

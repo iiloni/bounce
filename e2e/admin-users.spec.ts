@@ -88,7 +88,10 @@ test('admins change roles, reset passwords, delete accounts and make invite link
   const temporary = await shown.getByLabel('Temporary password', { exact: true }).inputValue();
   expect(temporary.length).toBeGreaterThanOrEqual(8);
   // The old session ended with the reset; the temporary password signs in.
-  const ended = await page.request.get('/api/home', { headers: target.headers });
+  const ended = await page.request.patch('/api/home', {
+    headers: target.headers,
+    data: { timeZone: 'UTC' },
+  });
   expect(ended.status()).toBe(401);
   const signIn = await page.request.post('/api/auth/sign-in/email', {
     headers: { Origin: origin() },
