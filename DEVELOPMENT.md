@@ -6,7 +6,7 @@ follows, read [AGENTS.md](AGENTS.md).
 
 ## What you need
 
-- Docker, which runs the app, Postgres and Electric.
+- Docker with Compose 2.24.4 or newer, which runs the app, Postgres and Electric.
 - Node 24 and pnpm (`corepack enable`) on the host, for end-to-end tests and editor support.
 
 ## Start the app

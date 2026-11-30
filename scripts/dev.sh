@@ -258,7 +258,8 @@ Usage: ./scripts/dev.sh <command>
   install             Reinstall dependencies after lockfile changes
   migrate             Apply committed migrations
   generate            Generate a migration from the Drizzle schema
-  seed [demo|basic]   Re-run idempotent seeding
+  seed [demo|basic|none]
+                      Re-run idempotent seeding
   check               Lint, typecheck, unit tests and build (in the container)
   production-smoke    Disposable production build and boot check
   test [args]         Unit tests (in the container)

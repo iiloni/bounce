@@ -42,7 +42,7 @@ interfaces; set `BOUNCE_DEV_BIND_ADDRESS=127.0.0.1` in `.env.worktree` and recre
 to keep one local-only.
 
 `up` also seeds the database. There are no tables to fill yet, so the `demo` (default), `basic`
-and `none` profiles all leave it empty. Rerun seeding with `./scripts/dev.sh seed [demo|basic]`;
+and `none` profiles all leave it empty. Rerun seeding with `./scripts/dev.sh seed [demo|basic|none]`;
 it must stay idempotent and never overwrite existing data.
 
 ## Create a worktree

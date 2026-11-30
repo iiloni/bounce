@@ -14,7 +14,8 @@ const disposable = execFileSync(
   { cwd: root, encoding: 'utf8' },
 );
 
-// The ignored paths remove_worktree would refuse, read the way it reads them.
+// The ignored paths remove_worktree would refuse, read the way it reads them. Every file given
+// must be ignored: one that is not would be refused as an untracked file instead.
 function unexpectedIgnored(files: string[]): string[] {
   const repo = mkdtempSync(join(tmpdir(), 'bounce-worktree-'));
   try {
@@ -41,6 +42,7 @@ function unexpectedIgnored(files: string[]): string[] {
       .split('\0')
       .filter((line) => line.startsWith('!! '))
       .map((line) => line.slice(3));
+    assert.deepEqual(ignored.toSorted(), files.toSorted());
     const pattern = new RegExp(`^\\.env\\.worktree$|${disposable}`);
     return ignored.filter((path) => !pattern.test(path));
   } finally {

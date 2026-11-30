@@ -54,6 +54,14 @@ function run(args, { capture = false, allowFailure = false } = {}) {
   return result.stdout?.trim() ?? '';
 }
 const dc = (args, options) => run([...compose, ...args], options);
+// Ctrl-C also reaches the running Docker command, whose failure leads to the teardown below.
+// Without handlers it would end this process first and leave the project behind.
+let interrupted = false;
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    interrupted = true;
+  });
+}
 try {
   run([
     'build',
@@ -105,6 +113,9 @@ try {
   dc(['stop', 'app']);
   const stopped = dc(['ps', '-a', '--format', '{{.ExitCode}}', 'app'], { capture: true });
   assert.equal(stopped, '0');
+  // Signals are delivered between Docker commands, which block this process.
+  await new Promise((settled) => setImmediate(settled));
+  assert.ok(!interrupted, 'interrupted');
   console.log(
     'PASS: production build, boot, migrations, health, web app, security headers and shutdown.',
   );
