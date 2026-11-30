@@ -84,11 +84,18 @@ configurable early and late windows. Rent, for example, cannot be paid late and 
 not too early. The exact rules are in
 [ADR 0005](decisions/0005-fixed-calendar-windows.md).
 
-- By default the early window opens once the previous occurrence is satisfied or ends, and
-  the late window runs to the next occurrence.
-- A tap before a tightened early window is logged but satisfies nothing, and the app says so.
+- By default the early window opens halfway between the previous occurrence (or the date it
+  was done, if later) and the due date, rounded up to a whole date. When the previous one was
+  not done, it opens on the due date. Rent due and paid on Dec 1 can be logged for Jan 1 from
+  Dec 17. The first tracked occurrence is open from the start. The late window runs to the
+  next occurrence.
+- A tap before the early window, set or default, is logged but satisfies nothing. The app says
+  which date is still due, and the row does not reset.
 - After a tightened late window the tracker shows "Missed Dec 1". A tap still attaches to
   that occurrence, flagged as outside its window, until the next early window opens.
+- Once the next occurrence takes over from one that was not done, its own status leads the row
+  and "Missed Dec 1" stands on the line below until the next completion that satisfies an
+  occurrence. After several misses in a row it names the latest.
 - Misses are derived from the schedule and the history. They are not stored.
 
 ## Timing, severity and freshness
@@ -129,8 +136,9 @@ Freshness is never shown as a number on a row.
 ## Completion
 
 **One-tap Bounce** logs `completed_at = now` at once, with tactile feedback and an Undo
-toast. Undo restores the row exactly. An optional short note can be added after the tap or
-in the tracker's detail, so the tap itself asks for nothing.
+toast. A tap that satisfies nothing is logged the same way; the row stays, and the toast says
+which date is still due. Undo restores the row exactly. An optional short note can be added
+after the tap or in the tracker's detail, so the tap itself asks for nothing.
 
 **Log past date** is a secondary action on long-press, in the row menu and in tracker detail.
 The time of day is optional. The next cycle recalculates from that date at once, also
@@ -198,11 +206,13 @@ A row leads with a bold, plain status:
 | Never logged | "Not logged yet" |
 
 A never-logged calendar tracker reads as overdue or missed once its first occurrence is
-**(default)**, so a real deadline is not hidden.
+**(default)**, so a real deadline is not hidden. It gets the Missed line too.
 
 Below it, a `relative` row shows elapsed time and the interval with the last date
-(`17d / 14d · Last Nov 12`). A calendar row shows its rule and next date. A pending one-off
-reminder shows quietly ("Reminder Tue 5:00 PM").
+(`17d / 14d · Last Nov 12`). A calendar row shows its rule and next date, with "Missed Dec 1"
+while the occurrence before the active one is a miss: rent unpaid since Dec 1 reads "Due
+today" on Jan 1 with "Missed Dec 1" below. The line changes neither the status nor its
+severity, meter or rank. A pending one-off reminder shows quietly ("Reminder Tue 5:00 PM").
 
 ### The row indicator
 
@@ -219,8 +229,8 @@ Pulse, the catalog and tracker detail share one due-line meter. It reads only `l
 | Never logged | A dashed track with no due line or fill. |
 
 **Reset.** On completion the severity retracts to the due line, then the lead side springs
-back to full and settles to faint. An on-time completion gets the same refill. With reduced
-motion this is a short crossfade.
+back to full and settles to faint. An on-time completion gets the same refill; a tap that
+satisfies nothing plays none. With reduced motion this is a short crossfade.
 
 - Phase is never shown by color alone. Side of the line, thickness, marker and text carry
   it too.
@@ -278,12 +288,12 @@ for only when one is first set.
   every day until done. A tracker can have several.
 - **One-off reminders** are a single date and time ("tomorrow at 5 PM, just this once").
 
-Completing the tracker on any device stops its reminders for that due date and cancels a
-pending one-off. Web Push delivers to browsers
-and installed PWAs. Android rings exact alarms itself, asks the server briefly before
-ringing, and rings anyway when it cannot reach it. Android notifications have Bounce and
-Snooze buttons that work offline with the app closed; a web notification opens its tracker
-with Bounce one tap away ([ADR 0007](decisions/0007-reminders.md)).
+Completing the tracker on any device stops its reminders for the due date it satisfies and
+cancels a pending one-off. A tap that satisfies nothing leaves due reminders as they were. Web
+Push delivers to browsers and installed PWAs. Android rings exact alarms itself, asks the
+server briefly before ringing, and rings anyway when it cannot reach it. Android notifications
+have Bounce and Snooze buttons that work offline with the app closed; a web notification opens
+its tracker with Bounce one tap away ([ADR 0007](decisions/0007-reminders.md)).
 
 ## Deferred
 

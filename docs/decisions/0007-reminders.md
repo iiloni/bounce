@@ -36,6 +36,12 @@ Backdating to before that day does not cancel it. A completion the server alread
 the reminder was set does not count, so a reminder for next time can be set after doing the
 chore that morning. Undo restores the reminder if its time is still ahead.
 
+**A completion that satisfies nothing** (before a calendar tracker's early window,
+[0005](0005-fixed-calendar-windows.md)) leaves the due date as it was, so `due` reminders,
+`repeatDaily` and a `due` snooze go on. They follow the due date and can ring before the early
+window opens. It cancels a `once` reminder like any other completion: that one belongs to no
+occurrence.
+
 **Snooze is per reminder.** It rings at `snoozed_until` while what it was snoozed for stands:
 a `due` snooze only while the due date is unchanged, a `once` snooze only while it is not
 cancelled. Nothing snoozes the tracker.

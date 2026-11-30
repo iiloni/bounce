@@ -12,7 +12,9 @@ midnight, and an offline device would show stale values.
 **One pure module in `packages/shared`** turns a tracker, its completions, a date and a time
 zone into phase, due date, occurrence, window, missed date, `lead`, `severity` and freshness,
 and many trackers into Home Freshness %. The client uses it for all reads; the server uses it
-for `due_on` and reminder times. Nothing it returns is stored as current state.
+for `due_on` and reminder times. Nothing it returns is stored as current state. The missed
+date is the active occurrence while its state is Missed, or else the one just before it when
+that is a miss ([0005](0005-fixed-calendar-windows.md)).
 
 **Inputs**, in days:
 
