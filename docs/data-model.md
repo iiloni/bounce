@@ -111,7 +111,7 @@ The names are starting points; the validated schema lives in `packages/shared`.
 
 | Field | Notes |
 | --- | --- |
-| `every` | Whole number, at least 1. |
+| `every` | Whole number, 1 to 999 **(default)**. |
 | `unit` | `day`, `week` or `month`. A month step clamps to the last day of a short month. |
 
 `fixed_calendar`:
@@ -119,14 +119,16 @@ The names are starting points; the validated schema lives in `packages/shared`.
 | Field | Notes |
 | --- | --- |
 | `frequency` | `daily`, `weekly`, `monthly` or `yearly`. |
-| `interval` | Every this many of them, at least 1. |
-| `anchor` | A date. Intervals count from it, and a yearly rule takes its month and day. |
+| `interval` | Every this many of them, 1 to 999 **(default)**. |
+| `anchor` | A date. Intervals count from it in both directions, in weeks that start on Sunday **(default)**, and a yearly rule takes its month and day. |
 | `weekdays` | Weekly: one or more, 0 (Sunday) to 6. |
 | `monthDays` | Monthly: one or more of 1 to 31, such as `[1, 15]`. A day past the month's end clamps to its last day; days that clamp together are one occurrence. |
-| `weekdayOfMonth` | Monthly, instead of `monthDays`: first to fourth or last of a weekday. |
+| `weekdayOfMonth` | Monthly, instead of `monthDays`: `ordinal` 1 to 4, or -1 for the last, of a `weekday`. |
 | `startsOn` | A date. Only occurrences on or after it are tracked. |
-| `earlyDays` | Nullable, 0 or more. Null is the default early window. |
-| `lateDays` | Nullable, 0 or more. Null is the default late window. |
+| `earlyDays` | Nullable, 0 to 999 **(default)**. Null is the default early window. |
+| `lateDays` | Nullable, 0 to 999 **(default)**. Null is the default late window. |
+
+Dates are from 1900 to 2999 **(default)**. Fields of another frequency are refused.
 
 The device sets `startsOn`:
 
@@ -175,6 +177,16 @@ on a date is primary; the others on it are duplicates. The duplicate test is der
 after a date edit is the one after its new place.
 Duplicates follow their primary. Later ones are left alone. Recomputing uses the tracker's
 current schedule; a calendar completion dated before `startsOn` keeps what it has.
+
+- The next one is the first on a later date: those on the changed one's own date are its
+  duplicates, or it is theirs. It is judged again only when what it is judged by has changed,
+  so a duplicate added, removed or given another time of day leaves all else alone.
+- A duplicate whose primary is removed becomes the primary and is judged. When an edit takes
+  its primary to another date, it keeps what it has.
+- A completion moved onto a date that has one is its duplicate or its primary, and the date is
+  judged again if it was moved from an earlier one.
+- Before `startsOn`, a new completion takes what its date has, or null. One moved there from a
+  tracked date no longer satisfies anything.
 
 **Writes.** All run under a lock on the tracker's row and recompute its reminders.
 

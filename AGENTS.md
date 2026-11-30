@@ -20,6 +20,9 @@ and applies an empty set of migrations. Postgres and Electric run in every stack
 reads or writes them yet. There is no auth, no sync, no service worker, no tables and no Android
 project. Update this section as those land, rather than describing what is planned.
 
+The time engine is in `packages/shared/src/engine`: schedules, occurrences, windows, tracker
+state, completion targets and Home Freshness % (ADRs 0003 to 0006). Nothing calls it yet.
+
 ## Layout
 
 | Path | What lives there |
@@ -238,6 +241,9 @@ checkout's stack. Never hard-code container or project names.
   Use `!` or a `BREAKING CHANGE:` footer for breaking changes.
 - TypeScript strict everywhere. No `any`; validate unknown data with Zod.
 - Request and response shapes come from `packages/shared`. Do not redeclare them in an app.
+- Only `packages/shared/src/engine` turns an instant into a date (`dateInZone`) or does date
+  math. Elsewhere, pass dates as `YYYY-MM-DD` text and call it; add a helper there if one is
+  missing. Its results are not stored, except `dueOn` with `outsideWindow` and `fireAt`.
 - Style with Tailwind utilities and the tokens in `apps/web/src/styles.css`. Tokens already
   handle dark mode via `light-dark()`, so avoid `dark:` variants. The neutrals are Catch's and
   Throw's; `--brand` is a neutral placeholder until Bounce has a brand.
