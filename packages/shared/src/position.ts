@@ -31,8 +31,18 @@ export function positionsBetween(
   return generateNKeysBetween(before, after, count);
 }
 
+/** Whether a position can have others put around it: not every base-62 string can. */
+function isPosition(text: string) {
+  try {
+    generateKeyBetween(text, null);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const positionSchema = z
   .string()
-  .min(1)
   .max(1024)
-  .regex(/^[0-9A-Za-z]+$/);
+  .regex(/^[0-9A-Za-z]+$/)
+  .refine(isPosition, 'Not a position');

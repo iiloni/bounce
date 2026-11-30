@@ -38,3 +38,12 @@ describe('positionsBetween', () => {
     expect([...keys, first].sort(comparePositions)).toEqual([...keys, first]);
   });
 });
+
+describe('positionSchema', () => {
+  it.each(['', 'zz', 'a00', 'a', 'A00000000000000000000000000', '0', 'a-1', 'a0\n'])(
+    'takes no position that nothing could be put next to: %j',
+    (position) => {
+      expect(positionSchema.safeParse(position).success).toBe(false);
+    },
+  );
+});
