@@ -55,6 +55,11 @@ same until its first tracked occurrence is overdue; from then its due date, seve
 Missed state are shown like any other's, so a real deadline is not hidden. It stays out of
 Home Freshness % until its first completion.
 
+From then the status and `lead` are the active occurrence's too, and the row is ranked by its
+severity. It stays `needsBounce`, also while the next occurrence's set early window is open and
+its date still ahead. The active occurrence and its window are known all along: a tap can
+satisfy it, and reminders hang on it ([0007](0007-reminders.md)).
+
 **`rolling_frequency`** would be another member of the `schedule` union with its own inputs
 and the same outputs.
 
@@ -72,6 +77,8 @@ and the same outputs.
 
 ## Consequences
 
+- The curves use basic arithmetic only. `Math.exp` can differ in its last bits between browsers,
+  and two devices must not rank rows differently.
 - Tuning a constant changes every screen at once, with no migration. Freshness has no stored
   history to correct.
 - Both sides must ship the same engine. A change that affects `due_on` or `fire_at` needs

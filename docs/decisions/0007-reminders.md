@@ -13,7 +13,8 @@ tracker's state, and doing the chore must stop it.
 **Two kinds, any number per tracker, owned by one user, none by default.**
 
 - `due`: days before the due date, a time, and optionally every day until done. It rings in
-  the home's zone and follows the due date. With no due date it does not ring.
+  the home's zone and follows the due date. With no due date it does not ring. A calendar
+  tracker's due date is its active occurrence, also while it reads as never logged.
 - `once`: one wall clock date and time, in the zone it was set in.
 
 **`fire_at` is server-only, and recomputing it is the cancellation.** It is recomputed in the

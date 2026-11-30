@@ -184,8 +184,8 @@ awareness surface. From top to bottom:
 1. **Home Freshness %**, calm. A per-user setting hides it; it is shown by default, and the
    page reads well without it.
 2. **Needs Bounce**, ranked by severity and urgency. The rank is severity times the priority
-   weight, then priority, then the earliest due date, then name; never-logged rows come last
-   **(default)**.
+   weight, then priority, then the earliest due date, then name; rows that read as never
+   logged come last **(default)**.
 3. **Coming Up**, filled by each tracker's lead time, soonest due first **(default)**.
 4. **Fresh**, collapsed.
 
