@@ -13,6 +13,8 @@ services:
       - '${BOUNCE_BIND_ADDRESS:-0.0.0.0}:${BOUNCE_PORT:-3200}:3000'
     environment:
       DATABASE_URL: postgres://bounce:${POSTGRES_PASSWORD:-bounce}@postgres:5432/bounce
+      ELECTRIC_URL: http://electric:3000
+      ELECTRIC_SECRET: ${ELECTRIC_SECRET:-change-me}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3200}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}
       AUTH_RATE_LIMIT: ${AUTH_RATE_LIMIT:-true}
@@ -50,7 +52,7 @@ services:
       timeout: 5s
       retries: 30
 
-  # Streams Postgres changes to clients. Not published: only the app may reach it.
+  # Streams Postgres changes to clients. Only reachable through the app's auth proxy.
   electric:
     image: electricsql/electric:1.8.1
     restart: unless-stopped

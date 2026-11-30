@@ -28,8 +28,16 @@ describe('api', () => {
   });
 
   it('rejects requests without a session', async () => {
-    for (const path of ['home', 'admin/users', 'admin/invites']) {
+    for (const path of ['admin/users', 'admin/invites', 'shapes/homes', 'shapes/nothing']) {
       expect((await request(`/api/${path}`)).status, path).toBe(401);
+    }
+    for (const [method, path] of [
+      ['PATCH', 'home'],
+      ['POST', 'categories'],
+      ['PATCH', 'categories/1'],
+      ['DELETE', 'categories/1'],
+    ]) {
+      expect((await request(`/api/${path}`, { method })).status, path).toBe(401);
     }
   });
 
@@ -71,7 +79,7 @@ describe('protocol gate', () => {
     ['an older client', String(SUPPORTED_API_PROTOCOLS.min - 1)],
     ['a malformed header', '1.5'],
   ])('refuses data requests from %s', async (_name, header) => {
-    for (const path of ['/api/home', '/api/admin/users', '/api/nothing']) {
+    for (const path of ['/api/shapes/homes', '/api/admin/users', '/api/nothing']) {
       const res = await app.request(path, {
         headers: header === undefined ? {} : { [API_PROTOCOL_HEADER]: header },
       });
