@@ -24,7 +24,7 @@ describe.skipIf(!testPostgres)('admin API against Postgres', { timeout: 30_000 }
   let sql: postgres.Sql;
   let app: AppType;
   let env: typeof import('../env').env;
-  let admin: { id: string; token: string };
+  let admin: { id: string; role: string; token: string };
 
   function request(path: string, method = 'GET', body?: unknown, token?: string, invite?: string) {
     return app.request(`http://localhost:3000/api/${path}`, {
