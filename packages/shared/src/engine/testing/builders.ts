@@ -1,0 +1,124 @@
+import {
+  type CompletionChange,
+  type CompletionTarget,
+  type EngineCompletion,
+  recomputeCompletions,
+} from '../completions';
+import type { CalendarDate } from '../dates';
+import type { EngineTracker, FixedCalendarSchedule, RelativeSchedule } from '../schedule';
+
+/** Short ways to write trackers and histories in tests. */
+
+type Settings = Partial<Pick<EngineTracker, 'leadDays' | 'escalation'>>;
+type CalendarSettings = Partial<
+  Pick<FixedCalendarSchedule, 'interval' | 'anchor' | 'startsOn' | 'earlyDays' | 'lateDays'>
+>;
+
+export function tracker(
+  schedule: RelativeSchedule | FixedCalendarSchedule,
+  settings: Settings = {},
+): EngineTracker {
+  const rest = { leadDays: null, escalation: 'standard' as const, ...settings };
+  return 'frequency' in schedule
+    ? { scheduleType: 'fixed_calendar', schedule, ...rest }
+    : { scheduleType: 'relative', schedule, ...rest };
+}
+
+export const every = (count: number, unit: RelativeSchedule['unit'], settings?: Settings) =>
+  tracker({ every: count, unit }, settings);
+
+const calendarFields = {
+  interval: 1,
+  anchor: '2026-01-01',
+  startsOn: '2026-01-01',
+  earlyDays: null,
+  lateDays: null,
+};
+
+export const daily = (fields: CalendarSettings = {}): FixedCalendarSchedule => ({
+  frequency: 'daily',
+  ...calendarFields,
+  ...fields,
+});
+
+export const weekly = (
+  weekdays: number[],
+  fields: CalendarSettings = {},
+): FixedCalendarSchedule => ({ frequency: 'weekly', ...calendarFields, ...fields, weekdays });
+
+export const monthly = (
+  monthDays: number[],
+  fields: CalendarSettings = {},
+): FixedCalendarSchedule => ({ frequency: 'monthly', ...calendarFields, ...fields, monthDays });
+
+export const nthWeekday = (
+  ordinal: 1 | 2 | 3 | 4 | -1,
+  weekday: number,
+  fields: CalendarSettings = {},
+): FixedCalendarSchedule => ({
+  frequency: 'monthly',
+  ...calendarFields,
+  ...fields,
+  weekdayOfMonth: { ordinal, weekday },
+});
+
+export const yearly = (anchor: CalendarDate, fields: CalendarSettings = {}) =>
+  ({ frequency: 'yearly', ...calendarFields, ...fields, anchor }) satisfies FixedCalendarSchedule;
+
+type RowFields = Partial<Pick<EngineCompletion, 'id' | 'completedAt' | 'initial'>>;
+
+/** A stored completion, at noon UTC on its date unless told otherwise. */
+export function row(
+  completedOn: CalendarDate,
+  target: CalendarDate | null | CompletionTarget = null,
+  fields: RowFields = {},
+): EngineCompletion {
+  return {
+    id: completedOn,
+    completedOn,
+    completedAt: new Date(`${completedOn}T12:00:00Z`),
+    initial: false,
+    ...(typeof target === 'object' && target !== null
+      ? target
+      : { dueOn: target, outsideWindow: false }),
+    ...fields,
+  };
+}
+
+/** A history after a change, as the server leaves it. */
+export function apply(
+  to: EngineTracker,
+  rows: readonly EngineCompletion[],
+  change: CompletionChange,
+): EngineCompletion[] {
+  const { own, others } = recomputeCompletions(to, rows, change);
+  const targets = new Map(others.map((other) => [other.id, other]));
+  const result = rows.map((existing) => ({ ...existing, ...targets.get(existing.id) }));
+  if (change.type === 'remove') return result.filter(({ id }) => id !== change.id);
+  if (change.type === 'add') return [...result, { ...change.completion, ...own! }];
+  const { id, completedOn, completedAt } = change;
+  return result.map((existing) =>
+    existing.id === id ? { ...existing, completedOn, completedAt, ...own! } : existing,
+  );
+}
+
+/** A history after a tap on a date. */
+export function log(
+  to: EngineTracker,
+  rows: readonly EngineCompletion[],
+  completedOn: CalendarDate,
+  fields: RowFields = {},
+): EngineCompletion[] {
+  const { dueOn: _, outsideWindow: __, ...completion } = row(completedOn, null, fields);
+  return apply(to, rows, { type: 'add', completion });
+}
+
+/** A history of taps that arrived in the order given. */
+export const logAll = (to: EngineTracker, dates: readonly CalendarDate[]) =>
+  dates.reduce<EngineCompletion[]>((rows, date) => log(to, rows, date), []);
+
+/** The targets of a history, by id. */
+export const targets = (rows: readonly EngineCompletion[]) =>
+  Object.fromEntries(
+    rows.map(({ id, dueOn, outsideWindow }) => [id, outsideWindow ? `${dueOn}!` : dueOn]),
+  );
