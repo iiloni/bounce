@@ -155,6 +155,42 @@ test('tabs show different accounts side by side, and signing one out leaves the 
   ).toEqual([null, null]);
 });
 
+test('a page whose account signed out elsewhere does nothing as another', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Requests do not depend on the layout.');
+  const first = await signUp(page, 'Europe/Lisbon');
+  // The browser's cookie is now this account's.
+  const second = await addAccount(page, 'Asia/Seoul');
+  await page.goto('/u/1/settings/account');
+  await expect(summary(page)).toContainText(first.email, { timeout: APP_LOAD_TIMEOUT });
+  // An unsaved draft keeps the page where it is.
+  await page.getByRole('button', { name: 'Change password' }).click();
+  await page.getByLabel('Current password').fill('draft');
+
+  const tab = await page.context().newPage();
+  await tab.goto('/u/2/');
+  await expectHomeOf(tab, second);
+  await signOutAccount(tab, first);
+
+  const outcome = await page.evaluate(async () => {
+    const { api } = await import(/* @vite-ignore */ '/src/lib/api.ts');
+    const { authClient } = await import(/* @vite-ignore */ '/src/lib/auth.ts');
+    const home = await api.home().then(
+      () => 'read a home',
+      (error: { status?: number }) => error.status,
+    );
+    const { data } = await authClient.getSession();
+    await authClient.signOut();
+    return { home, session: data };
+  });
+  expect(outcome).toEqual({ home: 401, session: null });
+  const response = await page.request.get('/api/home', { headers: second.headers });
+  expect(response.status()).toBe(200);
+  await tab.close();
+});
+
 test('an address names its account, as a bookmark of it does', async ({ page, isMobile }) => {
   test.skip(isMobile, 'Addresses do not depend on the layout.');
   const first = await signUp(page);

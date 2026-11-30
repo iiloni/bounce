@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { ReactNode } from 'react';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { isUpdateReloadBlocked } from '@/lib/useUpdateReloadBlocked';
 import { UserManagement } from './UserManagement';
 
 const adminApi = vi.hoisted(() => ({
@@ -132,8 +133,11 @@ test('shows a reset password once, to copy', async () => {
   fireEvent.click(within(dialog).getByRole('button', { name: 'Copy password' }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith('temporary-secret'));
   expect(within(dialog).getByRole('button', { name: 'Copied' })).toBeVisible();
+  // Nobody can read it again, so nothing may reload the page until it is put away.
+  expect(isUpdateReloadBlocked()).toBe(true);
   fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(isUpdateReloadBlocked()).toBe(false);
   vi.unstubAllGlobals();
 });
 

@@ -176,6 +176,81 @@ describe.skipIf(!testPostgres)('admin API against Postgres', { timeout: 30_000 }
     }
   });
 
+  it.each(['before it is saved', 'before its session is made'])(
+    'keeps a reset effective when a password change is in flight, %s',
+    async (moment) => {
+      const target = await account('Concurrent change');
+      const [row] = await sql`SELECT email FROM "user" WHERE id=${target.id}`;
+      const { auth } = await import('../auth');
+      const { password, internalAdapter } = await auth.$context;
+      let temporary = '';
+      const reset = async () => {
+        const response = await act(`users/${target.id}/reset-password`, 'POST');
+        temporary = resetUserPasswordResponseSchema.parse(await response.json()).temporaryPassword;
+      };
+      const { verify } = password;
+      const { deleteUserSessions } = internalAdapter;
+      const spy =
+        moment === 'before it is saved'
+          ? vi.spyOn(password, 'verify').mockImplementationOnce(async (input) => {
+              const valid = await verify(input);
+              await reset();
+              return valid;
+            })
+          : vi.spyOn(internalAdapter, 'deleteUserSessions').mockImplementationOnce(async (id) => {
+              await deleteUserSessions(id);
+              await reset();
+            });
+      let changed: Response;
+      try {
+        changed = await request(
+          'auth/change-password',
+          'POST',
+          {
+            currentPassword: 'password123',
+            newPassword: 'password456',
+            revokeOtherSessions: true,
+          },
+          target.token,
+        );
+        expect(spy).toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+      expect(changed.status).toBe(401);
+      expect(changed.headers.get('set-auth-token')).toBeNull();
+      expect(await sql`SELECT id FROM session WHERE user_id=${target.id}`).toHaveLength(0);
+      const login = (password: string) =>
+        request('auth/sign-in/email', 'POST', { email: row!.email, password });
+      expect((await login('password456')).status).toBe(401);
+      expect((await login(temporary)).status).toBe(200);
+    },
+  );
+
+  it('changes a password, ending the other sessions and keeping the sign-in date', async () => {
+    const target = await account('Change');
+    const [before] = await sql`SELECT email, last_login_at FROM "user" WHERE id=${target.id}`;
+    const change = (currentPassword: string) =>
+      request(
+        'auth/change-password',
+        'POST',
+        { currentPassword, newPassword: 'password456', revokeOtherSessions: true },
+        target.token,
+      );
+    expect((await change('wrongpassword')).status).toBe(400);
+    const changed = await change('password123');
+    expect(changed.status).toBe(200);
+    const token = changed.headers.get('set-auth-token')!;
+    expect((await request('home', 'GET', undefined, token)).status).toBe(200);
+    expect((await request('home', 'GET', undefined, target.token)).status).toBe(401);
+    const [after] = await sql`SELECT last_login_at FROM "user" WHERE id=${target.id}`;
+    expect(after!.last_login_at).toEqual(before!.last_login_at);
+    const login = (password: string) =>
+      request('auth/sign-in/email', 'POST', { email: before!.email, password });
+    expect((await login('password123')).status).toBe(401);
+    expect((await login('password456')).status).toBe(200);
+  });
+
   it('resets credentials, revokes sessions and deletes the account with its home', async () => {
     const target = await account('Reset');
     const [row] = await sql`SELECT email FROM "user" WHERE id=${target.id}`;

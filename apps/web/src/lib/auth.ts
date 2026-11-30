@@ -75,7 +75,8 @@ const prefixFor = (userId: string) => `/u/${accountNumbers()[userId]}`;
 export function accountPath(userId: string, path = '/') {
   // A destination kept from another account's address goes to this one's.
   const plain = path.replace(NUMBERED, '') || '/';
-  const rest = plain.startsWith('/') ? plain : `/${plain}`;
+  // One leading slash: `//host` would be another site, and what follows a number can start so.
+  const rest = `/${plain.replace(/^[/\\]+/, '')}`;
   return getAccounts().length > 1 ? prefixFor(userId) + rest : rest;
 }
 
@@ -103,10 +104,12 @@ function resolvePage(): { userId: string | null; prefix: string } {
       named = true;
     } else {
       // Nobody signed in here has that number. Signing in leads to the page that was asked
-      // for, as whoever signs in.
-      const redirect = url.pathname + url.search;
-      url.pathname = '/login';
-      url.search = redirect === '/' ? '' : `?${new URLSearchParams({ redirect })}`;
+      // for, as whoever signs in. The sign-in page itself already says where it leads.
+      if (url.pathname !== '/login') {
+        const redirect = url.pathname + url.search;
+        url.pathname = '/login';
+        url.search = redirect === '/' ? '' : `?${new URLSearchParams({ redirect })}`;
+      }
     }
   }
   // A new tab on the account last used has nothing to change on the device.
@@ -147,12 +150,6 @@ export const routerRewrite = {
     return url;
   },
 };
-
-/** What this page's addresses start with now: `/u/<number>`, or nothing. */
-export const basePath = () => prefix;
-
-/** The address of a page of this tab's account, for a plain link or a full page load. */
-export const pagePath = (path: string) => prefix + path;
 
 /** The path of the page showing, as routes name it. */
 export const currentPath = () => withoutNumber(window.location.pathname);
@@ -398,6 +395,9 @@ export const authClient = createAuthClient({
   baseURL: getServerUrl(),
   basePath: '/api/auth',
   fetchOptions: {
+    // The cookie is whichever account signed in last: a page whose own session is gone must not
+    // act as that one.
+    credentials: 'omit',
     auth: { type: 'Bearer', token: () => getAuthToken() ?? '' },
     onSuccess: (context) => {
       const token = context.response.headers.get('set-auth-token');
@@ -456,20 +456,4 @@ export async function changeAccountName(name: string) {
     if (account) saveAccount({ ...account, user: { ...account.user, name } }, false);
   }
   return result;
-}
-
-/**
- * The signed-in user, asking the server when this device has a token but has not remembered
- * the user yet. Null when signed out, or when that lookup fails offline.
- */
-export async function resolveSignedInUser(): Promise<SignedInUser | null> {
-  if (!getAuthToken()) return null;
-  const remembered = getSignedInUser();
-  if (remembered) return remembered;
-  try {
-    await authClient.getSession();
-  } catch {
-    // Offline: carry on without knowing the user.
-  }
-  return getSignedInUser();
 }

@@ -21,9 +21,3 @@ export const DESKTOP_QUERY = '(width >= 48rem)';
 export function useDesktop() {
   return useMedia(DESKTOP_QUERY);
 }
-
-// Outside a browser (unit tests without matchMedia) the width alone decides.
-export const isDesktop = () =>
-  typeof window.matchMedia === 'function'
-    ? window.matchMedia(DESKTOP_QUERY).matches
-    : window.innerWidth >= 768;

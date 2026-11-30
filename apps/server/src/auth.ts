@@ -19,7 +19,7 @@ import { CLIENT_IP_HEADER } from './lib/clientIp';
 import { createHome } from './lib/homes';
 import { claimInvite, recordInvitedUser } from './lib/invites';
 
-// The digest Better Auth actually verified for this request, kept until session creation.
+// The digest this request proved it knows, kept until session creation.
 const verifiedCredential = defineRequestState<string | null>(() => null);
 
 // Share Better Auth's transaction with signup hooks, including direct API calls from the seed.
@@ -94,8 +94,8 @@ export const auth = betterAuth({
           if (context?.path === '/sign-up/email') await recordLogin(currentTransaction(), session);
         },
         after: async (session, context) => {
-          if (context?.path === '/sign-up/email' || context?.path === '/change-password') return;
-          if (context?.path === '/sign-in/email') {
+          if (context?.path === '/sign-up/email') return;
+          if (context?.path === '/sign-in/email' || context?.path === '/change-password') {
             // The session row now exists, but its token has not been issued. A reset that
             // committed before insertion changed the digest. A later reset deletes the row.
             const [credential] = await db
@@ -113,11 +113,39 @@ export const auth = betterAuth({
               throw new APIError('UNAUTHORIZED', { message: 'Invalid email or password' });
             }
           }
-          await recordLogin(db, session);
+          if (context?.path !== '/change-password') await recordLogin(db, session);
         },
       },
     },
     account: {
+      update: {
+        before: async (changes, context) => {
+          if (context?.path !== '/change-password' || !changes.password) return;
+          const verified = await verifiedCredential.get();
+          const userId = context.context.session?.user.id;
+          if (!verified || !userId) throw new APIError('UNAUTHORIZED');
+          // Better Auth read the password it checked some time ago and would replace whatever
+          // is there now, including the one an admin's reset has put in since.
+          const changed = await db
+            .update(schema.account)
+            .set({ password: changes.password })
+            .where(
+              and(
+                eq(schema.account.userId, userId),
+                eq(schema.account.accountId, userId),
+                eq(schema.account.providerId, 'credential'),
+                eq(schema.account.password, verified),
+              ),
+            )
+            .returning({ id: schema.account.id });
+          if (!changed.length) {
+            throw new APIError('UNAUTHORIZED', { message: 'Your password has been reset.' });
+          }
+          await verifiedCredential.set(changes.password);
+          // Written above: Better Auth must not write it again over a reset made since.
+          return false;
+        },
+      },
       create: {
         before: async (account, context) => {
           if (context?.path !== '/sign-up/email') return;

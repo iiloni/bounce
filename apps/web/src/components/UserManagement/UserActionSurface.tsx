@@ -52,7 +52,7 @@ function copyFor(action: UserAction) {
     };
   return {
     title: 'Delete user?',
-    body: `${user.email} is signed out everywhere and their account is removed with everything in it. This cannot be undone.`,
+    body: `${user.email} is signed out everywhere and their account is removed with everything in it${user.role === 'admin' ? ', along with every invite they made' : ''}. This cannot be undone.`,
     confirm: 'Delete user',
     busy: 'Deleting…',
     destructive: true,
@@ -86,6 +86,8 @@ export function UserActionSurface({
 
   const close = () => {
     if (busy) return;
+    // The surface animates closed on what it last showed.
+    setPassword(null);
     onClose();
   };
 
@@ -138,7 +140,7 @@ export function UserActionSurface({
       onClose={close}
     >
       {password && shown ? (
-        <TemporaryPassword password={password} email={shown.user.email} onDone={onClose} />
+        <TemporaryPassword password={password} email={shown.user.email} onDone={close} />
       ) : (
         <div className="flex flex-col gap-4 pb-1">
           <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">{copy?.body}</p>

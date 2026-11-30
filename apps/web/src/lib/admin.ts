@@ -65,6 +65,8 @@ async function send(
       method,
       cache: 'no-store',
       signal: withTimeout(signal),
+      // Only the token says whose request this is; the cookie can be another account's.
+      credentials: 'omit',
       headers: {
         Authorization: `Bearer ${getAuthToken() ?? ''}`,
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),

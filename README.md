@@ -19,7 +19,8 @@ address. After that, `REGISTRATION` in `.env` decides:
 - `open`: anyone who reaches the server can make an account.
 
 A closed server still honors the invites already handed out. Once they are revoked, used or
-expired, nobody can join until an admin makes another. An invite that is used, expired or
+expired, nobody can join until an admin makes another. Deleting an admin revokes the invites
+that admin made. An invite that is used, expired or
 revoked is refused on an open server too.
 
 ## Work on Bounce

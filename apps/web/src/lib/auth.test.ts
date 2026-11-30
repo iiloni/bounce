@@ -271,7 +271,6 @@ describe('several accounts on one device', () => {
       window.history.replaceState(null, '', '/settings');
       await load();
       expect(address()).toBe('/settings');
-      expect(auth.basePath()).toBe('');
       expect(auth.accountPath(user.id, '/settings')).toBe('/settings');
     });
 
@@ -280,9 +279,7 @@ describe('several accounts on one device', () => {
       window.history.replaceState(null, '', '/settings?tab=abc');
       await load();
       expect(address()).toBe('/u/2/settings?tab=abc');
-      expect(auth.basePath()).toBe('/u/2');
       expect(auth.currentPath()).toBe('/settings');
-      expect(auth.pagePath('/settings/update')).toBe('/u/2/settings/update');
       expect(auth.accountPath(user.id)).toBe('/u/1/');
       expect(auth.accountPath(user.id, '/u/2/settings?tab=abc')).toBe('/u/1/settings?tab=abc');
       expect(auth.accountPath(user.id, '/u/2')).toBe('/u/1/');
@@ -309,7 +306,6 @@ describe('several accounts on one device', () => {
       await load();
       expect(auth.getSignedInUser()).toEqual(user);
       expect(address()).toBe('/u/1/board');
-      expect(auth.basePath()).toBe('/u/1');
     });
 
     it('asks to sign in for an address that names nobody signed in', async () => {
@@ -326,6 +322,28 @@ describe('several accounts on one device', () => {
       await load();
       expect(address()).toBe('/login');
     });
+
+    it('keeps where a numbered sign-in page leads, rather than leading back to it', async () => {
+      await load();
+      for (const search of ['', `?${new URLSearchParams({ redirect: '/settings' })}`]) {
+        window.history.replaceState(null, '', `/u/7/login${search}`);
+        await load();
+        expect(address()).toBe(`/login${search}`);
+      }
+    });
+
+    it.each(['/u/1//evil.example', '/u/1///evil.example', '//evil.example', '/u/1/\\evil.example'])(
+      'keeps a full page load on this site for %s',
+      async (path) => {
+        signIn('first-token');
+        await load();
+        for (const several of [false, true]) {
+          if (several) signIn('second-token', other);
+          const target = new URL(auth.accountPath(user.id, path), window.location.href);
+          expect(target.origin).toBe(window.location.origin);
+        }
+      },
+    );
 
     it('gives an account its number back when it signs in again, and to nobody else', async () => {
       await signInBoth();
@@ -348,8 +366,6 @@ describe('several accounts on one device', () => {
       expect(auth.getSignedInUser()).toEqual(other);
       expect(window.location.href).toBe(`${window.location.origin}/u/1/settings?tab=abc#top`);
       expect(window.history.state).toEqual({ key: 'entry' });
-      expect(auth.basePath()).toBe('/u/1');
-      expect(auth.pagePath('/board')).toBe('/u/1/board');
       expect(auth.currentPath()).toBe('/settings');
       // The new numbers hold when the page loads again.
       await load();
@@ -360,11 +376,10 @@ describe('several accounts on one device', () => {
     it('numbers an open page when another account joins the device', async () => {
       signIn('first-token');
       await load();
-      expect(auth.basePath()).toBe('');
       signIn('second-token', other);
       auth.followAccountNumber();
       expect(auth.getSignedInUser()).toEqual(user);
-      expect(auth.pagePath('/settings')).toBe('/u/1/settings');
+      expect(address()).toMatch(/^\/u\/1\//);
     });
 
     it('moves another tab’s address when it hears of a reorder', async () => {

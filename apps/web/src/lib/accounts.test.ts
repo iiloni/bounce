@@ -134,6 +134,13 @@ describe('signing out', () => {
   });
 });
 
+it('gives a server that does not answer a limited time to end the session', async () => {
+  await accounts.signOutCurrentAccount();
+  expect(mocks.serverSignOut).toHaveBeenCalledWith({
+    fetchOptions: { signal: expect.any(AbortSignal) },
+  });
+});
+
 describe('switching', () => {
   it('loads the other account’s address and says so once', async () => {
     await signInBoth();

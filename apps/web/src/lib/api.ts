@@ -16,6 +16,8 @@ async function request(path: string, init: RequestInit = {}): Promise<unknown> {
   const token = getAuthToken();
   const response = await compatibleFetch(`${getServerUrl()}/api${path}`, {
     ...init,
+    // Only the token says whose request this is; the cookie can be another account's.
+    credentials: 'omit',
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),

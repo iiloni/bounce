@@ -118,7 +118,9 @@ export async function signOutCurrentAccount() {
   const user = getSignedInUser();
   if (user) localStorage.setItem(removedKey(user.id), 'true');
   // Offline the server keeps the session until it expires; the device forgets it either way.
-  await authClient.signOut().catch(() => undefined);
+  await authClient
+    .signOut({ fetchOptions: { signal: AbortSignal.timeout(5000) } })
+    .catch(() => undefined);
   const clean = async () => {
     if (user) await clearLocalData(user.id);
     clearAuthToken();
