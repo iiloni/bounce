@@ -114,7 +114,7 @@ labels such as `duplicate`, `invalid` or `wontfix`.
    worker count:
 
    ```bash
-   ./scripts/dev.sh e2e e2e/app.spec.ts --grep 'reaches the server'
+   ./scripts/dev.sh e2e e2e/auth.spec.ts --grep 'signing in again'
    ```
 
    Leave `merge on pass` absent. For sweeping changes that benefit from broad regression
@@ -196,7 +196,7 @@ test queue:
 
 ```bash
 pnpm exec playwright install firefox
-E2E_FIREFOX=1 ./scripts/dev.sh e2e e2e/app.spec.ts --project=firefox
+E2E_FIREFOX=1 ./scripts/dev.sh e2e e2e/auth.spec.ts --project=firefox
 ```
 
 The environment variable makes the project available; `--project=firefox` selects it

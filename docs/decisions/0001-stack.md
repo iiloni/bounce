@@ -23,8 +23,9 @@ from Catch. There is no shared package and no goal of parity.
 `packages/shared`), so a fix can be carried between the apps as a small patch.
 
 **Inherited behavior stands unless an ADR here changes it.** Throw's ADRs 0002 (offline
-persistence and the outbox) and 0003 (protocol gate) apply, with `X-Bounce-Protocol` at
-protocol 1. Throw's ADR 0005 (conflicts) does not; see
+persistence and the outbox), 0003 (protocol gate), 0016 (several accounts on a device) and 0018
+(user administration and invites) apply, with `X-Bounce-Protocol` at protocol 1. Registration
+differs from 0018: it is `open` or `closed`, as in Catch, and a valid invite always works. Throw's ADR 0005 (conflicts) does not; see
 [0004](0004-completions-and-conflicts.md).
 
 **Separate server, accounts and database.** Nothing reads Catch's or Throw's data.

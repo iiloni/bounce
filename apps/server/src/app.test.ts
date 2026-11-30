@@ -1,8 +1,20 @@
-import { healthSchema } from '@bounce/shared';
+import {
+  API_PROTOCOL_HEADER,
+  API_PROTOCOL_VERSION,
+  healthSchema,
+  INVITE_HEADER,
+  SUPPORTED_API_PROTOCOLS,
+  TIME_ZONE_HEADER,
+} from '@bounce/shared';
 import { describe, expect, it } from 'vitest';
-import { createApp } from './app';
+import { createApp, MAX_JSON_BODY_BYTES } from './app';
 
 const app = createApp();
+const request = (path: string, init: RequestInit = {}) => {
+  const headers = new Headers(init.headers);
+  headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
+  return app.request(path, { ...init, headers });
+};
 
 describe('api', () => {
   it('reports health', async () => {
@@ -12,6 +24,62 @@ describe('api', () => {
   });
 
   it('answers 404 for a route it does not have', async () => {
-    expect((await app.request('/api/nothing')).status).toBe(404);
+    expect((await request('/api/nothing')).status).toBe(404);
+  });
+
+  it('rejects requests without a session', async () => {
+    for (const path of ['home', 'admin/users', 'admin/invites']) {
+      expect((await request(`/api/${path}`)).status, path).toBe(401);
+    }
+  });
+
+  it('refuses a body over the limit', async () => {
+    const res = await request('/api/auth/sign-in/email', {
+      method: 'POST',
+      body: 'x'.repeat(MAX_JSON_BODY_BYTES + 1),
+    });
+    expect(res.status).toBe(413);
+  });
+
+  it('lets the native app call it from its own origin, and no other origin', async () => {
+    const preflight = (origin: string) =>
+      app.request('/api/auth/sign-up/email', {
+        method: 'OPTIONS',
+        headers: { Origin: origin, 'Access-Control-Request-Method': 'POST' },
+      });
+    const allowed = await preflight('https://localhost');
+    expect(allowed.headers.get('access-control-allow-origin')).toBe('https://localhost');
+    const headers = allowed.headers.get('access-control-allow-headers');
+    for (const name of [API_PROTOCOL_HEADER, INVITE_HEADER, TIME_ZONE_HEADER, 'Authorization']) {
+      expect(headers).toContain(name);
+    }
+    const refused = await preflight('https://elsewhere.example');
+    expect(refused.headers.get('access-control-allow-origin')).toBeNull();
+  });
+});
+
+describe('protocol gate', () => {
+  it('advertises the supported range without a protocol header', async () => {
+    const res = await app.request('/api/compatibility');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(SUPPORTED_API_PROTOCOLS);
+  });
+
+  it.each([
+    ['a missing header', undefined],
+    ['a newer client', String(SUPPORTED_API_PROTOCOLS.max + 1)],
+    ['an older client', String(SUPPORTED_API_PROTOCOLS.min - 1)],
+    ['a malformed header', '1.5'],
+  ])('refuses data requests from %s', async (_name, header) => {
+    for (const path of ['/api/home', '/api/admin/users', '/api/nothing']) {
+      const res = await app.request(path, {
+        headers: header === undefined ? {} : { [API_PROTOCOL_HEADER]: header },
+      });
+      expect(res.status).toBe(426);
+      expect(await res.json()).toMatchObject({
+        code: 'INCOMPATIBLE_PROTOCOL',
+        protocol: SUPPORTED_API_PROTOCOLS,
+      });
+    }
   });
 });

@@ -6,9 +6,22 @@ come around every few days to every few months. It is a companion to
 [Throw](https://github.com/iiloni/throw) (projects), and it is meant to keep working on your
 phone or laptop when you are offline.
 
-Bounce is at its very start. This repository holds the workspace, the development stacks and
-CI, with a page that reports whether it can reach its server. There is no release to install
-yet.
+Bounce is at its very start. Accounts, invites and user administration work; there is nothing
+to track in them yet. There is no release to install yet.
+
+## Who can make an account
+
+The first account made on a server is its admin's, so make it before anyone else can reach the
+address. After that, `REGISTRATION` in `.env` decides:
+
+- `closed`, the default: an account needs an invite link, which admins make under Settings,
+  Users. A link is good for one account and seven days.
+- `open`: anyone who reaches the server can make an account.
+
+A closed server still honors the invites already handed out. Once they are revoked, used or
+expired, nobody can join until an admin makes another. Deleting an admin revokes the invites
+that admin made. An invite that is used, expired or
+revoked is refused on an open server too.
 
 ## Work on Bounce
 

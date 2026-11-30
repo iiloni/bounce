@@ -1,0 +1,33 @@
+import type * as React from 'react';
+import { Hint, type HintSide } from '@/components/Hint/Hint';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+
+type Props = React.ComponentProps<typeof Button> & {
+  /** Accessible name, also shown as the tooltip in browsers. */
+  label: string;
+  tooltipSide?: HintSide;
+};
+
+/** Icon-only button. Stops clicks from reaching a clickable card. */
+export function IconButton({ label, className, onClick, tooltipSide, ...props }: Props) {
+  const button = (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label={label}
+      className={cn('rounded-full', className)}
+      onClick={(event) => {
+        event.stopPropagation();
+        onClick?.(event);
+      }}
+      {...props}
+    />
+  );
+
+  return (
+    <Hint label={label} side={tooltipSide}>
+      {button}
+    </Hint>
+  );
+}
