@@ -246,9 +246,10 @@ checkout's stack. Never hard-code container or project names.
   Use `!` or a `BREAKING CHANGE:` footer for breaking changes.
 - TypeScript strict everywhere. No `any`; validate unknown data with Zod.
 - Request and response shapes come from `packages/shared`. Do not redeclare them in an app.
-- Only `packages/shared/src/engine` turns an instant into a date (`dateInZone`) or does date
-  math. Elsewhere, pass dates as `YYYY-MM-DD` text and call it; add a helper there if one is
-  missing. Never store the tracker state it computes (`docs/data-model.md` lists what is stored).
+- Only `packages/shared/src/engine` turns an instant into a date in the home's time zone
+  (`dateInZone`) or does date math. Elsewhere, pass dates as `YYYY-MM-DD` text and call it; add a
+  helper there if one is missing. Never store the tracker state it computes (`docs/data-model.md`
+  lists what is stored).
 - Style with Tailwind utilities and the tokens in `apps/web/src/styles.css`. Tokens already
   handle dark mode via `light-dark()`, so avoid `dark:` variants. The neutrals are Catch's and
   Throw's; `--brand` is a neutral placeholder until Bounce has a brand.
