@@ -35,7 +35,7 @@ Feedback is tactile polish only:
 - subtle haptics and sound, which can be turned off. Nothing plays for a synced change or
   another device's completion;
 - the row leaving the queue at once;
-- a rising Home Freshness %.
+- Home Freshness % rising with the freshness gained.
 
 There is no gamification: no XP, points, badges, streaks or playful mascots.
 
@@ -125,11 +125,12 @@ Configuration has two layers:
 
 ### Home Freshness %
 
-Home Freshness % is the mean freshness of the home's trackers, weighted by priority and by
-lost freshness. Escalation enters through each tracker's severity, so an overdue critical
-tracker registers honestly and a fresh one adds no daily noise. A tracker that has never
-been completed is left out until its first completion, and so is a deleted one. When nothing
-counts, no percentage is shown.
+Home Freshness % averages the freshness of the home's trackers, weighted by priority. It squares
+what each has lost, so fresh trackers do not hide a neglected one, and a gain in freshness never
+lowers it. Escalation enters through each tracker's severity, so an overdue critical tracker
+registers honestly and a fresh one adds no daily noise. A tracker that has never been completed
+is left out until its first completion, and so is a deleted one. When nothing counts, no
+percentage is shown.
 
 Freshness is never shown as a number on a row.
 

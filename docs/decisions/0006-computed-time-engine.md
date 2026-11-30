@@ -44,10 +44,14 @@ after it. Both give 0.5 on the due date.
 from `e = I`. A tracker due today needs Bounce even though it is not overdue; otherwise a
 daily calendar tracker would never reach that section.
 
-**Home Freshness %** is `100 * sum(w * freshness) / sum(w)`, where
-`w = priority * (1 + 3 * (1 - freshness))` and priority is Low 0.5, Normal 1 or High 2. The 3
-is one named constant. Never-completed and deleted trackers are excluded, and with none left
-there is no value.
+**Home Freshness %** is `100 * (1 - sqrt(sum(w * (1 - freshness)^2) / sum(w)))`, where `w` is
+the priority: Low 0.5, Normal 1 or High 2. Lost freshness is squared so that fresh trackers do
+not hide a neglected one, and it is not part of `w`, so a gain in freshness can never lower the
+result. Never-completed and deleted trackers are excluded, and with none left there is no value.
+
+A completion dated today can lower the result in two cases. A first one brings a tracker in, and
+it may be due again soon. An early one can move a calendar tracker into an interval no longer
+than its Lead Time override, which is `comingUp` from the start, with freshness 0.9.
 
 **Never logged.** A tracker with no completions is `needsBounce` and has no freshness. A
 `relative` one has no due date, and its `lead` and `severity` are 0. A calendar one reads the
@@ -84,4 +88,5 @@ and the same outputs.
 - Both sides must ship the same engine. A change that affects `due_on` or `fire_at` needs
   thinking through for old clients.
 - Satisfying a calendar occurrence early makes elapsed time negative for the next one. It
-  clamps to zero, so the tracker reads fully fresh.
+  clamps to zero, so the tracker reads fully fresh, unless its Lead Time override covers the
+  whole interval.
