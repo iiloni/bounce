@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { switchAccount } from '@/lib/accounts';
+import { switchAccount, unsyncedChanges } from '@/lib/accounts';
 import { type Account, getAccounts, getSignedInUser } from '@/lib/auth';
 import { haptics } from '@/lib/haptics';
 import { createStore } from '@/lib/store';
@@ -42,13 +42,29 @@ export function switchTo(account: Account) {
   return true;
 }
 
-/** The sign-out waiting to be confirmed; `SignOutAccountHost` asks. */
-export const signOutRequest = createStore<Account | null>(null);
+/**
+ * The sign-out waiting to be confirmed; `SignOutAccountHost` asks. `pending` is how many unsent
+ * changes it would delete, or null when that could not be read.
+ */
+export const signOutRequest = createStore<{ account: Account; pending: number | null } | null>(
+  null,
+);
 
-/** Signing out from a list is always asked first: the button sits beside the one to switch. */
-export function askToSignOut(account: Account) {
+/** Signing out deletes the account's data on the device, so it is always asked first. */
+export async function askToSignOut(account: Account) {
   if (account.user.id === getSignedInUser()?.id && !canLeave('signing out')) return false;
   haptics.toggle();
-  signOutRequest.set(account);
+  const pending = await unsyncedChanges(account).catch(() => null);
+  signOutRequest.set({ account, pending });
   return true;
+}
+
+/** What signing out deletes besides the device's copy of what the server has. */
+export function unsyncedWarning(pending: number | null) {
+  if (pending === 0) return null;
+  if (pending === null)
+    return 'This device could not be checked for changes that have not reached the server. Signing out deletes any.';
+  return pending === 1
+    ? 'Signing out deletes 1 change that has not reached the server.'
+    : `Signing out deletes ${pending} changes that have not reached the server.`;
 }

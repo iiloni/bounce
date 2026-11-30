@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   accounts: [] as Account[],
   switchAccount: vi.fn(),
   signOutAccount: vi.fn(),
+  unsyncedChanges: vi.fn(),
   reorderAccounts: vi.fn(),
   blocked: vi.fn(() => false),
   toast: Object.assign(vi.fn(), { error: vi.fn() }),
@@ -22,6 +23,7 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/lib/accounts', () => ({
   switchAccount: mocks.switchAccount,
   signOutAccount: mocks.signOutAccount,
+  unsyncedChanges: mocks.unsyncedChanges,
 }));
 vi.mock('@/lib/useUpdateReloadBlocked', () => ({ isUpdateReloadBlocked: mocks.blocked }));
 vi.mock('sonner', () => ({ toast: mocks.toast }));
@@ -53,6 +55,7 @@ beforeEach(() => {
   mocks.accounts = [ada, bob];
   mocks.blocked.mockReturnValue(false);
   mocks.signOutAccount.mockResolvedValue(undefined);
+  mocks.unsyncedChanges.mockResolvedValue(0);
 });
 
 function renderSwitcher() {
@@ -113,6 +116,24 @@ describe('AccountSwitcher', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     openList();
     expect(screen.queryByRole('button', { name: 'bob@example.com' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [0, 'Sign in again to sync it from the server.'],
+    [1, 'Signing out deletes 1 change that has not reached the server.'],
+    [3, 'Signing out deletes 3 changes that have not reached the server.'],
+    [null, 'could not be checked for changes that have not reached the server'],
+  ])('says what signing out would delete with %s unsent changes', async (pending, text) => {
+    if (pending === null) mocks.unsyncedChanges.mockRejectedValue(new Error('Locked'));
+    else mocks.unsyncedChanges.mockResolvedValue(pending);
+    renderSwitcher();
+    openList();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out bob@example.com' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Sign out bob@example.com?' });
+    expect(confirm).toHaveTextContent(text);
+    expect(mocks.unsyncedChanges).toHaveBeenCalledWith(bob);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
   it('keeps the account when signing out is cancelled', async () => {

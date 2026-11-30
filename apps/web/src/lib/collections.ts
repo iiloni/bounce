@@ -1,0 +1,413 @@
+import {
+  type Category,
+  categorySchema,
+  compareCategories,
+  homeSchema,
+  parseTimestamptz,
+  type TxidResponse,
+} from '@bounce/shared';
+import { type Row, snakeCamelMapper } from '@electric-sql/client';
+import {
+  type PersistedCollectionPersistence,
+  type PersistedSyncWrappedOptions,
+  persistedCollectionOptions,
+} from '@tanstack/db-sqlite-persistence-core';
+import { electricCollectionOptions } from '@tanstack/electric-db-collection';
+import {
+  BroadcastChannelLeader,
+  NonRetriableError,
+  type OfflineConfig,
+  OfflineTransactionAPI,
+  startOfflineExecutor,
+} from '@tanstack/offline-transactions';
+import {
+  createCollection,
+  type PendingMutation,
+  type Transaction,
+  useLiveQuery,
+} from '@tanstack/react-db';
+import { useMemo } from 'react';
+import { toast } from 'sonner';
+import { z } from 'zod';
+import { ApiError, api } from './api';
+import { getAuthToken, removedKey, resolveSignedInUser } from './auth';
+import { CompatibilityError } from './compatibility';
+import { registerLocalData } from './localData';
+import { createOnlineDetector, openLocalDatabase, openOutbox, outboxName } from './localStore';
+import { OutboxLeader } from './outboxLeader';
+import { getServerUrl } from './serverUrl';
+import { shapeFetch } from './shapeFetch';
+import {
+  addPendingWrite,
+  getPendingWriteIds,
+  getSyncStatus,
+  settlePendingWrite,
+  updateSyncStatus,
+} from './syncStatus';
+import { categoryCreateRequest, categoryUpdateRequest, homeUpdateRequest } from './writeRequests';
+
+// Collections read from and write to the signed-in user's store on this device, so the app
+// shows and edits its data without a connection (Throw's ADR 0002).
+const user = await resolveSignedInUser();
+const [database, outbox] = await Promise.all([
+  user ? openLocalDatabase(user.id) : null,
+  openOutbox(user?.id ?? null),
+]);
+
+/** Keeps nothing: without a database, collections live in memory. */
+const memoryOnly: PersistedCollectionPersistence = {
+  adapter: {
+    loadSubset: async () => [],
+    applyCommittedTx: async () => {},
+    ensureIndex: async () => {},
+  },
+};
+const persistence = database?.persistence ?? memoryOnly;
+
+/**
+ * Adds the database to a synced collection's options. The wrapper swaps in a `sync` that
+ * serves rows from the database first and saves synced changes to it; the rest of the
+ * options, and so the collection's types, stay as they were.
+ *
+ * Bump `schemaVersion` whenever the columns the collection's shape syncs change (in the
+ * server's `routes/shapes.ts` or the shared schema). Devices then drop their copy of the
+ * collection and sync it again, rather than reading rows of the old shape. Queued writes are
+ * kept apart from it and are still sent.
+ */
+function persisted<TOptions extends object>(options: TOptions, schemaVersion: number): TOptions {
+  return persistedCollectionOptions({
+    ...(options as PersistedSyncWrappedOptions<object, string | number>),
+    persistence,
+    schemaVersion,
+  }) as unknown as TOptions;
+}
+
+const shapeOptions = (shape: string) => ({
+  url: `${getServerUrl()}/api/shapes/${shape}`,
+  fetchClient: shapeFetch,
+  headers: { Authorization: () => `Bearer ${getAuthToken() ?? ''}` },
+  columnMapper: snakeCamelMapper(),
+  // Synced only because it is part of the key. Devices have one home and never name it.
+  transformer: ({ homeId: _homeId, ...row }: Row) => row,
+  // Server times are kept as ISO strings, which compare in order (see `timestampSchema`).
+  parser: { timestamptz: parseTimestamptz },
+});
+
+/**
+ * Keeps a collection syncing whether or not anything on screen reads it, so its rows are on
+ * the device before the user goes offline, and a write's hand-over (`awaitTxId`) always has a
+ * stream to wait on.
+ */
+const alwaysSynced = { startSync: true, gcTime: 0 } as const;
+
+/** The signed-in user's home, synced from Postgres through Electric: one row. */
+export const homesCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...alwaysSynced,
+      id: 'homes',
+      schema: homeSchema,
+      getKey: (home) => home.id,
+      shapeOptions: shapeOptions('homes'),
+    }),
+    1,
+  ),
+);
+
+/** The categories of that home. Change them through `write`, never directly. */
+export const categoriesCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...alwaysSynced,
+      id: 'categories',
+      schema: categorySchema,
+      getKey: (category) => category.id,
+      shapeOptions: shapeOptions('categories'),
+    }),
+    1,
+  ),
+);
+
+/** Queued writes name their collection by its key here, so a key is never changed. */
+const writableCollections = {
+  homes: homesCollection,
+  categories: categoriesCollection,
+};
+
+type WritableCollection = (typeof writableCollections)[keyof typeof writableCollections];
+
+/** A collection's requests. Null when the change is none the server takes. */
+type Writer = Partial<
+  Record<PendingMutation['type'], (mutation: PendingMutation) => Promise<TxidResponse> | null>
+>;
+
+const keyOf = (mutation: PendingMutation) => String(mutation.key);
+
+const writers: Record<keyof typeof writableCollections, Writer> = {
+  homes: {
+    update: ({ changes }) => {
+      const body = homeUpdateRequest(changes);
+      return body && api.updateHome(body);
+    },
+  },
+  categories: {
+    insert: ({ modified }) => api.createCategory(categoryCreateRequest(modified)),
+    update: (mutation) => {
+      const body = categoryUpdateRequest(mutation.changes);
+      return body && api.updateCategory(keyOf(mutation), body);
+    },
+    delete: (mutation) => api.deleteCategory(keyOf(mutation)),
+  },
+};
+
+/** How long to wait for Electric to stream a write back before letting it settle anyway. */
+const SYNC_WAIT_MS = 30_000;
+
+/**
+ * Sends one queued transaction to the API, then waits until Electric streams it back so the
+ * optimistic state hands over to synced rows without flicker. The outbox retries whatever
+ * this throws, except `NonRetriableError`, which drops the write and rolls it back.
+ */
+async function pushWrites({ transaction }: Parameters<OfflineConfig['mutationFns'][string]>[0]) {
+  const waits: { collection: WritableCollection; txid: number }[] = [];
+  try {
+    // In the order they were made, also when a retry follows one that got halfway.
+    for (const mutation of transaction.mutations) {
+      const [name, collection] = writableOf(mutation);
+      const send = writers[name][mutation.type];
+      if (!send) throw reject('Nothing sends this change.');
+      const answer = await send(mutation);
+      if (answer && answer.txid !== null) waits.push({ collection, txid: answer.txid });
+    }
+  } catch (error) {
+    const classified = classifyWriteError(error);
+    if (classified instanceof NonRetriableError) settlePendingWrite(transaction.id);
+    throw classified;
+  }
+  updateSyncStatus({ offline: false, signedOut: false });
+  settlePendingWrite(transaction.id);
+  await Promise.all(
+    waits.map(({ collection, txid }) =>
+      // The server has the write; a slow stream only delays the hand-over.
+      collection.utils.awaitTxId(txid, SYNC_WAIT_MS).catch(() => false),
+    ),
+  );
+}
+
+function writableOf(mutation: PendingMutation) {
+  const found = (
+    Object.entries(writableCollections) as [keyof typeof writableCollections, WritableCollection][]
+  ).find(([, collection]) => collection.id === mutation.collection.id);
+  if (!found) throw reject('Nothing sends this change.');
+  return found;
+}
+
+/**
+ * Sorts a failed write into one to retry (the connection or the server may come back, or
+ * the user may sign in again) and one that will never succeed. Retried errors get fixed
+ * messages: the outbox gives up on any whose message mentions some 4xx status codes.
+ */
+function classifyWriteError(error: unknown): Error {
+  // A protocol mismatch must never become a permanent rejection that discards local edits.
+  if (error instanceof CompatibilityError) return new Error(error.message);
+  // Already reported.
+  if (error instanceof NonRetriableError) return error;
+  if (error instanceof z.ZodError) return reject('Invalid change');
+  if (error instanceof ApiError) {
+    if (error.status === 401) {
+      // A replaced token says nothing about the current session; the retry sends the new one.
+      if (!error.staleToken) updateSyncStatus({ signedOut: true });
+      return new Error('Waiting for sign-in');
+    }
+    // Only the server itself can say a write will never succeed.
+    if (error.refused && error.status < 500 && error.status !== 408 && error.status !== 429) {
+      // A 404 is an edit to something deleted on another device before it arrived.
+      return reject(
+        error.status === 404 ? 'It was deleted on another device.' : 'The server turned it down.',
+      );
+    }
+    updateSyncStatus({ offline: true });
+    return new Error('Server unavailable');
+  }
+  // `fetch` rejects when the server cannot be reached.
+  updateSyncStatus({ offline: true });
+  return new Error('Server unreachable');
+}
+
+function reject(reason: string) {
+  reportUnsaved(reason);
+  return new NonRetriableError(reason);
+}
+
+function reportUnsaved(reason: string) {
+  toast.error('A change could not be saved', { description: reason });
+}
+
+const onlineDetector = createOnlineDetector();
+const leaderName = outboxName(user?.id ?? '');
+
+// Already durable: they came from the outbox.
+const restoredWrites = new Set<string>();
+/** When the newest write was queued, by the clock of `nextQueueTime`. */
+let lastQueued = 0;
+
+/**
+ * The outbox: writes are stored on the device before they are sent, and sent in order,
+ * retrying until the server has them. Only one tab per user keeps the outbox; the others
+ * send their writes straight away and need a connection.
+ */
+const executor = startOfflineExecutor({
+  collections: writableCollections,
+  mutationFns: { push: pushWrites },
+  storage: outbox.storage,
+  // Browsers offer Web Locks to secure origins only. An outbox in memory is this tab's alone.
+  leaderElection: !outbox.durable
+    ? soleLeader()
+    : OutboxLeader.isSupported()
+      ? new OutboxLeader(leaderName)
+      : new BroadcastChannelLeader(leaderName),
+  onlineDetector,
+  onLeadershipChange: (isLeader) => updateSyncStatus({ sharedTab: !isLeader }),
+  // Called with the writes an earlier visit, or the tab that had the outbox before this one,
+  // left in it. They show as pending until they sync.
+  beforeRetry: (queued) => {
+    for (const { id, createdAt } of queued) {
+      restoredWrites.add(id);
+      addPendingWrite(id);
+      lastQueued = Math.max(lastQueued, createdAt.getTime());
+    }
+    return queued;
+  },
+});
+
+function soleLeader() {
+  return {
+    requestLeadership: async () => true,
+    releaseLeadership: () => {},
+    isLeader: () => true,
+    onLeadershipChange: () => () => {},
+  };
+}
+
+const updateConnection = () => updateSyncStatus({ offline: !onlineDetector.isConnected() });
+updateConnection();
+window.addEventListener('offline', updateConnection);
+onlineDetector.subscribe(updateConnection);
+
+await executor.waitForInit().catch((error: unknown) => {
+  // The rows still show. Writes are refused, and reported, rather than sent ahead of those
+  // that could not be read.
+  console.error('The outbox could not be read.', error);
+});
+
+/**
+ * Queue times order the outbox, so they only go up: two writes in one millisecond, or a clock
+ * set back between them, must not swap.
+ */
+function nextQueueTime() {
+  lastQueued = Math.max(Date.now(), lastQueued + 1);
+  return new Date(lastQueued);
+}
+
+/** The outbox's transaction in the tab that keeps it; a direct one in the others. */
+function createWrite() {
+  if (!executor.isOfflineEnabled)
+    return executor.createOfflineTransaction({ mutationFnName: 'push', autoCommit: false });
+  return new OfflineTransactionAPI(
+    { mutationFnName: 'push', autoCommit: false },
+    pushWrites,
+    (queued) =>
+      // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to set the time.
+      executor['persistTransaction']({ ...queued, createdAt: nextQueueTime() }),
+    executor,
+  );
+}
+
+/** Writes that would be lost with the page: nothing has stored them yet. */
+const unstoredWrites = new Set<string>();
+
+/**
+ * Applies the changes `mutate` makes to the collections optimistically and queues them for
+ * the server. The returned transaction's `isPersisted.promise` settles once the server has
+ * them, which offline can be much later.
+ */
+export function write(mutate: () => void): Transaction {
+  if (user && localStorage.getItem(removedKey(user.id)) === 'true') {
+    const reason = 'This account is signing out. Changes cannot be saved.';
+    reportUnsaved(reason);
+    throw new Error(reason);
+  }
+  const queued = executor.isOfflineEnabled && outbox.durable;
+  const offline = createWrite();
+  const transaction = offline.mutate(mutate);
+  addPendingWrite(transaction.id);
+  if (!queued) unstoredWrites.add(transaction.id);
+  const settle = () => {
+    unstoredWrites.delete(transaction.id);
+    settlePendingWrite(transaction.id);
+  };
+  offline.commit().then(settle, (error: unknown) => {
+    settle();
+    // `pushWrites` reports the changes the server refused. Anything else failed on the
+    // device: in a tab without the outbox, a write that could not be sent straight away.
+    if (!(error instanceof NonRetriableError)) {
+      reportUnsaved(
+        getSyncStatus().sharedTab
+          ? 'Bounce is open in another tab, and only that tab can save changes offline.'
+          : 'It could not be stored on this device.',
+      );
+    }
+  });
+  return transaction;
+}
+
+window.addEventListener('beforeunload', (event) => {
+  if (unstoredWrites.size > 0) event.preventDefault();
+});
+
+async function clearOutbox() {
+  unstoredWrites.clear();
+  await executor.clearOutbox();
+  executor.dispose();
+  await outbox.destroy();
+}
+
+if (user) {
+  registerLocalData(user.id, async () => {
+    // Both are tried: what cannot be deleted must not keep the rest.
+    const results = await Promise.allSettled([clearOutbox(), database?.destroy()]);
+    const failed = results.find((result) => result.status === 'rejected');
+    if (failed) throw failed.reason;
+  });
+}
+
+/** A reload must wait for in-flight writes to reach durable storage or the server. */
+export async function waitForPendingWritesStored(): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  const unstored = () => getPendingWriteIds().filter((id) => !restoredWrites.has(id));
+  while (unstored().length) {
+    const queued = new Set(outbox.durable ? (await executor.peekOutbox()).map(({ id }) => id) : []);
+    if (unstored().every((id) => queued.has(id))) return;
+    if (Date.now() >= deadline) {
+      throw new Error('Changes are still being saved. Wait a moment and try reloading again.');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+/** The signed-in user's home, or undefined until it has synced to this device. */
+export function useHome() {
+  const { data, isLoading } = useLiveQuery((q) => q.from({ home: homesCollection }));
+  return { home: data?.[0], isLoading };
+}
+
+const noCategories: Category[] = [];
+
+/** The home's categories, in their order. */
+export function useCategories() {
+  const { data = noCategories, isLoading } = useLiveQuery((q) =>
+    q.from({ category: categoriesCollection }),
+  );
+  const categories = useMemo(() => [...data].sort(compareCategories), [data]);
+  return { categories, isLoading };
+}

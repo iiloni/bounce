@@ -4,7 +4,7 @@ import { createStore } from './store';
 const holders = createStore(0);
 
 /**
- * Keeps an update's reload away while something holds an unsaved draft. Each
+ * Keeps an update's reload away while something holds a draft outside the outbox. Each
  * holder releases only its own hold, so one closing does not unblock another.
  */
 export function holdUpdateReload() {
@@ -18,6 +18,7 @@ export function holdUpdateReload() {
 }
 
 export const isUpdateReloadBlocked = () => holders.get() > 0;
+export const useUpdateReloadBlocked = () => holders.use() > 0;
 /** Calls back whenever a hold is taken or released. Returns the unsubscribe. */
 export const watchUpdateReloadBlocked = (listener: () => void): (() => void) => {
   const stop = holders.subscribe(listener);

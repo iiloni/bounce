@@ -8,7 +8,7 @@ import {
 } from '@bounce/shared';
 import { getAuthToken } from './auth';
 import { getServerUrl } from './serverUrl';
-import { getSyncStatus, updateSyncStatus } from './syncStatus';
+import { getSyncStatus, subscribeToSyncStatus, updateSyncStatus } from './syncStatus';
 
 export class CompatibilityError extends Error {
   constructor(readonly issue: CompatibilityIssue) {
@@ -90,4 +90,75 @@ export const compatibleFetch: typeof fetch = async (input, init) => {
   if (response.status === 401 && !sentStaleToken(headers)) updateSyncStatus({ signedOut: true });
   await observeProtocolResponse(response);
   return response;
+};
+
+/**
+ * Each attempt carries the token this device holds when it is sent: Electric works its headers
+ * out once per call, and a retry with a replaced token would only be refused again. Never the
+ * browser's cookie: that is whichever account signed in last, whose rows would end up in this
+ * account's copy.
+ */
+function asThisAccount(input: Parameters<typeof fetch>[0], init?: RequestInit): RequestInit {
+  const headers = headersOf(input, init);
+  const token = getAuthToken();
+  if (token && headers.has('authorization')) headers.set('authorization', `Bearer ${token}`);
+  return { ...init, headers, credentials: 'omit' };
+}
+
+function pause(ms: number, signal?: AbortSignal | null) {
+  return new Promise<void>((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
+function waitForSync(ready: () => boolean, signal?: AbortSignal | null) {
+  return new Promise<void>((resolve, reject) => {
+    const finish = () => {
+      unsubscribe();
+      signal?.removeEventListener('abort', finish);
+      if (signal?.aborted) reject(signal.reason);
+      else resolve();
+    };
+    const unsubscribe = subscribeToSyncStatus(() => {
+      if (ready()) finish();
+    });
+    signal?.addEventListener('abort', finish, { once: true });
+    if (ready() || signal?.aborted) finish();
+  });
+}
+
+/** Keep Electric's stream alive but idle; its default handling terminates on a 426. */
+export const compatibleShapeFetch: typeof fetch = async (input, init) => {
+  const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  for (;;) {
+    signal?.throwIfAborted();
+    await waitForSync(() => !getSyncStatus().signedOut, signal);
+    try {
+      // Never from the HTTP cache, whatever headers a server or proxy sent: a cached snapshot
+      // counts as caught up and shows old rows as current (see `routes/shapes.ts`).
+      const response = await compatibleFetch(input, {
+        ...asThisAccount(input, init),
+        cache: 'no-store',
+      });
+      // Electric makes a 401 terminal. Keep its local collection alive until reauthentication:
+      // a refused current token waits for sign-in above, and a token replaced meanwhile is
+      // retried with the new one after a breath.
+      if (response.status === 401) {
+        await pause(1000, signal);
+        continue;
+      }
+      return response;
+    } catch (error) {
+      if (!(error instanceof CompatibilityError)) throw error;
+      await waitForSync(() => !getSyncStatus().incompatibility, signal);
+    }
+  }
 };

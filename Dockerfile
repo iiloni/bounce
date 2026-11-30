@@ -27,6 +27,7 @@ RUN --mount=type=cache,id=bounce-pnpm-store,target=/pnpm-store \
     && pnpm install --frozen-lockfile \
     && pnpm --filter @bounce/web build \
     && pnpm --filter @bounce/server build \
+    && printf '\nallowUnusedPatches: true\n' >> pnpm-workspace.yaml \
     && pnpm --filter @bounce/server deploy --prod --legacy /out
 
 # The target runtime can consume this dependency tree only while it is platform independent.

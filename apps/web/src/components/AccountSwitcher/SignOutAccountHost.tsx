@@ -5,26 +5,26 @@ import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurf
 import { Button } from '@/components/ui/button';
 import { signOutAccount } from '@/lib/accounts';
 import { haptics } from '@/lib/haptics';
-import { refreshAccounts, signOutRequest } from './deviceAccounts';
+import { refreshAccounts, signOutRequest, unsyncedWarning } from './deviceAccounts';
 
 /**
- * Asks before an account signs out from the list of them. It lives with the app's frame, so
- * the list that asked can close first.
+ * Asks before an account signs out, since that deletes its copy on the device and any change
+ * that has not synced. It lives with the app's frame, so the list that asked can close first.
  */
 export function SignOutAccountHost() {
-  const account = signOutRequest.use();
+  const request = signOutRequest.use();
   const [leaving, setLeaving] = useState(false);
   const close = () => {
     if (!leaving) signOutRequest.set(null);
   };
 
   async function signOut() {
-    if (!account) return;
+    if (!request) return;
     haptics.warning();
     setLeaving(true);
     try {
       // Signing out the account in use loads the page again; any other just leaves the list.
-      await signOutAccount(account);
+      await signOutAccount(request.account);
       signOutRequest.set(null);
       refreshAccounts();
     } catch {
@@ -36,12 +36,13 @@ export function SignOutAccountHost() {
 
   return (
     <ManagementSurface
-      open={account !== null}
-      title={account ? `Sign out ${accountLabel(account)}?` : 'Sign out?'}
+      open={request !== null}
+      title={request ? `Sign out ${accountLabel(request.account)}?` : 'Sign out?'}
       onClose={close}
     >
       <p className="mb-5 text-muted-foreground text-sm">
-        You can sign in to it again on this device at any time.
+        {(request && unsyncedWarning(request.pending)) ??
+          'This removes its data from this device. Sign in again to sync it from the server.'}
       </p>
       <div className="flex justify-end gap-2 pb-1">
         <Button variant="ghost" disabled={leaving} onClick={close}>

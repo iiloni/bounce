@@ -1,26 +1,47 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import type { Home } from '@bounce/shared';
+import { render, screen } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { updateSyncStatus } from '@/lib/syncStatus';
 import { HomeSummary } from './HomeSummary';
 
-const home = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/api', () => ({ api: { home } }));
+const collections = vi.hoisted(() => ({
+  home: undefined as Home | undefined,
+  isLoading: false,
+}));
+vi.mock('@/lib/collections', () => ({ useHome: () => collections }));
+vi.mock('@/components/CategoryList/CategoryList', () => ({ CategoryList: () => null }));
 vi.mock('@/lib/auth', () => ({
   getSignedInUser: () => ({ id: 'one', name: 'Ada', email: 'ada@example.com' }),
 }));
 
-it('shows who is signed in and the zone of their home', async () => {
-  home.mockResolvedValueOnce({ timeZone: 'Europe/Berlin' });
+const home: Home = {
+  id: 'home-1',
+  timeZone: 'Europe/Berlin',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+};
+
+beforeEach(() => {
+  collections.home = undefined;
+  collections.isLoading = false;
+  updateSyncStatus({ offline: false, signedOut: false, incompatibility: null });
+});
+
+it('shows who is signed in and the zone of their home', () => {
+  collections.home = home;
+  // Still catching up with the server: the device's copy is enough to show.
+  collections.isLoading = true;
   render(<HomeSummary />);
   expect(screen.getByText('Signed in as Ada')).toBeInTheDocument();
-  expect(await screen.findByText('Time zone: Europe/Berlin')).toBeInTheDocument();
+  expect(screen.getByText('Time zone: Europe/Berlin')).toBeInTheDocument();
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
 });
 
-it('says when it could not be loaded, and tries again', async () => {
-  home.mockRejectedValueOnce(new Error('Offline'));
-  home.mockResolvedValueOnce({ timeZone: 'Asia/Tokyo' });
-  render(<HomeSummary />);
-  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load your home.');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(await screen.findByText('Time zone: Asia/Tokyo')).toBeInTheDocument();
+it('says it is loading until the first sync, unless there is no connection to wait on', () => {
+  collections.isLoading = true;
+  const { rerender } = render(<HomeSummary />);
+  expect(screen.getByRole('status')).toHaveTextContent('Loading your home…');
+  updateSyncStatus({ offline: true });
+  rerender(<HomeSummary />);
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
 });

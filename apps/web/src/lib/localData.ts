@@ -1,5 +1,44 @@
+import { forgetAccount, removedKey, withAccountStorage } from './auth';
+import { deleteLocalDatabase, deleteOutbox } from './localStore';
+
+let open: { userId: string; clear: () => Promise<void> } | null = null;
+
+/** Called with what this page has open, which only the page can close and delete. */
+export function registerLocalData(userId: string, clear: () => Promise<void>) {
+  open = { userId, clear };
+}
+
 /**
- * Deletes what this device keeps for an account besides its session: nothing yet. Signing out
- * calls it, with new sign-ins as the same account held back until it is done.
+ * Deletes what this device keeps for an account besides its session: its copy of the synced
+ * data and its unsent writes. Signing out calls it, with new sign-ins as the same account held
+ * back until it is done. Rejects while another tab has the database open; that tab deletes it
+ * as it leaves, or else the next page to load does (`finishSignOuts`).
  */
-export async function clearLocalData(_userId: string) {}
+export async function clearLocalData(userId: string) {
+  if (open?.userId === userId) return open.clear();
+  // Both are tried: what cannot be deleted must not keep the rest.
+  const results = await Promise.allSettled([deleteOutbox(userId), deleteLocalDatabase(userId)]);
+  const failed = results.find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
+/**
+ * Finishes sign-outs that a closed page or another tab left half done, before this page opens
+ * anyone's data. An account still listed here had asked to sign out, and is refused its writes.
+ */
+export async function finishSignOuts() {
+  const prefix = removedKey('');
+  const userIds = Object.keys(localStorage)
+    .filter((key) => key.startsWith(prefix))
+    .map((key) => key.slice(prefix.length));
+  await Promise.allSettled(
+    userIds.map((userId) =>
+      withAccountStorage(userId, async () => {
+        // It signed in again meanwhile.
+        if (localStorage.getItem(removedKey(userId)) !== 'true') return;
+        await clearLocalData(userId);
+        forgetAccount(userId);
+      }),
+    ),
+  );
+}
