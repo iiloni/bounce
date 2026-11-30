@@ -12,7 +12,9 @@ does not apply: here the last write wins per field
 **Down.** The server's shape proxy (`apps/server/src/routes/shapes.ts`) chooses the table, the
 columns and the filter; a request chooses only where to resume. Each tab streams every shape,
 and saves what it streamed to the account's SQLite database on OPFS (`lib/localStore.ts`).
-Without one, rows are kept in memory.
+Without one, rows are kept in memory. Electric's client ends a stream for good over an answer that
+is not Electric's, such as a proxy's, or one cut off halfway. `compatibleShapeFetch` makes those
+errors it tries again.
 
 **Up.** `write()` (`lib/collections.ts`) changes the collections at once and stores the change
 in the account's outbox, an IndexedDB database, before it is sent. The outbox sends changes one
@@ -29,7 +31,8 @@ A change leaves the outbox when the server has it. Its optimistic row stays unti
 streams the transaction the server named.
 
 **Tabs.** One tab per account keeps the outbox (`lib/outboxLeader.ts`), and the next in line
-takes it over when that one closes. The others send straight away and need a connection.
+takes it over when that one closes, and reads what was left in it before it sends anything new.
+The others send straight away and need a connection.
 
 **Accounts.** A page belongs to one account. Its database, its outbox and its lock are named
 after the user id, and its requests carry that account's token and no cookie. Signing out marks

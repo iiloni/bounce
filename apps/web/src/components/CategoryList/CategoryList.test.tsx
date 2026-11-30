@@ -38,8 +38,11 @@ it('adds a category and empties the field, but not for a blank name', () => {
   fireEvent.change(field, { target: { value: '   ' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
   expect(mocks.createCategory).not.toHaveBeenCalled();
+  expect(isUpdateReloadBlocked()).toBe(false);
   fireEvent.change(field, { target: { value: 'Garden' } });
+  expect(isUpdateReloadBlocked()).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  expect(isUpdateReloadBlocked()).toBe(false);
   expect(mocks.createCategory).toHaveBeenCalledExactlyOnceWith('Garden');
   expect(field).toHaveValue('');
 });

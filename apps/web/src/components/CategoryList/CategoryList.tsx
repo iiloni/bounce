@@ -15,6 +15,8 @@ export function CategoryList() {
   const { categories, isLoading } = useCategories();
   const awaiting = useAwaitingSync(isLoading, categories.length);
   const [name, setName] = useState('');
+  const unsaved = name.trim() !== '';
+  useEffect(() => (unsaved ? holdUpdateReload() : undefined), [unsaved]);
 
   function add(event: FormEvent) {
     event.preventDefault();
