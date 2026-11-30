@@ -40,6 +40,11 @@ URLs use the machine's Tailscale MagicDNS name when Tailscale is running (for ex
 interfaces; set `BOUNCE_DEV_BIND_ADDRESS=127.0.0.1` in `.env.worktree` and recreate the stack
 to keep one local-only.
 
+Over HTTP, development sync polls once a second after catching up, leaving the browser's six
+connections to the server free for lazy pages, hot reload and writes. Production holds long polls
+open, so serve it through an HTTP/2 proxy. Offline use needs a secure origin: use
+`http://localhost:<port>` to try it ([sync guide](docs/sync.md#test-it)).
+
 `up` also seeds the database. The `demo` profile (default) makes the two accounts in
 [DEVELOPMENT.md](DEVELOPMENT.md#start-the-app), `basic` only the admin and `none` neither. Rerun
 seeding with `./scripts/dev.sh seed [demo|basic|none]`; it must stay idempotent and never overwrite existing data.

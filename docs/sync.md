@@ -1,0 +1,98 @@
+# Sync and offline writes
+
+How a collection gets from Postgres to a device and its edits back, and how to add one.
+The rules a write must follow are in [data-model.md](data-model.md). The design is
+[Throw's](https://github.com/iiloni/throw/tree/main/docs/decisions): its ADR 0002 (offline
+persistence), 0003 (protocol gate) and 0016 (several accounts). Its ADR 0005 (refused changes)
+does not apply: here the last write wins per field
+([ADR 0004](decisions/0004-completions-and-conflicts.md)).
+
+## How it works
+
+**Down.** The server's shape proxy (`apps/server/src/routes/shapes.ts`) chooses the table, the
+columns and the filter; a request chooses only where to resume. Each tab streams every shape,
+and saves what it streamed to the account's SQLite database on OPFS (`lib/localStore.ts`).
+Without one, rows are kept in memory.
+
+**Up.** `write()` (`lib/collections.ts`) changes the collections at once and stores the change
+in the account's outbox, an IndexedDB database, before it is sent. The outbox sends changes one
+at a time, in the order they were made:
+
+| What happens | What the outbox does |
+| --- | --- |
+| No connection, a server error, a proxy's answer, a timeout | Retries, for as long as it takes. |
+| 401, or a protocol the server no longer speaks (426) | Waits for a sign-in, or an update. |
+| Bounce's own 4xx | Drops that change, undoes it, says so and sends the rest. |
+| The change was applied already | Takes `{ txid: null }` for an answer. |
+
+A change leaves the outbox when the server has it. Its optimistic row stays until Electric
+streams the transaction the server named.
+
+**Tabs.** One tab per account keeps the outbox (`lib/outboxLeader.ts`), and the next in line
+takes it over when that one closes. The others send straight away and need a connection.
+
+**Accounts.** A page belongs to one account. Its database, its outbox and its lock are named
+after the user id, and its requests carry that account's token and no cookie. Signing out marks
+the account as leaving, so nothing is written for it any more, then deletes its data
+(`lib/localData.ts`). A sign-out that was cut short is finished before the next page opens
+anything.
+
+Known limits:
+
+- An edit whose answer was lost is sent again, and counts as arriving then: it wins over one that
+  another device made in between. A create sent again after another device deleted the row brings
+  the row back. The server keeps no list of changes it has seen.
+- A second tab's changes are not ordered with those the first has queued.
+- A change leaves the outbox a moment before it streams back. A page that reloads in that moment
+  and has no connection shows it only once it has one.
+
+## Add a collection
+
+1. **Row.** In `packages/shared`, add the row's Zod schema with `timestampSchema` for the
+   server's times, and the create and update schemas derived from it. The update schema is
+   partial, `strict` and refuses an empty change. Neither has a `homeId`.
+2. **Table.** Add it to `apps/server/src/db/schema.ts` with the primary key `(homeId, id)`, so an
+   id another home uses is neither blocked nor given away, and an `updatedAt` with `$onUpdate`.
+   Run `./scripts/dev.sh generate` and commit what it writes. One branch at a time may do this.
+3. **Writes.** Add `routes/<name>.ts` behind `requireHome`, and mount it in `app.ts`. Every query
+   filters on `c.get('homeId')`. Return `currentTxid(tx)` from inside the transaction. A create
+   that finds its id, and a delete that finds nothing, answer `{ txid: null }`; an edit that finds
+   nothing answers 404. An edit writes only the fields it was sent, and touches the row even when
+   they are what it had, or the device waits for a transaction that never streams.
+4. **Shape.** Add it to `SHAPES` with an explicit column list and the membership filter. Include
+   every key column, which Electric names rows by, and `updated_at`, so that such an edit streams.
+5. **Collection.** In `lib/collections.ts`, add it with `schemaVersion` 1, its key in
+   `writableCollections` and its requests in `writers`. Build requests in `lib/writeRequests.ts`
+   from the mutation's fields alone.
+6. **Operations.** Add `lib/<name>.ts` with functions that call `write()`, as `lib/categories.ts`
+   does, with ids from `uuidv7()`. Make one change per `write()` where you can: changes in one
+   `write()` are sent as separate requests, and the device undoes them all when one is refused.
+7. **Tests.** Add the collection to `sync.integration.test.ts` (isolation, replay, last write
+   wins), to `writeRequests.test.ts`, and to an E2E spec that edits it offline.
+
+Import `lib/collections` only from components the router loads lazily, never from a route's
+`beforeLoad`, `main.tsx` or the sign-in page. Loading it opens the account's data.
+
+## Change a collection
+
+- Changing the columns a shape syncs needs a higher `schemaVersion`. Devices then drop their copy
+  of that collection and sync it again. Queued writes are kept apart and are still sent.
+- A queued write outlives updates of the app. Never rename a collection's `id` or its key in
+  `writableCollections`, and keep the request builders able to read rows of the shape an earlier
+  version queued: a change they cannot read is dropped, with a notice.
+- A request or an answer that older clients cannot use needs a higher protocol version
+  (`packages/shared/src/protocol.ts`).
+- Collections sync eagerly. `saveInOrder` in `lib/localStore.ts` counts on it.
+
+## Test it
+
+- `e2e/sync*.spec.ts` drive the development stack. It has no service worker, so they cut off
+  `/api` and leave the app's files reachable.
+- `./scripts/dev.sh production-smoke` also runs `scripts/production-offline.mjs` against the
+  production image: opening offline, queueing, a lost answer, an update and the content security
+  policy. Add `E2E_FIREFOX=1` to run it in Firefox too.
+- Browsers give OPFS, Web Locks and service workers only to `https://` and `localhost`. On a
+  stack's other addresses rows are kept in memory, a lone tab takes about ten seconds to get the
+  outbox, and the app does not open offline. Use `http://localhost:<port>` to try those.
+- Over HTTP, development polls shapes once a second, because long polls would use up the
+  browser's six connections to the server. Production holds them open, so serve it over HTTP/2.

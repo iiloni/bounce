@@ -3,27 +3,31 @@
 Bounce is a self-hosted, offline-first tracker for recurring chores and maintenance. It is a
 companion to [Catch](https://github.com/iiloni/catch) (notes) and
 [Throw](https://github.com/iiloni/throw) (projects): the same design language and stack, with
-its own repository, server, accounts and data. It ships as a web app; an installable PWA and a
-Capacitor Android app from the same code come later.
+its own repository, server, accounts and data. It ships as a web app and an installable PWA; a
+Capacitor Android app from the same code comes later.
 
 Read `docs/spec.md` before building a feature: it says what the product is and what is out
 of scope. Read `docs/decisions/` and `docs/data-model.md` before changing architecture. If a
 decision or the spec no longer holds, update it in the same change rather than working around
-it.
+it. Read `docs/sync.md` before adding or changing a synced collection.
 
 ## What exists
 
-The stack, CI and accounts, ported from Throw. The server has Better Auth with bearer tokens,
-registration (`open` or `closed`), invite links, user administration, the protocol gate and the
-hidden home: signup makes the account, its `homes` row and its membership in one transaction
-(`auth.ts`). The web app has sign-in and sign-up, several accounts per device at `/u/<n>` with the
-switcher, and settings with an account page and an admin's users page. The home page is a
-placeholder that shows `GET /api/home`.
+The stack, CI, accounts and offline sync, ported from Throw. The server has Better Auth with
+bearer tokens, registration (`open` or `closed`), invite links, user administration, the protocol
+gate and the hidden home: signup makes the account, its `homes` row and its membership in one
+transaction (`auth.ts`). The web app has sign-in and sign-up, several accounts per device at
+`/u/<n>` with the switcher, and settings with an account page and an admin's users page.
 
-The only tables are Better Auth's, `invites`, `homes` and `home_members`. Electric runs in every
-stack, but nothing syncs. There are no trackers, no device database or outbox, no service worker
-and no Android project. Update this section as those land, rather than describing what is
-planned.
+Two collections sync: `homes`, whose time zone can be edited, and `categories`. The server has
+the shape proxy and their write routes; the device has a SQLite database and an outbox per
+account, and the sync indicator (`docs/sync.md`). The app is a PWA that opens offline and offers
+updates. The home page is a placeholder: the home's time zone and the plainest list that can add,
+rename and delete categories.
+
+The only tables are Better Auth's, `invites`, `homes`, `home_members` and `categories`. There are
+no trackers, tags or completions, no search, no push and no Android project. Update this section
+as those land, rather than describing what is planned.
 
 The time engine is in `packages/shared/src/engine`: schedules, occurrences, windows, tracker
 state, completion targets and Home Freshness % (ADRs 0003 to 0006). Nothing calls it yet.
@@ -37,7 +41,7 @@ state, completion targets and Home Freshness % (ADRs 0003 to 0006). Nothing call
 | `packages/shared` | Zod schemas, types and pure helpers used by both apps. Exported as TypeScript source (no build step). |
 | `e2e` | Playwright tests that drive the real app against the dev stack. |
 | `scripts` | Development stacks, worktrees and the CI gate, with their tests. |
-| `docs` | The spec, decisions, data model, and the CI and review guides. |
+| `docs` | The spec, decisions, data model, and the sync, CI and review guides. |
 
 ## Names
 
@@ -68,7 +72,8 @@ checkout's stack. Never hard-code container or project names.
   against this worktree's stack. Select the affected specs or cases; see the E2E policy below.
 - `./scripts/dev.sh generate`: create a migration after editing `apps/server/src/db/schema.ts`.
   Commit the generated SQL, snapshot and journal.
-- `./scripts/dev.sh production-smoke`: build and boot a disposable production image.
+- `./scripts/dev.sh production-smoke`: build and boot a disposable production image, and use it
+  offline in a browser.
 - `./scripts/dev.sh logs app`, `psql`, `shell`, `seed`, `reset -y`: see `./scripts/dev.sh help`.
 - `pnpm format` (host): apply Biome formatting and import sorting.
 
@@ -246,6 +251,9 @@ checkout's stack. Never hard-code container or project names.
   Use `!` or a `BREAKING CHANGE:` footer for breaking changes.
 - TypeScript strict everywhere. No `any`; validate unknown data with Zod.
 - Request and response shapes come from `packages/shared`. Do not redeclare them in an app.
+- Read synced rows from their collection and change them through `write()`
+  (`apps/web/src/lib/collections.ts`), from an operation in `lib/<name>.ts`. Every write is
+  replay-safe, and the last one wins per field: there is no refusal log to port.
 - Only `packages/shared/src/engine` turns an instant into a date in the home's time zone
   (`dateInZone`) or does date math. Elsewhere, pass dates as `YYYY-MM-DD` text and call it; add a
   helper there if one is missing. Never store the tracker state it computes (`docs/data-model.md`
@@ -285,14 +293,28 @@ a shared package: the apps release independently.
   that uses `db` there is not rolled back with the account.
 - A page belongs to one account for its whole life (`lib/auth.ts`). Changing account is a full
   page load, and routes never see the `/u/<n>` prefix: use `accountPath` for a full load.
-- `lib/localData.ts` is where signing out will clear what the device keeps for an account. It is
-  empty until something is kept.
+- `lib/localData.ts` clears what the device keeps for an account. Anything new that a device
+  keeps per account is named after the user id and deleted there.
+- Loading `lib/collections` opens the account's database and outbox. Import it only from
+  components the router loads lazily: anything else would open them on the sign-in page, or before
+  `finishSignOuts` has deleted what a signed-out account left.
+- The outbox gives up on errors whose message names a 4xx. Retried errors keep their fixed messages
+  (`classifyWriteError`).
+- Electric names the rows of a shape by its key columns, so `home_id` is synced with `categories`;
+  devices drop it. An edit that changes nothing must still touch `updated_at`, or the device waits
+  for a transaction that never streams.
+- `patches/` carries a fix to the SQLite persistence: a collection reset by a `schemaVersion` bump
+  must also forget where it was in its shape.
+- The service worker exists only in a production build. `scripts/production-offline.mjs`, which
+  `production-smoke` runs, is its test.
+- Browsers give OPFS, Web Locks and service workers only to HTTPS and localhost. On a stack's
+  other addresses rows stay in memory and the app does not open offline.
 - `.pnpmfile.mjs` drops Better Auth's optional peers on build tools. Without it their native
   binaries end up in the production image, whose build refuses them.
 - The production server sends a content security policy (`lib/securityHeaders.ts`) that
   Vite's dev server does not. A script, frame or request to another origin works in
   development and is blocked in production until the policy allows it. Its WebAssembly and
-  data URL allowances are for the device database, which is not here yet.
+  data URL allowances are for the device database.
 - An E2E test that only uses `request` is tagged `@api` and runs once in the `api` project
   instead of once per layout. The `android` project is Chromium with a phone viewport.
 - Traces slow every E2E test, so only the rerun of a failed test records one
