@@ -135,7 +135,8 @@ The device sets `startsOn`:
 - At creation it is the day after Last Done, so an occurrence on that day counts as handled;
   or today for Unknown / Never.
 - Changing the rule, or switching to `fixed_calendar`, sets it to today, so the new rule
-  does not invent past misses. Changing only the windows leaves it alone.
+  does not invent past misses. Changing only the windows leaves it alone. A completion from
+  before that still satisfies an occurrence its `dueOn` names.
 
 ## Completion
 
@@ -179,12 +180,15 @@ Duplicates follow their primary. Later ones are left alone. Recomputing uses the
 current schedule; a calendar completion dated before `startsOn` keeps what it has.
 
 - The next one is the first on a later date: those on the changed one's own date are its
-  duplicates, or it is theirs. It is judged again only when what it is judged by has changed,
-  so a duplicate added, removed or given another time of day leaves all else alone.
-- A duplicate whose primary is removed becomes the primary and is judged. When an edit takes
-  its primary to another date, it keeps what it has.
-- A completion moved onto a date that has one is its duplicate or its primary, and the date is
-  judged again if it was moved from an earlier one.
+  duplicates, or it is theirs.
+- A date that has a completion is judged again only when what it is judged by has changed: the
+  previous completion date on a `relative` tracker, the occurrences done before it and when
+  on a calendar one. So adding or removing one of two completions on a date, or editing its
+  time of day, leaves all else alone, and so does a tap that satisfies nothing.
+- A completion moved onto a date that has one shares that date's target, which is judged again
+  if the move changed what it is judged by.
+- A completion that was a duplicate of the `initial` entry is judged when the entry is removed.
+  When an edit moves a primary to another date, its duplicates keep what they have.
 - Before `startsOn`, a new completion takes what its date has, or null. One moved there from a
   tracked date no longer satisfies anything.
 

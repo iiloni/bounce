@@ -126,7 +126,8 @@ export function curve(
   interval: number,
   tracker: Pick<EngineTracker, 'leadDays' | 'escalation'>,
 ) {
-  if (elapsed > interval) {
+  // On the due date both are 0, also with no lead window to be a share of.
+  if (elapsed >= interval) {
     const scale = ESCALATION_K[tracker.escalation] * Math.sqrt(interval);
     return { lead: 0, severity: 1 - decay((elapsed - interval) / scale) };
   }
@@ -219,7 +220,7 @@ export function trackerState(
   const last = lastCompletedOn(completions);
   switch (tracker.scheduleType) {
     case 'relative': {
-      if (last === null) return NEVER_LOGGED;
+      if (last === null) return { ...NEVER_LOGGED };
       const start = toDay(last);
       const due = relativeDueDay(tracker.schedule, start);
       return {

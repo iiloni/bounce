@@ -84,7 +84,7 @@ describe('Home Freshness %', () => {
   const weighed = (
     freshness: number | null,
     priority: Priority = 'normal',
-    deletedAt: Date | null = null,
+    deletedAt: Date | string | null = null,
   ) => ({
     tracker: { priority, deletedAt },
     state: { freshness },
@@ -101,7 +101,7 @@ describe('Home Freshness %', () => {
 
   it('leaves out deleted and never-completed trackers, and has no value without any', () => {
     expect(homeFreshness([])).toBeNull();
-    expect(homeFreshness([weighed(null), weighed(0.2, 'high', new Date(0))])).toBeNull();
+    expect(homeFreshness([weighed(null), weighed(0.2, 'high', '2026-11-29T00:00:00Z')])).toBeNull();
     expect(homeFreshness([weighed(1), weighed(null), weighed(0, 'high', new Date(0))])).toBe(100);
     const state = trackerState(every(7, 'day'), [], '2026-11-29');
     expect(homeFreshness([{ tracker: { priority: 'normal', deletedAt: null }, state }])).toBeNull();

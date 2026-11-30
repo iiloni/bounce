@@ -32,7 +32,7 @@ export function compareNeedsBounce(a: RankedTracker, b: RankedTracker): number {
 const compareText = (a: string, b: string) => (a === b ? 0 : a < b ? -1 : 1);
 
 export interface WeighedTracker {
-  tracker: { priority: Priority; deletedAt: unknown };
+  tracker: { priority: Priority; deletedAt: Date | string | null };
   state: Pick<TrackerState, 'freshness'>;
 }
 
@@ -44,7 +44,7 @@ export function homeFreshness(trackers: Iterable<WeighedTracker>): number | null
   let total = 0;
   let weights = 0;
   for (const { tracker, state } of trackers) {
-    if (tracker.deletedAt !== null || state.freshness === null) continue;
+    if (tracker.deletedAt || state.freshness === null) continue;
     const lost = 1 - state.freshness;
     const weight = PRIORITY_WEIGHT[tracker.priority] * (1 + LOST_FRESHNESS_WEIGHT * lost);
     total += weight * state.freshness;

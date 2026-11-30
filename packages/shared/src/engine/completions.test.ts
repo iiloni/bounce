@@ -114,6 +114,41 @@ describe('targets of a relative tracker', () => {
   });
 });
 
+describe('targets of a relative tracker after a schedule edit', () => {
+  const rows = logAll(every(14, 'day'), ['2026-11-01', '2026-11-15', '2026-11-29']);
+  const edited = every(1, 'month');
+
+  it('stay when the previous date does', () => {
+    const early = { id: 'early', completedAt: at('2026-11-15T06:00:00Z') };
+    const twice = log(edited, rows, '2026-11-15', early);
+    expect(targets(twice)).toEqual({ ...targets(rows), early: '2026-11-15' });
+    for (const id of ['early', '2026-11-15']) {
+      expect(recomputeCompletions(edited, twice, { type: 'remove', id }).others).toEqual([]);
+    }
+  });
+
+  it('change only on the date one is moved onto, when that loses its previous date', () => {
+    const before = logAll(every(14, 'day'), [
+      '2026-11-01',
+      '2026-11-08',
+      '2026-11-15',
+      '2026-11-29',
+    ]);
+    const moved = apply(edited, before, {
+      type: 'edit',
+      id: '2026-11-08',
+      completedOn: '2026-11-15',
+      completedAt: at('2026-11-15T20:00:00Z'),
+    });
+    expect(targets(moved)).toEqual({
+      '2026-11-01': null,
+      '2026-11-08': '2026-12-01',
+      '2026-11-15': '2026-12-01',
+      '2026-11-29': '2026-11-29',
+    });
+  });
+});
+
 // ADR 0005, "Later changes", and the recompute rules of the data model.
 describe('targets of a calendar tracker', () => {
   const rent = tracker(monthly([1]));
@@ -203,34 +238,54 @@ describe('targets of a calendar tracker', () => {
     expect(others).toEqual([{ id: '2026-12-03', dueOn: '2026-12-01', outsideWindow: false }]);
   });
 
-  it('judge the next again when a second one on a date changes what that date was for', () => {
+  it('keep what a date was for when its windows are edited, whatever else is logged', () => {
     const rows = ['2026-12-01', '2026-12-03', '2026-12-20'].reduce(
       (list, date) => log(rent, list, date),
       november,
     );
     expect(targets(rows)).toMatchObject({ '2026-12-03': 'null!', '2026-12-20': '2027-01-01' });
-    // With a wider early window, an earlier time on Dec 3 is judged and is for Jan 1.
-    const wide = tracker(monthly([1], { earlyDays: 30 }));
-    const early = { id: 'early', completedAt: at('2026-12-03T06:00:00Z') };
-    expect(targets(log(wide, rows, '2026-12-03', early))).toMatchObject({
-      early: '2027-01-01',
-      '2026-12-03': '2027-01-01',
-      '2026-12-20': 'null!',
-    });
-    // A later time is a duplicate of the stray tap and changes nothing.
-    const late = { id: 'late', completedAt: at('2026-12-03T20:00:00Z') };
-    expect(targets(log(wide, rows, '2026-12-03', late))).toEqual({
-      ...targets(rows),
-      late: 'null!',
-    });
-    // Nor does one moved there from a later date, which Dec 3 was never judged by.
-    const moved = apply(wide, rows, {
-      type: 'edit',
-      id: '2026-12-20',
-      completedOn: '2026-12-03',
-      completedAt: late.completedAt,
-    });
-    expect(targets(moved)).toEqual({ ...targets(rows), '2026-12-20': 'null!' });
+    for (const earlyDays of [5, 30]) {
+      const edited = tracker(monthly([1], { earlyDays }));
+      // A tap that satisfies nothing, its undo, and a stray one removed.
+      const stray = log(edited, rows, '2026-12-10', { id: 'stray' });
+      if (earlyDays === 5) {
+        expect(targets(stray)).toEqual({ ...targets(rows), stray: 'null!' });
+        expect(trackerState(edited, stray, '2026-12-21').dueOn).toBe('2027-02-01');
+        expect(apply(edited, stray, { type: 'remove', id: 'stray' })).toEqual(rows);
+      }
+      const removed = apply(edited, rows, { type: 'remove', id: '2026-12-03' });
+      expect(removed).toEqual(rows.filter(({ id }) => id !== '2026-12-03'));
+
+      // A second one on a date, before or after the first, shares its target.
+      for (const hour of ['06', '20']) {
+        const completedAt = at(`2026-12-20T${hour}:00:00Z`);
+        const twice = log(edited, rows, '2026-12-20', { id: 'twice', completedAt });
+        expect(targets(twice)).toEqual({ ...targets(rows), twice: '2027-01-01' });
+        // Either can go, or move to another time of day.
+        for (const id of ['2026-12-20', 'twice']) {
+          const change = { type: 'remove', id } as const;
+          expect(recomputeCompletions(edited, twice, change).others).toEqual([]);
+          for (const time of ['01', '23']) {
+            const retimed = apply(edited, twice, {
+              type: 'edit',
+              id,
+              completedOn: '2026-12-20',
+              completedAt: at(`2026-12-20T${time}:00:00Z`),
+            });
+            expect(targets(retimed)).toEqual(targets(twice));
+          }
+        }
+        // One moved there from a later date shares it too.
+        const late = log(edited, rows, '2027-02-20', { id: 'late' });
+        const moved = apply(edited, late, {
+          type: 'edit',
+          id: 'late',
+          completedOn: '2026-12-20',
+          completedAt,
+        });
+        expect(targets(moved)).toEqual({ ...targets(rows), late: '2027-01-01' });
+      }
+    }
   });
 
   it('keep the history of another rule', () => {
@@ -447,6 +502,18 @@ describe('what a tap would do', () => {
       nextDueOn: '2026-12-01',
     });
     expect(completionOutcome(to, rows, '2026-11-29', '2026-11-29').kind).toBe('initial');
+  });
+
+  it('is read from what was stored after a switch of schedule type', () => {
+    const stray = [row('2026-12-03', { dueOn: null, outsideWindow: true }, { id: 'stray' })];
+    const kind = (to: EngineTracker, rows: EngineCompletion[], id: string) =>
+      completionOutcome(to, rows, id, '2026-12-10').kind;
+    expect(kind(rent, stray, 'stray')).toBe('satisfiesNothing');
+    expect(kind(every(14, 'day'), stray, 'stray')).toBe('satisfiesNothing');
+    // A first relative completion and a tap before startsOn are stored alike.
+    const first = [row('2026-12-03', null, { id: 'first' })];
+    expect(kind(every(14, 'day'), first, 'first')).toBe('satisfies');
+    expect(kind(rent, first, 'first')).toBe('satisfiesNothing');
   });
 
   it('is told the same before and after, and the preview changes nothing', () => {

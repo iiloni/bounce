@@ -1,6 +1,14 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { occurrenceAfter, occurrenceAtOrBefore, occurrencesBetween } from './occurrences';
+import { toDay } from './dates';
+import {
+  compileRule,
+  occurrenceAfter,
+  occurrenceAtOrBefore,
+  occurrencesBetween,
+  ruleAfter,
+  ruleAtOrBefore,
+} from './occurrences';
 import type { FixedCalendarSchedule } from './schedule';
 import { calendarSchedules, dates, holds } from './testing/arbitraries';
 import { daily, monthly, nthWeekday, weekly, yearly } from './testing/builders';
@@ -118,7 +126,6 @@ describe('occurrences', () => {
 
   it('reaches far dates from a far anchor without walking there', () => {
     const rule = daily({ anchor: '1900-01-01', startsOn: '1900-01-01', interval: 7 });
-    const before = performance.now();
     expect(occurrenceAfter(rule, '2999-12-31')).toBe('3000-01-06');
     expect(occurrenceAtOrBefore(rule, '2999-12-31')).toBe('2999-12-30');
     expect(
@@ -130,7 +137,25 @@ describe('occurrences', () => {
     expect(occurrenceAfter(yearly('2999-12-31', { interval: 999 }), '2999-12-31')).toBe(
       '3998-12-31',
     );
-    expect(performance.now() - before).toBeLessThan(50);
+  });
+
+  it('looks at two periods at most for each', () => {
+    holds(
+      fc.property(calendarSchedules, dates(300_000), (schedule, date) => {
+        const rule = compileRule(schedule);
+        let looked = 0;
+        const counted = {
+          ...rule,
+          datesIn: (period: number) => {
+            looked += 1;
+            return rule.datesIn(period);
+          },
+        };
+        ruleAfter(counted, toDay(date));
+        ruleAtOrBefore(counted, toDay(date));
+        expect(looked).toBeLessThanOrEqual(4);
+      }),
+    );
   });
 
   it('agrees with asking every day whether it is one', () => {

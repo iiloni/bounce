@@ -346,14 +346,16 @@ describe('windows in general', () => {
           if (state.status !== 'neverLogged') expect(state.missedOn).toBe(expected.missedOn);
           expect(missedOccurrences(rule, rows, on)).toEqual(expected.misses);
 
-          const earlier = rows.map((each, index) =>
+          // A date that has completions shares what they have.
+          const others = rows.filter(({ completedOn }) => completedOn !== on);
+          const earlier = others.map((each, index) =>
             row(each.completedOn, each.dueOn, { id: `${index}` }),
           );
           const own = recomputeCompletions(to, earlier, {
             type: 'add',
             completion: row(on, null, { id: 'tap', completedAt: new Date(0) }),
           }).own;
-          if (on >= rule.startsOn) expect(own).toEqual(tap(rule, rows, on));
+          if (on >= rule.startsOn) expect(own).toEqual(tap(rule, others, on));
         },
       ),
       600,

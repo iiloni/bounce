@@ -75,6 +75,33 @@ function judge(
   }
 }
 
+/**
+ * All that `judge` goes by besides the schedule, as text to compare: the last date of a relative
+ * tracker, or the occurrences of a calendar one that are done and when each last was.
+ */
+function judgedBy(
+  tracker: TrackerSchedule,
+  completions: readonly CompletedTarget[],
+  on: CalendarDate,
+): string {
+  const earlier = completions.filter(({ completedOn }) => completedOn < on);
+  switch (tracker.scheduleType) {
+    case 'relative':
+      return lastCompletedOn(earlier) ?? '';
+    case 'fixed_calendar': {
+      const done = new Map<CalendarDate, CalendarDate>();
+      for (const { dueOn, completedOn } of earlier) {
+        if (dueOn === null || dueOn < tracker.schedule.startsOn) continue;
+        if (completedOn > (done.get(dueOn) ?? '')) done.set(dueOn, completedOn);
+      }
+      return [...done]
+        .map((pair) => pair.join())
+        .sort()
+        .join(' ');
+    }
+  }
+}
+
 export type CompletionChange =
   | { type: 'add'; completion: Omit<EngineCompletion, keyof CompletionTarget> }
   /** A new date or time. `zone`, `timeKnown` and the note change no target. */
@@ -98,8 +125,8 @@ const sameTarget = (a: CompletionTarget, b: CompletionTarget) =>
  *
  * Only the changed completion and the next one are judged again, with the schedule as it is
  * now (`docs/data-model.md`). The next one is the first on a later date: those on the changed
- * one's own date are its duplicates, or it is theirs. It is judged only when what it is judged
- * by has changed, which a duplicate never does.
+ * one's own date are its duplicates, or it is theirs, and share what that date is for. A date
+ * that has a completion is judged again only when what it is judged by has changed.
  */
 export function recomputeCompletions(
   tracker: TrackerSchedule,
@@ -138,37 +165,29 @@ export function recomputeCompletions(
     }
   };
 
-  /** Whether a date now says something else about the schedule. */
-  const saysOtherwise = (date: CalendarDate) => {
-    const was = on(stored, date);
-    const is = on(rows, date);
-    const dueOn = (group: EngineCompletion[]) => group.find((row) => row.dueOn)?.dueOn;
-    return (was.length === 0) !== (is.length === 0) || dueOn(was) !== dueOn(is);
-  };
+  /** Whether the change altered what a date is judged by. */
+  const isAffected = (date: CalendarDate) =>
+    judgedBy(tracker, stored, date) !== judgedBy(tracker, rows, date);
 
-  const place = (changed ?? before!).completedOn;
   // The date an edit took it from. Its duplicates there keep their target.
+  const place = (changed ?? before!).completedOn;
   const left = before && before.completedOn !== place ? before.completedOn : null;
   if (left) settle(left, on(rows, left)[0] ?? NO_TARGET);
-  const leavesOtherwise = (date: CalendarDate) =>
-    left !== null && left < date && saysOtherwise(left);
 
   const [oldPrimary] = on(stored, place);
-  const [newPrimary] = on(rows, place);
   if (!isTracked(place)) {
     // Another rule's history. A date there, or a completion moved within it, keeps its target.
     const moved = before && !isTracked(before.completedOn) ? before : NO_TARGET;
     settle(place, oldPrimary ?? moved);
-  } else if (newPrimary && (newPrimary.id !== oldPrimary?.id || leavesOtherwise(place))) {
-    settle(place, judge(tracker, rows, place));
-  } else if (oldPrimary) {
+  } else if (oldPrimary && !oldPrimary.initial && !isAffected(place)) {
+    // Whichever of its completions is now the first, the date is for what it was for.
     settle(place, oldPrimary);
+  } else {
+    settle(place, judge(tracker, rows, place));
   }
 
   const next = rows.find((row) => row.completedOn > place)?.completedOn;
-  if (next && isTracked(next) && (saysOtherwise(place) || leavesOtherwise(next))) {
-    settle(next, judge(tracker, rows, next));
-  }
+  if (next && isTracked(next) && isAffected(next)) settle(next, judge(tracker, rows, next));
 
   const targets = new Map(stored.map((row) => [row.id, row]));
   return {
@@ -182,7 +201,9 @@ export function recomputeCompletions(
 export interface CompletionOutcome {
   /**
    * `satisfies`: it counts for `dueOn`, and is flagged when `outsideWindow`. A relative
-   * tracker's first completion has no `dueOn` and counts all the same.
+   * tracker's first completion has no `dueOn` and counts all the same. Nothing stored tells it
+   * from a tap before `startsOn`, so a tracker that is now a calendar one reads both as
+   * `satisfiesNothing`.
    *
    * `duplicate`: the date already has a completion, and it shares that one's target.
    *
@@ -210,7 +231,9 @@ export function completionOutcome(
   let kind: CompletionOutcome['kind'] = 'satisfies';
   if (initial) kind = 'initial';
   else if (found.duplicate) kind = 'duplicate';
-  else if (tracker.scheduleType === 'fixed_calendar' && dueOn === null) kind = 'satisfiesNothing';
+  else if (dueOn === null && (outsideWindow || tracker.scheduleType === 'fixed_calendar')) {
+    kind = 'satisfiesNothing';
+  }
   return { kind, dueOn, outsideWindow, nextDueOn: currentDueOn(tracker, completions, today) };
 }
 

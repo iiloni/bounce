@@ -81,9 +81,11 @@ export type TrackerSchedule = z.infer<typeof trackerScheduleSchema>;
 export const scheduleTypeSchema = z.enum(['relative', 'fixed_calendar']);
 export type ScheduleType = z.infer<typeof scheduleTypeSchema>;
 
+/** A lead time in days, or null for the default. */
+export const leadDaysSchema = z.number().int().min(1).max(365).nullable();
+
 /** What the engine reads of a tracker. */
 export type EngineTracker = TrackerSchedule & {
-  /** The lead time, or null for the default. */
-  leadDays: number | null;
+  leadDays: z.infer<typeof leadDaysSchema>;
   escalation: Escalation;
 };

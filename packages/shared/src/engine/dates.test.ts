@@ -175,8 +175,16 @@ describe('the date in a zone', () => {
     expect(() => dateInZone(0, zone)).toThrow(RangeError);
   });
 
+  it('reaches both ends of the range', () => {
+    expect(dateInZone(Date.UTC(1900, 0, 1), 'UTC')).toBe('1900-01-01');
+    expect(dateInZone(Date.UTC(1899, 11, 31, 20), 'Etc/GMT-12')).toBe('1900-01-01');
+    expect(dateInZone(Date.UTC(3000, 0, 1, 4), 'Etc/GMT+12')).toBe('2999-12-31');
+    expect(() => dateInZone(Date.UTC(1899, 11, 31, 20), 'UTC')).toThrow(RangeError);
+  });
+
   it('refuses an instant that has no date to show', () => {
-    for (const instant of [Number.NaN, 8.64e15, -8.64e15, Date.UTC(1899, 11, 1)]) {
+    const years = [Date.UTC(1899, 11, 1), Date.UTC(3000, 0, 2), Date.UTC(-2025, 5, 1)];
+    for (const instant of [Number.NaN, 8.64e15, -8.64e15, ...years]) {
       expect(() => dateInZone(instant, 'UTC')).toThrow(RangeError);
     }
     expect(() => dateInZone(new Date('nonsense'), 'UTC')).toThrow(RangeError);

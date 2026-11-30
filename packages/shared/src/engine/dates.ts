@@ -137,6 +137,12 @@ export function weekdayOf(date: CalendarDate): Weekday {
   return dayWeekday(toDay(date));
 }
 
+/**
+ * More than there are zones. Their names are accepted in any case and a client sends its own, so
+ * without a limit the server could be made to keep a formatter for every spelling.
+ */
+const MAX_FORMATTERS = 1000;
+
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function formatter(timeZone: string) {
@@ -152,6 +158,7 @@ function formatter(timeZone: string) {
       month: '2-digit',
       day: '2-digit',
     });
+    if (formatters.size >= MAX_FORMATTERS) formatters.clear();
     formatters.set(timeZone, format);
   }
   return format;
@@ -164,6 +171,11 @@ function formatter(timeZone: string) {
  * Throws a `RangeError` for an unknown zone, an invalid instant, or one outside 1900 to 2999.
  */
 export function dateInZone(instant: Date | number, timeZone: string): CalendarDate {
+  // Years before 1 are printed without their era, and 2026 BC would pass for 2026.
+  const instantYear = new Date(instant).getUTCFullYear();
+  if (!(instantYear >= FIRST_YEAR - 1 && instantYear <= LAST_YEAR + 1)) {
+    throw new RangeError(`Instant out of range: ${Number(instant)}`);
+  }
   let year = '';
   let month = '';
   let dayOfMonth = '';

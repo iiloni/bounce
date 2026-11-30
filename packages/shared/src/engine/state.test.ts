@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ESCALATION_K } from './constants';
 import { dateInZone } from './dates';
 import { occurrenceAfter } from './occurrences';
+import { leadDaysSchema } from './schedule';
 import { currentDueOn, curve, decay, trackerState } from './state';
 import { dates, holds, relativeTrackers, trackers } from './testing/arbitraries';
 import { daily, every, log, monthly, row, tracker, weekly, yearly } from './testing/builders';
@@ -177,6 +178,13 @@ describe('fixed calendars', () => {
     });
   });
 
+  it('take an early relative completion for the occurrence it was due on', () => {
+    // Done Nov 29 for Dec 1, then switched to the 1st of the month.
+    const rows = [row('2026-11-29', '2026-12-01')];
+    const to = tracker(monthly([1], { startsOn: '2026-11-30' }));
+    expect(trackerState(to, rows, '2026-11-30').dueOn).toBe('2027-01-01');
+  });
+
   it('hold up far in the past and the future', () => {
     const rule = weekly([0], { startsOn: '1900-01-01', anchor: '1900-01-01' });
     expect(trackerState(tracker(rule), [], '2999-12-31')).toMatchObject({
@@ -216,6 +224,19 @@ describe('lead time', () => {
     expect(opensAt(365)).toBe(0);
   });
 
+  it('is never a division by zero', () => {
+    for (const leadDays of [0, 1, 14]) {
+      expect(
+        trackerState(every(14, 'day', { leadDays }), [row('2026-11-01')], '2026-11-15'),
+      ).toMatchObject({ status: 'dueToday', lead: 0, severity: 0, freshness: 0.5 });
+    }
+    expect(leadDaysSchema.safeParse(0).success).toBe(false);
+    for (const days of [null, 1, 365]) expect(leadDaysSchema.parse(days)).toBe(days);
+    for (const days of [366, 1.5, Number.NaN]) {
+      expect(leadDaysSchema.safeParse(days).success).toBe(false);
+    }
+  });
+
   it('follows a schedule edit at once', () => {
     const rows = [row('2026-11-01', '2026-10-30')];
     expect(trackerState(every(30, 'day'), rows, '2026-11-20').phase).toBe('fresh');
@@ -246,6 +267,9 @@ describe('never logged', () => {
       freshness: null,
     });
     expect(currentDueOn(every(14, 'day'), [], '2026-11-29')).toBeNull();
+    // Each is its own object, for a caller that adds to it.
+    const again = trackerState(every(14, 'day'), [], '2026-11-29');
+    expect(again).not.toBe(trackerState(every(14, 'day'), [], '2026-11-29'));
   });
 
   it('reads the same on a calendar until its first occurrence is overdue', () => {
