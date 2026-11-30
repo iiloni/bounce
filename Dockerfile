@@ -45,4 +45,4 @@ COPY --from=build /workspace/apps/server/drizzle ./drizzle
 COPY --from=build /workspace/apps/web/dist ./web
 USER node
 EXPOSE 3000
-CMD ["sh", "-c", "node dist/db/migrate.mjs && node dist/index.mjs"]
+CMD ["sh", "-c", "node dist/db/migrate.mjs && exec node dist/index.mjs"]

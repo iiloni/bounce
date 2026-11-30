@@ -64,6 +64,6 @@ test('dependencies and build output do not block removing a worktree', () => {
 });
 
 test('signing keys and local settings still block removing a worktree', () => {
-  const protectedFiles = ['.env', '.env.local', 'release.keystore', 'apps/web/upload.jks'];
+  const protectedFiles = ['.env', '.env.production', 'release.keystore', 'apps/web/upload.jks'];
   assert.deepEqual(unexpectedIgnored(protectedFiles).sort(), protectedFiles.sort());
 });

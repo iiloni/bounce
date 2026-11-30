@@ -51,8 +51,8 @@ Then run the specs your change affects:
 ./scripts/dev.sh e2e e2e/app.spec.ts --grep "reaches the server" --workers=1
 ```
 
-The full suite runs in CI before a merge, so it is not a routine local check. Runs take a lock
-shared by all of Bounce's worktrees on the machine and need `flock`.
+The full suite runs in CI before a merge, so it is not a routine local check. With
+`flock` installed, runs take turns with Bounce's other worktrees on the machine.
 
 ## Pull requests
 
@@ -71,4 +71,4 @@ docker compose up -d --build --wait
 ```
 
 It serves on port 3200 by default. Nothing is published yet, so a checkout has to build its own
-image. A build is on the `dev` channel unless `BOUNCE_CHANNEL` names `stable` or `preview`.
+image. A build is on the `dev` channel unless `BOUNCE_CHANNEL` in `.env` names `stable` or `preview`.

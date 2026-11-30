@@ -15,7 +15,7 @@ function RootError({ error, reset }: ErrorComponentProps) {
       <button
         type="button"
         onClick={reset}
-        className="rounded-md bg-primary px-4 py-2 text-primary-foreground text-sm"
+        className="min-h-11 rounded-md bg-primary px-5 font-medium text-primary-foreground text-sm"
       >
         Try again
       </button>

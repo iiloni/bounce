@@ -90,8 +90,8 @@ gh pr comment <number> --body '@cubic-dev-ai incremental review'
 
 Apply the label through the GitHub UI, a normal `gh` login, or a GitHub App/PAT.
 Labels applied with an Actions `GITHUB_TOKEN` do not start another Actions
-workflow. The workflow itself uses its built-in token only to post the review
-request; it does not check out or execute PR code, including code from forks.
+workflow. The workflow itself uses its built-in token only to check the requester and PR and to
+post the review request; it does not check out or execute PR code, including code from forks.
 Retries of the same workflow run do not post duplicate requests. Removing the
 label does not cancel a request already posted; use cubic's **Cancel AI review**
 control to stop a running review.

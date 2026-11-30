@@ -25,8 +25,10 @@ if (webDist && indexHtml !== null) {
     await next();
   });
   app.use('/*', serveStatic({ root: webDist }));
-  // Client-side routes fall back to the SPA shell.
-  app.get('*', (c) => (c.req.path.startsWith('/api/') ? c.notFound() : c.html(indexHtml)));
+  // Client-side routes fall back to the SPA shell. A missing script must not be answered with it.
+  app.get('*', (c) =>
+    /^\/(api|assets)(\/|$)/.test(c.req.path) ? c.notFound() : c.html(indexHtml),
+  );
 }
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
@@ -35,7 +37,8 @@ const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
-    server.close();
-    process.exit(0);
+    server.close(() => process.exit(0));
+    // A request that will not finish must not hold up a restart.
+    setTimeout(() => process.exit(0), 5000).unref();
   });
 }

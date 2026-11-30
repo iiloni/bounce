@@ -75,7 +75,9 @@ try {
     health.headers.get('content-security-policy'),
     "default-src 'none'; frame-ancestors 'none'",
   );
-  assert.equal((await fetch(`${base}/api/nothing`)).status, 404);
+  for (const missing of ['/api', '/api/nothing', '/assets/missing.js']) {
+    assert.equal((await fetch(base + missing)).status, 404, missing);
+  }
 
   const page = await fetch(base);
   const html = await page.text();
@@ -99,7 +101,13 @@ try {
     { capture: true },
   );
   assert.equal(migrations, 'drizzle.__drizzle_migrations');
-  console.log('PASS: production build, boot, migrations, health, web app and security headers.');
+  // Docker's stop signal reaches the server, which exits by itself instead of being killed.
+  dc(['stop', 'app']);
+  const stopped = dc(['ps', '-a', '--format', '{{.ExitCode}}', 'app'], { capture: true });
+  assert.equal(stopped, '0');
+  console.log(
+    'PASS: production build, boot, migrations, health, web app, security headers and shutdown.',
+  );
 } catch (error) {
   dc(['logs', '--tail', '80'], { allowFailure: true });
   throw error;

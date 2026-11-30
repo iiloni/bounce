@@ -76,15 +76,15 @@ random_secret() {
 init_worktree() {
     local branch slug path_hash project env_file common_dir port public_host
     env_file="$repo_root/.env.worktree"
+    common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+    exec 9>"$common_dir/bounce-worktree-allocation.lock"
+    command -v flock >/dev/null 2>&1 && flock 9
+
     if [[ -e "$env_file" ]]; then
         echo "$env_file already exists; leaving it unchanged."
         "$repo_root/scripts/dev.sh" url
         return
     fi
-
-    common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
-    exec 9>"$common_dir/bounce-worktree-allocation.lock"
-    command -v flock >/dev/null 2>&1 && flock 9
 
     branch=$(git branch --show-current)
     slug=$(slugify "${branch:-detached}")
@@ -213,7 +213,8 @@ remove_worktree() {
     git worktree remove --force "$target"
     echo "Removed worktree: $target"
     if $delete_branch && [[ -n "$branch" ]]; then
-        git branch -d "$branch"
+        # Deliberately not forced: an unmerged branch is kept, and must not stop remove-all.
+        git branch -d "$branch" || echo "Branch preserved: $branch"
     elif [[ -n "$branch" ]]; then
         echo "Branch preserved: $branch"
     fi

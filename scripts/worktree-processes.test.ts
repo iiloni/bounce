@@ -59,7 +59,8 @@ before(() => {
 after(() => {
   for (const pid of started) {
     try {
-      process.kill(pid, 'SIGKILL');
+      // Each was started detached, so it leads a group its children are in.
+      process.kill(-pid, 'SIGKILL');
     } catch {}
   }
   if (base) rmSync(base, { recursive: true, force: true });

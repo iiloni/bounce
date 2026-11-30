@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test('the page shows its name and reaches the server', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Bounce Dev' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Bounce( Preview| Dev)?$/ })).toBeVisible();
   await expect(page.getByText('Connected to the server.')).toBeVisible();
 });
 
