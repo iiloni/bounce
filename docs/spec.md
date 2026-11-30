@@ -1,0 +1,305 @@
+# Bounce: product spec
+
+Status: accepted (2026-11-29). This describes the first version (MVP).
+
+The product decisions here are locked. Items marked **(default)** were not decided by the
+owner. They are starting points that fit the rest and can change without a new decision.
+The tables and write rules are in [data-model.md](data-model.md), and the reasons are in
+[decisions](decisions/).
+
+## Purpose
+
+Bounce is a self-hosted, offline-first tracker for recurring chores and maintenance: work
+that never permanently finishes, only resets. It takes over remembering when something was
+last done and when it needs attention again.
+
+The core entity is a **tracker**. The word is deliberate: chores are the first version's
+focus, and it leaves clean terminology and design space for habits later.
+
+Bounce is built for medium-to-long intervals, from every few days to every few months: bed
+sheets, a fridge water filter, trash, rent. Frequent daily logging is not the target,
+because the logging would become a chore of its own.
+
+Bounce is a companion to Catch and Throw. It has its own repository, server, accounts,
+database and releases, and no links to either app
+([ADR 0001](decisions/0001-stack.md)).
+
+## Tone and feedback
+
+The app is professional, matter-of-fact, assistive and calm. Wording describes what
+happened ("3 days after due") and never scolds.
+
+Feedback is tactile polish only:
+
+- a crisp, spring-physics reset of the row indicator;
+- subtle haptics and sound, which can be turned off. Nothing plays for a synced change or
+  another device's completion;
+- the row leaving the queue at once;
+- a rising Home Freshness %.
+
+There is no gamification: no XP, points, badges, streaks or playful mascots.
+
+## Design constraints
+
+These come from research on behavior and ADHD. Architecture and UI proposals must keep them.
+
+1. **No brittle streaks.** Self-regulation research (Polivy and Herman, the "what-the-hell
+   effect") shows that a binary streak reset leads to abandonment after one slip. Use
+   non-linear freshness, rolling completion history and descriptive metrics. Never use a
+   punitive counter.
+2. **Counteract temporal discounting.** Chores cost effort now and pay back later. One-tap
+   completion gives immediate tactile and visual relief to bridge that gap.
+3. **Make sneaky chores salient.** Dishes announce themselves. Water filters and piles of
+   clean laundry depend on prospective memory, which fails. Pulse surfaces these cleanly,
+   without notification spam.
+4. **Prevent overwhelm without hiding urgency.** A high-consequence or steeply escalating
+   overdue tracker looks clearly urgent. Low-consequence drift stays visually restrained.
+   Avoid walls of uniform red badges, judgmental framing and unsolicited recalibration
+   prompts.
+5. **Allow for time blindness, at low friction.** Always pair relative elapsed time
+   (`18d / 14d`) with concrete dates (`Last: Nov 8`). Optional Duration and Energy counter
+   task-size distortion. They stay low-key and lay groundwork for later ADHD modes.
+
+## Schedules
+
+Each tracker has an explicit `schedule_type`. The first version has two; a later
+`rolling_frequency` (for example 3 times a week) must fit without breaking migrations.
+
+| Type | Next due | Delaying shifts the next cycle |
+| --- | --- | --- |
+| `relative` (Bounce timer) | N days, weeks or months after the date it was actually done | Yes |
+| `fixed_calendar` | The next date of a calendar rule (the 1st of every month, every Sunday) | No |
+
+Both types share one row indicator, with their own calculations behind it. Plain subtext and
+a subtle schedule-type mark tell the user which one a tracker has and whether delaying it
+shifts the next cycle.
+
+Due dates are whole calendar dates in the home's time zone. A tracker is overdue from the
+midnight after its due date ([ADR 0003](decisions/0003-dates-and-clocks.md)).
+
+### Calendar windows
+
+Completing a `fixed_calendar` tracker satisfies the currently active occurrence, within
+configurable early and late windows. Rent, for example, cannot be paid late and sometimes
+not too early. The exact rules are in
+[ADR 0005](decisions/0005-fixed-calendar-windows.md).
+
+- By default the early window opens once the previous occurrence is satisfied or ends, and
+  the late window runs to the next occurrence.
+- A tap before a tightened early window is logged but satisfies nothing, and the app says so.
+- After a tightened late window the tracker shows "Missed Dec 1". A tap still attaches to
+  that occurrence, flagged as outside its window, until the next early window opens.
+- Misses are derived from the schedule and the history. They are not stored.
+
+## Timing, severity and freshness
+
+A tracker stays fresh until it nears its planning window, instead of decaying steadily from
+the first day. After the due date its severity grows at a rate chosen per tracker: overflowing
+trash matters quickly, while unwashed windows stay low-impact for weeks. The formulas are in
+[ADR 0006](decisions/0006-computed-time-engine.md).
+
+Configuration has two layers:
+
+- **Defaults that need no input:** Priority Normal, Lead Time `min(7 days, 25% of the
+  interval)`, Escalation Standard.
+- **An expandable "Timing & Severity" panel**, collapsed by default, which sets:
+  - Lead Time, the planning window that drives Coming Up (for example 14 days for a filter);
+  - Escalation: Gentle, Standard or Steep;
+  - Priority: Low, Normal or High;
+  - for calendar schedules, the early and late windows.
+
+### Phases
+
+| Phase | Section in Pulse | When |
+| --- | --- | --- |
+| `fresh` | Fresh | Before the lead window. |
+| `comingUp` | Coming Up | Inside the lead window, before the due date. |
+| `needsBounce` | Needs Bounce | Due today **(default)**, overdue, missed or never logged. |
+
+### Home Freshness %
+
+Home Freshness % is the mean freshness of the home's trackers, weighted by priority and by
+lost freshness. Escalation enters through each tracker's severity, so an overdue critical
+tracker registers honestly and a fresh one adds no daily noise. A tracker that has never
+been completed is left out until its first completion, and so is a deleted one. When nothing
+counts, no percentage is shown.
+
+Freshness is never shown as a number on a row.
+
+## Completion
+
+**One-tap Bounce** logs `completed_at = now` at once, with tactile feedback and an Undo
+toast. Undo restores the row exactly. An optional short note can be added after the tap or
+in the tracker's detail, so the tap itself asks for nothing.
+
+**Log past date** is a secondary action on long-press, in the row menu and in tracker detail.
+The time of day is optional. The next cycle recalculates from that date at once, also
+offline.
+
+**Last Done** is asked when a tracker is created:
+
+- **Today**;
+- **Pick a past date**;
+- **Unknown / Never**, which places the tracker in Needs Bounce immediately.
+
+**History.** Each completion records when it was done, the target due date and an optional
+note. Drift (completed minus target) is calculated from them. A completion's date and note
+can be edited, and it can be removed with Undo
+([ADR 0004](decisions/0004-completions-and-conflicts.md)).
+
+**No skip and no snooze on a tracker.** Pausing a missed chore's urgency hides reality.
+Snooze exists only on a reminder's notification.
+
+## Organization
+
+- **Category.** A tracker has at most one, so grouped views never repeat a row. Categories
+  are flat and user-defined (Kitchen, Maintenance, Admin, Car), each with an icon and a
+  color. There are no opinionated "Spaces". A tracker can be created without one and is then
+  grouped under "No category" **(default)**.
+- **Tags.** Any number per tracker: flat, freeform, optional, for cross-cutting filters.
+- **Notes.** Rich reference text in BlockNote, such as part numbers, purchase links and
+  instructions. Text only: no attachments and no code blocks. Detail shows a static preview
+  and loads the editor only when editing starts.
+- **Duration and Energy.** Optional, low-key fields at creation and edit. The catalog can
+  filter by them.
+
+Creating a tracker needs only a name and a schedule. Categories and tags can be made inline.
+Deleting a category or tag leaves its trackers intact and first says how many it affects.
+
+## Views
+
+### Pulse
+
+Pulse is the default page: a passive radar of what needs attention. It is the app's primary
+awareness surface. From top to bottom:
+
+1. **Home Freshness %**, calm. A per-user setting hides it; it is shown by default, and the
+   page reads well without it.
+2. **Needs Bounce**, ranked by severity and urgency. The rank is severity times the priority
+   weight, then priority, then the earliest due date, then name; never-logged rows come last
+   **(default)**.
+3. **Coming Up**, filled by each tracker's lead time, soonest due first **(default)**.
+4. **Fresh**, collapsed.
+
+Section headings carry counts. State refreshes on a clock tick, when the app resumes and at
+the home's midnight.
+
+### Rows
+
+A row leads with a bold, plain status:
+
+| State | Status |
+| --- | --- |
+| Fresh | "In 19d" |
+| Coming up | "Due in 2d" |
+| Due today | "Due today" |
+| Overdue | "3d overdue" |
+| Missed (calendar only) | "Missed Dec 1" |
+| Never logged | "Not logged yet" |
+
+A never-logged calendar tracker reads as overdue or missed once its first occurrence is
+**(default)**, so a real deadline is not hidden.
+
+Below it, a `relative` row shows elapsed time and the interval with the last date
+(`17d / 14d · Last Nov 12`). A calendar row shows its rule and next date. A pending one-off
+reminder shows quietly ("Reminder Tue 5:00 PM").
+
+### The row indicator
+
+Pulse, the catalog and tracker detail share one due-line meter. It reads only `lead` and
+`severity`; the row's state chooses the marker.
+
+| State | Meter |
+| --- | --- |
+| All but never logged | A hairline track with a due line at the same x on every row, starting at 40%. |
+| Before due | A thin (4 px) lead-color fill ending at the due line. Its left edge moves right as `lead` falls. Full and faint when fresh. |
+| Due today | A diamond on the due line. |
+| Overdue | A thicker (8 px) severity fill growing right from the due line by `severity`. |
+| Missed | The severity fill, plus a crossed circle on the due line. Never grayed out. |
+| Never logged | A dashed track with no due line or fill. |
+
+**Reset.** On completion the severity retracts to the due line, then the lead side springs
+back to full and settles to faint. An on-time completion gets the same refill. With reduced
+motion this is a short crossfade.
+
+- Phase is never shown by color alone. Side of the line, thickness, marker and text carry
+  it too.
+- Severity gains contrast against the background in light and dark; it does not simply get
+  darker. Priority softens or strengthens it, and the strongest color is for severe rows
+  only. Non-text contrast is at least 3:1.
+- There are no Gentle or Steep tags, no visible "Urgent" label and no idle motion.
+- Each state has a screen-reader phrase, and escalation is never called priority. A
+  completion is announced politely, with Undo reachable.
+- The lead color is an accent token. Position, thicknesses and timings are named constants
+  in one place, and motion uses the shared spring presets.
+
+### Trackers
+
+The catalog is the full list, for management. It groups by Category, Schedule Type or
+Priority, filters by Category, Tags, Energy and Duration, and searches by name. Grouping and
+filters are remembered per device. Multi-select edits or deletes many trackers, with Undo.
+A deleted tracker keeps its history and can be restored or permanently removed.
+
+Tracker detail shows elapsed time with concrete dates, the notes, and the tracker's own
+history log and calendar.
+
+### Insights
+
+Insights is purely descriptive and non-judgmental: no scores and no advice.
+
+- **Drift:** trackers ranked by historical average lateness, with the number of completions
+  behind each average. Early completions count as negative days **(default)**.
+- **Completion rhythm:** when trackers are actually completed, by day of week and time of
+  day. Completions with no known time are left out of time of day.
+- **History:** a cross-tracker log and month calendar, filtered by category, tag and tracker.
+
+Second completions on one date and the entry made at creation are left out of averages.
+Everything is computed on the device and works offline.
+
+## Platform
+
+- **Ergonomics.** Phones are for fast one-tap logging; desktops are for comfortable setup,
+  bulk management and reviewing Insights. Phones use a floating dock and swipe pager;
+  desktops use a rail and a split pane.
+- **Offline.** Reading, completing, editing and Insights work offline and sync later. The
+  sync design is Throw's. The app is an installable PWA and an Android app.
+- **Accounts.** Several isolated accounts share one server. Each has one hidden home
+  ([ADR 0002](decisions/0002-home-tenancy.md)); there is no household or sharing UI.
+- **Settings.** Account, appearance, home time zone, "Show Home Freshness %", sound, and
+  reminder preferences. The home time zone starts as the device's at signup. Changing it
+  updates what the app shows at once.
+
+### Reminders
+
+Reminders are strictly opt-in. None is on by default, and notification permission is asked
+for only when one is first set.
+
+- **Due reminders** follow the due date: a number of days before, a time, and optionally
+  every day until done. A tracker can have several.
+- **One-off reminders** are a single date and time ("tomorrow at 5 PM, just this once").
+
+Completing the tracker on any device stops its reminders for that due date and cancels a
+pending one-off. Web Push delivers to browsers
+and installed PWAs. Android rings exact alarms itself, asks the server briefly before
+ringing, and rings anyway when it cannot reach it. Android notifications have Bounce and
+Snooze buttons that work offline with the app closed; a web notification opens its tracker
+with Bounce one tap away ([ADR 0007](decisions/0007-reminders.md)).
+
+## Deferred
+
+Design space only, with no UI in the first version:
+
+- Habit tracking (the `rolling_frequency` schedule).
+- Active planning triage (a "This Week" bucket) and Routine Anchors.
+- ADHD execution modes: Pick One for Me, a 10-minute Blitz timer, Partial Bounce or
+  micro-steps, and Pause or Rough-Week Mode.
+- Structured consumable inventory (stock counts).
+- Shared multi-user households, a distant and low-priority idea.
+- A day-start offset for night owls. One function leaves a place for it
+  ([ADR 0003](decisions/0003-dates-and-clocks.md)).
+
+## Out of scope
+
+- Cross-linking with Catch or Throw.
+- Recalibration nudges.
+- Streak counters, and gamification of any kind.
