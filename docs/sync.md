@@ -101,8 +101,8 @@ Import `lib/collections` only from components the router loads lazily, never fro
 
 ## Test it
 
-- `e2e/sync*.spec.ts` and `trackers.spec.ts` drive the development stack. It has no service worker, so they cut off
-  `/api` and leave the app's files reachable.
+- `e2e/sync*.spec.ts` and `trackers.spec.ts` drive the development stack. It has no service worker,
+  so they cut off `/api` and leave the app's files reachable.
 - `./scripts/dev.sh production-smoke` also runs `scripts/production-offline.mjs` against the
   production image: opening offline, queueing, a lost answer, an update and the content security
   policy, over HTTP/2 with a certificate made by `openssl`. Add `E2E_FIREFOX=1` to run it in
