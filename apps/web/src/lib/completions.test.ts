@@ -298,6 +298,8 @@ describe('removing', () => {
     const entry = stored(ids[1]!);
     reschedule(every(60));
     const removal = removeCompletion(ids[1]!)!;
+    // Without the fields the collection adds.
+    expect(removal.completion).toEqual(completionSchema.parse(entry));
     expect(history()).toEqual(['2026-09-01 for null', '2026-10-20 for 2026-10-31']);
     const id = restoreCompletion(removal)!;
     expect(history()).toEqual(before);

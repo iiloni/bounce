@@ -450,6 +450,17 @@ describe.skipIf(!testPostgres)('completions against Postgres', { timeout: 60_000
       expect(await targets()).toEqual(before);
     });
 
+    it('of a completion that another tracker was asked to remove first restores it all the same', async () => {
+      const [, second] = await history();
+      const other = await tracker(ada);
+      expect(await expectTxid(remove(second.id, other))).toBeNull();
+      expect(await tombstone(second.id)).toMatchObject({ removed: null });
+      expect(await targets()).toEqual(before);
+      await expectTxid(remove(second.id));
+      await expectTxid(log(undoOf(second)), 201);
+      expect(await targets()).toEqual(before);
+    });
+
     it('works on a deleted tracker, and not on one removed for good', async () => {
       const [, second] = await history();
       await expectTxid(remove(second.id));
@@ -777,6 +788,23 @@ describe.skipIf(!testPostgres)('completions against Postgres', { timeout: 60_000
       expect(await expectTxid(remove(body.id, other))).toBeNull();
       expect(await row(body.id)).toMatchObject({ note: null });
     });
+  });
+
+  it('is the same one however its id is written', async () => {
+    const body = newCompletion('2026-10-01');
+    const upper = body.id.toUpperCase();
+    const tracker = sheets.toUpperCase();
+    expect(upper).not.toBe(body.id);
+    await expectTxid(log({ ...body, id: upper }, tracker), 201);
+    expect(await row(body.id)).toMatchObject({ id: body.id, tracker_id: sheets });
+    expect(await expectTxid(log(body))).toBeNull();
+    expect(await expectTxid(log({ ...body, id: upper }))).toBeNull();
+    expect(await expectTxid(edit(upper, { note: 'Both' }, tracker))).not.toBeNull();
+    expect(await expectTxid(remove(upper, tracker))).not.toBeNull();
+    expect(await row(body.id)).toBeUndefined();
+    const undo = undoOf({ ...body, id: upper, ...dates(newCompletion('2026-10-09')) });
+    await expectTxid(log(undo, tracker), 201);
+    expect(await targets()).toEqual(['2026-10-01 for null']);
   });
 
   /**
