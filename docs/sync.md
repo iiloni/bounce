@@ -32,7 +32,9 @@ streams the transaction the server named.
 
 **Tabs.** One tab per account keeps the outbox (`lib/outboxLeader.ts`), and the next in line
 takes it over when that one closes, and reads what was left in it before it sends anything new.
-The others send straight away and need a connection.
+The others send straight away and need a connection. In the browser, tabs that start at
+once use the SQLite database one after another, because the file changes hands slowly
+(`startInTurn` in `lib/localStore.ts`).
 
 **Accounts.** A page belongs to one account. Its database, its outbox and its lock are named
 after the user id, and its requests carry that account's token and no cookie. Signing out marks
