@@ -457,3 +457,19 @@ export async function changeAccountName(name: string) {
   }
   return result;
 }
+
+/**
+ * The signed-in user, asking the server when this device has a token but has not remembered
+ * the user yet. Null when signed out, or when that lookup fails offline.
+ */
+export async function resolveSignedInUser(): Promise<SignedInUser | null> {
+  if (!getAuthToken()) return null;
+  const remembered = getSignedInUser();
+  if (remembered) return remembered;
+  try {
+    await authClient.getSession();
+  } catch {
+    // Offline: carry on without knowing the user.
+  }
+  return getSignedInUser();
+}

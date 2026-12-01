@@ -55,6 +55,9 @@ describe.skipIf(!testPostgres)('admin API against Postgres', { timeout: 30_000 }
       token: response.headers.get('set-auth-token')!,
     };
   }
+  /** A shape there is none of: 404 to a session, 401 without one. */
+  const hasSession = async (token: string) =>
+    (await request('shapes/none', 'GET', undefined, token)).status !== 401;
   const act = (path: string, method = 'GET', body?: unknown) =>
     request(`admin/${path}`, method, body, admin.token);
   async function waitForBlockedRequest(pid: number) {
@@ -241,8 +244,8 @@ describe.skipIf(!testPostgres)('admin API against Postgres', { timeout: 30_000 }
     const changed = await change('password123');
     expect(changed.status).toBe(200);
     const token = changed.headers.get('set-auth-token')!;
-    expect((await request('home', 'GET', undefined, token)).status).toBe(200);
-    expect((await request('home', 'GET', undefined, target.token)).status).toBe(401);
+    expect(await hasSession(token)).toBe(true);
+    expect(await hasSession(target.token)).toBe(false);
     const [after] = await sql`SELECT last_login_at FROM "user" WHERE id=${target.id}`;
     expect(after!.last_login_at).toEqual(before!.last_login_at);
     const login = (password: string) =>
@@ -262,7 +265,7 @@ describe.skipIf(!testPostgres)('admin API against Postgres', { timeout: 30_000 }
     expect(reset.headers.get('cache-control')).toBe('no-store');
     const { temporaryPassword } = resetUserPasswordResponseSchema.parse(await reset.json());
     for (const token of [target.token, second.headers.get('set-auth-token')!]) {
-      expect((await request('home', 'GET', undefined, token)).status).toBe(401);
+      expect(await hasSession(token)).toBe(false);
     }
     expect((await login('password123')).status).toBe(401);
     expect((await login(temporaryPassword)).status).toBe(200);

@@ -15,8 +15,9 @@ columns are snake case.
   the parent row. A client never chooses it.
 - `reminders` and `userSettings` also belong to one user, and their shapes filter on
   `userId`.
-- An id in another home answers as if it did not exist. References (category, tag, tracker)
-  must be in the same home.
+- An id in another home answers as if it did not exist, also to a create. `categories` is
+  therefore keyed by `homeId` and `id` together. References (category, tag, tracker) must be in
+  the same home.
 - **Who sets it** is *Client* (the value in the write is stored), *Server* (set when the
   write is applied) or *Fixed* (set at creation and never changed).
 - Times come from the server's clock, except where a completion says otherwise
@@ -27,7 +28,8 @@ columns are snake case.
   of a row that is gone, answer `{ txid: null }`.
 - A write under a permanently removed tracker answers 404 and is dropped with a notice.
 - Synced tables are `homes`, `categories`, `tags`, `trackerTags`, `trackers`, `completions`,
-  `reminders` and `userSettings`, each with an explicit column list.
+  `reminders` and `userSettings`, each with an explicit column list. Where `homeId` is part of
+  the key it is synced, because Electric needs the key columns, and the device drops it.
 
 Auth, session and invite tables are Throw's and are not described here.
 

@@ -1,49 +1,16 @@
 import { type CDPSession, expect, type Page, test } from '@playwright/test';
 import {
   APP_LOAD_TIMEOUT,
-  createAccount,
+  addAccount,
   expectHomeOf,
+  openAccounts,
   settled,
+  shapeRows,
+  signIn,
+  signOutAccount,
   signUp,
-  type TestAccount,
+  switchAccount,
 } from './helpers';
-
-/** The list of the device's accounts (Throw's ADR 0016), behind the header's avatar. */
-async function openAccounts(page: Page) {
-  await page.getByRole('button', { name: /^Account: / }).click();
-  // The popover, not Settings' own list of them.
-  const list = page.getByRole('dialog').getByRole('list', { name: 'Accounts' });
-  await expect(list).toBeVisible();
-  return list;
-}
-
-/** Signs another account in from the list's "Add account", beside the one in use. */
-async function addAccount(page: Page, timeZone?: string) {
-  const account = await createAccount(page.request, timeZone);
-  await openAccounts(page);
-  await page.getByRole('link', { name: 'Add account' }).click();
-  await expect(page.getByRole('button', { name: /^Back to / })).toBeVisible({
-    timeout: APP_LOAD_TIMEOUT,
-  });
-  await page.getByLabel('Email').fill(account.email);
-  await page.getByLabel('Password').fill('password123');
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expectHomeOf(page, account);
-  return account;
-}
-
-async function switchAccount(page: Page, account: TestAccount) {
-  const list = await openAccounts(page);
-  await list.getByRole('button', { name: account.email, exact: true }).click();
-}
-
-async function signOutAccount(page: Page, account: TestAccount) {
-  const list = await openAccounts(page);
-  await list.getByRole('button', { name: `Sign out ${account.email}`, exact: true }).click();
-  const confirm = page.getByRole('dialog', { name: `Sign out ${account.email}?` });
-  await confirm.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await expect(confirm).toBeHidden({ timeout: APP_LOAD_TIMEOUT });
-}
 
 /** A swipe across the account's avatar: sideways with a mouse, or with a real finger. */
 async function swipeAvatar(page: Page, isMobile: boolean) {
@@ -177,17 +144,17 @@ test('a page whose account signed out elsewhere does nothing as another', async 
   const outcome = await page.evaluate(async () => {
     const { api } = await import(/* @vite-ignore */ '/src/lib/api.ts');
     const { authClient } = await import(/* @vite-ignore */ '/src/lib/auth.ts');
-    const home = await api.home().then(
-      () => 'read a home',
+    const written = await api.updateHome({ timeZone: 'Asia/Tokyo' }).then(
+      () => 'changed a home',
       (error: { status?: number }) => error.status,
     );
     const { data } = await authClient.getSession();
     await authClient.signOut();
-    return { home, session: data };
+    return { written, session: data };
   });
-  expect(outcome).toEqual({ home: 401, session: null });
-  const response = await page.request.get('/api/home', { headers: second.headers });
-  expect(response.status()).toBe(200);
+  expect(outcome).toEqual({ written: 401, session: null });
+  const homes = await shapeRows(page.request, 'homes', second);
+  expect(homes).toMatchObject([{ time_zone: second.timeZone }]);
   await tab.close();
 });
 
@@ -218,9 +185,7 @@ test('an address names its account, as a bookmark of it does', async ({ page, is
   await expect(page).toHaveURL(/\/login\?redirect=%2Fsettings%2Faccount$/, {
     timeout: APP_LOAD_TIMEOUT,
   });
-  await page.getByLabel('Email').fill(second.email);
-  await page.getByLabel('Password').fill('password123');
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await signIn(page, second);
   // It signs in again with the number its bookmarks name.
   await expect(page).toHaveURL(/\/u\/2\/settings\/account$/, { timeout: APP_LOAD_TIMEOUT });
   await expect(summary(page)).toContainText(second.email, { timeout: APP_LOAD_TIMEOUT });

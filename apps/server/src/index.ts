@@ -21,7 +21,11 @@ const app = new Hono()
 
 if (webDist && indexHtml !== null) {
   app.use('/*', async (c, next) => {
-    if (!c.req.path.startsWith('/assets/')) c.header('Cache-Control', 'no-cache');
+    if (c.req.path === '/sw.js' || c.req.path === '/build.json') {
+      c.header('Cache-Control', 'no-store');
+    } else if (!c.req.path.startsWith('/assets/')) {
+      c.header('Cache-Control', 'no-cache');
+    }
     await next();
   });
   app.use('/*', serveStatic({ root: webDist }));

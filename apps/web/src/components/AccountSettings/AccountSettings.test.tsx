@@ -6,15 +6,21 @@ const auth = vi.hoisted(() => ({
   changeAccountName: vi.fn(),
   changePassword: vi.fn(),
   signOut: vi.fn(),
+  unsyncedChanges: vi.fn(),
 }));
+const account = { user: { id: 'user-1', name: 'Old Name', email: 'old@example.com' }, token: 't' };
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
 vi.mock('@/lib/auth', () => ({
   authClient: { changePassword: auth.changePassword },
   changeAccountName: auth.changeAccountName,
-  getSignedInUser: () => ({ id: 'user-1', name: 'Old Name', email: 'old@example.com' }),
+  getAccounts: () => [account],
+  getSignedInUser: () => account.user,
 }));
-vi.mock('@/lib/accounts', () => ({ signOutCurrentAccount: auth.signOut }));
+vi.mock('@/lib/accounts', () => ({
+  signOutCurrentAccount: auth.signOut,
+  unsyncedChanges: auth.unsyncedChanges,
+}));
 vi.mock('@/lib/syncStatus', () => ({ updateSyncStatus: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
 vi.mock('@/components/ManagementSurface/ManagementSurface', () => ({
@@ -34,10 +40,13 @@ vi.mock('@/components/ManagementSurface/ManagementSurface', () => ({
     ),
 }));
 
+import { signOutRequest } from '@/components/AccountSwitcher/deviceAccounts';
 import { ChangeName, ChangePassword, SignOut } from './AccountSettings';
 
 beforeEach(() => {
   for (const mock of Object.values(auth)) mock.mockReset();
+  auth.unsyncedChanges.mockResolvedValue(0);
+  signOutRequest.set(null);
 });
 
 it('rejects a blank name, keeps a failed draft and closes once saved', async () => {
@@ -98,10 +107,24 @@ it('signs out once, and says so when it could not', async () => {
   expect(button).toBeDisabled();
   await waitFor(() => expect(button).toBeEnabled());
   expect(toast.error).toHaveBeenCalledOnce();
+  expect(signOutRequest.get()).toBeNull();
 
   auth.signOut.mockReturnValueOnce(new Promise(() => {}));
   fireEvent.click(button);
   expect(button).toBeDisabled();
   fireEvent.click(button);
-  expect(auth.signOut).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(2));
+  expect(button).toBeDisabled();
 });
+
+it.each([2, null])(
+  'asks first when signing out would delete unsent changes (%s)',
+  async (pending) => {
+    if (pending === null) auth.unsyncedChanges.mockRejectedValue(new Error('Locked'));
+    else auth.unsyncedChanges.mockResolvedValue(pending);
+    render(<SignOut />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(signOutRequest.get()).toEqual({ account, pending }));
+    expect(auth.signOut).not.toHaveBeenCalled();
+  },
+);

@@ -1,19 +1,69 @@
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
+import { type ManifestOptions, VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
+import { APP_NAMES, type WebBuild, webBuildSchema } from '../../packages/shared/src/releases.ts';
 import { buildChannel } from '../../scripts/build-channel.ts';
 
 const channel = buildChannel(process.env.BOUNCE_CHANNEL);
+const webBuild = webBuildSchema.parse({ id: randomUUID() } satisfies WebBuild);
 
-export default defineConfig({
+// The icons are neutral stand-ins, like the mark, until Bounce has a brand.
+const manifest = {
+  name: APP_NAMES[channel],
+  short_name: APP_NAMES[channel],
+  description: 'Self-hosted tracker for recurring chores that works offline.',
+  theme_color: '#f7f6f2',
+  background_color: '#f7f6f2',
+  display: 'standalone',
+  id: '/',
+  start_url: '/',
+  icons: [
+    { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+    { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+    { src: '/maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+  ],
+} satisfies Partial<ManifestOptions>;
+
+export default defineConfig(({ command }) => ({
   define: {
     'import.meta.env.BOUNCE_CHANNEL': JSON.stringify(channel),
+    'import.meta.env.BOUNCE_WEB_BUILD': JSON.stringify(String(command === 'build')),
+    'import.meta.env.BOUNCE_BUILD_ID': JSON.stringify(webBuild.id),
   },
-  plugins: [tanstackRouter({ target: 'react', autoCodeSplitting: true }), react(), tailwindcss()],
+  plugins: [
+    {
+      name: 'web-build-metadata',
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'build.json', source: JSON.stringify(webBuild) });
+      },
+    },
+    tanstackRouter({ target: 'react', autoCodeSplitting: true }),
+    react(),
+    tailwindcss(),
+    VitePWA({
+      registerType: 'prompt',
+      // `lib/webUpdates.ts` registers it, so an app that bundles its files never does.
+      injectRegister: false,
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
+      manifest,
+      injectManifest: {
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,wasm,webmanifest}'],
+      },
+    }),
+  ],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+  },
+  optimizeDeps: {
+    // Its SQLite worker is a file next to it, found through `import.meta.url`; pre-bundling
+    // would move the module away from it.
+    exclude: ['@tanstack/browser-db-sqlite-persistence'],
   },
   server: {
     // Set by docker-compose.dev.yml so worktree stacks are reachable from the host
@@ -33,4 +83,4 @@ export default defineConfig({
     // Worktree stacks often run together; keep test workers within host memory.
     maxWorkers: 2,
   },
-});
+}));

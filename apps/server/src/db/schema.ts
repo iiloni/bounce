@@ -115,3 +115,22 @@ export const homeMembers = pgTable(
   },
   (table) => [primaryKey({ columns: [table.homeId, table.userId] }), index().on(table.userId)],
 );
+
+export const categories = pgTable(
+  'categories',
+  {
+    homeId: uuid()
+      .notNull()
+      .references(() => homes.id, { onDelete: 'cascade' }),
+    id: uuid().notNull(),
+    name: text().notNull(),
+    icon: text(),
+    color: text(),
+    position: text().notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  // Devices make the ids. Within the home, so one used in another home is neither visible nor in
+  // the way, and a row that names a category can only name one of its own home.
+  (table) => [primaryKey({ columns: [table.homeId, table.id] })],
+);

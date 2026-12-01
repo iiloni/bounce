@@ -1,14 +1,29 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { StayError } from '@/lib/leavePage';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { SessionNotice } from './SessionNotice';
 
-const mocks = vi.hoisted(() => ({ endExpiredSession: vi.fn(), reloadPage: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  endExpiredSession: vi.fn(),
+  prepareToLeavePage: vi.fn(),
+  reloadForWebUpdate: vi.fn(),
+  updates: { target: null, reloading: false, error: null as string | null },
+}));
 vi.mock('@/lib/auth', () => ({ endExpiredSession: mocks.endExpiredSession }));
-vi.mock('@/lib/pageLoad', () => ({ reloadPage: mocks.reloadPage }));
+vi.mock('@/lib/leavePage', async (original) => ({
+  ...(await original<typeof import('@/lib/leavePage')>()),
+  prepareToLeavePage: mocks.prepareToLeavePage,
+}));
+vi.mock('@/lib/webUpdates', () => ({
+  reloadForWebUpdate: mocks.reloadForWebUpdate,
+  useWebUpdates: () => mocks.updates,
+}));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.prepareToLeavePage.mockResolvedValue(undefined);
+  mocks.updates = { target: null, reloading: false, error: null };
   updateSyncStatus({ signedOut: false, incompatibility: null });
 });
 
@@ -17,11 +32,25 @@ it('stays out of the way while the server answers', () => {
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
-it('offers to sign in again once the session has ended', () => {
+it('offers to sign in again once the session has ended', async () => {
   updateSyncStatus({ signedOut: true });
   render(<SessionNotice />);
   fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }));
-  expect(mocks.endExpiredSession).toHaveBeenCalledOnce();
+  await waitFor(() => expect(mocks.endExpiredSession).toHaveBeenCalledOnce());
+});
+
+it.each([
+  [new StayError('Finish what you are editing first.'), 'Finish what you are editing first.'],
+  [new Error('peekOutbox failed'), 'Changes are still being saved on this device.'],
+])('stays while leaving would lose something', async (reason, text) => {
+  mocks.prepareToLeavePage.mockRejectedValueOnce(reason);
+  updateSyncStatus({ signedOut: true });
+  render(<SessionNotice />);
+  const button = screen.getByRole('button', { name: 'Sign in again' });
+  fireEvent.click(button);
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(text));
+  expect(mocks.endExpiredSession).not.toHaveBeenCalled();
+  expect(button).toBeEnabled();
 });
 
 it('says which side is out of date, before anything about the session', () => {
@@ -29,10 +58,13 @@ it('says which side is out of date, before anything about the session', () => {
   const { unmount } = render(<SessionNotice />);
   expect(screen.getByRole('alert')).toHaveTextContent('older than the Bounce server');
   fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
-  expect(mocks.reloadPage).toHaveBeenCalledOnce();
+  // An ordinary reload would open the same version from the cache.
+  expect(mocks.reloadForWebUpdate).toHaveBeenCalledOnce();
   unmount();
 
   updateSyncStatus({ incompatibility: 'server-too-old' });
+  mocks.updates.error = 'Connect and try again.';
   render(<SessionNotice />);
   expect(screen.getByRole('alert')).toHaveTextContent('newer than the Bounce server');
+  expect(screen.getByRole('alert')).toHaveTextContent('Connect and try again.');
 });

@@ -46,8 +46,12 @@ pnpm format              # apply formatting and import sorting
 ```
 
 `check` must pass before a change is finished. `./scripts/dev.sh production-smoke` builds the
-production image and checks that it boots, migrates, serves the app and refuses uninvited accounts, in a temporary Compose
-project it then removes.
+production image and checks that it boots, migrates, serves the app, refuses uninvited accounts
+and works offline in a browser, in a temporary Compose project it then removes. It uses the
+Chromium that the end-to-end tests do, and Firefox as well with `E2E_FIREFOX=1`.
+
+`./scripts/dev.sh test` runs the unit tests inside the stack, with the integration tests that need
+Postgres.
 
 ### End-to-end tests
 
@@ -65,8 +69,16 @@ Then run the specs your change affects:
 ./scripts/dev.sh e2e e2e/auth.spec.ts --grep "signing in again" --workers=1
 ```
 
+Specs run in Firefox as well with `E2E_FIREFOX=1` and `--project=firefox`, after
+`pnpm exec playwright install firefox`.
+
 The full suite runs in CI before a merge, so it is not a routine local check. With
 `flock` installed, runs take turns with Bounce's other worktrees on the machine.
+
+## Synced data
+
+[Sync and offline writes](docs/sync.md) explains how rows reach a device and edits come back, how
+to add a collection and how to try the app offline.
 
 ## Pull requests
 

@@ -16,7 +16,9 @@ import { CLIENT_IP_HEADER, clientIp, proxyList } from './lib/clientIp';
 import { requireCompatibleProtocol } from './lib/protocol';
 import { requestLogger } from './lib/requestLogger';
 import { adminRoutes } from './routes/admin';
+import { categoryRoutes } from './routes/categories';
 import { homeRoutes } from './routes/home';
+import { shapeRoutes } from './routes/shapes';
 
 /** JSON bodies are read into memory whole. */
 export const MAX_JSON_BODY_BYTES = 1024 * 1024;
@@ -59,7 +61,15 @@ export function createApp() {
         INVITE_HEADER,
         TIME_ZONE_HEADER,
       ],
-      exposeHeaders: ['set-auth-token', 'Retry-After'],
+      exposeHeaders: [
+        'set-auth-token',
+        'electric-offset',
+        'electric-handle',
+        'electric-schema',
+        'electric-cursor',
+        'electric-up-to-date',
+        'Retry-After',
+      ],
     }),
   );
   app.use('/api/*', requireCompatibleProtocol);
@@ -83,7 +93,9 @@ export function createApp() {
     .basePath('/api')
     .get('/health', (c) => c.json({ ok: true } satisfies Health))
     .route('/admin', adminRoutes)
-    .route('/home', homeRoutes);
+    .route('/categories', categoryRoutes)
+    .route('/home', homeRoutes)
+    .route('/shapes', shapeRoutes);
 
   return api;
 }

@@ -14,18 +14,21 @@ import {
   withAccountStorage,
 } from './auth';
 import { clearLocalData } from './localData';
+import { countQueuedWrites } from './localStore';
 import { loadPage, reloadPage } from './pageLoad';
 import { getServerUrl } from './serverUrl';
+import { getSyncStatus } from './syncStatus';
 import { isUpdateReloadBlocked, watchUpdateReloadBlocked } from './useUpdateReloadBlocked';
 
 /**
- * Several accounts can be signed in on one device (Throw's ADR 0016). A tab shows one of them,
- * and tabs can show different accounts side by side. An account open in no tab keeps its
- * session until it is switched to.
+ * Several accounts can be signed in on one device (Throw's ADR 0016). A tab shows one of them:
+ * its outbox is the one sending, and tabs can show different accounts side by side. An account
+ * open in no tab keeps its session, its copy of its data and its unsent writes until it is
+ * switched to.
  */
 
-/** Changes the account this tab shows and loads `path` as it, so nothing of the one before is
- * left in memory. */
+/** Changes the account this tab shows and loads `path` as it. A full load, so the collections
+ * open that account's data. */
 export function switchAccount(userId: string, path = '/') {
   if (userId === getSignedInUser()?.id || !activateAccount(userId)) return;
   sessionStorage.setItem(SWITCHED_KEY, 'true');
@@ -41,7 +44,7 @@ export function switchAccount(userId: string, path = '/') {
 const pageUser = getSignedInUser();
 
 /**
- * Leaves an account that was signed out in another tab. This page holds its data,
+ * Leaves an account that was signed out in another tab. This page holds its data and outbox,
  * so it loads again as another account, or at sign-in, once it holds no open draft the load
  * would drop. A switch in another tab changes nothing here; a reorder there changes only the
  * number in this page's address.
@@ -57,7 +60,7 @@ export function followAccountChanges() {
     }
     leaving = true;
     const user = pageUser;
-    // The tab that signed it out could not delete data this one had open.
+    // The tab that signed it out could not delete a database this one had open.
     const cleared = user
       ? Promise.resolve(
           withAccountStorage(user.id, async () => {
@@ -88,6 +91,24 @@ export function arrivedBySwitching() {
   return switched;
 }
 
+/** How many of an account's changes on this device have not reached the server. */
+export async function unsyncedChanges({ user }: Account) {
+  const queued = await countQueuedWrites(user.id);
+  if (user.id !== getSignedInUser()?.id) return queued;
+  const { pending, sharedTab } = getSyncStatus();
+  // Another tab keeps the outbox, or this one does and its writes are in it. Those it could not
+  // store are in neither.
+  return sharedTab ? queued + pending : Math.max(queued, pending);
+}
+
+async function deleteData(userId: string) {
+  await clearLocalData(userId).catch((error: unknown) => {
+    // A tab that has it open deletes it as it leaves (`followAccountChanges`). What is left
+    // after that goes with the next page to load (`finishSignOuts`).
+    console.warn("Some of a signed-out account's data is still on this device.", error);
+  });
+}
+
 /** Signs an account out of this device and deletes its data here. */
 export async function signOutAccount(account: Account) {
   if (account.user.id === getSignedInUser()?.id) return signOutCurrentAccount();
@@ -105,10 +126,7 @@ export async function signOutAccount(account: Account) {
   await withAccountStorage(id, async () => {
     // A fresh sign-in can finish while the old session is being revoked remotely.
     if (localStorage.getItem(removedKey(id)) !== 'true') return;
-    await clearLocalData(id).catch((error: unknown) => {
-      // A tab that has it open deletes it as it leaves (`followAccountChanges`).
-      console.warn("Some of a signed-out account's data is still on this device.", error);
-    });
+    await deleteData(id);
     forgetAccount(id);
   });
 }
@@ -122,7 +140,7 @@ export async function signOutCurrentAccount() {
     .signOut({ fetchOptions: { signal: AbortSignal.timeout(5000) } })
     .catch(() => undefined);
   const clean = async () => {
-    if (user) await clearLocalData(user.id);
+    if (user) await deleteData(user.id);
     clearAuthToken();
   };
   if (user) {
@@ -132,6 +150,6 @@ export async function signOutCurrentAccount() {
   } else await clean();
   const next = getAccounts()[0];
   if (next) activateAccount(next.user.id);
-  // A full load drops this user's data from memory.
+  // A full load drops this user's synced data from memory.
   loadPage(next ? accountPath(next.user.id) : '/login');
 }

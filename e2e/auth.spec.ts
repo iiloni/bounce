@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
-import { APP_LOAD_TIMEOUT, freshEmail, signUp } from './helpers';
+import { APP_LOAD_TIMEOUT, endSession, expectHomeOf, freshEmail, signIn, signUp } from './helpers';
 
 test.describe('a device in Kathmandu', () => {
   test.use({ timezoneId: 'Asia/Kathmandu' });
@@ -44,22 +44,13 @@ test('a session the server ended asks to sign in again, and returns to its page'
   page,
 }) => {
   const account = await signUp(page);
-  const ended = await page.request.post('/api/auth/sign-out', {
-    headers: { ...account.headers, Origin: new URL(page.url()).origin },
-    data: {},
-  });
-  expect(ended.ok()).toBeTruthy();
+  await endSession(page.request, account);
   await page.reload();
   const notice = page.getByRole('alert').filter({ hasText: 'Your session has ended.' });
   await notice.getByRole('button', { name: 'Sign in again' }).click();
   await expect(page).toHaveURL(/\/login\?redirect=/, { timeout: APP_LOAD_TIMEOUT });
-  await page.getByLabel('Email').fill(account.email);
-  await page.getByLabel('Password').fill('password123');
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByText(`Signed in as ${account.email}`)).toBeVisible({
-    timeout: APP_LOAD_TIMEOUT,
-  });
-  await expect(page.getByText(/^Time zone: /)).toBeVisible();
+  await signIn(page, account);
+  await expectHomeOf(page, account);
   await expect(notice).toHaveCount(0);
 });
 
@@ -91,7 +82,7 @@ test('a name and a password are changed from the account page', async ({ page })
 
 test('a page the server has outgrown says so, and recovers by reloading', async ({ page }) => {
   await signUp(page);
-  await page.route('**/api/home', (route) =>
+  await page.route('**/api/shapes/**', (route) =>
     route.fulfill({
       status: 426,
       json: {
@@ -104,22 +95,10 @@ test('a page the server has outgrown says so, and recovers by reloading', async 
   await page.reload();
   const notice = page.getByRole('alert').filter({ hasText: 'older than the Bounce server' });
   await expect(notice).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-  await page.unroute('**/api/home');
+  await page.unroute('**/api/shapes/**');
   await notice.getByRole('button', { name: 'Reload' }).click();
   await expect(page.getByText(/^Time zone: /)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await expect(notice).toHaveCount(0);
-});
-
-test('the home page recovers once an unreachable server is back', async ({ page }) => {
-  await signUp(page);
-  await page.route('**/api/home', (route) => route.abort());
-  await page.reload();
-  await expect(page.getByText('Could not load your home.')).toBeVisible({
-    timeout: APP_LOAD_TIMEOUT,
-  });
-  await page.unroute('**/api/home');
-  await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByText(/^Time zone: /)).toBeVisible();
 });
 
 test('the protocol gate refuses other clients with 426 @api', async ({ playwright, baseURL }) => {
@@ -130,11 +109,11 @@ test('the protocol gate refuses other clients with 426 @api', async ({ playwrigh
     { [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION + 1) },
     { [API_PROTOCOL_HEADER]: 'one' },
   ]) {
-    const response = await request.get('/api/home', { headers });
+    const response = await request.get('/api/shapes/homes?offset=-1', { headers });
     expect(response.status()).toBe(426);
     expect(await response.json()).toMatchObject({ code: 'INCOMPATIBLE_PROTOCOL' });
   }
-  const supported = await request.get('/api/home', {
+  const supported = await request.get('/api/shapes/homes?offset=-1', {
     headers: { [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION) },
   });
   expect(supported.status()).toBe(401);

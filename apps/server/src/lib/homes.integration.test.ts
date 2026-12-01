@@ -216,38 +216,6 @@ describe.skipIf(!testPostgres)('homes against Postgres', { timeout: 30_000 }, ()
   });
 
   describe('isolation', () => {
-    const zoneOf = async (response: Response) => {
-      expect(response.status).toBe(200);
-      return z
-        .object({ timeZone: z.string() })
-        .strict()
-        .parse(await response.json()).timeZone;
-    };
-
-    it('reads only the home of the account whose token is sent', async () => {
-      const ada = await account('Asia/Kathmandu');
-      const bob = await account('Pacific/Chatham');
-      expect(await zoneOf(await request('home', { token: ada.token }))).toBe('Asia/Kathmandu');
-      expect(await zoneOf(await request('home', { token: bob.token }))).toBe('Pacific/Chatham');
-      // A browser with several accounts sends the cookie of the last one to sign in.
-      const others: Record<string, string>[] = [
-        { Cookie: bob.cookie },
-        { 'X-Bounce-Home': bob.homeId, 'X-Home-Id': bob.homeId, 'X-User-Id': bob.id },
-      ];
-      for (const headers of others) {
-        const response = await request('home', { token: ada.token, headers });
-        expect(await zoneOf(response)).toBe('Asia/Kathmandu');
-      }
-      const asked = await request(
-        `home?homeId=${bob.homeId}&home_id=${bob.homeId}&userId=${bob.id}`,
-        { token: ada.token },
-      );
-      expect(await zoneOf(asked)).toBe('Asia/Kathmandu');
-      // Not even an admin reads another account's home.
-      const admins = await request(`home?homeId=${bob.homeId}`, { token: admin.token });
-      expect(await zoneOf(admins)).toBe('Europe/Berlin');
-    });
-
     it('writes to no other home or membership, by any route', async () => {
       const ada = await account('Asia/Kathmandu');
       const bob = await account('Pacific/Chatham');
@@ -255,20 +223,24 @@ describe.skipIf(!testPostgres)('homes against Postgres', { timeout: 30_000 }, ()
       const body = { homeId: bob.homeId, userId: ada.id, timeZone: 'UTC', members: [ada.id] };
       for (const token of [ada.token, admin.token]) {
         for (const path of [
-          'home',
           `home/${bob.homeId}`,
           `home/${bob.homeId}/members`,
           `homes/${bob.homeId}`,
           `homes/${bob.homeId}/members`,
           'home-members',
         ]) {
-          for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-            const response = await request(path, { method, body, token });
+          for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+            const response = await request(path, {
+              method,
+              body: method === 'GET' ? undefined : body,
+              token,
+            });
             expect(response.status, `${method} ${path}`).toBe(404);
           }
         }
-        for (const path of [`home/${bob.homeId}`, `homes/${bob.homeId}`, 'homes']) {
-          expect((await request(path, { token })).status, path).toBe(404);
+        // `routes/sync.integration.test.ts` covers the one write a home has.
+        for (const method of ['POST', 'PUT', 'DELETE']) {
+          expect((await request('home', { method, body, token })).status, method).toBe(404);
         }
       }
       // Better Auth's own update takes no field but the ones it knows.
@@ -291,17 +263,25 @@ describe.skipIf(!testPostgres)('homes against Postgres', { timeout: 30_000 }, ()
 
     it('gives no home to an account without a membership, or without a session', async () => {
       const ada = await account('Asia/Kathmandu');
-      expect((await request('home')).status).toBe(401);
-      expect((await request('home', { token: 'not-a-token' })).status).toBe(401);
+      const move = (token?: string) =>
+        request(`home?homeId=${ada.homeId}`, {
+          method: 'PATCH',
+          body: { timeZone: 'UTC' },
+          token,
+        });
+      expect((await move()).status).toBe(401);
+      expect((await move('not-a-token')).status).toBe(401);
       // The bare session token from the table, which a database dump would hold.
       const [session] = await sql`SELECT token FROM session WHERE user_id=${ada.id}`;
-      expect((await request('home', { token: session!.token })).status).toBe(401);
+      expect((await move(session!.token)).status).toBe(401);
 
       await sql`DELETE FROM home_members WHERE user_id=${ada.id}`;
       expect(await homeOf(db, ada.id)).toBeNull();
-      const response = await request(`home?homeId=${ada.homeId}`, { token: ada.token });
+      const response = await move(ada.token);
       expect(response.status).toBe(404);
       expect(await response.json()).toEqual({ error: 'Home not found' });
+      const [home] = await sql`SELECT time_zone FROM homes WHERE id=${ada.homeId}`;
+      expect(home).toEqual({ time_zone: 'Asia/Kathmandu' });
     });
 
     it('ends an account with its home and leaves the others', async () => {
@@ -318,8 +298,10 @@ describe.skipIf(!testPostgres)('homes against Postgres', { timeout: 30_000 }, ()
       });
       expect(response.status).toBe(200);
       expect(await sql`SELECT id FROM homes WHERE id=${ada.homeId}`).toHaveLength(0);
-      expect((await request('home', { token: ada.token })).status).toBe(401);
-      expect(await zoneOf(await request('home', { token: bob.token }))).toBe('Pacific/Chatham');
+      const move = { method: 'PATCH', body: { timeZone: 'UTC' } };
+      expect((await request('home', { ...move, token: ada.token })).status).toBe(401);
+      expect((await request('home', { ...move, token: bob.token })).status).toBe(200);
+      expect(await homeOf(db, bob.id)).toBe(bob.homeId);
     });
   });
 });

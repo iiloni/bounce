@@ -3,13 +3,19 @@ import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AccountAvatar } from '@/components/AccountAvatar/AccountAvatar';
 import { AccountList } from '@/components/AccountSwitcher/AccountList';
-import { refreshAccounts } from '@/components/AccountSwitcher/deviceAccounts';
+import { askToSignOut, refreshAccounts } from '@/components/AccountSwitcher/deviceAccounts';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { signOutCurrentAccount as endSession } from '@/lib/accounts';
-import { authClient, changeAccountName, getSignedInUser, type SignedInUser } from '@/lib/auth';
+import { signOutCurrentAccount as endSession, unsyncedChanges } from '@/lib/accounts';
+import {
+  authClient,
+  changeAccountName,
+  getAccounts,
+  getSignedInUser,
+  type SignedInUser,
+} from '@/lib/auth';
 import { haptics } from '@/lib/haptics';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
@@ -300,18 +306,28 @@ export function ChangePassword() {
 
 export function SignOut() {
   const [leaving, setLeaving] = useState(false);
+
+  async function signOut() {
+    setLeaving(true);
+    try {
+      const account = currentAccount();
+      // Asked only when there is something to lose: the button does one thing, on its own page.
+      if (account && (await unsyncedChanges(account).catch(() => null)) !== 0) {
+        await askToSignOut(account);
+        setLeaving(false);
+      } else await endSession();
+    } catch {
+      setLeaving(false);
+      toast.error('Could not finish signing out. Try again.');
+    }
+  }
+
   return (
     <div className="rounded-2xl bg-foreground/[0.05]">
       <button
         type="button"
         disabled={leaving}
-        onClick={() => {
-          setLeaving(true);
-          void endSession().catch(() => {
-            setLeaving(false);
-            toast.error('Could not finish signing out. Try again.');
-          });
-        }}
+        onClick={() => void signOut()}
         className={cn(
           'flex w-full items-center justify-center gap-2 rounded-2xl p-3.5 font-medium text-destructive outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60',
           leaving && 'opacity-60',
@@ -322,4 +338,9 @@ export function SignOut() {
       </button>
     </div>
   );
+}
+
+function currentAccount() {
+  const id = getSignedInUser()?.id;
+  return getAccounts().find(({ user }) => user.id === id);
 }

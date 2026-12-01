@@ -1,6 +1,7 @@
 import {
   type APIRequestContext,
   type APIResponse,
+  type BrowserContext,
   expect,
   type Locator,
   type Page,
@@ -77,6 +78,192 @@ export async function signUp(page: Page, timeZone?: string) {
   await expectHomeOf(page, account);
   return account;
 }
+
+const shapeMessages = z.array(
+  z.object({
+    key: z.string().optional(),
+    value: z.record(z.string(), z.unknown()).optional(),
+    headers: z.object({ operation: z.string().optional() }),
+  }),
+);
+
+/** A collection's rows as the server streams them to an account. */
+export async function shapeRows(request: APIRequestContext, shape: string, account: TestAccount) {
+  const rows = new Map<string, Record<string, unknown>>();
+  let offset = '-1';
+  let handle: string | undefined;
+  for (let reads = 0; reads < 50; reads++) {
+    const query = new URLSearchParams({ offset, ...(handle ? { handle } : {}) });
+    const response = await request.get(`/api/shapes/${shape}?${query}`, {
+      headers: account.headers,
+    });
+    expect(response.ok()).toBeTruthy();
+    for (const { key, value, headers } of shapeMessages.parse(await response.json())) {
+      if (!key) continue;
+      if (headers.operation === 'delete') rows.delete(key);
+      else rows.set(key, { ...rows.get(key), ...value });
+    }
+    handle = response.headers()['electric-handle'];
+    offset = response.headers()['electric-offset'] ?? offset;
+    if ('electric-up-to-date' in response.headers()) return [...rows.values()];
+  }
+  throw new Error(`The ${shape} shape never caught up`);
+}
+
+/** The names of an account's categories on the server, sorted. */
+export async function categoryNames(request: APIRequestContext, account: TestAccount) {
+  const rows = await shapeRows(request, 'categories', account);
+  return rows.map(({ name }) => String(name)).sort();
+}
+
+/** Long enough for a queued write to be retried and streamed back. */
+export const SYNC_TIMEOUT = 45_000;
+
+/** Waits until these are all the categories the server has for an account. */
+export async function expectCategories(page: Page, account: TestAccount, names: string[]) {
+  await expect
+    .poll(() => categoryNames(page.request, account), { timeout: SYNC_TIMEOUT })
+    .toEqual([...names].sort());
+}
+
+export const category = (page: Page, name: string) => page.getByText(name, { exact: true });
+
+export async function addCategory(page: Page, name: string) {
+  await page.getByLabel('New category').fill(name);
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(category(page, name)).toBeVisible();
+}
+
+export async function renameCategory(page: Page, name: string, next: string) {
+  await page.getByRole('button', { name: `Rename ${name}`, exact: true }).click();
+  await page.getByLabel(`Name of ${name}`, { exact: true }).fill(next);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(category(page, next)).toBeVisible();
+}
+
+export async function deleteCategory(page: Page, name: string) {
+  await page.getByRole('button', { name: `Delete ${name}`, exact: true }).click();
+  await expect(category(page, name)).toHaveCount(0);
+}
+
+/** What the header says about sync: nothing when all is well. */
+export const syncStatus = (page: Page) => page.getByRole('banner').getByRole('status');
+
+/**
+ * Waits until a collection's rows are in the device's database. A streamed row is shown before
+ * it is stored, so going offline right after would test luck.
+ */
+export async function expectStored(page: Page, collection: 'categories' | 'homes', count: number) {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async (id) => {
+          const collections = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+          const { adapter } = collections[`${id}Collection`].config.persistence;
+          return ((await adapter.scanRows(id)) as unknown[]).length;
+        }, collection),
+      { timeout: APP_LOAD_TIMEOUT },
+    )
+    .toBe(count);
+}
+
+/**
+ * Cuts a browser off from the API, not from the app's own files: the development server has no
+ * service worker to open the app without them. `scripts/production-offline.mjs` covers that.
+ * Returns what connects it again.
+ */
+export async function disconnect(context: BrowserContext, url: string | RegExp = '**/api/**') {
+  await context.route(url, (route) => route.abort('connectionrefused'));
+  return () => context.unroute(url);
+}
+
+/** The writes a browser sends, as `POST Kitchen` with the token it sent them with. */
+export function watchWrites(context: BrowserContext) {
+  const writes: { what: string; token: string | undefined }[] = [];
+  context.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (!path.startsWith('/api/categories')) return;
+    const body: unknown = request.postDataJSON();
+    const name = z.object({ name: z.string() }).safeParse(body).data?.name;
+    writes.push({
+      what: [request.method(), name].filter(Boolean).join(' '),
+      token: request.headers().authorization?.replace('Bearer ', ''),
+    });
+  });
+  return writes;
+}
+
+/** Signs an account in from the sign-in page, which must be showing. */
+export async function signIn(page: Page, account: TestAccount) {
+  await page.getByLabel('Email').fill(account.email);
+  await page.getByLabel('Password').fill('password123');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+}
+
+/** The list of the device's accounts (Throw's ADR 0016), behind the header's avatar. */
+export async function openAccounts(page: Page) {
+  await page.getByRole('button', { name: /^Account: / }).click();
+  // The popover, not Settings' own list of them.
+  const list = page.getByRole('dialog').getByRole('list', { name: 'Accounts' });
+  await expect(list).toBeVisible();
+  return list;
+}
+
+/** Signs another account in from the list's "Add account", beside the one in use. */
+export async function addAccount(page: Page, timeZone?: string) {
+  const account = await createAccount(page.request, timeZone);
+  await openAccounts(page);
+  await page.getByRole('link', { name: 'Add account' }).click();
+  await expect(page.getByRole('button', { name: /^Back to / })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await signIn(page, account);
+  await expectHomeOf(page, account);
+  return account;
+}
+
+export async function switchAccount(page: Page, account: TestAccount) {
+  const list = await openAccounts(page);
+  await list.getByRole('button', { name: account.email, exact: true }).click();
+}
+
+export async function signOutAccount(page: Page, account: TestAccount) {
+  const list = await openAccounts(page);
+  await list.getByRole('button', { name: `Sign out ${account.email}`, exact: true }).click();
+  const confirm = page.getByRole('dialog', { name: `Sign out ${account.email}?` });
+  await confirm.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(confirm).toBeHidden({ timeout: APP_LOAD_TIMEOUT });
+}
+
+/** Ends an account's session on the server, as an admin's password reset does. */
+export async function endSession(request: APIRequestContext, account: TestAccount) {
+  const ended = await request.post('/api/auth/sign-out', {
+    headers: { ...account.headers, Origin: origin() },
+    data: {},
+  });
+  expect(ended.ok()).toBeTruthy();
+}
+
+/** The account with a session of its own, whatever becomes of the one it had. */
+export async function newSession(request: APIRequestContext, account: TestAccount) {
+  const response = await request.post('/api/auth/sign-in/email', {
+    headers: { Origin: origin() },
+    data: { email: account.email, password: 'password123' },
+  });
+  expect(response.ok()).toBeTruthy();
+  const token = bearerToken(response);
+  return { ...account, token, headers: { Authorization: `Bearer ${token}` } };
+}
+
+/** What a browser keeps for accounts: the names of its databases, whichever kind. */
+export const keptData = (page: Page) =>
+  page.evaluate(async () => {
+    const names: string[] = [];
+    const root = await navigator.storage.getDirectory();
+    for await (const name of root.keys()) names.push(name);
+    for (const { name } of await indexedDB.databases()) names.push(name ?? '');
+    return names.filter((name) => name.startsWith('bounce-')).sort();
+  });
 
 /** Waits for an element to stop moving. */
 export async function settled(target: Locator) {

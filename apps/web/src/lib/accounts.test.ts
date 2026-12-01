@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   success: undefined as ((context: SuccessContext) => void) | undefined,
   serverSignOut: vi.fn(async () => ({})),
   clearLocalData: vi.fn(async (_userId: string) => {}),
+  countQueuedWrites: vi.fn(async (_userId: string) => 0),
   assign: vi.fn((_url: string | URL) => {}),
   reload: vi.fn(() => {}),
 }));
@@ -18,6 +19,7 @@ vi.mock('better-auth/react', () => ({
   },
 }));
 vi.mock('./localData', () => ({ clearLocalData: mocks.clearLocalData }));
+vi.mock('./localStore', () => ({ countQueuedWrites: mocks.countQueuedWrites }));
 vi.mock('./pageLoad', () => ({ loadPage: mocks.assign, reloadPage: mocks.reload }));
 
 const first = { id: 'first-user', name: 'First', email: 'first@example.com' };
@@ -124,6 +126,18 @@ describe('signing out', () => {
     expect(assign).toHaveBeenCalledWith('/');
   });
 
+  it('finishes although another tab still has the database open', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await signInBoth();
+    mocks.clearLocalData.mockRejectedValueOnce(new Error('In use'));
+    await accounts.signOutCurrentAccount();
+    expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
+    expect(assign).toHaveBeenCalledWith('/');
+    // Still to be deleted: by that tab as it leaves, or the next page to load.
+    expect(localStorage.getItem(`bounce-account-removed:${second.id}`)).toBe('true');
+    warn.mockRestore();
+  });
+
   it('goes to sign in once no account is left', async () => {
     await load();
     signIn('first-token', first);
@@ -131,6 +145,29 @@ describe('signing out', () => {
     await accounts.signOutCurrentAccount();
     expect(auth.getAccounts()).toEqual([]);
     expect(assign).toHaveBeenCalledWith('/login');
+  });
+});
+
+describe('changes a sign-out would delete', () => {
+  it('are counted in the store of an account this page has not opened', async () => {
+    await signInBoth();
+    const { updateSyncStatus } = await import('./syncStatus');
+    updateSyncStatus({ pending: 5 });
+    mocks.countQueuedWrites.mockResolvedValueOnce(2);
+    const [other, current] = auth.getAccounts();
+    if (!other || !current) throw new Error('Missing accounts');
+    expect(await accounts.unsyncedChanges(other)).toBe(2);
+    // Those of the account showing may not be stored, as without IndexedDB.
+    mocks.countQueuedWrites.mockResolvedValueOnce(2);
+    expect(await accounts.unsyncedChanges(current)).toBe(5);
+    mocks.countQueuedWrites.mockResolvedValueOnce(7);
+    expect(await accounts.unsyncedChanges(current)).toBe(7);
+    // Or another tab keeps its outbox, and this one's are besides those in it.
+    updateSyncStatus({ sharedTab: true });
+    mocks.countQueuedWrites.mockResolvedValueOnce(7);
+    expect(await accounts.unsyncedChanges(current)).toBe(12);
+    mocks.countQueuedWrites.mockRejectedValueOnce(new Error('Locked'));
+    await expect(accounts.unsyncedChanges(current)).rejects.toThrow('Locked');
   });
 });
 

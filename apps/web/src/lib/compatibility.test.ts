@@ -9,6 +9,10 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 const compatible = { min: API_PROTOCOL_VERSION, max: API_PROTOCOL_VERSION };
 const newer = { min: API_PROTOCOL_VERSION + 1, max: API_PROTOCOL_VERSION + 1 };
 const home = 'https://bounce.example/api/home';
+const shape = 'https://bounce.example/api/shapes/categories';
+/** Electric's answer. */
+const rows = (status = 200) =>
+  new Response('[]', { status, headers: { 'electric-handle': 'handle' } });
 beforeEach(() => {
   vi.resetModules();
   fetcher.mockReset();
@@ -81,6 +85,160 @@ describe('client compatibility transport', () => {
     expect(getSyncStatus().signedOut).toBe(false);
     await compatibleFetch(home, { headers: { Authorization: 'Bearer new' } });
     expect(getSyncStatus().signedOut).toBe(true);
+  });
+
+  it.each(['storage', 'pageshow'])(
+    'carries on once another tab has stored a new token (%s)',
+    async (event) => {
+      auth.token = 'old';
+      fetcher.mockResolvedValueOnce(json(compatible)).mockResolvedValueOnce(json({}, 401));
+      const { compatibleShapeFetch } = await import('./compatibility');
+      const { getSyncStatus } = await import('./syncStatus');
+      const pending = compatibleShapeFetch(shape, { headers: { Authorization: 'Bearer old' } });
+      await vi.waitFor(() => expect(getSyncStatus().signedOut).toBe(true));
+      // Something else changed, or the account was signed out.
+      window.dispatchEvent(new Event(event));
+      expect(getSyncStatus().signedOut).toBe(true);
+      auth.token = null;
+      window.dispatchEvent(new Event(event));
+      expect(getSyncStatus().signedOut).toBe(true);
+      auth.token = 'new';
+      fetcher.mockResolvedValueOnce(rows());
+      window.dispatchEvent(new Event(event));
+      expect(getSyncStatus().signedOut).toBe(false);
+      expect((await pending).status).toBe(200);
+      const sent = fetcher.mock.calls.slice(1).map(([, init]) => init.headers.get('Authorization'));
+      expect(sent).toEqual(['Bearer old', 'Bearer new']);
+    },
+  );
+
+  it.each([
+    ['a proxy’s 403', () => new Response('Forbidden', { status: 403 })],
+    ['a route a server does not have', () => json({ error: 'Shape not found' }, 404)],
+    ['a 400', () => json({}, 400)],
+    ['a sign-in page', () => new Response('<html>Sign in</html>')],
+    [
+      'an answer cut off halfway',
+      () => {
+        const cut = rows();
+        vi.spyOn(cut, 'text').mockRejectedValue(new TypeError('network error'));
+        return cut;
+      },
+    ],
+  ])('has Electric try again after %s, rather than end the stream', async (_, answer) => {
+    const { FetchError } = await import('@electric-sql/client');
+    fetcher.mockResolvedValueOnce(json(compatible)).mockResolvedValueOnce(answer());
+    const { compatibleShapeFetch } = await import('./compatibility');
+    const { getSyncStatus, updateSyncStatus } = await import('./syncStatus');
+    updateSyncStatus({ offline: true });
+    const error = await compatibleShapeFetch(shape).then(
+      () => null,
+      (reason: unknown) => reason,
+    );
+    expect(error).toBeInstanceOf(Error);
+    // Which it takes for final.
+    expect(error).not.toBeInstanceOf(FetchError);
+    expect(getSyncStatus().offline).toBe(true);
+  });
+
+  it.each([409, 429, 500, 503])('leaves a %s to Electric', async (status) => {
+    fetcher.mockResolvedValueOnce(json(compatible)).mockResolvedValueOnce(rows(status));
+    const { compatibleShapeFetch } = await import('./compatibility');
+    expect((await compatibleShapeFetch(shape)).status).toBe(status);
+  });
+
+  it('is no longer offline once rows arrive, unless a write or the device still is', async () => {
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    fetcher.mockResolvedValueOnce(json(compatible)).mockImplementation(async () => rows());
+    const { compatibleShapeFetch } = await import('./compatibility');
+    const { addPendingWrite, getSyncStatus, settlePendingWrite, updateSyncStatus } = await import(
+      './syncStatus'
+    );
+    updateSyncStatus({ offline: true });
+    const answer = await compatibleShapeFetch(shape);
+    expect(getSyncStatus().offline).toBe(true);
+    onLine.mockReturnValue(true);
+    addPendingWrite('retried');
+    await compatibleShapeFetch(shape);
+    expect(getSyncStatus().offline).toBe(true);
+    settlePendingWrite('retried');
+    await compatibleShapeFetch(shape);
+    expect(getSyncStatus().offline).toBe(false);
+    expect(answer.headers.get('electric-handle')).toBe('handle');
+    expect(await answer.json()).toEqual([]);
+    onLine.mockRestore();
+  });
+
+  it('pauses a refused shape, keeps what is pending, and resumes after sign-in', async () => {
+    fetcher.mockResolvedValueOnce(json(compatible)).mockResolvedValueOnce(json({}, 401));
+    const { compatibleShapeFetch } = await import('./compatibility');
+    const { addPendingWrite, getSyncStatus, updateSyncStatus } = await import('./syncStatus');
+    addPendingWrite('queued');
+    const pending = compatibleShapeFetch(shape);
+    await vi.waitFor(() => expect(getSyncStatus().signedOut).toBe(true));
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    fetcher.mockResolvedValueOnce(rows());
+    updateSyncStatus({ signedOut: false });
+    expect((await pending).status).toBe(200);
+    expect(getSyncStatus().pending).toBe(1);
+  });
+
+  it('retries a shape refused for a replaced token with the current one', async () => {
+    auth.token = 'old';
+    fetcher.mockResolvedValueOnce(json(compatible)).mockImplementationOnce(async () => {
+      auth.token = 'new';
+      return json({}, 401);
+    });
+    fetcher.mockResolvedValueOnce(rows());
+    const { compatibleShapeFetch } = await import('./compatibility');
+    const { getSyncStatus } = await import('./syncStatus');
+    const response = await compatibleShapeFetch(shape, {
+      headers: { Authorization: 'Bearer old' },
+    });
+    expect(response.status).toBe(200);
+    expect(getSyncStatus().signedOut).toBe(false);
+    const sent = fetcher.mock.calls.slice(1).map(([, init]) => init.headers.get('Authorization'));
+    expect(sent).toEqual(['Bearer old', 'Bearer new']);
+  });
+
+  it('reads a shape with the token alone, and never from the HTTP cache', async () => {
+    fetcher.mockResolvedValueOnce(json(compatible)).mockResolvedValueOnce(rows());
+    const { compatibleShapeFetch } = await import('./compatibility');
+    await compatibleShapeFetch(shape, { credentials: 'include', cache: 'force-cache' });
+    expect(fetcher).toHaveBeenLastCalledWith(
+      shape,
+      expect.objectContaining({ credentials: 'omit', cache: 'no-store' }),
+    );
+  });
+
+  it('resumes a shape paused for a protocol once the server supports this client', async () => {
+    fetcher.mockResolvedValueOnce(json(newer));
+    const { compatibleShapeFetch, checkCompatibility } = await import('./compatibility');
+    const { addPendingWrite, getSyncStatus } = await import('./syncStatus');
+    addPendingWrite('queued');
+    const pending = compatibleShapeFetch(shape);
+    await vi.waitFor(() => expect(getSyncStatus().incompatibility).toBe('client-too-old'));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    fetcher.mockResolvedValueOnce(json(compatible)).mockResolvedValueOnce(rows());
+    await checkCompatibility(true);
+    expect((await pending).status).toBe(200);
+    expect(getSyncStatus().pending).toBe(1);
+  });
+
+  it.each([
+    ['sign-in', 'signedOut', json({}, 401)],
+    ['an update', 'incompatibility', null],
+  ] as const)('aborts a shape waiting for %s', async (_, field, refusal) => {
+    fetcher.mockResolvedValueOnce(json(refusal ? compatible : newer));
+    if (refusal) fetcher.mockResolvedValueOnce(refusal);
+    const { compatibleShapeFetch } = await import('./compatibility');
+    const { getSyncStatus } = await import('./syncStatus');
+    const controller = new AbortController();
+    const pending = compatibleShapeFetch(shape, { signal: controller.signal });
+    const assertion = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(getSyncStatus()[field]).toBeTruthy());
+    controller.abort();
+    await assertion;
   });
 
   it.each([new Error('Offline'), json({ min: 2, max: 1 }), json({}, 503)])(
