@@ -1,10 +1,17 @@
 import {
   type Category,
+  type Completion,
   categorySchema,
   compareCategories,
+  completionSchema,
   homeSchema,
   parseTimestamptz,
+  type Tracker,
+  type TrackerTag,
   type TxidResponse,
+  tagSchema,
+  trackerSchema,
+  trackerTagSchema,
 } from '@bounce/shared';
 import { type Row, snakeCamelMapper } from '@electric-sql/client';
 import {
@@ -45,7 +52,18 @@ import {
   settlePendingWrite,
   updateSyncStatus,
 } from './syncStatus';
-import { categoryCreateRequest, categoryUpdateRequest, homeUpdateRequest } from './writeRequests';
+import {
+  categoryCreateRequest,
+  categoryUpdateRequest,
+  completionCreateRequest,
+  completionUpdateRequest,
+  homeUpdateRequest,
+  tagCreateRequest,
+  tagUpdateRequest,
+  trackerCreateRequest,
+  trackerTagAddRequest,
+  trackerUpdateRequest,
+} from './writeRequests';
 
 // Collections read from and write to the signed-in user's store on this device, so the app
 // shows and edits its data without a connection (Throw's ADR 0002).
@@ -89,7 +107,7 @@ const shapeOptions = (shape: string) => ({
   headers: { Authorization: () => `Bearer ${getAuthToken() ?? ''}` },
   columnMapper: snakeCamelMapper(),
   // Synced only because it is part of the key. Devices have one home and never name it.
-  transformer: ({ homeId: _homeId, ...row }: Row) => row,
+  transformer: <T>({ homeId: _homeId, ...row }: Row<T>): Row<T> => row,
   // Server times are kept as ISO strings, which compare in order (see `timestampSchema`).
   parser: { timestamptz: parseTimestamptz },
 });
@@ -129,10 +147,71 @@ export const categoriesCollection = createCollection(
   ),
 );
 
+/** The home's tags. One that a tracker names can be gone, which reads as not having it. */
+export const tagsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...alwaysSynced,
+      id: 'tags',
+      schema: tagSchema,
+      getKey: (tag) => tag.id,
+      shapeOptions: shapeOptions('tags'),
+    }),
+    1,
+  ),
+);
+
+/** The home's trackers, deleted ones too. A category it names can be gone, as a tag can. */
+export const trackersCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...alwaysSynced,
+      id: 'trackers',
+      schema: trackerSchema,
+      getKey: (tracker) => tracker.id,
+      shapeOptions: shapeOptions('trackers'),
+    }),
+    1,
+  ),
+);
+
+export const trackerTagKey = ({ trackerId, tagId }: TrackerTag) => `${trackerId}:${tagId}`;
+
+export const trackerTagsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...alwaysSynced,
+      id: 'trackerTags',
+      schema: trackerTagSchema,
+      getKey: trackerTagKey,
+      shapeOptions: shapeOptions('trackerTags'),
+    }),
+    1,
+  ),
+);
+
+/** Every completion of the home's trackers. Change them only through `lib/completions`. */
+export const completionsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...alwaysSynced,
+      id: 'completions',
+      schema: completionSchema,
+      getKey: (completion) => completion.id,
+      shapeOptions: shapeOptions('completions'),
+    }),
+    1,
+  ),
+);
+
 /** Queued writes name their collection by its key here, so a key is never changed. */
 const writableCollections = {
   homes: homesCollection,
   categories: categoriesCollection,
+  tags: tagsCollection,
+  trackers: trackersCollection,
+  trackerTags: trackerTagsCollection,
+  completions: completionsCollection,
 };
 
 type WritableCollection = (typeof writableCollections)[keyof typeof writableCollections];
@@ -143,6 +222,9 @@ type Writer = Partial<
 >;
 
 const keyOf = (mutation: PendingMutation) => String(mutation.key);
+const underTracker = trackerTagSchema.pick({ trackerId: true });
+/** The tracker a row belongs to, which its requests name in their path. */
+const trackerOf = (row: object) => underTracker.parse(row).trackerId;
 
 const writers: Record<keyof typeof writableCollections, Writer> = {
   homes: {
@@ -158,6 +240,39 @@ const writers: Record<keyof typeof writableCollections, Writer> = {
       return body && api.updateCategory(keyOf(mutation), body);
     },
     delete: (mutation) => api.deleteCategory(keyOf(mutation)),
+  },
+  tags: {
+    insert: ({ modified }) => api.createTag(tagCreateRequest(modified)),
+    update: (mutation) => {
+      const body = tagUpdateRequest(mutation.changes);
+      return body && api.updateTag(keyOf(mutation), body);
+    },
+    delete: (mutation) => api.deleteTag(keyOf(mutation)),
+  },
+  trackers: {
+    insert: ({ modified }) => api.createTracker(trackerCreateRequest(modified)),
+    update: (mutation) => {
+      const body = trackerUpdateRequest(mutation);
+      return body && api.updateTracker(keyOf(mutation), body);
+    },
+    delete: (mutation) => api.removeTracker(keyOf(mutation)),
+  },
+  trackerTags: {
+    insert: ({ modified }) =>
+      api.addTrackerTag(trackerOf(modified), trackerTagAddRequest(modified)),
+    delete: ({ original }) => {
+      const { trackerId, tagId } = trackerTagSchema.parse(original);
+      return api.removeTrackerTag(trackerId, tagId);
+    },
+  },
+  completions: {
+    insert: ({ modified }) =>
+      api.createCompletion(trackerOf(modified), completionCreateRequest(modified)),
+    update: (mutation) => {
+      const body = completionUpdateRequest(mutation);
+      return body && api.updateCompletion(trackerOf(mutation.modified), keyOf(mutation), body);
+    },
+    delete: (mutation) => api.removeCompletion(trackerOf(mutation.original), keyOf(mutation)),
   },
 };
 
@@ -456,4 +571,37 @@ export function useCategories() {
   );
   const categories = useMemo(() => [...data].sort(compareCategories), [data]);
   return { categories, isLoading };
+}
+
+const noTrackers: Tracker[] = [];
+
+/** The home's trackers by name, deleted ones too. */
+export function useTrackers() {
+  const { data = noTrackers, isLoading } = useLiveQuery((q) =>
+    q.from({ tracker: trackersCollection }),
+  );
+  const trackers = useMemo(
+    () => [...data].sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1)),
+    [data],
+  );
+  return { trackers, isLoading };
+}
+
+const noCompletions: Completion[] = [];
+
+/** The completions of each tracker, in no order (`orderCompletions`). */
+export function useCompletions() {
+  const { data = noCompletions, isLoading } = useLiveQuery((q) =>
+    q.from({ completion: completionsCollection }),
+  );
+  const byTracker = useMemo(() => {
+    const groups = new Map<string, Completion[]>();
+    for (const row of data) {
+      const group = groups.get(row.trackerId);
+      if (group) group.push(row);
+      else groups.set(row.trackerId, [row]);
+    }
+    return groups;
+  }, [data]);
+  return { byTracker, isLoading };
 }

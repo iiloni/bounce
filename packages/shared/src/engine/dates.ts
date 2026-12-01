@@ -143,26 +143,38 @@ export function weekdayOf(date: CalendarDate): Weekday {
  */
 const MAX_FORMATTERS = 1000;
 
-const formatters = new Map<string, Intl.DateTimeFormat>();
-
-function formatter(timeZone: string) {
-  let format = formatters.get(timeZone);
-  if (!format) {
-    // Some engines also take UTC offsets and some do not, so a name is required of all.
-    if (!/^[A-Za-z]/.test(timeZone)) throw new RangeError(`Unknown time zone: ${timeZone}`);
-    format = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      calendar: 'gregory',
-      numberingSystem: 'latn',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
-    if (formatters.size >= MAX_FORMATTERS) formatters.clear();
-    formatters.set(timeZone, format);
-  }
-  return format;
+/** Formatters by zone, made once each: making one is slow. */
+function formatters(options: Intl.DateTimeFormatOptions) {
+  const made = new Map<string, Intl.DateTimeFormat>();
+  return (timeZone: string) => {
+    let format = made.get(timeZone);
+    if (!format) {
+      // Some engines also take UTC offsets and some do not, so a name is required of all.
+      if (!/^[A-Za-z]/.test(timeZone)) throw new RangeError(`Unknown time zone: ${timeZone}`);
+      format = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        calendar: 'gregory',
+        numberingSystem: 'latn',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        ...options,
+      });
+      if (made.size >= MAX_FORMATTERS) made.clear();
+      made.set(timeZone, format);
+    }
+    return format;
+  };
 }
+
+const dateFormatter = formatters({});
+const clockFormatter = formatters({
+  hourCycle: 'h23',
+  hour: '2-digit',
+  minute: '2-digit',
+  // Before they had whole ones, zones had offsets to the second.
+  second: '2-digit',
+});
 
 /**
  * The date it is in a time zone at an instant. Nothing else may turn an instant into a date:
@@ -179,7 +191,7 @@ export function dateInZone(instant: Date | number, timeZone: string): CalendarDa
   let year = '';
   let month = '';
   let dayOfMonth = '';
-  for (const part of formatter(timeZone).formatToParts(instant)) {
+  for (const part of dateFormatter(timeZone).formatToParts(instant)) {
     if (part.type === 'year') year = part.value;
     else if (part.type === 'month') month = part.value;
     else if (part.type === 'day') dayOfMonth = part.value;
@@ -189,4 +201,40 @@ export function dateInZone(instant: Date | number, timeZone: string): CalendarDa
     throw new RangeError(`Instant out of range: ${Number(instant)}`);
   }
   return date;
+}
+
+const SECOND_MS = 1000;
+const DAY_MS = 86_400 * SECOND_MS;
+
+/** A time of day as `HH:MM`, on a 24-hour clock. */
+export const timeOfDaySchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time as HH:MM');
+
+/** What a zone's clocks and calendar show at an instant, as the instant UTC's show it. */
+function wallClock(instant: number, timeZone: string): number {
+  const found: Partial<Record<Intl.DateTimeFormatPartTypes, number>> = {};
+  for (const { type, value } of clockFormatter(timeZone).formatToParts(instant)) {
+    found[type] = Number(value);
+  }
+  const { year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0 } = found;
+  const seconds = (hour * 60 + minute) * 60 + second;
+  return dayNumber(year, month, day) * DAY_MS + seconds * SECOND_MS;
+}
+
+/**
+ * The instant a zone's clocks show a time (`HH:MM`) on a date, by Catch's rules: one they skip
+ * is the same distance after the change, so 02:30 becomes 03:30, and one they show twice is the
+ * first of the two.
+ *
+ * Throws a `RangeError` for an unknown zone, or for what is not a date or a time.
+ */
+export function instantInZone(date: CalendarDate, time: string, timeZone: string): Date {
+  if (!timeOfDaySchema.safeParse(time).success) throw new RangeError(`Not a time: ${time}`);
+  const minutes = digits(time, 0, 2) * 60 + digits(time, 3, 5);
+  const wall = toDay(date) * DAY_MS + minutes * 60 * SECOND_MS;
+  // The zone's offsets a day either side: before and after any change near this time.
+  const [before, after] = [wall - DAY_MS, wall + DAY_MS].map(
+    (instant) => wall - (wallClock(instant, timeZone) - instant),
+  ) as [number, number];
+  const shown = [before, after].filter((instant) => wallClock(instant, timeZone) === wall);
+  return new Date(shown.length > 0 ? Math.min(...shown) : Math.max(before, after));
 }

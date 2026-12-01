@@ -1,5 +1,6 @@
 export * from './categories';
 export * from './colors';
+export * from './completions';
 export * from './engine';
 export * from './health';
 export * from './homes';
@@ -8,5 +9,7 @@ export * from './position';
 export * from './protocol';
 export * from './releases';
 export * from './sync';
+export * from './tags';
 export * from './text';
+export * from './trackers';
 export * from './users';

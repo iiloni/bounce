@@ -16,7 +16,7 @@ follows, read [AGENTS.md](AGENTS.md).
 ```
 
 This builds and starts a stack for this checkout and prints its URL. Hot reload is on. The
-stack seeds two accounts, each with its own home:
+stack seeds two accounts, each with its own home and trackers in every phase on that day:
 
 | Account | Email | Password | Time zone |
 | --- | --- | --- | --- |

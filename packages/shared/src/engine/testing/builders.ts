@@ -95,7 +95,9 @@ export function apply(
   const targets = new Map(others.map((other) => [other.id, other]));
   const result = rows.map((existing) => ({ ...existing, ...targets.get(existing.id) }));
   if (change.type === 'remove') return result.filter(({ id }) => id !== change.id);
-  if (change.type === 'add') return [...result, { ...change.completion, ...own! }];
+  if (change.type === 'add' || change.type === 'restore') {
+    return [...result, { ...change.completion, ...own! }];
+  }
   const { id, completedOn, completedAt } = change;
   return result.map((existing) =>
     existing.id === id ? { ...existing, completedOn, completedAt, ...own! } : existing,
@@ -111,6 +113,21 @@ export function log(
 ): EngineCompletion[] {
   const { dueOn: _, outsideWindow: __, ...completion } = row(completedOn, null, fields);
   return apply(to, rows, { type: 'add', completion });
+}
+
+/** A history without one of its completions, and how to undo that: it returns as `newId`. */
+export function remove(to: EngineTracker, rows: readonly EngineCompletion[], id: string) {
+  const { removed } = recomputeCompletions(to, rows, { type: 'remove', id });
+  const { dueOn: _, outsideWindow: __, ...entry } = rows.find((each) => each.id === id)!;
+  return {
+    rows: apply(to, rows, { type: 'remove', id }),
+    restore: (after: EngineTracker, now: readonly EngineCompletion[], newId: string) =>
+      apply(after, now, {
+        type: 'restore',
+        completion: { ...entry, id: newId },
+        removed: removed!,
+      }),
+  };
 }
 
 /** A history of taps that arrived in the order given. */

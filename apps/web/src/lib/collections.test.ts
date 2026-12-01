@@ -55,6 +55,17 @@ vi.mock('./api', async (original) => ({
     createCategory: (body: { name: string }) => mocks.send(`create ${body.name}`, body),
     updateCategory: (id: string, body: object) => mocks.send(`update ${id}`, body),
     deleteCategory: (id: string) => mocks.send(`delete ${id}`),
+    createTracker: (body: { name: string }) => mocks.send(`create ${body.name}`, body),
+    updateTracker: (...args: string[]) => mocks.send('update tracker', ...args),
+    removeTracker: (...args: string[]) => mocks.send('remove tracker', ...args),
+    createTag: (body: { name: string }) => mocks.send(`create ${body.name}`, body),
+    updateTag: (...args: string[]) => mocks.send('update tag', ...args),
+    deleteTag: (...args: string[]) => mocks.send('delete tag', ...args),
+    addTrackerTag: (...args: string[]) => mocks.send('add tag', ...args),
+    removeTrackerTag: (...args: string[]) => mocks.send('remove tag', ...args),
+    createCompletion: (...args: string[]) => mocks.send('create completion', ...args),
+    updateCompletion: (...args: string[]) => mocks.send('update completion', ...args),
+    removeCompletion: (...args: string[]) => mocks.send('remove completion', ...args),
   },
 }));
 
@@ -383,6 +394,117 @@ it('is done with a write once the server has it, not once it streams back', asyn
   await load();
   await vi.advanceTimersByTimeAsync(10_000);
   expect(sent()).toEqual(['create Kitchen']);
+});
+
+describe('what is under a tracker', () => {
+  const id = (last: string) => `019bd4c0-0000-7000-8000-0000000000${last}`;
+  const [sheets, quick, tap, next] = [id('a1'), id('b1'), id('c1'), id('c2')];
+  const tracker = {
+    id: sheets,
+    name: 'Bed sheets',
+    notes: null,
+    categoryId: null,
+    scheduleType: 'relative' as const,
+    schedule: { every: 14, unit: 'day' as const },
+    leadDays: null,
+    escalation: 'standard' as const,
+    priority: 'normal' as const,
+    durationMinutes: null,
+    energy: null,
+    deletedAt: null,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+  const tag = {
+    id: quick,
+    name: 'Quick',
+    createdAt: tracker.createdAt,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+  const completion = (completionId: string, day: string) => ({
+    id: completionId,
+    trackerId: sheets,
+    completedAt: `${day}T09:00:00.000Z`,
+    timeKnown: true,
+    completedOn: day,
+    zone: 'UTC',
+    dueOn: null,
+    outsideWindow: false,
+    initial: false,
+    note: null,
+    completedBy: 'user-1',
+    createdAt: `${day}T09:00:00.000Z`,
+  });
+
+  /** Makes everything offline, so that it is all queued, and loads the page again. */
+  async function queueAll() {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { trackersCollection, tagsCollection, trackerTagsCollection, completionsCollection } =
+      collections;
+    const inOrder = [
+      () => {
+        trackersCollection.insert(tracker);
+        completionsCollection.insert(completion(tap, '2026-11-01'));
+      },
+      () => tagsCollection.insert(tag),
+      () => trackerTagsCollection.insert({ trackerId: sheets, tagId: quick }),
+      () => {
+        completionsCollection.insert(completion(next, '2026-11-20'));
+        // What another completion's change gave it: shown, and not sent.
+        completionsCollection.update(tap, (draft) => {
+          draft.dueOn = '2026-11-15';
+        });
+      },
+      () =>
+        completionsCollection.update(tap, (draft) => {
+          Object.assign(draft, { completedOn: '2026-11-02', dueOn: '2026-11-09', note: 'Late' });
+          draft.completedAt = '2026-11-02T09:00:00.000Z';
+        }),
+      () =>
+        trackersCollection.update(sheets, (draft) => {
+          draft.deletedAt = '2026-11-30T09:00:00.000Z';
+        }),
+      () => trackerTagsCollection.delete(`${sheets}:${quick}`),
+      () => completionsCollection.delete(next),
+      () => tagsCollection.delete(quick),
+      () => trackersCollection.delete(sheets),
+    ];
+    for (const mutate of inOrder) ignore(collections.write(mutate));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(inOrder.length));
+  }
+
+  it('is sent to that tracker, in order, with only what the server takes', async () => {
+    await queueAll();
+    mocks.send.mockReset().mockResolvedValue(done);
+    // All of it from what the outbox kept.
+    await load();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    const { deletedAt, createdAt, updatedAt, ...created } = tracker;
+    const logged = (completionId: string, day: string) => ({
+      id: completionId,
+      completedAt: `${day}T09:00:00.000Z`,
+      timeKnown: true,
+      completedOn: day,
+      zone: 'UTC',
+      initial: false,
+      note: null,
+    });
+    const { id: _, initial: __, ...moved } = logged(tap, '2026-11-02');
+    expect(mocks.send.mock.calls).toEqual([
+      ['create Bed sheets', created],
+      ['create completion', sheets, logged(tap, '2026-11-01')],
+      ['create Quick', { id: quick, name: 'Quick' }],
+      ['add tag', sheets, { tagId: quick }],
+      ['create completion', sheets, logged(next, '2026-11-20')],
+      ['update completion', sheets, tap, { ...moved, note: 'Late' }],
+      ['update tracker', sheets, { deleted: true }],
+      ['remove tag', sheets, quick],
+      ['remove completion', sheets, next],
+      ['delete tag', quick],
+      ['remove tracker', sheets],
+    ]);
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
 });
 
 describe('a write', () => {

@@ -1,15 +1,18 @@
 export {
   averageDrift,
   type CompletionChange,
+  type CompletionDates,
   type CompletionOutcome,
   type CompletionRecompute,
   type CompletionTarget,
   compareCompletions,
+  completionDates,
   completionDrift,
   completionOutcome,
   type EngineCompletion,
   orderCompletions,
   previewCompletion,
+  type RemovedCompletion,
   recomputeCompletions,
 } from './completions';
 export * from './constants';
@@ -19,6 +22,8 @@ export {
   calendarDateSchema,
   dateInZone,
   daysBetween,
+  instantInZone,
+  timeOfDaySchema,
   type Weekday,
   weekdayOf,
 } from './dates';

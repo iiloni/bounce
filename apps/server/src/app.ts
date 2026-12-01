@@ -19,6 +19,8 @@ import { adminRoutes } from './routes/admin';
 import { categoryRoutes } from './routes/categories';
 import { homeRoutes } from './routes/home';
 import { shapeRoutes } from './routes/shapes';
+import { tagRoutes } from './routes/tags';
+import { trackerRoutes } from './routes/trackers';
 
 /** JSON bodies are read into memory whole. */
 export const MAX_JSON_BODY_BYTES = 1024 * 1024;
@@ -95,7 +97,9 @@ export function createApp() {
     .route('/admin', adminRoutes)
     .route('/categories', categoryRoutes)
     .route('/home', homeRoutes)
-    .route('/shapes', shapeRoutes);
+    .route('/shapes', shapeRoutes)
+    .route('/tags', tagRoutes)
+    .route('/trackers', trackerRoutes);
 
   return api;
 }

@@ -4,6 +4,7 @@ import {
   averageDrift,
   type CompletionTarget,
   compareCompletions,
+  completionDates,
   completionDrift,
   completionOutcome,
   type EngineCompletion,
@@ -15,7 +16,17 @@ import { dateInZone } from './dates';
 import type { EngineTracker } from './schedule';
 import { trackerState } from './state';
 import { dates, holds, trackers } from './testing/arbitraries';
-import { apply, every, log, logAll, monthly, row, targets, tracker } from './testing/builders';
+import {
+  apply,
+  every,
+  log,
+  logAll,
+  monthly,
+  remove,
+  row,
+  targets,
+  tracker,
+} from './testing/builders';
 import { relativeDue, tap } from './testing/reference';
 
 const at = (instant: string) => new Date(instant);
@@ -34,6 +45,86 @@ describe('the order of completions', () => {
     expect(ordered.map(({ completion }) => completion.id)).toEqual(['c', 'd', 'a', 'b', 'e']);
     expect(ordered.map(({ duplicate }) => duplicate)).toEqual([false, false, true, true, false]);
     expect(compareCompletions(rows[0]!, rows[0]!)).toBe(0);
+  });
+});
+
+describe('the dates of a completion', () => {
+  const now = at('2026-12-01T17:00:00Z');
+  const given = (fields: Partial<Parameters<typeof completionDates>[0]>) => ({
+    completedAt: at('2026-12-01T04:30:00Z'),
+    timeKnown: true,
+    completedOn: '2020-01-01',
+    zone: 'America/New_York',
+    ...fields,
+  });
+
+  it('with a known time are that instant’s, whatever date came with it', () => {
+    expect(completionDates(given({}), now)).toEqual({
+      ...given({}),
+      completedOn: '2026-11-30',
+    });
+    expect(completionDates(given({ zone: 'Europe/Berlin' }), now).completedOn).toBe('2026-12-01');
+  });
+
+  it('are at most the clock’s, for a device whose own is ahead', () => {
+    const ahead = completionDates(given({ completedAt: at('2027-06-01T00:00:00Z') }), now);
+    expect(ahead).toMatchObject({ completedAt: now, completedOn: '2026-12-01' });
+    // Just before midnight in its zone, and just after it.
+    const late = at('2026-12-02T04:59:59.999Z');
+    const tap = given({ completedAt: at('2026-12-02T05:00:00Z') });
+    expect(completionDates(tap, late).completedOn).toBe('2026-12-01');
+    expect(completionDates(tap, at('2026-12-02T05:00:00Z')).completedOn).toBe('2026-12-02');
+  });
+
+  it('with only a day are its noon in the zone, capped, and never ahead of today there', () => {
+    const day = (completedOn: string, zone = 'America/New_York', clock = now) =>
+      completionDates(given({ timeKnown: false, completedOn, zone }), clock);
+    expect(day('2026-11-20')).toMatchObject({
+      timeKnown: false,
+      completedOn: '2026-11-20',
+      completedAt: at('2026-11-20T17:00:00Z'),
+    });
+    // Today before noon: noon would be ahead.
+    expect(day('2026-12-01', 'America/New_York', at('2026-12-01T14:00:00Z'))).toMatchObject({
+      completedOn: '2026-12-01',
+      completedAt: at('2026-12-01T14:00:00Z'),
+    });
+    expect(day('2026-12-02')).toMatchObject({ completedOn: '2026-12-01', completedAt: now });
+    // It is already tomorrow there.
+    expect(day('2026-12-02', 'Pacific/Kiritimati')).toMatchObject({
+      completedOn: '2026-12-02',
+      completedAt: at('2026-12-01T17:00:00Z'),
+    });
+  });
+
+  it('are noon on the days the clocks change', () => {
+    const noon = (completedOn: string) =>
+      completionDates(given({ timeKnown: false, completedOn }), now).completedAt.toISOString();
+    expect(noon('2026-03-07')).toBe('2026-03-07T17:00:00.000Z');
+    expect(noon('2026-03-08')).toBe('2026-03-08T16:00:00.000Z');
+    expect(noon('2026-11-01')).toBe('2026-11-01T17:00:00.000Z');
+    expect(noon('2026-10-31')).toBe('2026-10-31T16:00:00.000Z');
+  });
+
+  it('stay as they are when they are settled again, later', () => {
+    holds(
+      fc.property(
+        fc.constantFrom('UTC', 'America/New_York', 'Pacific/Kiritimati', 'Asia/Kathmandu'),
+        dates(400),
+        fc.integer({ min: -3 * 86_400_000, max: 3 * 86_400_000 }),
+        fc.boolean(),
+        (zone, completedOn, offset, timeKnown) => {
+          const clock = at(`${completedOn}T12:00:00Z`);
+          const completedAt = new Date(clock.getTime() + offset);
+          const stored = completionDates({ completedAt, timeKnown, completedOn, zone }, clock);
+          expect(stored.completedAt <= clock).toBe(true);
+          expect(stored.completedOn <= dateInZone(clock, zone)).toBe(true);
+          const again = completionDates(stored, new Date(clock.getTime() + 60_000));
+          expect(again.completedOn).toBe(stored.completedOn);
+          if (timeKnown) expect(again).toEqual(stored);
+        },
+      ),
+    );
   });
 });
 
@@ -364,7 +455,7 @@ describe('duplicates', () => {
     let rows = log(rent, [row('2026-11-01', '2026-11-01')], '2026-12-01', morning);
     rows = log(rent, log(rent, rows, '2026-12-01', evening), '2026-12-03');
     for (const id of ['morning', 'evening']) {
-      expect(recomputeCompletions(rent, rows, { type: 'remove', id })).toEqual({
+      expect(recomputeCompletions(rent, rows, { type: 'remove', id })).toMatchObject({
         own: null,
         others: [],
       });
@@ -442,6 +533,199 @@ describe('changes to the Last Done entry', () => {
       completedAt: at('2026-11-05T05:00:00Z'),
     });
     expect(targets(moved)).toMatchObject({ initial: null, dusk: null, dawn: '2026-11-15' });
+  });
+});
+
+describe('undoing a removal', () => {
+  const sheets = every(14, 'day');
+  const rows = logAll(sheets, ['2026-11-01', '2026-11-18', '2026-11-30']);
+  const edited = every(1, 'month');
+
+  it('brings the entry back with its target, and its neighbor’s, after a schedule edit', () => {
+    const gone = remove(edited, rows, '2026-11-18');
+    expect(targets(gone.rows)).toEqual({ '2026-11-01': null, '2026-11-30': '2026-12-01' });
+    const back = gone.restore(edited, gone.rows, 'back');
+    expect(targets(back)).toEqual({
+      '2026-11-01': null,
+      back: '2026-11-15',
+      '2026-11-30': '2026-12-02',
+    });
+    // Logged afresh, both would have been judged by the schedule as it is now.
+    const { dueOn: _, outsideWindow: __, ...entry } = rows[1]!;
+    const again = apply(edited, gone.rows, { type: 'add', completion: entry });
+    expect(targets(again)).toMatchObject({
+      '2026-11-18': '2026-12-01',
+      '2026-11-30': '2026-12-18',
+    });
+  });
+
+  it('puts the neighbor back also when the removal left its target as it was', () => {
+    // Judged again by the edited schedule, the neighbor happens to get the same date.
+    const weekly = every(29, 'day');
+    const gone = remove(weekly, rows, '2026-11-18');
+    expect(targets(gone.rows)['2026-11-30']).toBe('2026-11-30');
+    const same = rows.map((each) =>
+      each.id === '2026-11-30' ? { ...each, dueOn: '2026-11-30' } : each,
+    );
+    const kept = remove(weekly, same, '2026-11-18');
+    expect(targets(kept.rows)['2026-11-30']).toBe('2026-11-30');
+    expect(targets(kept.restore(weekly, kept.rows, 'back'))['2026-11-30']).toBe('2026-11-30');
+  });
+
+  it('ignores a schedule edited in between', () => {
+    const rent = tracker(monthly([1]));
+    const history = logAll(rent, ['2026-11-01', '2026-12-01', '2026-12-20']);
+    const gone = remove(rent, history, '2026-12-01');
+    expect(targets(gone.rows)).toEqual({ '2026-11-01': '2026-11-01', '2026-12-20': '2026-12-01' });
+    for (const after of [edited, tracker(monthly([10], { startsOn: '2026-12-26' }))]) {
+      expect(targets(gone.restore(after, gone.rows, 'back'))).toEqual({
+        '2026-11-01': '2026-11-01',
+        back: '2026-12-01',
+        '2026-12-20': '2027-01-01',
+      });
+    }
+  });
+
+  it('leaves what was logged in between, and judges the next one by what is there now', () => {
+    const gone = remove(sheets, rows, '2026-11-18');
+    // The same chore, logged again for a later day.
+    const between = log(sheets, gone.rows, '2026-11-20', { id: 'again' });
+    expect(targets(between)).toMatchObject({ again: '2026-11-15', '2026-11-30': '2026-12-04' });
+    expect(targets(gone.restore(edited, between, 'back'))).toEqual({
+      '2026-11-01': null,
+      back: '2026-11-15',
+      again: '2026-12-18',
+      '2026-11-30': '2026-12-04',
+    });
+  });
+
+  it('shares the target of its date with what was logged there in between', () => {
+    const gone = remove(edited, rows, '2026-11-18');
+    const between = log(edited, gone.rows, '2026-11-18', { id: 'again' });
+    expect(targets(between)).toMatchObject({ again: '2026-12-01', '2026-11-30': '2026-12-18' });
+    const back = gone.restore(edited, between, 'back');
+    expect(targets(back)).toMatchObject({
+      again: '2026-12-01',
+      back: '2026-12-01',
+      '2026-11-30': '2026-12-18',
+    });
+  });
+
+  it('twice, from two devices, keeps both with one target', () => {
+    const gone = remove(edited, rows, '2026-11-18');
+    const once = gone.restore(edited, gone.rows, 'one');
+    expect(targets(gone.restore(edited, once, 'two'))).toEqual({
+      ...targets(once),
+      two: '2026-11-15',
+    });
+  });
+
+  it('of the Last Done entry takes its duplicate’s target again, whichever sorts first', () => {
+    // Both are noon placeholders, so only the ids order them, and the entry's is now the later.
+    const initial = row('2026-11-18', null, { id: 'a', initial: true });
+    const history = log(sheets, [row('2026-11-01'), initial], '2026-11-18', { id: 'b' });
+    expect(targets(history)).toEqual({ '2026-11-01': null, a: null, b: null });
+    const gone = remove(sheets, history, 'a');
+    expect(targets(gone.rows)).toMatchObject({ b: '2026-11-15' });
+    expect(targets(gone.restore(sheets, gone.rows, 'z'))).toMatchObject({ z: null, b: null });
+  });
+
+  it('is exact on any history, whatever edits its schedule has seen', () => {
+    const step = fc.record({
+      on: fc.oneof(dates(40), dates(4)),
+      hour: fc.integer({ min: 9, max: 12 }),
+      initial: fc.integer({ min: 0, max: 5 }).map((roll) => roll === 0),
+      edit: fc.option(busy, { freq: 3 }),
+    });
+    holds(
+      fc.property(
+        busy,
+        fc.array(step, { minLength: 1, maxLength: 10 }),
+        fc.option(busy),
+        fc.array(fc.nat(), { minLength: 1, maxLength: 3 }),
+        (start, steps, between, picks) => {
+          let to: EngineTracker = start;
+          let history: EngineCompletion[] = [];
+          for (const [index, { edit, ...entry }] of steps.entries()) {
+            if (edit) to = edit;
+            history = log(to, history, entry.on, fieldsOf(entry, `a${index}`));
+          }
+          // One or more removals, undone last first.
+          const undos: { restore: ReturnType<typeof remove>['restore']; id: string }[] = [];
+          let now = history;
+          for (const pick of picks.slice(0, history.length)) {
+            const chosen = now[pick % now.length]!;
+            const gone = remove(to, now, chosen.id);
+            now = gone.rows;
+            undos.push({ restore: gone.restore, id: chosen.id });
+          }
+          const after = between ?? to;
+          const ids = new Map<string, string>();
+          for (const [index, { restore, id }] of undos.reverse().entries()) {
+            ids.set(id, `z${index}`);
+            now = restore(after, now, `z${index}`);
+          }
+          const found = Object.fromEntries(
+            history.map(({ id }) => [id, targets(now)[ids.get(id) ?? id]]),
+          );
+          expect(found).toEqual(targets(history));
+          expect(now).toHaveLength(history.length);
+        },
+      ),
+      1500,
+    );
+  });
+
+  it('touches its own date and the next one only, whatever was logged in between', () => {
+    const entry = fc.record({
+      on: fc.oneof(dates(40), dates(4)),
+      hour: fc.integer({ min: 9, max: 12 }),
+      initial: fc.integer({ min: 0, max: 5 }).map((roll) => roll === 0),
+    });
+    holds(
+      fc.property(
+        busy,
+        fc.array(entry, { minLength: 1, maxLength: 8 }),
+        fc.array(entry, { minLength: 1, maxLength: 3 }),
+        fc.option(busy),
+        fc.nat(),
+        fc.option(fc.nat()),
+        (start, list, later, edit, pick, alsoRemoved) => {
+          const history = list.reduce<EngineCompletion[]>(
+            (rows, each, index) => log(start, rows, each.on, fieldsOf(each, `a${index}`)),
+            [],
+          );
+          const chosen = history[pick % history.length]!;
+          const gone = remove(start, history, chosen.id);
+          const after = edit ?? start;
+          let now = later.reduce<EngineCompletion[]>(
+            (rows, each, index) => log(after, rows, each.on, fieldsOf(each, `b${index}`)),
+            gone.rows,
+          );
+          if (alsoRemoved !== null)
+            now = remove(after, now, now[alsoRemoved % now.length]!.id).rows;
+          const back = gone.restore(after, now, 'z');
+          const dateOf = new Map(back.map(({ id, completedOn }) => [id, completedOn]));
+          const next = now
+            .map(({ completedOn }) => completedOn)
+            .filter((date) => date > chosen.completedOn)
+            .sort()[0];
+          for (const [id, target] of Object.entries(targets(back))) {
+            if (id === 'z' || targets(now)[id] === target) continue;
+            expect([chosen.completedOn, next]).toContain(dateOf.get(id));
+          }
+          for (const { completedOn, initial, dueOn, outsideWindow } of back) {
+            const others = back.filter((each) => each.completedOn === completedOn && !each.initial);
+            if (initial) expect(dueOn).toBeNull();
+            else {
+              expect(new Set(others.map((each) => each.dueOn))).toEqual(new Set([dueOn]));
+              expect(others.every((each) => each.outsideWindow === outsideWindow)).toBe(true);
+            }
+          }
+        },
+      ),
+      1000,
+    );
   });
 });
 
@@ -572,6 +856,9 @@ describe('a change that cannot be made', () => {
     expect(() => recomputeCompletions(to, rows, { type: 'add', completion: rows[0]! })).toThrow(
       'already exists',
     );
+    const { removed } = recomputeCompletions(to, rows, { type: 'remove', id: '2026-12-01' });
+    const restore = { type: 'restore', completion: rows[0]!, removed: removed! } as const;
+    expect(() => recomputeCompletions(to, rows, restore)).toThrow('already exists');
     expect(() => log(to, rows, '2026-02-30')).toThrow(RangeError);
   });
 });

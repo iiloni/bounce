@@ -1,4 +1,25 @@
-import { boolean, index, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import type {
+  Energy,
+  Escalation,
+  Notes,
+  Priority,
+  RemovedCompletion,
+  ScheduleType,
+  TrackerSchedule,
+} from '@bounce/shared';
+import {
+  boolean,
+  date,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uuid,
+} from 'drizzle-orm/pg-core';
 
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
@@ -134,3 +155,133 @@ export const categories = pgTable(
   // the way, and a row that names a category can only name one of its own home.
   (table) => [primaryKey({ columns: [table.homeId, table.id] })],
 );
+
+export const tags = pgTable(
+  'tags',
+  {
+    homeId: uuid()
+      .notNull()
+      .references(() => homes.id, { onDelete: 'cascade' }),
+    id: uuid().notNull(),
+    name: text().notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [primaryKey({ columns: [table.homeId, table.id] })],
+);
+
+export const trackers = pgTable(
+  'trackers',
+  {
+    homeId: uuid()
+      .notNull()
+      .references(() => homes.id, { onDelete: 'cascade' }),
+    id: uuid().notNull(),
+    name: text().notNull(),
+    notes: jsonb().$type<Notes>(),
+    categoryId: uuid(),
+    /** With `schedule`, one field: they are written together. */
+    scheduleType: text().$type<ScheduleType>().notNull(),
+    schedule: jsonb().$type<TrackerSchedule['schedule']>().notNull(),
+    leadDays: integer(),
+    escalation: text().$type<Escalation>().notNull(),
+    priority: text().$type<Priority>().notNull(),
+    durationMinutes: integer(),
+    energy: text().$type<Energy>(),
+    deletedAt: timestamp({ withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.homeId, table.id] }),
+    // Deleting a category clears it from its trackers first (routes/categories.ts).
+    foreignKey({
+      columns: [table.homeId, table.categoryId],
+      foreignColumns: [categories.homeId, categories.id],
+    }),
+    index().on(table.homeId, table.categoryId),
+  ],
+);
+
+export const trackerTags = pgTable(
+  'tracker_tags',
+  {
+    homeId: uuid().notNull(),
+    trackerId: uuid().notNull(),
+    tagId: uuid().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.homeId, table.trackerId, table.tagId] }),
+    foreignKey({
+      columns: [table.homeId, table.trackerId],
+      foreignColumns: [trackers.homeId, trackers.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [table.homeId, table.tagId],
+      foreignColumns: [tags.homeId, tags.id],
+    }).onDelete('cascade'),
+    index().on(table.homeId, table.tagId),
+  ],
+);
+
+/** When something was done (`CompletionDates` of the engine). */
+const completionDates = () => ({
+  completedAt: timestamp({ withTimezone: true }).notNull(),
+  timeKnown: boolean().notNull(),
+  completedOn: date().notNull(),
+  zone: text().notNull(),
+});
+
+/** Written only under a lock on the tracker's row (lib/completions.ts). */
+export const completions = pgTable(
+  'completions',
+  {
+    homeId: uuid().notNull(),
+    id: uuid().notNull(),
+    trackerId: uuid().notNull(),
+    ...completionDates(),
+    dueOn: date(),
+    outsideWindow: boolean().notNull(),
+    initial: boolean().notNull(),
+    note: text(),
+    completedBy: text().references(() => user.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.homeId, table.id] }),
+    foreignKey({
+      columns: [table.homeId, table.trackerId],
+      foreignColumns: [trackers.homeId, trackers.id],
+    }).onDelete('cascade'),
+    index().on(table.homeId, table.trackerId),
+    index().on(table.completedBy),
+  ],
+);
+
+/**
+ * Server-only: the ids that can no longer be made into completions, and what undoing their
+ * removal restores. It outlives its tracker, so it does not refer to one.
+ */
+export const completionTombstones = pgTable(
+  'completion_tombstones',
+  {
+    homeId: uuid()
+      .notNull()
+      .references(() => homes.id, { onDelete: 'cascade' }),
+    id: uuid().notNull(),
+    deletedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    /** Null when its completion never arrived, so there is nothing to restore. */
+    removed: jsonb().$type<CompletionRemoval>(),
+  },
+  (table) => [primaryKey({ columns: [table.homeId, table.id] })],
+);
+
+/** What a tombstone keeps of a completion: its dates, its target and its neighbors' targets. */
+export type CompletionRemoval = RemovedCompletion & {
+  trackerId: string;
+  /** ISO 8601. */
+  completedAt: string;
+  timeKnown: boolean;
+  completedOn: string;
+  zone: string;
+};

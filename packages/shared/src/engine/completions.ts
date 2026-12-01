@@ -1,4 +1,4 @@
-import { type CalendarDate, daysBetween, fromDay, toDay } from './dates';
+import { type CalendarDate, dateInZone, daysBetween, fromDay, instantInZone, toDay } from './dates';
 import { compileRule } from './occurrences';
 import type { TrackerSchedule } from './schedule';
 import { currentDueOn, lastCompletedOn, relativeDueDay } from './state';
@@ -21,6 +21,34 @@ export interface EngineCompletion extends CompletionTarget {
   completedAt: Date;
   /** The Last Done entry made at creation. */
   initial: boolean;
+}
+
+/** When something was done: the four fields of a completion that are written as one. */
+export interface CompletionDates {
+  completedAt: Date;
+  /** False when only a day was picked. */
+  timeKnown: boolean;
+  completedOn: CalendarDate;
+  /** The home's zone, which `completedOn` was read in. */
+  zone: string;
+}
+
+/**
+ * A completion's dates as they are stored, at `now` by the clock of whoever stores them: none is
+ * ahead of it (ADR 0003). With a known time the date is that instant's in the zone; with only a
+ * day the instant is its noon, a placeholder to order by.
+ */
+export function completionDates(given: CompletionDates, now: Date): CompletionDates {
+  const { timeKnown, zone } = given;
+  const capped = (instant: Date) => (instant < now ? instant : now);
+  if (timeKnown) {
+    const completedAt = capped(given.completedAt);
+    return { completedAt, timeKnown, completedOn: dateInZone(completedAt, zone), zone };
+  }
+  const today = dateInZone(now, zone);
+  const completedOn = given.completedOn < today ? given.completedOn : today;
+  const completedAt = capped(instantInZone(completedOn, '12:00', zone));
+  return { completedAt, timeKnown, completedOn, zone };
 }
 
 const NO_TARGET: CompletionTarget = { dueOn: null, outsideWindow: false };
@@ -106,17 +134,39 @@ export type CompletionChange =
   | { type: 'add'; completion: Omit<EngineCompletion, keyof CompletionTarget> }
   /** A new date or time. `zone`, `timeKnown` and the note change no target. */
   | { type: 'edit'; id: string; completedOn: CalendarDate; completedAt: Date }
-  | { type: 'remove'; id: string };
+  | { type: 'remove'; id: string }
+  /** The undo of a removal: the same entry with a new id, and what its removal returned. */
+  | {
+      type: 'restore';
+      completion: Omit<EngineCompletion, keyof CompletionTarget>;
+      removed: RemovedCompletion;
+    };
+
+/** What a removal took away: the entry's own target, and what it changed around it. */
+export interface RemovedCompletion extends CompletionTarget {
+  /**
+   * The targets of the other completions on its date, and of those on the next one, before the
+   * removal and after it. Also when they stayed, so that undoing it leaves them alone too.
+   */
+  neighbors: { completedOn: CalendarDate; was: CompletionTarget; became: CompletionTarget }[];
+}
 
 export interface CompletionRecompute {
   /** The added or edited completion's target. Null for a removal. */
   own: CompletionTarget | null;
   /** The other completions whose target is now different, and what it is. */
   others: ({ id: string } & CompletionTarget)[];
+  /** For the undo of a removal. Null for any other change. */
+  removed: RemovedCompletion | null;
 }
 
 const sameTarget = (a: CompletionTarget, b: CompletionTarget) =>
   a.dueOn === b.dueOn && a.outsideWindow === b.outsideWindow;
+
+const targetOf = ({ dueOn, outsideWindow }: CompletionTarget): CompletionTarget => ({
+  dueOn,
+  outsideWindow,
+});
 
 /**
  * What a change to a tracker's completions does to their targets. `completions` are the
@@ -127,22 +177,27 @@ const sameTarget = (a: CompletionTarget, b: CompletionTarget) =>
  * now (`docs/data-model.md`). The next one is the first on a later date: those on the changed
  * one's own date are its duplicates, or it is theirs, and share what that date is for. A date
  * that has a completion is judged again only when what it is judged by has changed.
+ *
+ * Undoing a removal judges nothing it can put back: the entry has its own target again, unless
+ * its date now has another, and each neighbor the one it had, while it still has the one the
+ * removal gave it.
  */
 export function recomputeCompletions(
   tracker: TrackerSchedule,
   completions: readonly EngineCompletion[],
   change: CompletionChange,
 ): CompletionRecompute {
-  const id = change.type === 'add' ? change.completion.id : change.id;
+  const adds = change.type === 'add' || change.type === 'restore';
+  const id = adds ? change.completion.id : change.id;
   const before = completions.find((row) => row.id === id);
-  if (change.type === 'add' && before) throw new Error('That completion already exists');
-  if (change.type !== 'add' && !before) throw new Error('No such completion');
+  if (adds && before) throw new Error('That completion already exists');
+  if (!adds && !before) throw new Error('No such completion');
 
   const stored = [...completions].sort(compareCompletions);
   // Copies, so each judgement sees the targets settled before it.
   const rows = stored.filter((row) => row !== before).map((row) => ({ ...row }));
   let changed: EngineCompletion | null = null;
-  if (change.type === 'add') changed = { ...change.completion, ...NO_TARGET };
+  if (adds) changed = { ...change.completion, ...NO_TARGET };
   if (change.type === 'edit' && before) {
     changed = { ...before, completedOn: change.completedOn, completedAt: change.completedAt };
   }
@@ -153,6 +208,9 @@ export function recomputeCompletions(
 
   const on = (list: EngineCompletion[], date: CalendarDate) =>
     list.filter((row) => row.completedOn === date);
+  /** What a date is for: the Last Done entry never says, and the others share it. */
+  const targetOn = (list: EngineCompletion[], date: CalendarDate) =>
+    targetOf(on(list, date).find(({ initial }) => !initial) ?? NO_TARGET);
   const isTracked = (date: CalendarDate) =>
     tracker.scheduleType !== 'fixed_calendar' || date >= tracker.schedule.startsOn;
 
@@ -165,6 +223,17 @@ export function recomputeCompletions(
     }
   };
 
+  /** Gives a date what it was for before the removal, if it is still as that left it. */
+  const putBack = (date: CalendarDate) => {
+    if (change.type !== 'restore' || on(stored, date).length === 0) return false;
+    const kept = change.removed.neighbors.find(({ completedOn }) => completedOn === date);
+    if (!kept || !sameTarget(targetOn(stored, date), kept.became)) return false;
+    for (const row of on(rows, date)) {
+      Object.assign(row, row.initial ? NO_TARGET : targetOf(kept.was));
+    }
+    return true;
+  };
+
   /** Whether the change altered what a date is judged by. */
   const isAffected = (date: CalendarDate) =>
     judgedBy(tracker, stored, date) !== judgedBy(tracker, rows, date);
@@ -175,7 +244,10 @@ export function recomputeCompletions(
   if (left) settle(left, on(rows, left)[0] ?? NO_TARGET);
 
   const [oldPrimary] = on(stored, place);
-  if (!isTracked(place)) {
+  if (change.type === 'restore') {
+    const own = oldPrimary && !oldPrimary.initial ? oldPrimary : change.removed;
+    if (!putBack(place)) settle(place, own);
+  } else if (!isTracked(place)) {
     // Another rule's history. A date there, or a completion moved within it, keeps its target.
     const moved = before && !isTracked(before.completedOn) ? before : NO_TARGET;
     settle(place, oldPrimary ?? moved);
@@ -187,14 +259,30 @@ export function recomputeCompletions(
   }
 
   const next = rows.find((row) => row.completedOn > place)?.completedOn;
-  if (next && isTracked(next) && isAffected(next)) settle(next, judge(tracker, rows, next));
+  if (next && !putBack(next) && isTracked(next) && isAffected(next)) {
+    settle(next, judge(tracker, rows, next));
+  }
+
+  let removed: RemovedCompletion | null = null;
+  if (before && !changed) {
+    const neighbors = [place, next]
+      .filter((date) => date !== undefined)
+      .filter((date) => on(rows, date).length > 0)
+      .map((completedOn) => ({
+        completedOn,
+        was: targetOn(stored, completedOn),
+        became: targetOn(rows, completedOn),
+      }));
+    removed = { ...targetOf(before), neighbors };
+  }
 
   const targets = new Map(stored.map((row) => [row.id, row]));
   return {
-    own: changed && { dueOn: changed.dueOn, outsideWindow: changed.outsideWindow },
+    own: changed && targetOf(changed),
     others: rows
       .filter((row) => row !== changed && !sameTarget(row, targets.get(row.id)!))
-      .map(({ id, dueOn, outsideWindow }) => ({ id, dueOn, outsideWindow })),
+      .map((row) => ({ id: row.id, ...targetOf(row) })),
+    removed,
   };
 }
 
