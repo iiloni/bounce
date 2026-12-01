@@ -10,3 +10,14 @@ export const springs = {
   /** Surfaces that change size. */
   smooth: { type: 'spring', visualDuration: 0.4, bounce: 0.15 },
 } satisfies Record<string, Transition>;
+
+/**
+ * Calls back once the browser has drawn the page as it is now, with the work that got it
+ * there out of the way. Returns a function that cancels the call.
+ */
+export function afterPaint(callback: () => void) {
+  let request = requestAnimationFrame(() => {
+    request = requestAnimationFrame(callback);
+  });
+  return () => cancelAnimationFrame(request);
+}

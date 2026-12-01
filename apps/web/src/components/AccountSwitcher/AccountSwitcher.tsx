@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { accountLabel } from '@/components/AccountAvatar/AccountAvatar';
 import { Hint } from '@/components/Hint/Hint';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useBackHandler } from '@/lib/backButton';
 import { cn } from '@/lib/utils';
 import { AccountList } from './AccountList';
 import { AccountSwipeButton } from './AccountSwipeButton';
@@ -14,6 +15,7 @@ import { useDeviceAccounts } from './deviceAccounts';
 export function AccountSwitcher() {
   const { accounts, current } = useDeviceAccounts();
   const [open, setOpen] = useState(false);
+  useBackHandler(open, () => setOpen(false));
   if (!current) return null;
   return (
     <Popover open={open} onOpenChange={setOpen}>

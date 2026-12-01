@@ -1,4 +1,5 @@
-import { KeyRound, LogOut, UserRound } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { KeyRound, LogOut, Server, UserRound } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AccountAvatar } from '@/components/AccountAvatar/AccountAvatar';
@@ -17,6 +18,7 @@ import {
   type SignedInUser,
 } from '@/lib/auth';
 import { haptics } from '@/lib/haptics';
+import { getServerUrl } from '@/lib/serverUrl';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { cn } from '@/lib/utils';
@@ -44,11 +46,18 @@ export function AccountSettings() {
             }}
           />
         )}
+        {Capacitor.isNativePlatform() && (
+          <SettingsRow icon={Server} label="Server" description={getServerUrl()} />
+        )}
       </SettingsSection>
       <ChangePassword />
       <SettingsSection
         title="Accounts on this device"
-        description="Each tab shows one account. Switching opens the app as it."
+        description={
+          Capacitor.isNativePlatform()
+            ? 'Switching opens the app as it.'
+            : 'Each tab shows one account. Switching opens the app as it.'
+        }
       >
         <AccountList className="p-2" />
       </SettingsSection>

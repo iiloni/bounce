@@ -49,8 +49,27 @@
   --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
   --safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
 
+  /*
+   * Height of the on-screen keyboard where it covers the page instead of resizing it
+   * (`lib/keyboard.ts`). Anything at the bottom must clear it.
+   */
+  --keyboard: 0px;
+
   /* Gentle start, long soft finish, no overshoot. */
   --ease-emphasized: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Android uses touch scrolling, including inside sheets and menus. */
+:root[data-platform="android"],
+:root[data-platform="android"] * {
+  scrollbar-width: none;
+}
+:root[data-platform="android"]::-webkit-scrollbar,
+:root[data-platform="android"] *::-webkit-scrollbar {
+  display: none;
+}
+:root[data-platform="android"] [data-slot="scroll-area-scrollbar"] {
+  display: none;
 }
 
 :root[data-theme="light"] {
@@ -143,6 +162,8 @@
   }
   html {
     -webkit-tap-highlight-color: transparent;
+    /* A field scrolled into view clears the keyboard, and the status bar above. */
+    scroll-padding: calc(var(--safe-top) + 1rem) 0 calc(var(--keyboard) + 1rem);
   }
   body {
     @apply bg-background font-sans text-foreground antialiased;

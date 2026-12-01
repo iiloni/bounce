@@ -1,7 +1,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { DropdownMenu } from 'radix-ui';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { Hint } from './Hint';
+
+const platform = vi.hoisted(() => vi.fn(() => 'web'));
+vi.mock('@capacitor/core', () => ({ Capacitor: { getPlatform: platform } }));
+afterEach(() => platform.mockReturnValue('web'));
 
 it('shows on keyboard focus and leaves the name to the element', async () => {
   render(
@@ -64,4 +68,16 @@ it('can be the child of another trigger, such as a menu’s', async () => {
   expect(button).toHaveAttribute('aria-haspopup', 'menu');
   act(() => button.focus());
   expect(await screen.findByRole('tooltip')).toHaveTextContent('Work');
+});
+
+it('is only the element in the Android app, where a tap focuses', () => {
+  platform.mockReturnValue('android');
+  render(
+    <Hint label="Search">
+      <button type="button" aria-label="Search" />
+    </Hint>,
+  );
+  const button = screen.getByRole('button', { name: 'Search' });
+  act(() => button.focus());
+  expect(screen.queryByRole('tooltip')).toBeNull();
 });

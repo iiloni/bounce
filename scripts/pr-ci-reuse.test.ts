@@ -32,7 +32,7 @@ function fullJobs(stepName = marker) {
   ];
 }
 
-test('draft CI can be reused after all three required jobs pass', async () => {
+test('draft CI can be reused after all four required jobs pass', async () => {
   assert.equal(
     await reusablePrRun(request, { workflow_runs: [run(20)] }, async () => ({ jobs: fullJobs() })),
     20,

@@ -1,4 +1,5 @@
 import { webBuildSchema } from '@bounce/shared';
+import { Capacitor } from '@capacitor/core';
 import { prepareToLeavePage } from './leavePage';
 import { reloadPage } from './pageLoad';
 import { createStore } from './store';
@@ -14,8 +15,8 @@ export const useWebUpdates = updates.use;
 let registration: Promise<ServiceWorkerRegistration | null> | null = null;
 let checking: Promise<void> | null = null;
 
-/** Off in development, and the place to turn it off in an app that bundles its own files. */
-const enabled = () => import.meta.env.BOUNCE_WEB_BUILD === 'true';
+/** Off in development, and in the Android app, which brings its own files. */
+const enabled = () => import.meta.env.BOUNCE_WEB_BUILD === 'true' && !Capacitor.isNativePlatform();
 
 export function initializeWebUpdates() {
   if (!enabled() || registration || !('serviceWorker' in navigator)) return;

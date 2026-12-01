@@ -8,6 +8,7 @@ follows, read [AGENTS.md](AGENTS.md).
 
 - Docker with Compose 2.24.4 or newer, which runs the app, Postgres and Electric.
 - Node 24 and pnpm (`corepack enable`) on the host, for end-to-end tests and editor support.
+- JDK 21 and the Android SDK, only for [the Android app](docs/android.md).
 
 ## Start the app
 
@@ -79,6 +80,13 @@ The full suite runs in CI before a merge, so it is not a routine local check. Wi
 
 [Sync and offline writes](docs/sync.md) explains how rows reach a device and edits come back, how
 to add a collection and how to try the app offline.
+
+## Android
+
+`./scripts/dev.sh android` installs Bounce Dev on a connected phone or emulator, with live reload.
+Add `--static` for a bundled build that also opens offline, and `--usb` to reach the stack through
+adb. [The Android app](docs/android.md) covers the tools it needs, the channels and what to check
+on a device.
 
 ## Pull requests
 

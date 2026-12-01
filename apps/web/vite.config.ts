@@ -7,6 +7,7 @@ import { type ManifestOptions, VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
 import { APP_NAMES, type WebBuild, webBuildSchema } from '../../packages/shared/src/releases.ts';
 import { buildChannel } from '../../scripts/build-channel.ts';
+import { developmentServerUrl } from '../../scripts/dev-server.ts';
 
 const channel = buildChannel(process.env.BOUNCE_CHANNEL);
 const webBuild = webBuildSchema.parse({ id: randomUUID() } satisfies WebBuild);
@@ -31,6 +32,9 @@ const manifest = {
 export default defineConfig(({ command }) => ({
   define: {
     'import.meta.env.BOUNCE_CHANNEL': JSON.stringify(channel),
+    'import.meta.env.BOUNCE_DEV_SERVER_URL': JSON.stringify(
+      developmentServerUrl(channel, process.env.BOUNCE_DEV_SERVER_URL),
+    ),
     'import.meta.env.BOUNCE_WEB_BUILD': JSON.stringify(String(command === 'build')),
     'import.meta.env.BOUNCE_BUILD_ID': JSON.stringify(webBuild.id),
   },

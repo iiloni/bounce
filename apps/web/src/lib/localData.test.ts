@@ -61,6 +61,12 @@ describe('sign-outs left half done', () => {
     expect(mocks.forgetAccount.mock.calls).toEqual([['ada']]);
   });
 
+  it('are only those of this server', async () => {
+    localStorage.setItem('bounce-account-removed:http://devbox:17080:ada', 'true');
+    await localData.finishSignOuts();
+    expect(mocks.deleteLocalDatabase).not.toHaveBeenCalled();
+  });
+
   it('never keep the page from starting', async () => {
     localStorage.setItem('bounce-account-removed:ada', 'true');
     mocks.deleteOutbox.mockRejectedValueOnce(new Error('Blocked'));

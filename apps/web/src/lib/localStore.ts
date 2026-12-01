@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { Network } from '@capacitor/network';
+import type { SQLiteConnection } from '@capacitor-community/sqlite';
 import type {
   PersistedCollectionPersistence,
   PersistedTx,
@@ -26,13 +29,12 @@ const databaseName = (userId: string) => `bounce-${userId}`;
 /** Names the user's outbox, and the lock of the tab that keeps it. */
 export const outboxName = (userId: string) => `bounce-outbox-${userId}`;
 
-/**
- * Opens the user's database, or returns null when this device cannot keep one. The place to
- * choose another driver, as the Android app will.
- */
+/** Opens the user's database, or returns null when this device cannot keep one. */
 export async function openLocalDatabase(userId: string): Promise<LocalDatabase | null> {
   try {
-    const database = await openBrowserDatabase(databaseName(userId));
+    const database = Capacitor.isNativePlatform()
+      ? await openNativeDatabase(databaseName(userId))
+      : await openBrowserDatabase(databaseName(userId));
     // Ask the browser not to evict the database under storage pressure. Installed PWAs are
     // usually granted this; elsewhere it is a hint.
     void navigator.storage?.persist?.().catch(() => false);
@@ -215,7 +217,10 @@ export function countQueuedWrites(userId: string): Promise<number> {
 }
 
 /** Deletes the database of an account this page has not opened: one that is not in use. */
-export const deleteLocalDatabase = (userId: string) => removeBrowserDatabase(databaseName(userId));
+export const deleteLocalDatabase = (userId: string) =>
+  Capacitor.isNativePlatform()
+    ? removeNativeDatabase(databaseName(userId))
+    : removeBrowserDatabase(databaseName(userId));
 
 const databaseFile = (name: string) => `${name}.sqlite`;
 
@@ -253,6 +258,9 @@ function isPast(a: string, b: string) {
   return tx > otherTx || (tx === otherTx && op > otherOp);
 }
 
+/** Runs a collection's saves one at a time, in every page that has the database open. */
+type SaveQueue = (collectionId: string, save: () => Promise<void>) => Promise<void>;
+
 /**
  * Makes an adapter keep a collection's saved rows those of the offset saved with them, whichever
  * tabs save.
@@ -262,7 +270,7 @@ function isPast(a: string, b: string) {
  *
  * It relies on the collections syncing eagerly: then every full snapshot truncates.
  */
-function saveInOrder(adapter: PersistenceAdapter, name: string) {
+function saveInOrder(adapter: PersistenceAdapter, inTurn: SaveQueue) {
   const apply = adapter.applyCommittedTx.bind(adapter);
   /** Collections of which this page streamed rows that were not saved. */
   const behind = new Set<string>();
@@ -306,12 +314,27 @@ function saveInOrder(adapter: PersistenceAdapter, name: string) {
 
   adapter.applyCommittedTx = async (id, transaction) => {
     try {
-      await navigator.locks.request(`${name}:${id}:save`, () => save(id, transaction));
+      await inTurn(id, () => save(id, transaction));
     } catch (error) {
       // They are on screen all the same, and the next start streams them again.
       behind.add(id);
       console.warn('Could not keep rows on this device.', error);
     }
+  };
+}
+
+/** The collections' adapters, each made to save in order. The packages make one per schema version. */
+function orderedAdapters(persistence: PersistedCollectionPersistence, inTurn: SaveQueue) {
+  const ordered = new Set<PersistenceAdapter>();
+  return (
+    options: Parameters<
+      NonNullable<PersistedCollectionPersistence['resolvePersistenceForCollection']>
+    >[0],
+  ) => {
+    const resolved = persistence.resolvePersistenceForCollection?.(options) ?? persistence;
+    if (!ordered.has(resolved.adapter)) saveInOrder(resolved.adapter, inTurn);
+    ordered.add(resolved.adapter);
+    return resolved;
   };
 }
 
@@ -352,16 +375,15 @@ async function openBrowserDatabase(name: string): Promise<LocalDatabase> {
   // older rows over newer ones, and after missing a message show nothing for up to half a
   // minute while it asked a leader that may not be there.
   coordinator.publish = () => {};
-  // The package makes one per schema version.
-  const ordered = new Set<PersistenceAdapter>();
+  const resolveAdapter = orderedAdapters(persistence, (id, save) =>
+    navigator.locks.request(`${name}:${id}:save`, save),
+  );
   return {
     persistence: {
       ...persistence,
       coordinator,
       resolvePersistenceForCollection: (options) => {
-        const resolved = persistence.resolvePersistenceForCollection?.(options) ?? persistence;
-        if (!ordered.has(resolved.adapter)) saveInOrder(resolved.adapter, name);
-        ordered.add(resolved.adapter);
+        const resolved = resolveAdapter(options);
         adapters.set(options.collectionId, resolved.adapter);
         return { ...resolved, coordinator };
       },
@@ -374,12 +396,80 @@ async function openBrowserDatabase(name: string): Promise<LocalDatabase> {
   };
 }
 
+let connections: Promise<SQLiteConnection> | null = null;
+
+/**
+ * The page's connections to the app's databases. One object for the whole page: a second knows
+ * none of the first's connections, and its check would close them.
+ */
+function nativeConnections() {
+  connections ??= (async () => {
+    const { CapacitorSQLite, SQLiteConnection } = await import('@capacitor-community/sqlite');
+    const sqlite = new SQLiteConnection(CapacitorSQLite);
+    // Native connections outlive a page load. This closes the earlier page's, and with them any
+    // transaction it left half done.
+    await sqlite.checkConnectionsConsistency();
+    return sqlite;
+  })();
+  // Rejects for whoever is waiting; the next one to ask tries again.
+  connections.catch(() => {
+    connections = null;
+  });
+  return connections;
+}
+
+async function openNativeConnection(name: string) {
+  const sqlite = await nativeConnections();
+  if ((await sqlite.isConnection(name, false)).result) {
+    const connection = await sqlite.retrieveConnection(name, false);
+    if (!(await connection.isDBOpen()).result) await connection.open();
+    return connection;
+  }
+  const connection = await sqlite.createConnection(name, false, 'no-encryption', 1, false);
+  await connection.open();
+  return connection;
+}
+
+/** Deletes a database, open or not. */
+async function removeNativeDatabase(name: string) {
+  const sqlite = await nativeConnections();
+  // Opening one that is gone would make it. Every start asks about signed-out accounts.
+  const connected = (await sqlite.isConnection(name, false)).result;
+  if (!connected && !(await sqlite.isDatabase(name)).result) return;
+  const connection = await openNativeConnection(name);
+  await connection.delete();
+  await sqlite.closeConnection(name, false);
+}
+
+async function openNativeDatabase(name: string): Promise<LocalDatabase> {
+  const { createCapacitorSQLitePersistence } = await import(
+    '@tanstack/capacitor-db-sqlite-persistence'
+  );
+  const persistence = createCapacitorSQLitePersistence({
+    database: await openNativeConnection(name),
+  });
+  // The app is one page, so saves only wait for one another here. Live reload serves it from an
+  // origin without Web Locks.
+  const saving = new Map<string, Promise<void>>();
+  const resolveAdapter = orderedAdapters(persistence, (id, save) => {
+    const saved = (saving.get(id) ?? Promise.resolve()).then(save, save);
+    saving.set(id, saved);
+    return saved;
+  });
+  return {
+    persistence: { ...persistence, resolvePersistenceForCollection: resolveAdapter },
+    destroy: () => removeNativeDatabase(name),
+  };
+}
+
 /**
  * Whether writes can be sent: the device has a connection, and the server and this app speak
- * one protocol. The place to ask another source than `navigator.onLine`, as the Android app will.
+ * one protocol. The Android app asks the OS rather than trusting the WebView's `navigator.onLine`.
  */
 export function createOnlineDetector(): OnlineDetector & { isConnected: () => boolean } {
-  const network = new WebOnlineDetector();
+  const network = Capacitor.isNativePlatform()
+    ? new NativeOnlineDetector()
+    : new WebOnlineDetector();
   let blocked = Boolean(getSyncStatus().incompatibility);
   const unsubscribe = subscribeToSyncStatus(() => {
     const next = Boolean(getSyncStatus().incompatibility);
@@ -397,4 +487,36 @@ export function createOnlineDetector(): OnlineDetector & { isConnected: () => bo
       network.dispose();
     },
   };
+}
+
+class NativeOnlineDetector extends WebOnlineDetector {
+  private connected = navigator.onLine;
+  private disposed = false;
+  private readonly listener = Network.addListener('networkStatusChange', (status) =>
+    this.update(status.connected),
+  );
+
+  constructor() {
+    super();
+    void Network.getStatus()
+      .then((status) => this.update(status.connected))
+      .catch(() => {});
+  }
+
+  private update(connected: boolean) {
+    if (this.disposed || connected === this.connected) return;
+    this.connected = connected;
+    // Listeners check `isOnline`, so telling them about a lost connection is harmless.
+    this.notifyOnline();
+  }
+
+  override isOnline() {
+    return this.connected;
+  }
+
+  override dispose() {
+    this.disposed = true;
+    void this.listener.then((handle) => handle.remove()).catch(() => {});
+    super.dispose();
+  }
 }

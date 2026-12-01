@@ -13,6 +13,7 @@ const passing = {
   RUN_CHECKS: 'true',
   CHECK_RESULT: 'success',
   DESKTOP_RESULT: 'success',
+  NATIVE_RESULT: 'success',
   ANDROID_RESULT: 'success',
 };
 
@@ -47,7 +48,13 @@ test('E2E without merge approval cannot pass validation, even after all tests pa
 
 test('a merge-approved PR passes only when every prerequisite succeeds', () => {
   assert.equal(validate().status, 0);
-  for (const key of ['REUSE_RESULT', 'CHECK_RESULT', 'DESKTOP_RESULT', 'ANDROID_RESULT']) {
+  for (const key of [
+    'REUSE_RESULT',
+    'CHECK_RESULT',
+    'NATIVE_RESULT',
+    'DESKTOP_RESULT',
+    'ANDROID_RESULT',
+  ]) {
     for (const value of ['failure', 'cancelled', 'skipped', '']) {
       assert.equal(validate({ [key]: value }).status, 1, `${key}=${value} must block merging`);
     }
@@ -68,6 +75,7 @@ test('main/tag CI can reuse an independently verified full pass', () => {
   const skipped = {
     RUN_CHECKS: 'false',
     CHECK_RESULT: 'skipped',
+    NATIVE_RESULT: 'skipped',
     DESKTOP_RESULT: 'skipped',
     ANDROID_RESULT: 'skipped',
   };
@@ -87,6 +95,7 @@ test('a PR label change can reuse full CI only with verified current approval', 
     PR_CI_SOURCE: '12345',
     PR_APPROVED_NOW: 'true',
     CHECK_RESULT: 'skipped',
+    NATIVE_RESULT: 'skipped',
     DESKTOP_RESULT: 'skipped',
     ANDROID_RESULT: 'skipped',
   };
@@ -115,10 +124,21 @@ test('a PR label change can reuse full CI only with verified current approval', 
   }
 });
 
+test('a code change needs its Android builds, with or without E2E', () => {
+  for (const NATIVE_RESULT of ['failure', 'cancelled', 'skipped', '']) {
+    for (const DOCS_ONLY of ['false', '']) {
+      const result = validate({ DOCS_ONLY, NATIVE_RESULT });
+      assert.equal(result.status, 1);
+      assert.match(result.stdout, /Native Android builds must pass/);
+    }
+  }
+});
+
 test('a documentation-only PR or main push passes on checks alone', () => {
   const docs = {
     DOCS_ONLY: 'true',
     E2E_REQUESTED: 'false',
+    NATIVE_RESULT: 'skipped',
     DESKTOP_RESULT: 'skipped',
     ANDROID_RESULT: 'skipped',
   };
@@ -146,6 +166,7 @@ test('a documentation-only PR still needs merge approval, and tests when asked t
     DOCS_ONLY: 'true',
     E2E_REQUESTED: 'false',
     MERGE_APPROVED: 'false',
+    NATIVE_RESULT: 'skipped',
     DESKTOP_RESULT: 'skipped',
     ANDROID_RESULT: 'skipped',
   });
@@ -154,8 +175,8 @@ test('a documentation-only PR still needs merge approval, and tests when asked t
     unapproved.stdout,
     /documentation-only change, but merge approval is still required/,
   );
-  // `run e2e` requested the suite, so its result counts again.
-  assert.equal(validate({ DOCS_ONLY: 'true' }).status, 0);
+  // `run e2e` requested the suite, so its result counts again. The APKs are built for code only.
+  assert.equal(validate({ DOCS_ONLY: 'true', NATIVE_RESULT: 'skipped' }).status, 0);
   assert.equal(validate({ DOCS_ONLY: 'true', ANDROID_RESULT: 'failure' }).status, 1);
   assert.equal(validate({ DOCS_ONLY: 'true', DESKTOP_RESULT: 'skipped' }).status, 1);
 });
