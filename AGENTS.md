@@ -33,9 +33,13 @@ The time engine is in `packages/shared/src/engine`: schedules, occurrences, wind
 state, completion targets and Home Freshness % (ADRs 0003 to 0006). Completions are judged with it
 on both sides, by `lib/completions.ts` of the server and of the web app.
 
-The home page is a placeholder: the home's time zone, and the plainest lists that can add, complete,
-undo, delete and restore trackers and add, rename and delete categories. Editing a tracker, its
-category and its tags have operations (`lib/trackers.ts`, `lib/tags.ts`) and no screen.
+The app shell is Catch's and Throw's (ADR 0008): on a phone a floating dock and a swipe pager
+(`MainPagePager`) between Pulse, Trackers and Insights; on a desktop a navigation rail, and a detail
+pane beside the page (`lib/splitView.ts`) that nothing opens yet. Both have New tracker, which opens
+a stand-in form with a name, a schedule and Last Done. Pulse, the default page, is a placeholder:
+the home's time zone, and the plainest lists that can complete, undo, delete and restore trackers
+and add, rename and delete categories. Trackers and Insights are empty states. Editing a tracker,
+its category and its tags have operations (`lib/trackers.ts`, `lib/tags.ts`) and no screen.
 
 The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of the collections and
 `completion_tombstones`. There are no reminders or user settings, no search and no push. Update

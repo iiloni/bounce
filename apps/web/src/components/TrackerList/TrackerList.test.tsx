@@ -1,14 +1,12 @@
 import type { Completion, Tracker } from '@bounce/shared';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { isUpdateReloadBlocked } from '@/lib/useUpdateReloadBlocked';
 import { TrackerList } from './TrackerList';
 
 const mocks = vi.hoisted(() => ({
   complete: vi.fn(),
   removeCompletion: vi.fn(),
   restoreCompletion: vi.fn(),
-  createTracker: vi.fn(),
   deleteTracker: vi.fn(),
   restoreTracker: vi.fn(),
   trackers: [] as Tracker[],
@@ -126,38 +124,6 @@ it('deletes a tracker, and restores a deleted one', () => {
   expect(mocks.deleteTracker).toHaveBeenCalledExactlyOnceWith('sheets');
   tap('Restore Bins');
   expect(mocks.restoreTracker).toHaveBeenCalledExactlyOnceWith('bins');
-});
-
-it('creates a tracker of either schedule, but not without a name', () => {
-  render(<TrackerList zone="UTC" />);
-  tap('Create tracker');
-  expect(mocks.createTracker).not.toHaveBeenCalled();
-  const type = (label: string, value: string) =>
-    fireEvent.change(screen.getByLabelText(label), { target: { value } });
-  type('New tracker', 'Filter');
-  expect(isUpdateReloadBlocked()).toBe(true);
-  type('Days', '30');
-  type('Last done (optional)', '2026-11-20');
-  // The browser refuses a date the schema would.
-  expect(screen.getByLabelText('Last done (optional)')).toHaveAttribute('min', '1900-01-01');
-  tap('Create tracker');
-  expect(isUpdateReloadBlocked()).toBe(false);
-  expect(mocks.createTracker).toHaveBeenLastCalledWith(
-    { name: 'Filter', scheduleType: 'relative', schedule: { every: 30, unit: 'day' } },
-    '2026-11-20',
-  );
-  type('New tracker', 'Bins');
-  type('Due', '2');
-  tap('Create tracker');
-  expect(mocks.createTracker).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      name: 'Bins',
-      scheduleType: 'fixed_calendar',
-      schedule: expect.objectContaining({ frequency: 'weekly', weekdays: [2] }),
-    }),
-    null,
-  );
-  expect(screen.getByLabelText('New tracker')).toHaveValue('');
 });
 
 it('says it is loading only before there is anything to show', () => {

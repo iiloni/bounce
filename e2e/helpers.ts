@@ -147,8 +147,8 @@ export async function deleteCategory(page: Page, name: string) {
   await expect(category(page, name)).toHaveCount(0);
 }
 
-/** What the header says about sync: nothing when all is well. */
-export const syncStatus = (page: Page) => page.getByRole('banner').getByRole('status');
+/** What the header (on a phone) or the rail (on a desktop) says about sync: nothing when all is well. */
+export const syncStatus = (page: Page) => page.locator('[data-sync-indicator]').getByRole('status');
 
 export type Collection =
   | 'homes'
@@ -224,12 +224,18 @@ export async function expectAgreement(
 export const tracker = (page: Page, name: string) =>
   page.getByRole('article', { name, exact: true });
 
-/** Adds a tracker on the placeholder home page: every so many days, after a day it was done. */
+/**
+ * Adds a tracker from the dock's or the rail's New tracker, which Pulse's placeholder then
+ * lists: every so many days, after a day it was done.
+ */
 export async function addTracker(page: Page, name: string, days: number, lastDone?: string) {
-  await page.getByLabel('New tracker').fill(name);
-  await page.getByLabel('Days', { exact: true }).fill(String(days));
-  if (lastDone) await page.getByLabel('Last done (optional)').fill(lastDone);
-  await page.getByRole('button', { name: 'Create tracker' }).click();
+  await page.getByRole('button', { name: 'New tracker', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'New tracker' });
+  await form.getByLabel('Name', { exact: true }).fill(name);
+  await form.getByLabel('Days', { exact: true }).fill(String(days));
+  if (lastDone) await form.getByLabel('Last done (optional)').fill(lastDone);
+  await form.getByRole('button', { name: 'Create tracker' }).click();
+  await expect(form).toBeHidden();
   await expect(tracker(page, name)).toBeVisible();
 }
 

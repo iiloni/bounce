@@ -57,6 +57,22 @@
 
   /* Gentle start, long soft finish, no overshoot. */
   --ease-emphasized: cubic-bezier(0.2, 0, 0, 1);
+
+  /* The phone's dock floats above the gesture bar (or the keyboard); pages leave room for it. */
+  --dock-height: 4rem;
+  /* Rounded rectangle rather than a pill; controls inside are inset to stay concentric. */
+  --dock-radius: 1.375rem;
+  --dock-bottom: max(var(--dock-rest-bottom), calc(var(--keyboard) + 0.25rem));
+  /* Where the dock sits with the keyboard down. */
+  --dock-rest-bottom: calc(max(var(--safe-bottom), 0.5rem) + 0.25rem);
+  --dock-space: calc(var(--dock-height) + var(--dock-bottom) + 1.5rem);
+  /* The row of the phone's fixed header, which its large title rests below. */
+  --header-height: 3.25rem;
+  /*
+   * How much of the screen the detail pane beside the page covers (0 without one, and on
+   * phones). Fixed UI over the page leaves it free (`lib/splitView.ts`).
+   */
+  --detail-pane: 0px;
 }
 
 /* Android uses touch scrolling, including inside sheets and menus. */
@@ -141,6 +157,29 @@
   }
 }
 
+/*
+ * Catch's edge blurs: scrolling content blurs away beneath a page's floating header and dock
+ * without a visible bar edge.
+ */
+.page-top-blur,
+.page-bottom-blur {
+  background-color: var(--glass);
+  backdrop-filter: blur(24px) saturate(150%);
+
+  @media (prefers-reduced-transparency: reduce) {
+    background-color: var(--background);
+    backdrop-filter: none;
+  }
+}
+
+.page-top-blur {
+  mask-image: linear-gradient(to bottom, black 0%, black 35%, transparent 100%);
+}
+
+.page-bottom-blur {
+  mask-image: linear-gradient(to top, black 0%, black 35%, transparent 100%);
+}
+
 /* Toasts are as wide as their text and centered, where Sonner gives them one fixed width. */
 [data-sonner-toaster][data-y-position] [data-sonner-toast] {
   left: 0;
@@ -172,5 +211,142 @@
   button:not(:disabled),
   a[href] {
     cursor: pointer;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: Motion preference overrides all component animations. */
+    animation-duration: 0.01ms !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Prevent repeating motion when reduced motion is requested. */
+    animation-iteration-count: 1 !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Override Tailwind transition utilities. */
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/*
+ * Page transitions (View Transitions API; lib/pageTransition.ts, after Throw's ADR 0013). Pages
+ * slide a short way in the direction of travel while cross-fading. Snapshots move instead of
+ * the page itself, so fixed and sticky UI keeps working. Catch's timings.
+ */
+::view-transition {
+  background: var(--background);
+}
+/* Position eases out; opacity fades quickly so the two pages barely overlap. */
+html:active-view-transition-type(forward)::view-transition-old(root) {
+  animation:
+    500ms var(--ease-emphasized) both page-to-left,
+    180ms ease-out both page-fade-out;
+}
+html:active-view-transition-type(forward)::view-transition-new(root) {
+  animation:
+    500ms var(--ease-emphasized) both page-from-right,
+    260ms ease-out 60ms both page-fade-in;
+}
+html:active-view-transition-type(back)::view-transition-old(root) {
+  animation:
+    500ms var(--ease-emphasized) both page-to-right,
+    180ms ease-out both page-fade-out;
+}
+html:active-view-transition-type(back)::view-transition-new(root) {
+  animation:
+    500ms var(--ease-emphasized) both page-from-left,
+    260ms ease-out 60ms both page-fade-in;
+}
+/*
+ * The desktop rail stays put, so the moving page is clipped where the page column starts
+ * (measured as the transition begins) rather than passing under the rail's glass.
+ */
+html:active-view-transition-type(forward, back)::view-transition-image-pair(root) {
+  clip-path: inset(0 0 0 var(--page-inset, 0px));
+}
+
+/*
+ * The rail and the phone's dock animate themselves; show them live rather than cross-fading
+ * two copies, so they stay put while the page moves. They are named only while a transition
+ * runs: a view-transition-name makes an element a backdrop root, which would stop their glass
+ * from blurring the page behind it.
+ */
+html:active-view-transition [data-rail] {
+  view-transition-name: rail;
+}
+html:active-view-transition [data-dock] {
+  view-transition-name: dock;
+}
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+::view-transition-group(rail),
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+::view-transition-new(rail),
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+::view-transition-new(dock) {
+  animation: none;
+}
+/* Keep the live dock image above the moving keyboard instead of at its captured position. */
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+::view-transition-group(dock) {
+  animation: none;
+  /* Firefox needs a transform reference frame to paint the dock's live capture. */
+  transform: translate(0, 0);
+  top: auto;
+  left: 0;
+  bottom: var(--dock-bottom);
+}
+/* Hide the outgoing copy once the incoming live one is available. */
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+::view-transition-old(rail),
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+::view-transition-old(dock) {
+  display: none;
+  animation: none;
+}
+/* Keep it visible while the router prepares the incoming page. */
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+::view-transition-old(rail):only-child,
+/* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
+::view-transition-old(dock):only-child {
+  display: block;
+}
+
+/* Reduced motion turns every page transition into a short cross-fade. */
+@media (prefers-reduced-motion: reduce) {
+  html:active-view-transition-type(forward, back)::view-transition-old(root) {
+    animation: 150ms ease-out both page-fade-out;
+  }
+  html:active-view-transition-type(forward, back)::view-transition-new(root) {
+    animation: 150ms ease-out both page-fade-in;
+  }
+}
+
+@keyframes page-to-left {
+  to {
+    transform: translateX(-20%);
+  }
+}
+@keyframes page-from-right {
+  from {
+    transform: translateX(20%);
+  }
+}
+@keyframes page-to-right {
+  to {
+    transform: translateX(20%);
+  }
+}
+@keyframes page-from-left {
+  from {
+    transform: translateX(-20%);
+  }
+}
+@keyframes page-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes page-fade-in {
+  from {
+    opacity: 0;
   }
 }

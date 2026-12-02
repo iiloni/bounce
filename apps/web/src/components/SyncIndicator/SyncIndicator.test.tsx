@@ -31,3 +31,9 @@ it.each([
   render(<SyncIndicator />);
   expect(screen.getByRole('status')).toHaveTextContent(label);
 });
+
+it('names the status in the collapsed rail, where it shows as an icon', () => {
+  updateSyncStatus({ offline: true, pending: 2 });
+  render(<SyncIndicator compact />);
+  expect(screen.getByRole('status')).toHaveTextContent('Offline · 2 unsaved');
+});
