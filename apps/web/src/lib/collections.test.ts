@@ -66,6 +66,9 @@ vi.mock('./api', async (original) => ({
     createCompletion: (...args: string[]) => mocks.send('create completion', ...args),
     updateCompletion: (...args: string[]) => mocks.send('update completion', ...args),
     removeCompletion: (...args: string[]) => mocks.send('remove completion', ...args),
+    createReminder: (body: object) => mocks.send('create reminder', body),
+    updateReminder: (...args: unknown[]) => mocks.send('update reminder', ...args),
+    removeReminder: (...args: string[]) => mocks.send('remove reminder', ...args),
   },
 }));
 
@@ -502,6 +505,58 @@ describe('what is under a tracker', () => {
       ['remove completion', sheets, next],
       ['delete tag', quick],
       ['remove tracker', sheets],
+    ]);
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+});
+
+describe('a reminder', () => {
+  const reminder = {
+    id: '019bd4c0-0000-7000-8000-0000000000d1',
+    trackerId: '019bd4c0-0000-7000-8000-0000000000a1',
+    userId: 'user-1',
+    kind: 'once' as const,
+    localAt: '2026-12-05T17:00',
+    timeZone: 'Europe/Berlin',
+    setOn: '2026-12-02',
+    setAt: '2026-12-02T08:00:00.000Z',
+    snoozedUntil: null,
+    snoozedFor: null,
+    firedAt: null,
+    createdAt: '2026-12-02T08:00:00.000Z',
+    updatedAt: '2026-12-02T08:00:00.000Z',
+  };
+
+  it('is queued offline and sent in order, with only what the server takes', async () => {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { remindersCollection, write } = collections;
+    const inOrder = [
+      () => remindersCollection.insert(reminder),
+      () =>
+        remindersCollection.update(reminder.id, (draft) => {
+          Object.assign(draft, {
+            localAt: '2026-12-06T08:00',
+            setOn: '2026-12-03',
+            setAt: '2026-12-03T08:00:00.000Z',
+          });
+        }),
+      () =>
+        remindersCollection.update(reminder.id, (draft) => {
+          draft.snoozedUntil = '2026-12-06T08:30:00.000Z';
+        }),
+      () => remindersCollection.delete(reminder.id),
+    ];
+    for (const mutate of inOrder) ignore(write(mutate));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(inOrder.length));
+    mocks.send.mockReset().mockResolvedValue(done);
+    await load();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    const { id, trackerId, kind, localAt, timeZone, setOn } = reminder;
+    expect(mocks.send.mock.calls).toEqual([
+      ['create reminder', { id, trackerId, kind, localAt, timeZone, setOn }],
+      ['update reminder', id, { localAt: '2026-12-06T08:00', timeZone, setOn: '2026-12-03' }],
+      ['update reminder', id, { snoozedUntil: '2026-12-06T08:30:00.000Z', snoozedFor: null }],
+      ['remove reminder', id],
     ]);
     expect(mocks.toast).not.toHaveBeenCalled();
   });

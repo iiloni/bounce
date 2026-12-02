@@ -4,20 +4,26 @@ import {
   COMPLETION_DATE_FIELDS,
   type CreateCategory,
   type CreateCompletion,
+  type CreateReminder,
   type CreateTag,
   type CreateTracker,
   createCategorySchema,
   createCompletionSchema,
+  createReminderSchema,
   createTagSchema,
   createTrackerSchema,
+  REMINDER_ONCE_FIELDS,
+  REMINDER_SNOOZE_FIELDS,
   type UpdateCategory,
   type UpdateCompletion,
   type UpdateHome,
+  type UpdateReminder,
   type UpdateTag,
   type UpdateTracker,
   updateCategorySchema,
   updateCompletionSchema,
   updateHomeSchema,
+  updateReminderSchema,
   updateTagSchema,
   updateTrackerSchema,
 } from '@bounce/shared';
@@ -84,4 +90,16 @@ export const completionUpdateRequest = (update: Update): UpdateCompletion | null
   changedFields(updateCompletionSchema, {
     ...update.changes,
     ...asOne(COMPLETION_DATE_FIELDS, update),
+  });
+
+/** Without what the server sets: whose it is, when it was set, when it rang. */
+export const reminderCreateRequest = (reminder: object): CreateReminder =>
+  createReminderSchema.parse(reminder);
+
+/** A one-off's date, time, zone and day set travel as one, as do a snooze's two fields. */
+export const reminderUpdateRequest = (update: Update): UpdateReminder | null =>
+  changedFields(updateReminderSchema, {
+    ...update.changes,
+    ...asOne(REMINDER_ONCE_FIELDS, update),
+    ...asOne(REMINDER_SNOOZE_FIELDS, update),
   });

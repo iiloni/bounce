@@ -42,6 +42,11 @@ function opensAfterDone(rule: Rule, previous: Day, doneOn: Day, due: Day): Day {
   return Math.min(due, from + Math.ceil((due - from) / 2));
 }
 
+/** The day the occurrence after `due` takes over from it if `due` is still not done. */
+export function takesOverOn(rule: Rule, due: Day): Day {
+  return opensAfterMiss(rule, due, ruleAfter(rule, due));
+}
+
 /** The first tracked occurrence that, done or not, has not been passed over by a day. */
 function firstNotPassedOver(rule: Rule, day: Day): Day {
   const first = firstTracked(rule);
@@ -101,7 +106,7 @@ export function activeOccurrence(
     due,
     opensOn,
     closesOn: closesOn(rule, due, next),
-    nextOpensOn: opensAfterMiss(rule, due, next),
+    nextOpensOn: takesOverOn(rule, due),
   };
 }
 

@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { auth } from '../auth';
 import type { AppEnv } from '../context';
 import { db } from '../db/client';
-import { account, homeMembers, homes, session, user } from '../db/schema';
+import { account, homeMembers, homes, session, trackers, user } from '../db/schema';
 import { lockAdminMutation, requireAdmin } from '../lib/requireAdmin';
 import { inviteRoutes } from './invites';
 
@@ -135,6 +135,21 @@ export const adminRoutes = new Hono<AppEnv>()
         )
         .orderBy(homes.id)
         .for('update');
+      if (memberOf.length) {
+        // Their trackers before the reminders that go with the account: a write to a tracker
+        // and the reminder scheduler hold the tracker first, then its reminders.
+        await tx
+          .select({ id: trackers.id })
+          .from(trackers)
+          .where(
+            inArray(
+              trackers.homeId,
+              memberOf.map((row) => row.id),
+            ),
+          )
+          .orderBy(trackers.homeId, trackers.id)
+          .for('no key update');
+      }
       await tx.delete(user).where(eq(user.id, id));
       if (memberOf.length) {
         // Their home goes with everything in it. One somebody else belongs to would stay.

@@ -5,6 +5,8 @@ import {
   completionCreateRequest,
   completionUpdateRequest,
   homeUpdateRequest,
+  reminderCreateRequest,
+  reminderUpdateRequest,
   tagCreateRequest,
   tagUpdateRequest,
   trackerCreateRequest,
@@ -142,4 +144,81 @@ it('sends a completion’s dates as one, whichever of them changed, and its note
 it('sends nothing for a target another completion’s change gave it', () => {
   const changes = { dueOn: '2026-11-01', outsideWindow: false };
   expect(completionUpdateRequest(update(completion, changes))).toBeNull();
+});
+
+const server = { userId: 'user-1', snoozedUntil: null, snoozedFor: null, firedAt: null, ...times };
+const due = {
+  id,
+  trackerId: category.id,
+  kind: 'due',
+  daysBefore: 2,
+  time: '09:00',
+  repeatDaily: false,
+  ...server,
+};
+const once = {
+  id,
+  trackerId: category.id,
+  kind: 'once',
+  localAt: '2026-12-05T17:00',
+  timeZone: 'Europe/Berlin',
+  setOn: '2026-12-02',
+  setAt: '2026-12-02T08:00:00.000Z',
+  ...server,
+};
+
+it('creates a reminder without what the server sets', () => {
+  const made = { id, trackerId: category.id };
+  expect(reminderCreateRequest(due)).toEqual({
+    ...made,
+    kind: 'due',
+    daysBefore: 2,
+    time: '09:00',
+    repeatDaily: false,
+  });
+  expect(reminderCreateRequest(once)).toEqual({
+    ...made,
+    kind: 'once',
+    localAt: '2026-12-05T17:00',
+    timeZone: 'Europe/Berlin',
+    setOn: '2026-12-02',
+  });
+});
+
+it('updates a due reminder by the fields that changed', () => {
+  expect(reminderUpdateRequest(update(due, { time: '18:00' }))).toEqual({ time: '18:00' });
+  expect(reminderUpdateRequest(update(due, { daysBefore: 0, repeatDaily: true }))).toEqual({
+    daysBefore: 0,
+    repeatDaily: true,
+  });
+  expect(reminderUpdateRequest(update(due, { firedAt: times.createdAt }))).toBeNull();
+});
+
+it('sends a one-off’s time as one with its zone and the day it was set, and not when', () => {
+  const { localAt, timeZone, setOn } = once;
+  for (const changes of [
+    { localAt: '2026-12-06T08:00', setAt: '2026-12-03T08:00:00.000Z' },
+    { timeZone: 'UTC' },
+    { setOn: '2026-12-03' },
+  ]) {
+    const { setAt: _, ...sent } = { setAt: null, ...changes };
+    expect(reminderUpdateRequest(update(once, changes))).toEqual({
+      localAt,
+      timeZone,
+      setOn,
+      ...sent,
+    });
+  }
+});
+
+it('sends a snooze as one, with the due date it is for', () => {
+  const snoozedUntil = '2026-12-05T08:30:00.000Z';
+  expect(reminderUpdateRequest(update(due, { snoozedUntil, snoozedFor: '2026-12-07' }))).toEqual({
+    snoozedUntil,
+    snoozedFor: '2026-12-07',
+  });
+  expect(reminderUpdateRequest(update(once, { snoozedUntil }))).toEqual({
+    snoozedUntil,
+    snoozedFor: null,
+  });
 });

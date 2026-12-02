@@ -1,6 +1,7 @@
 # 0007: Reminders and cancellation
 
-Status: accepted (2026-11-29)
+Status: accepted (2026-11-29), amended (2026-11-30): a `due` reminder also rings for the next
+occurrence while the one before is open.
 
 ## Context
 
@@ -12,9 +13,10 @@ tracker's state, and doing the chore must stop it.
 
 **Two kinds, any number per tracker, owned by one user, none by default.**
 
-- `due`: days before the due date, a time, and optionally every day until done. It rings in
-  the home's zone and follows the due date. With no due date it does not ring. A calendar
-  tracker's due date is its active occurrence, also while it reads as never logged.
+- `due`: days before the due date (0 to 365 **(default)**), a time, and optionally every day
+  until done. It rings in the home's zone and follows the due date. With no due date it does not
+  ring. A calendar tracker's due date is its active occurrence, also while it reads as never
+  logged.
 - `once`: one wall clock date and time, in the zone it was set in.
 
 **`fire_at` is server-only, and recomputing it is the cancellation.** It is recomputed in the
@@ -22,20 +24,35 @@ same transaction, under the tracker's row lock, as any completion, undo, complet
 schedule or reminder edit, zone change, tracker delete or restore. There is no separate
 cancelled flag.
 
+**A `due` reminder rings for every open due date** (owner, 2026-11-30). The open due dates are
+every date the tracker will be due on from today if nothing more is done. A relative tracker has
+one, open until it is satisfied. A calendar tracker has its active occurrence, open until it is
+satisfied or the next occurrence takes over ([0005](0005-fixed-calendar-windows.md)), and every
+occurrence after it. So a missed occurrence does not silence the next one: with rent due on the
+1st and December's still unpaid, a reminder three days before rings on December 29 for January.
+
 **What rings next:**
 
-- The first time still ahead that the current due date (or the one-off) gives, with a minute
-  of grace. A time already passed is not rung because of a recompute, but one the scheduler
-  was already waiting for, and that still stands, is kept.
-- `repeatDaily` gives the time on every day from the first until that due date is satisfied
-  or the next occurrence takes over.
+- The first time still ahead that an open due date (or the one-off) gives, with a minute of
+  grace. A time already passed is not rung because of a recompute, but one the scheduler was
+  already waiting for, and that still stands, is kept. Nothing at or before the last ring
+  (`firedAt`) rings again.
+- Each open due date rings `daysBefore` days before it. `repeatDaily` gives the time on every
+  day from that first ring until the due date is satisfied or the next occurrence takes over.
+- A reminder rings at most once a day, at its time. When two open due dates both ring on a day,
+  as when the missed occurrence repeats daily and the next one's first ring comes, it rings
+  once, for the earlier.
 - A deleted tracker rings nothing. Restoring it recomputes; what passed meanwhile does not
   ring.
+- A ring the scheduler reaches moves the reminder on to its first ring after that moment, so
+  what came due in between is skipped rather than rung one after another.
 
 **A `once` reminder is cancelled by a completion dated on or after the day it was set.**
 Backdating to before that day does not cancel it. A completion the server already had when
 the reminder was set does not count, so a reminder for next time can be set after doing the
-chore that morning. Undo restores the reminder if its time is still ahead.
+chore that morning. "Already had" compares when the server received each: the completion's
+`createdAt` with the reminder's `setAt`. Moving the reminder to another time sets it anew, and
+drops its snooze. Undo restores the reminder if its time is still ahead.
 
 **A completion that satisfies nothing** (before a calendar tracker's early window,
 [0005](0005-fixed-calendar-windows.md)) leaves the due date as it was, so `due` reminders,
@@ -43,17 +60,26 @@ chore that morning. Undo restores the reminder if its time is still ahead.
 window opens. It cancels a `once` reminder like any other completion: that one belongs to no
 occurrence.
 
-**Snooze is per reminder.** It rings at `snoozed_until` while what it was snoozed for stands:
-a `due` snooze only while the due date is unchanged, a `once` snooze only while it is not
-cancelled. Nothing snoozes the tracker.
+**Snooze is per reminder.** It rings at `snoozed_until` while what it was snoozed for stands,
+besides the reminder's other times: whichever comes first rings. A `due` snooze names the due
+date of the ring it put off (`snoozed_for`) and stands while that date is still open, also when a
+later due date rings meanwhile. Satisfying it, or the next occurrence taking over, drops the
+snooze. A `once` snooze stands while the reminder is not cancelled. A snooze is spent when the
+scheduler reaches it. Nothing snoozes the tracker.
 
 **Clock changes behave as in Catch's `localToInstant`.** A skipped time rings the same
 distance after the change (02:30 becomes 03:30); a time shown twice rings the first time.
 
-**The scheduler follows Catch's.** It moves a reminder on before sending, so a crash loses a
-ring and never repeats one. A ring up to a day late is sent; a later one is dropped. It pauses
-during a restore. It takes the tracker's lock before the reminder's, and checks again before
-moving it on. Writes that touch several trackers lock them in id order.
+**The scheduler follows Catch's.** It moves a reminder on and commits before sending, so a crash
+loses a ring and never repeats one. A ring up to a day late is sent; a later one is dropped. It
+pauses during a restore (`pauseReminders`, which waits for a pass under way). It takes the
+tracker's lock before the reminder's, and checks again that the ring still stands before moving
+it on. Writes that touch several trackers lock them in id order: a zone change locks all the
+home's trackers before the home, and deleting an account locks its homes' trackers before the
+user.
+
+**The rule is in `packages/shared/src/engine/reminders.ts`.** The server keeps its result as
+`fire_at`; a phone ringing its own alarms asks the same functions for its times.
 
 **Web Push is Catch's:** its own RFC 8291 and VAPID code, allowlisted push hosts, keys in the
 database, per-user subscriptions that are never synced.

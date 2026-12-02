@@ -1,0 +1,136 @@
+import {
+  createReminderSchema,
+  fitsKind,
+  idSchema,
+  type TxidResponse,
+  updateReminderSchema,
+} from '@bounce/shared';
+import { zValidator } from '@hono/zod-validator';
+import { and, eq } from 'drizzle-orm';
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { db, type Transaction } from '../db/client';
+import { reminders } from '../db/schema';
+import { type ReminderRow, reminderContext, reminderIn, ringOf } from '../lib/reminders';
+import { type HomeEnv, requireHome } from '../lib/requireHome';
+import { lockTracker } from '../lib/trackers';
+import { currentTxid } from '../lib/txid';
+
+const idParam = zValidator('param', z.object({ id: idSchema }));
+
+/** What a new reminder has besides what it was made with. */
+const UNSET = {
+  daysBefore: null,
+  time: null,
+  repeatDaily: null,
+  localAt: null,
+  timeZone: null,
+  setOn: null,
+  setAt: null,
+  snoozedUntil: null,
+  snoozedFor: null,
+  firedAt: null,
+  fireAt: null,
+} satisfies Partial<ReminderRow>;
+
+/** One of the user's own reminders in the home. Another's answers as if it did not exist. */
+const ownReminder = (homeId: string, userId: string, id: string) =>
+  and(reminderIn(homeId, id), eq(reminders.userId, userId));
+
+/**
+ * Finds one of the user's reminders and holds its tracker, then the reminder: the order the
+ * scheduler and every other write to a tracker keep. Null when either is gone.
+ */
+async function lockReminder(tx: Transaction, homeId: string, userId: string, id: string) {
+  const [found] = await tx
+    .select({ trackerId: reminders.trackerId })
+    .from(reminders)
+    .where(ownReminder(homeId, userId, id));
+  if (!found || !(await lockTracker(tx, homeId, found.trackerId))) return null;
+  const [row] = await tx
+    .select()
+    .from(reminders)
+    .where(ownReminder(homeId, userId, id))
+    .for('update');
+  return row ?? null;
+}
+
+/**
+ * The signed-in user's reminders (ADR 0007). Each write holds the tracker and works out when the
+ * reminder rings in the same transaction. `requireHome` also turns away a request without a user.
+ */
+export const reminderRoutes = new Hono<HomeEnv>()
+  .use(requireHome)
+  /**
+   * Answers a null txid when the home has the id already: the same create, sent again. Under a
+   * tracker that is gone for good it answers 404. One made under a deleted tracker waits until it
+   * is restored.
+   */
+  .post('/', zValidator('json', createReminderSchema), async (c) => {
+    const homeId = c.get('homeId');
+    const userId = c.get('user')!.id;
+    const body = c.req.valid('json');
+    const answer = await db.transaction(async (tx) => {
+      if (!(await lockTracker(tx, homeId, body.trackerId))) return 'missing';
+      const now = new Date();
+      const values = { ...body, homeId, userId, setAt: body.kind === 'once' ? now : null };
+      const row: ReminderRow = { ...UNSET, ...values, createdAt: now, updatedAt: now };
+      const ring = ringOf(row, await reminderContext(tx, homeId, body.trackerId), now);
+      const created = await tx
+        .insert(reminders)
+        .values({ ...values, fireAt: ring?.at ?? null })
+        .onConflictDoNothing({ target: [reminders.homeId, reminders.id] })
+        .returning({ id: reminders.id });
+      return created.length > 0 ? currentTxid(tx) : null;
+    });
+    if (answer === 'missing') return c.json({ error: 'Tracker not found' }, 404);
+    return c.json({ txid: answer } satisfies TxidResponse, answer === null ? 200 : 201);
+  })
+  /**
+   * Writes only the fields sent, of the reminder's own kind. A new date and time for a one-off is
+   * set anew: the server notes when it received it. A snooze of a `due` reminder names the due
+   * date it is for.
+   */
+  .patch('/:id', idParam, zValidator('json', updateReminderSchema), async (c) => {
+    const homeId = c.get('homeId');
+    const userId = c.get('user')!.id;
+    const { id } = c.req.valid('param');
+    const changes = c.req.valid('json');
+    const answer = await db.transaction(async (tx) => {
+      const row = await lockReminder(tx, homeId, userId, id);
+      if (!row) return 'missing';
+      if (!fitsKind(row.kind, changes)) return 'unfit';
+      const now = new Date();
+      const { snoozedUntil, ...fields } = changes;
+      const set: Partial<ReminderRow> = {
+        ...fields,
+        ...(snoozedUntil === undefined
+          ? {}
+          : { snoozedUntil: snoozedUntil === null ? null : new Date(snoozedUntil) }),
+        ...(fields.localAt === undefined ? {} : { setAt: now }),
+      };
+      const context = await reminderContext(tx, homeId, row.trackerId);
+      const ring = ringOf({ ...row, ...set }, context, now);
+      // Also when nothing changes: `updated_at` moves, so the device sees its edit stream back.
+      await tx
+        .update(reminders)
+        .set({ ...set, fireAt: ring?.at ?? null })
+        .where(reminderIn(homeId, id));
+      return currentTxid(tx);
+    });
+    if (answer === 'missing') return c.json({ error: 'Reminder not found' }, 404);
+    if (answer === 'unfit') return c.json({ error: 'Not a field of this kind of reminder' }, 400);
+    return c.json({ txid: answer } satisfies TxidResponse);
+  })
+  /** Answers a null txid when it is gone already: the same delete, sent again. */
+  .delete('/:id', idParam, async (c) => {
+    const homeId = c.get('homeId');
+    const userId = c.get('user')!.id;
+    const { id } = c.req.valid('param');
+    const txid = await db.transaction(async (tx) => {
+      if (!(await lockReminder(tx, homeId, userId, id))) return null;
+      await tx.delete(reminders).where(reminderIn(homeId, id));
+      return currentTxid(tx);
+    });
+    return c.json({ txid } satisfies TxidResponse);
+  });

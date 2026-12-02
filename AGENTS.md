@@ -20,18 +20,19 @@ gate and the hidden home: signup makes the account, its `homes` row and its memb
 transaction (`auth.ts`). The web app has sign-in and sign-up, several accounts per device at
 `/u/<n>` with the switcher, and settings with an account page and an admin's users page.
 
-Six collections sync: `homes`, whose time zone can be edited, `categories`, `tags`, `trackers`,
-`trackerTags` and `completions`. The server has the shape proxy and their write routes; the device
-has a SQLite database and an outbox per account, and the sync indicator (`docs/sync.md`). The app
-is a PWA that opens offline and offers updates.
+Seven collections sync: `homes`, whose time zone can be edited, `categories`, `tags`, `trackers`,
+`trackerTags`, `completions` and each user's own `reminders`. The server has the shape proxy and
+their write routes; the device has a SQLite database and an outbox per account, and the sync
+indicator (`docs/sync.md`). The app is a PWA that opens offline and offers updates.
 
 The Android app is the same web app in a Capacitor shell (`docs/android.md`), with a native SQLite
 database, `/setup` for the server's address, and placeholder icons. It has no notifications, app
 updates or release builds.
 
 The time engine is in `packages/shared/src/engine`: schedules, occurrences, windows, tracker
-state, completion targets and Home Freshness % (ADRs 0003 to 0006). Completions are judged with it
-on both sides, by `lib/completions.ts` of the server and of the web app.
+state, completion targets, Home Freshness % and when a reminder rings (ADRs 0003 to 0007).
+Completions are judged with it on both sides, by `lib/completions.ts` of the server and of the web
+app.
 
 The home page is a placeholder: the home's time zone, and the plainest lists that can add, complete,
 undo, delete and restore trackers and add, rename and delete categories. Editing a tracker, its
@@ -40,12 +41,18 @@ category and its tags have operations (`lib/trackers.ts`, `lib/tags.ts`) and no 
 Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` keeps each user's
 browser subscriptions, and `lib/push.ts` subscribes the device for every account signed in on it and
 takes an account off as it signs out. The service worker shows a message and opens its account.
-The account page can turn notifications on and send a test; nothing sends a reminder yet. The
-Android app has no Web Push and does not offer it.
+The account page can turn notifications on and send a test. The Android app has no Web Push and
+does not offer it.
+
+Reminders (ADR 0007) have `/api/reminders`, with snooze, and operations in the web app's
+`lib/reminders.ts`, but no screen. The server keeps when each rings next as `fire_at`, never
+synced, and recomputes it (`lib/reminders.ts`) in the transaction of every write it depends on,
+under the tracker's lock. `apps/server/src/reminders` is the scheduler, which rings them through
+Web Push.
 
 The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of the collections,
-`completion_tombstones`, `push_subscriptions` and `push_keys`. There are no reminders or user
-settings and no search. Update this section as those land, rather than describing what is planned.
+`completion_tombstones`, `push_subscriptions` and `push_keys`. There are no user settings and no
+search. Update this section as those land, rather than describing what is planned.
 
 ## Layout
 

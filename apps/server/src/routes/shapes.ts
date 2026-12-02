@@ -8,8 +8,9 @@ const MEMBER_HOMES = 'SELECT home_id FROM home_members WHERE user_id = $1';
 
 /**
  * What clients may sync: an explicit column list per table, and the filter that keeps a
- * shape to rows in the user's homes (ADR 0002). Server-only columns stay out. Electric needs
- * the key columns, so `home_id` is synced where it is one; devices drop it.
+ * shape to rows in the user's homes (ADR 0002), and a reminder to its user's own. Server-only
+ * columns, such as a reminder's `fire_at`, stay out. Electric needs the key columns, so
+ * `home_id` is synced where it is one; devices drop it.
  */
 export const SHAPES: Record<string, { table: string; columns: string[]; where: string }> = {
   homes: {
@@ -71,6 +72,29 @@ export const SHAPES: Record<string, { table: string; columns: string[]; where: s
       'created_at',
     ],
     where: `home_id IN (${MEMBER_HOMES})`,
+  },
+  reminders: {
+    table: 'reminders',
+    columns: [
+      'home_id',
+      'id',
+      'tracker_id',
+      'user_id',
+      'kind',
+      'days_before',
+      'time',
+      'repeat_daily',
+      'local_at',
+      'time_zone',
+      'set_on',
+      'set_at',
+      'snoozed_until',
+      'snoozed_for',
+      'fired_at',
+      'created_at',
+      'updated_at',
+    ],
+    where: `home_id IN (${MEMBER_HOMES}) AND user_id = $1`,
   },
 };
 

@@ -2,6 +2,7 @@ import {
   type AddTrackerTag,
   type CreateCategory,
   type CreateCompletion,
+  type CreateReminder,
   type CreateTag,
   type CreateTracker,
   type PushSubscriptionInput,
@@ -12,6 +13,7 @@ import {
   type UpdateCategory,
   type UpdateCompletion,
   type UpdateHome,
+  type UpdateReminder,
   type UpdateTag,
   type UpdateTracker,
 } from '@bounce/shared';
@@ -144,6 +146,9 @@ export const api = {
     write('PATCH', `/trackers/${trackerId}/completions/${id}`, body),
   removeCompletion: (trackerId: string, id: string) =>
     write('DELETE', `/trackers/${trackerId}/completions/${id}`),
+  createReminder: (body: CreateReminder) => write('POST', '/reminders', body),
+  updateReminder: (id: string, body: UpdateReminder) => write('PATCH', `/reminders/${id}`, body),
+  removeReminder: (id: string) => write('DELETE', `/reminders/${id}`),
   pushKey: () => request('GET', '/push/key', pushKeySchema),
   savePushSubscription: (body: PushSubscriptionInput, token: string) =>
     request('POST', '/push/subscriptions', okSchema, { body, token }),

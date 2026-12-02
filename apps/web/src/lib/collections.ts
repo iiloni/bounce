@@ -6,6 +6,7 @@ import {
   completionSchema,
   homeSchema,
   parseTimestamptz,
+  reminderSchema,
   type Tracker,
   type TrackerTag,
   type TxidResponse,
@@ -59,6 +60,8 @@ import {
   completionCreateRequest,
   completionUpdateRequest,
   homeUpdateRequest,
+  reminderCreateRequest,
+  reminderUpdateRequest,
   tagCreateRequest,
   tagUpdateRequest,
   trackerCreateRequest,
@@ -206,6 +209,23 @@ export const completionsCollection = createCollection(
   ),
 );
 
+/**
+ * The signed-in user's own reminders (ADR 0007). When each rings next is the server's, which no
+ * device syncs. Change them only through `lib/reminders`.
+ */
+export const remindersCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...alwaysSynced,
+      id: 'reminders',
+      schema: reminderSchema,
+      getKey: (reminder) => reminder.id,
+      shapeOptions: shapeOptions('reminders'),
+    }),
+    1,
+  ),
+);
+
 /** Queued writes name their collection by its key here, so a key is never changed. */
 const writableCollections = {
   homes: homesCollection,
@@ -214,6 +234,7 @@ const writableCollections = {
   trackers: trackersCollection,
   trackerTags: trackerTagsCollection,
   completions: completionsCollection,
+  reminders: remindersCollection,
 };
 
 type WritableCollection = (typeof writableCollections)[keyof typeof writableCollections];
@@ -275,6 +296,14 @@ const writers: Record<keyof typeof writableCollections, Writer> = {
       return body && api.updateCompletion(trackerOf(mutation.modified), keyOf(mutation), body);
     },
     delete: (mutation) => api.removeCompletion(trackerOf(mutation.original), keyOf(mutation)),
+  },
+  reminders: {
+    insert: ({ modified }) => api.createReminder(reminderCreateRequest(modified)),
+    update: (mutation) => {
+      const body = reminderUpdateRequest(mutation);
+      return body && api.updateReminder(keyOf(mutation), body);
+    },
+    delete: (mutation) => api.removeReminder(keyOf(mutation)),
   },
 };
 

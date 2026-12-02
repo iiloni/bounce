@@ -243,15 +243,15 @@ that arrives before its completion still wins.
 | `trackerId` | Client, fixed | |
 | `userId` | Server, fixed | |
 | `kind` | Client, fixed | `due` or `once`. |
-| `daysBefore` | Client | `due`: 0 or more. |
+| `daysBefore` | Client | `due`: 0 to 365 **(default)**. |
 | `time` | Client | `due`: `HH:MM`, read in the home's zone. |
 | `repeatDaily` | Client | `due`: every day until done. |
 | `localAt` | Client | `once`: `YYYY-MM-DDTHH:MM`. |
 | `timeZone` | Client | `once`: the zone it was set in. |
 | `setOn` | Client | `once`: the home's date when it was set or its time last changed. |
 | `setAt` | Server | `once`: when the server received that. |
-| `snoozedUntil` | Client | Nullable instant. |
-| `snoozedFor` | Client | `due`: the due date the snooze belongs to. |
+| `snoozedUntil` | Client | Nullable instant. The scheduler clears it once reached. |
+| `snoozedFor` | Client | `due`: the due date the snooze belongs to, set with `snoozedUntil`. Null on a `once`. |
 | `firedAt` | Server | Last ring. |
 | `fireAt` | Server | The instant the scheduler waits for. Indexed and never synced. |
 | `createdAt`, `updatedAt` | Server | |
@@ -259,6 +259,17 @@ that arrives before its completion still wins.
 A tracker can have several. A check constraint requires the fields of the row's `kind` and
 forbids the other's. `localAt`, `timeZone` and `setOn` are one field, as are the snooze's
 two. How `fireAt` is computed is in [ADR 0007](decisions/0007-reminders.md).
+
+**Writes.** Each runs under a lock on its tracker's row, then the reminder's, and computes
+`fireAt` in the same transaction. A field of the other kind answers 400.
+
+- Create under a tracker that is gone for good answers 404. Under a deleted one it is stored and
+  rings once the tracker is restored.
+- Another user's reminder, also in the same home, answers as if it did not exist.
+- An edit that changes nothing still touches `updatedAt`. A write that only moves `fireAt`, such
+  as a completion's recompute, does not, since no device would see it. The scheduler touches it
+  when it rings or spends a snooze.
+- Deleting the tracker for good, or the user, deletes the reminder.
 
 ## User settings
 

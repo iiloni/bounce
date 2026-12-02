@@ -156,7 +156,8 @@ export type Collection =
   | 'tags'
   | 'trackers'
   | 'trackerTags'
-  | 'completions';
+  | 'completions'
+  | 'reminders';
 
 /** A collection's rows as a page shows them, unsent changes included. */
 export const shownRows = (page: Page, collection: Collection) =>
@@ -174,10 +175,15 @@ const parsers: Record<string, (value: string) => unknown> = {
   createdAt: parseTimestamptz,
   updatedAt: parseTimestamptz,
   deletedAt: parseTimestamptz,
+  setAt: parseTimestamptz,
+  snoozedUntil: parseTimestamptz,
+  firedAt: parseTimestamptz,
   timeKnown: (value) => value === 't',
   outsideWindow: (value) => value === 't',
   initial: (value) => value === 't',
+  repeatDaily: (value) => value === 't' || value === 'true',
   leadDays: Number,
+  daysBefore: Number,
   durationMinutes: Number,
   schedule: (value) => JSON.parse(value),
   notes: (value) => JSON.parse(value),
