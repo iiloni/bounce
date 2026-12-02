@@ -8,8 +8,8 @@ import {
   type TrackerSchedule,
 } from '@bounce/shared';
 import { uuidv7 } from 'uuidv7';
-import { completionsCollection, trackersCollection, write } from './collections';
-import { completionAt, homeZone } from './completions';
+import { trackersCollection, write } from './collections';
+import { homeZone, insertInitial } from './completions';
 
 export type NewTracker = TrackerSchedule & Partial<CreateTracker> & Pick<CreateTracker, 'name'>;
 
@@ -45,13 +45,7 @@ export function createTracker(
   };
   write(() => {
     trackersCollection.insert(tracker);
-    if (lastDone === null) return;
-    completionsCollection.insert({
-      ...completionAt(tracker.id, { on: lastDone }, now),
-      dueOn: null,
-      outsideWindow: false,
-      initial: true,
-    });
+    if (lastDone !== null) insertInitial(tracker.id, lastDone, now);
   });
   return tracker.id;
 }

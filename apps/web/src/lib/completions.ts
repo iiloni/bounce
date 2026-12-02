@@ -46,6 +46,19 @@ export function completionAt(trackerId: string, done: Done, now: Date) {
   } satisfies Partial<Completion>;
 }
 
+/**
+ * Adds the Last Done entry of a tracker being made, inside the tracker's own write. It was done for
+ * nothing, so nothing is judged (ADR 0004).
+ */
+export function insertInitial(trackerId: string, on: CalendarDate, now: Date) {
+  completionsCollection.insert({
+    ...completionAt(trackerId, { on }, now),
+    dueOn: null,
+    outsideWindow: false,
+    initial: true,
+  });
+}
+
 /** A row as the engine reads it. */
 function engineRow<T extends Pick<Completion, 'id' | 'completedOn' | 'completedAt' | 'initial'>>(
   row: T,

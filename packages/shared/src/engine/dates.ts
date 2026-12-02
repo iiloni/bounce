@@ -117,6 +117,9 @@ export function addMonthsToDay(day: Day, months: number): Day {
   return dayNumber(toYear, toMonth, Math.min(dayOfMonth, daysInMonth(toYear, toMonth)));
 }
 
+/** The first date `calendarDateSchema` accepts. */
+export const FIRST_CALENDAR_DATE = `${FIRST_YEAR}-01-01`;
+
 /** A real date from 1900 to 2999, as `YYYY-MM-DD`. */
 export const calendarDateSchema = z.string().refine((value) => {
   const year = Number(value.slice(0, 4));

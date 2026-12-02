@@ -138,6 +138,8 @@ it('creates a tracker of either schedule, but not without a name', () => {
   expect(isUpdateReloadBlocked()).toBe(true);
   type('Days', '30');
   type('Last done (optional)', '2026-11-20');
+  // The browser refuses a date the schema would.
+  expect(screen.getByLabelText('Last done (optional)')).toHaveAttribute('min', '1900-01-01');
   tap('Create tracker');
   expect(isUpdateReloadBlocked()).toBe(false);
   expect(mocks.createTracker).toHaveBeenLastCalledWith(

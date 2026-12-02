@@ -22,6 +22,7 @@ export {
   calendarDateSchema,
   dateInZone,
   daysBetween,
+  FIRST_CALENDAR_DATE,
   instantInZone,
   timeOfDaySchema,
   type Weekday,

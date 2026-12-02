@@ -53,9 +53,11 @@ async function ensureTrackers({ body }: (typeof ACCOUNTS)[keyof typeof ACCOUNTS]
       .where(eq(user.email, body.email));
     if (!home) return;
     const { id: homeId, zone, userId } = home;
-    // Deleted ones too: a home someone has used is not seeded again.
-    const existing = await tx.$count(trackers, eq(trackers.homeId, homeId));
-    if (existing > 0) return;
+    // Deleted ones too: a home someone has used is not seeded again, or its names would repeat.
+    const used = await Promise.all(
+      [trackers, categories, tags].map((table) => tx.$count(table, eq(table.homeId, homeId))),
+    );
+    if (used.some((count) => count > 0)) return;
 
     const positions = positionsBetween(null, null, DEMO_CATEGORIES.length);
     const categoryRows = DEMO_CATEGORIES.map((values, index) =>

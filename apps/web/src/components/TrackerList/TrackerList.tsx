@@ -1,6 +1,7 @@
 import {
   type Completion,
   dateInZone,
+  FIRST_CALENDAR_DATE,
   orderCompletions,
   type Tracker,
   type TrackerSchedule,
@@ -245,6 +246,7 @@ function NewTrackerForm({ today }: { today: string }) {
       <Field label="Last done (optional)">
         <Input
           type="date"
+          min={FIRST_CALENDAR_DATE}
           max={today}
           value={lastDone}
           onChange={(event) => setLastDone(event.target.value)}
