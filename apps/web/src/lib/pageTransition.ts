@@ -43,15 +43,3 @@ export function pageTransition(from: Location | undefined, to: Location): [PageT
   if (from && isTabPath(from.pathname) && isTabPath(to.pathname) && !reducedMotion()) return false;
   return [after > before ? 'forward' : 'back'];
 }
-
-/**
- * Notes where the page column starts, so the moving page is clipped beside the desktop rail
- * instead of sliding under its glass. Call just before a transition captures the old page.
- */
-export function measurePageInset() {
-  const rail = document.querySelector('[data-rail]');
-  document.documentElement.style.setProperty(
-    '--page-inset',
-    `${rail ? Math.round(rail.getBoundingClientRect().right) : 0}px`,
-  );
-}

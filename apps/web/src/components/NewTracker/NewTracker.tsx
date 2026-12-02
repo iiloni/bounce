@@ -20,7 +20,7 @@ const WEEKDAYS = [
 ];
 
 /**
- * The new tracker form, which the dock's and the rail's create buttons open over any page: a
+ * The new tracker form, which the dock's create button opens over any page: a
  * sheet on a phone, a centred dialog on a desktop. A stand-in with a name, a schedule and Last
  * Done, until the full form lands.
  */

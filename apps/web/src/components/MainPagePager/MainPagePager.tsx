@@ -78,7 +78,7 @@ export function MainPagePager({ enabled, children }: { enabled: boolean; childre
   const reducedMotion = useReducedMotion();
   const index = active ? TAB_PATHS.indexOf(active) : 0;
   const position = useMotionValue(index);
-  // The page column's width, which a desktop rail narrows: pages sit one width apart.
+  // The page column's width, which a desktop's dock narrows: pages sit one width apart.
   const viewport = useMotionValue(window.innerWidth);
   const pageWidth = useCallback(() => surface.current?.clientWidth || window.innerWidth, []);
   const scrollY = useMotionValue(window.scrollY);

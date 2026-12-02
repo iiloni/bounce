@@ -4,10 +4,14 @@ Status: accepted (2026-12-02)
 
 ## Context
 
-The spec gives phones a floating dock and a swipe pager, and desktops a rail and a split pane,
-with Pulse, Trackers and Insights as the main pages. Catch has the dock and the pager (its ADR
-0003), Throw the rail and its page motion (its ADR 0013). Bounce ports them rather than designing
-its own, so the three apps move alike and a fix in one carries to the others as a small patch.
+Phones need a floating dock and a swipe pager, and desktops a split pane, with Pulse, Trackers
+and Insights as the main pages. Catch has the dock and the pager (its ADR 0003), Throw a
+navigation rail and its page motion (its ADR 0013). Bounce ports them rather than designing its
+own, so the three apps move alike and a fix in one carries to the others as a small patch.
+
+Throw's rail suits a list of destinations that grows, such as Throw's projects. Bounce has three
+pages and one action, which will not change much: a rail 80 to 248 px wide is mostly empty for
+them, and its second set of controls (sync, account, Settings) duplicates the header's.
 
 ## Decisions
 
@@ -22,10 +26,14 @@ is chosen and the button becomes Back to the last main page. The header is Catch
 centred title that becomes a glass pill in the top left once the page scrolls 20 px, with the sync
 indicator, Settings and the account at the top right, and the edge blurs (`PageBottomBlur`).
 
-**Desktops: Throw's rail.** From 48rem a glass rail holds the brand, New tracker, the three pages,
-the sync indicator, the account and Settings. It names its items from 75rem and shows icons with
-hints below that. Pages keep a large title at their top. Moving between the three pages slides them
-on the pager's spring, as on a phone, without swiping.
+**Desktops: the same dock, on its side.** From 48rem the dock stands at the left edge, centred
+(`SideDock`): the same glass, indicator and tab order, top to bottom, with each page named under
+its icon, and the New tracker or Back button below. A desktop has width to spare and height to
+keep, so the dock takes the width and stays put while the page scrolls; the page column starts
+beside it (`--dock-inline-space`). The header is the phone's at every width, so the sync
+indicator, Settings and the account are in one place everywhere. Moving between the three pages
+slides them on the pager's spring, as on a phone, without swiping. Catch keeps its dock at the
+bottom on desktops; this one is a candidate to port back if it serves well.
 
 **A detail pane, ready for tracker detail.** Where the screen is at least 672 × 480 px a detail
 opens in a pane beside the page (`lib/splitView.ts`, Catch's split view without its note
@@ -36,7 +44,7 @@ yet.
 stand-in form until the full one lands.
 
 **Motion.** Other navigations use view transitions with `forward` and `back` types
-(`lib/pageTransition.ts`), clipped beside the rail; the rail and dock stay live through them. A
+(`lib/pageTransition.ts`), clipped beside the desktop's dock; both docks stay live through them. A
 page flung into its top or bottom bounces (`lib/scrollBounce.ts`). Springs come from
 `lib/motion.ts`. Reduced motion turns page transitions into a 150 ms cross-fade, and makes the pager
 and the dock jump.
@@ -46,5 +54,6 @@ and the dock jump.
 - A fourth main page means a fourth tab, a place in `TAB_PATHS` and `PAGE_ORDER`, and a page view in
   `routes/_app/-pages`.
 - Pages must not put a transform or filter on an ancestor of their fixed header or the dock.
-- The rail has no collapse toggle and the split has no resize handle yet; both are Throw's and
-  Catch's to port when needed.
+- The split has no resize handle yet; Catch's `SplitHandle` is there to port when needed.
+- The desktop's dock fits three tabs and a button in about 300 px of height. Many more main pages
+  would need it to scroll or a rail after all.

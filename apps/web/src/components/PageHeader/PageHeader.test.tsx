@@ -14,14 +14,8 @@ vi.mock('@/components/AccountSwitcher/AccountSwitcher', () => ({
   AccountSwitcher: () => <button type="button">Switch account</button>,
 }));
 
-let desktop = false;
 beforeEach(() => {
   updateSyncStatus({ offline: false, signedOut: false, pending: 0 });
-  window.matchMedia = vi.fn((query: string) => ({
-    matches: desktop && query.includes('48rem'),
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  })) as unknown as typeof window.matchMedia;
 });
 
 async function open() {
@@ -40,8 +34,7 @@ async function open() {
   render(<RouterProvider router={router} />);
 }
 
-it('gives a phone the title, sync status, Settings and the account', async () => {
-  desktop = false;
+it('gives the title, sync status, Settings and the account', async () => {
   updateSyncStatus({ offline: true });
   await open();
   expect(screen.getByRole('heading', { level: 1, name: 'Pulse' })).toBeInTheDocument();
@@ -53,11 +46,4 @@ it('gives a phone the title, sync status, Settings and the account', async () =>
   expect(screen.getByRole('button', { name: 'Switch account' })).toBeInTheDocument();
   // Scrolling to the top is offered once the title has left for its corner.
   expect(screen.getByRole('button', { name: 'Scroll to top' })).toBeDisabled();
-});
-
-it('gives a desktop the title alone, beside the rail that has the rest', async () => {
-  desktop = true;
-  await open();
-  expect(screen.getByRole('heading', { level: 1, name: 'Pulse' })).toBeInTheDocument();
-  expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
 });

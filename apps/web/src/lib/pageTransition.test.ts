@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { measurePageInset, pageTransition } from './pageTransition';
+import { pageTransition } from './pageTransition';
 
 const at = (pathname: string) => ({ pathname });
 
@@ -40,18 +40,5 @@ describe('pageTransition', () => {
     expect(pageTransition(at('/'), at('/settings'))).toBe(false);
     expect(pageTransition(at('/settings/account'), at('/settings/account'))).toBe(false);
     expect(pageTransition(at('/login'), at('/'))).toBe(false);
-  });
-});
-
-describe('measurePageInset', () => {
-  it('clips the moving page where the rail ends, or nowhere without one', () => {
-    measurePageInset();
-    expect(document.documentElement.style.getPropertyValue('--page-inset')).toBe('0px');
-    const rail = document.createElement('aside');
-    rail.dataset.rail = '';
-    rail.getBoundingClientRect = () => ({ right: 80.4 }) as DOMRect;
-    document.body.append(rail);
-    measurePageInset();
-    expect(document.documentElement.style.getPropertyValue('--page-inset')).toBe('80px');
   });
 });

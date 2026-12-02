@@ -28,7 +28,7 @@ export function isFolded({ width, height }: Viewport) {
   return width < MIN_WIDTH || height < MIN_HEIGHT;
 }
 
-/** How wide the page may be beside a detail, in CSS pixels, out of the `space` beside the rail. */
+/** How wide the page may be beside a detail, in CSS pixels, out of the `space` beside the dock. */
 export function listWidthLimits(space: number) {
   const max = Math.max(LIST_MIN, Math.min(space * 0.7, space - GUTTER - DETAIL_MIN));
   const min = Math.min(max, Math.max(LIST_MIN, space * 0.25));
@@ -50,7 +50,7 @@ function storedRatio() {
 }
 
 /**
- * The page's share of the space beside the rail while a detail is open. A share rather than
+ * The page's share of the space beside the dock while a detail is open. A share rather than
  * pixels, so the split survives rotating or unfolding the device.
  */
 export const listRatio = createStore(storedRatio());
@@ -120,16 +120,16 @@ export type DetailLayout = {
 };
 
 /**
- * Where the page and the detail pane sit, beside a rail `rail` pixels wide. Publishes the
- * pane's width as `--detail-pane`, which fixed UI over the page (the header, the dock) leaves
+ * Where the page and the detail pane sit, beside a dock that takes `dock` pixels on the left.
+ * Publishes the pane's width as `--detail-pane`, which fixed UI over the page (the header, the dock) leaves
  * free on the right, following the pane as it slides. Called once, by the shell.
  */
-export function useDetailLayout(rail: number): DetailLayout {
+export function useDetailLayout(dock: number): DetailLayout {
   const viewport = useViewport();
   const ratio = listRatio.use();
   const open = detailPane.use() !== null;
   const split = !isFolded(viewport);
-  const space = viewport.width - rail;
+  const space = viewport.width - dock;
   const listWidth = listWidthFor(ratio, space);
   const detailWidth = space - listWidth;
   const shown = split && open;

@@ -9,13 +9,9 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { newTrackerOpen } from '@/lib/dockState';
-import { updateSyncStatus } from '@/lib/syncStatus';
 import { AppShell } from './AppShell';
 
 vi.mock('@/lib/collections', () => ({}));
-vi.mock('@/components/AccountSwitcher/AccountSwitcher', () => ({
-  AccountSwitcher: () => <button type="button">Switch account</button>,
-}));
 vi.mock('@/components/AccountSwitcher/SignOutAccountHost', () => ({
   SignOutAccountHost: () => null,
 }));
@@ -31,7 +27,6 @@ vi.mock('@/components/MainPagePager/MainPagePager', () => ({
 let desktop = false;
 
 beforeEach(() => {
-  updateSyncStatus({ offline: false, signedOut: false, pending: 0 });
   window.matchMedia = vi.fn((query: string) => ({
     matches: desktop && query.includes('48rem'),
     media: query,
@@ -76,46 +71,41 @@ async function open(path = '/') {
   return router;
 }
 
-it('gives a desktop a rail of the pages, New tracker, the account and Settings', async () => {
+it('gives a desktop the dock on its side, with the pages named and New tracker', async () => {
   desktop = true;
   await open('/trackers');
-  const rail = within(screen.getByRole('complementary', { name: 'Navigation rail' }));
-  const main = within(rail.getByRole('navigation', { name: 'Main' }));
-  expect(main.getByRole('link', { name: 'Pulse' })).toHaveAttribute('href', '/');
-  expect(main.getByRole('link', { name: 'Trackers' })).toHaveAttribute('aria-current', 'page');
-  expect(main.getByRole('link', { name: 'Insights' })).toHaveAttribute('href', '/insights');
-  expect(rail.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings/account');
-  expect(rail.getByRole('button', { name: 'Switch account' })).toBeInTheDocument();
-  fireEvent.click(rail.getByRole('button', { name: 'New tracker' }));
+  const dock = within(screen.getByRole('navigation', { name: 'Main' }));
+  expect(dock.getByRole('link', { name: 'Pulse' })).toHaveAttribute('href', '/');
+  expect(dock.getByRole('link', { name: 'Trackers' })).toHaveAttribute('aria-current', 'page');
+  expect(dock.getByRole('link', { name: 'Insights' })).toHaveTextContent('Insights');
+  expect(document.querySelector('[data-side-dock]')).toBeInTheDocument();
+  expect(document.querySelector('[data-dock]')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'New tracker' }));
   expect(newTrackerOpen.get()).toBe(true);
   expect(within(screen.getByRole('main')).getByText('The page at /trackers')).toBeInTheDocument();
   expect(screen.getByText('Update offered')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Back' })).not.toBeInTheDocument();
 });
 
-it('says in the rail that changes are not reaching the server, and why', async () => {
-  desktop = true;
-  updateSyncStatus({ signedOut: true, pending: 2 });
-  await open();
-  const rail = within(screen.getByRole('complementary', { name: 'Navigation rail' }));
-  expect(rail.getByRole('status')).toHaveTextContent('Signed out · 2 unsaved');
-});
-
-it('gives a phone a dock of the pages and New tracker, and no rail', async () => {
+it('gives a phone the dock at the bottom, its tabs icons alone', async () => {
   desktop = false;
   await open('/insights');
-  expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  expect(document.querySelector('[data-side-dock]')).not.toBeInTheDocument();
   const dock = within(screen.getByRole('navigation', { name: 'Main' }));
   expect(dock.getByRole('link', { name: 'Insights' })).toHaveAttribute('aria-current', 'page');
   expect(dock.getByRole('link', { name: 'Pulse' })).not.toHaveAttribute('aria-current');
+  // A phone's tabs are icons alone.
+  expect(dock.getByRole('link', { name: 'Insights' }).textContent).toBe('');
   const create = screen.getByRole('button', { name: 'New tracker' });
   expect(create).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(create);
   expect(newTrackerOpen.get()).toBe(true);
 });
 
-it('turns the dock’s button into Back on a page that is not a tab', async () => {
-  desktop = false;
+it.each([
+  ['phone', false],
+  ['desktop', true],
+])('turns the %s dock’s button into Back on a page that is not a tab', async (_, wide) => {
+  desktop = wide;
   const router = await open('/');
   await act(() => router.navigate({ to: '/settings/account' }));
   const dock = within(screen.getByRole('navigation', { name: 'Main' }));

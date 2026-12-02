@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { onAccountNumberChange, pageAccountGone, routerRewrite } from './lib/auth';
 import { finishSignOuts } from './lib/localData';
 import { loadPage } from './lib/pageLoad';
-import { measurePageInset, pageTransition } from './lib/pageTransition';
+import { pageTransition } from './lib/pageTransition';
 import { initializeWebUpdates } from './lib/webUpdates';
 import { routeTree } from './routeTree.gen';
 import './styles.css';
@@ -22,13 +22,7 @@ const router = createRouter({
   // An engine without transition types gets no page transitions at all, rather than the
   // router's default cross-fade of every navigation (Throw's ADR 0013).
   defaultViewTransition: CSS.supports('selector(:active-view-transition-type(a))')
-    ? {
-        types: ({ fromLocation, toLocation }) => {
-          const types = pageTransition(fromLocation, toLocation);
-          if (types) measurePageInset();
-          return types;
-        },
-      }
+    ? { types: ({ fromLocation, toLocation }) => pageTransition(fromLocation, toLocation) }
     : false,
 });
 

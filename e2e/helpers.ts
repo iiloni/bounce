@@ -147,7 +147,7 @@ export async function deleteCategory(page: Page, name: string) {
   await expect(category(page, name)).toHaveCount(0);
 }
 
-/** What the header (on a phone) or the rail (on a desktop) says about sync: nothing when all is well. */
+/** What the header says about sync: nothing when all is well. */
 export const syncStatus = (page: Page) => page.locator('[data-sync-indicator]').getByRole('status');
 
 export type Collection =
@@ -225,7 +225,7 @@ export const tracker = (page: Page, name: string) =>
   page.getByRole('article', { name, exact: true });
 
 /**
- * Adds a tracker from the dock's or the rail's New tracker, which Pulse's placeholder then
+ * Adds a tracker from the dock's New tracker, which Pulse's placeholder then
  * lists: every so many days, after a day it was done.
  */
 export async function addTracker(page: Page, name: string, days: number, lastDone?: string) {

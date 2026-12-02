@@ -14,7 +14,6 @@ import { AccountSwitcher } from '@/components/AccountSwitcher/AccountSwitcher';
 import { BrandLockup } from '@/components/BrandLockup/BrandLockup';
 import { Hint } from '@/components/Hint/Hint';
 import { SyncIndicator } from '@/components/SyncIndicator/SyncIndicator';
-import { useDesktop } from '@/lib/media';
 import { springs } from '@/lib/motion';
 import { usePageSurface } from '@/lib/pageSurface';
 import { pageBounceY } from '@/lib/scrollBounce';
@@ -34,30 +33,11 @@ const PILL_PADDING = 14;
 const TITLE_FONT_SIZE = 42;
 
 /**
- * The header of every page. A phone gets Catch's: a fixed header whose large centred title
- * moves into the top left corner as a glass pill once the page has scrolled a little, taking
- * the brand's place there, with the page's controls in a toolbar at the top right. A desktop
- * gets Throw's: a large title at the top of the page, beside the rail that carries the brand
- * and the controls.
+ * The header of every page, Catch's: a fixed header whose large centred title moves into the
+ * top left corner as a glass pill once the page has scrolled a little, taking the brand's
+ * place there, with the page's controls in a toolbar at the top right.
  */
 export function PageHeader({ title }: { title: string }) {
-  return useDesktop() ? <DesktopHeader title={title} /> : <PhoneHeader title={title} />;
-}
-
-function DesktopHeader({ title }: { title: string }) {
-  return (
-    <header
-      data-page-header=""
-      className="px-8 pt-[calc(var(--safe-top)+2rem)] pb-6 pl-[max(2rem,var(--safe-left))]"
-    >
-      <h1 className="truncate font-display font-extrabold text-[clamp(1.75rem,3vw,2.625rem)] leading-tight tracking-[-0.03em]">
-        {title}
-      </h1>
-    </header>
-  );
-}
-
-function PhoneHeader({ title }: { title: string }) {
   const pageSurface = usePageSurface();
   const { scrollY: windowScrollY } = useScroll();
   const scrollY = pageSurface?.scrollY ?? windowScrollY;
@@ -117,7 +97,7 @@ function PhoneHeader({ title }: { title: string }) {
   const header = (
     <motion.header
       data-page-header=""
-      className="fixed top-0 right-[var(--detail-pane,0px)] left-0 z-30 pt-[var(--safe-top)]"
+      className="fixed top-0 right-[var(--detail-pane,0px)] left-[var(--dock-inline-space)] z-30 pt-[var(--safe-top)]"
       style={{ x: pageSurface?.x }}
     >
       <motion.div
@@ -188,7 +168,7 @@ function PhoneHeader({ title }: { title: string }) {
 }
 
 /**
- * The phone's page controls in the header's top right corner: why changes are not syncing,
+ * The page's controls in the header's top right corner: why changes are not syncing,
  * Settings and the account. Flat on the page at rest, they gain glass with the title's pill.
  */
 function HeaderToolbar({ glass }: { glass: boolean }) {

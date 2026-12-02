@@ -68,11 +68,24 @@
   --dock-space: calc(var(--dock-height) + var(--dock-bottom) + 1.5rem);
   /* The row of the phone's fixed header, which its large title rests below. */
   --header-height: 3.25rem;
+  /* A desktop's dock stands on the left, centred, its tabs one above another. */
+  --side-dock-width: 4.5rem;
+  --side-dock-tab: 4.25rem;
+  --side-dock-left: calc(var(--safe-left) + 1rem);
+  /* Where the page column starts: beside the desktop's dock, and at the edge on a phone. */
+  --dock-inline-space: 0px;
   /*
    * How much of the screen the detail pane beside the page covers (0 without one, and on
    * phones). Fixed UI over the page leaves it free (`lib/splitView.ts`).
    */
   --detail-pane: 0px;
+}
+
+/* `useDesktop`'s width (`lib/media.ts`). */
+@media (width >= 48rem) {
+  :root {
+    --dock-inline-space: calc(var(--side-dock-left) + var(--side-dock-width) + 1rem);
+  }
 }
 
 /* Android uses touch scrolling, including inside sheets and menus. */
@@ -257,29 +270,29 @@ html:active-view-transition-type(back)::view-transition-new(root) {
     260ms ease-out 60ms both page-fade-in;
 }
 /*
- * The desktop rail stays put, so the moving page is clipped where the page column starts
- * (measured as the transition begins) rather than passing under the rail's glass.
+ * The desktop's dock stays put, so the moving page is clipped where the page column starts
+ * rather than passing under the dock's glass.
  */
 html:active-view-transition-type(forward, back)::view-transition-image-pair(root) {
-  clip-path: inset(0 0 0 var(--page-inset, 0px));
+  clip-path: inset(0 0 0 var(--dock-inline-space));
 }
 
 /*
- * The rail and the phone's dock animate themselves; show them live rather than cross-fading
+ * The docks animate themselves; show them live rather than cross-fading
  * two copies, so they stay put while the page moves. They are named only while a transition
  * runs: a view-transition-name makes an element a backdrop root, which would stop their glass
  * from blurring the page behind it.
  */
-html:active-view-transition [data-rail] {
-  view-transition-name: rail;
+html:active-view-transition [data-side-dock] {
+  view-transition-name: side-dock;
 }
 html:active-view-transition [data-dock] {
   view-transition-name: dock;
 }
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
-::view-transition-group(rail),
+::view-transition-group(side-dock),
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
-::view-transition-new(rail),
+::view-transition-new(side-dock),
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-new(dock) {
   animation: none;
@@ -296,7 +309,7 @@ html:active-view-transition [data-dock] {
 }
 /* Hide the outgoing copy once the incoming live one is available. */
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
-::view-transition-old(rail),
+::view-transition-old(side-dock),
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-old(dock) {
   display: none;
@@ -304,7 +317,7 @@ html:active-view-transition [data-dock] {
 }
 /* Keep it visible while the router prepares the incoming page. */
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
-::view-transition-old(rail):only-child,
+::view-transition-old(side-dock):only-child,
 /* biome-ignore lint/correctness/noUnknownTypeSelector: a view transition name */
 ::view-transition-old(dock):only-child {
   display: block;

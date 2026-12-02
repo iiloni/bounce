@@ -33,9 +33,7 @@ async function swipe(page: Page, dx: number) {
   await session.detach();
 }
 
-test('Pulse opens first, and the dock or the rail moves between the three pages', async ({
-  page,
-}) => {
+test('Pulse opens first, and the dock moves between the three pages', async ({ page }) => {
   await signUp(page);
   await expect(heading(page, 'Pulse')).toBeVisible();
   await expect(pages(page).getByRole('link', { name: 'Pulse' })).toHaveAttribute(
@@ -88,8 +86,7 @@ test('a swipe moves to the page beside, and the dock follows', async ({ page, is
   await expect(page).toHaveURL(/\/$/);
 });
 
-test('Settings has a way back to the page it was opened from', async ({ page, isMobile }) => {
-  test.skip(!isMobile, 'The rail stays beside Settings on a desktop.');
+test('Settings has a way back to the page it was opened from', async ({ page }) => {
   await signUp(page);
   await pages(page).getByRole('link', { name: 'Insights' }).click();
   await expect(heading(page, 'Insights')).toBeVisible();
@@ -100,7 +97,7 @@ test('Settings has a way back to the page it was opened from', async ({ page, is
   await expect(heading(page, 'Insights')).toBeVisible();
 });
 
-test('the keyboard reaches the content, the rail and New tracker', async ({ page, isMobile }) => {
+test('the keyboard reaches the content, the dock and New tracker', async ({ page, isMobile }) => {
   test.skip(isMobile, 'A desktop is where the keyboard leads.');
   await signUp(page);
   await page.keyboard.press('Tab');
@@ -109,17 +106,19 @@ test('the keyboard reaches the content, the rail and New tracker', async ({ page
   await page.keyboard.press('Enter');
   await expect(page.locator('#main-content')).toBeFocused();
 
-  const rail = page.getByRole('complementary', { name: 'Navigation rail' });
-  await rail.getByRole('link', { name: 'Insights' }).focus();
+  await pages(page).getByRole('link', { name: 'Insights' }).focus();
   await page.keyboard.press('Enter');
   await expect(heading(page, 'Insights')).toBeVisible();
-  await expect(rail.getByRole('link', { name: 'Insights' })).toHaveAttribute(
+  await expect(pages(page).getByRole('link', { name: 'Insights' })).toHaveAttribute(
     'aria-current',
     'page',
   );
-  await rail.getByRole('button', { name: 'New tracker' }).focus();
+  // The button follows the tabs.
+  await page.keyboard.press('Tab');
+  const create = page.getByRole('button', { name: 'New tracker', exact: true });
+  await expect(create).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog', { name: 'New tracker' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(rail.getByRole('button', { name: 'New tracker' })).toBeFocused();
+  await expect(create).toBeFocused();
 });

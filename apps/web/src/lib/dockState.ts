@@ -13,7 +13,7 @@ export function isTabPath(path: string | undefined): path is TabPath {
 export const pageSwipePosition = createStore<MotionValue<number> | null>(null);
 
 /**
- * Whether the new tracker form is open. The dock's and the rail's create buttons open it; the
+ * Whether the new tracker form is open. The dock's create button opens it; the
  * shell draws it, so it opens over any page.
  */
 export const newTrackerOpen = createStore(false);

@@ -21,6 +21,7 @@ import {
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { createStore } from '@/lib/store';
+import { cn } from '@/lib/utils';
 
 const TABS = [
   { path: '/', label: 'Pulse', icon: Activity },
@@ -31,6 +32,26 @@ const TABS = [
 /** The main page to go back to from Settings. */
 const lastTab = createStore<TabPath>('/');
 
+/** The open tab, if a main page is open, and what the detached button does there. */
+function useDockState() {
+  const navigate = useNavigate();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const tab = isTabPath(pathname) ? pathname : null;
+  const creating = newTrackerOpen.use();
+  useEffect(() => {
+    if (tab) lastTab.set(tab);
+  }, [tab]);
+  return {
+    pathname,
+    tab,
+    creating,
+    back: () => {
+      haptics.selection();
+      void navigate({ to: lastTab.get() });
+    },
+  };
+}
+
 /**
  * Catch's floating glass tab bar with a detached create button, for phones. Its tabs are the
  * three main pages, and its indicator follows a swipe between them; the button opens the new
@@ -39,11 +60,8 @@ const lastTab = createStore<TabPath>('/');
  * and back as it scrolls up.
  */
 export function Dock() {
-  const navigate = useNavigate();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const tab = isTabPath(pathname) ? pathname : null;
+  const { pathname, tab, creating, back } = useDockState();
   const swipePosition = pageSwipePosition.use();
-  const creating = newTrackerOpen.use();
   const dockRef = useRef<HTMLDivElement>(null);
   const scrollHidden = useDockScroll(pathname, !creating && !swipePosition, dockRef);
   const dockY = useTransform(() => {
@@ -52,10 +70,6 @@ export function Dock() {
       ? 0
       : `calc(${progress} * (var(--dock-height) + var(--dock-bottom) + 1.5rem))`;
   });
-
-  useEffect(() => {
-    if (tab) lastTab.set(tab);
-  }, [tab]);
 
   return (
     <motion.div
@@ -71,34 +85,58 @@ export function Dock() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ ...springs.smooth, bounce: 0 }}
       >
-        <div className="relative isolate min-w-0 flex-1">
-          <div className="relative min-h-[var(--dock-height)] rounded-[var(--dock-radius)] border border-transparent">
-            <span
-              aria-hidden
-              className="glass pointer-events-none absolute -inset-px rounded-[inherit]"
-            />
-            <Tabs active={tab} swipePosition={swipePosition} />
-          </div>
+        <div className="relative isolate min-h-[var(--dock-height)] min-w-0 flex-1 rounded-[var(--dock-radius)] border border-transparent">
+          <span
+            aria-hidden
+            className="glass pointer-events-none absolute -inset-px rounded-[inherit]"
+          />
+          <Tabs active={tab} swipePosition={swipePosition} />
         </div>
-        <DockActionButton
-          back={tab === null}
-          creating={creating}
-          onBack={() => {
-            haptics.selection();
-            void navigate({ to: lastTab.get() });
-          }}
-        />
+        <DockActionButton back={tab === null} creating={creating} onBack={back} />
       </motion.div>
     </motion.div>
+  );
+}
+
+/**
+ * The same dock for a desktop, stood on its side at the left edge: the tabs one above another,
+ * each named under its icon, and the button below them. A desktop has width to spare and height
+ * to keep, so it stays where it is while the page scrolls.
+ */
+export function SideDock() {
+  const { tab, creating, back } = useDockState();
+  return (
+    <div
+      data-side-dock=""
+      className="pointer-events-none fixed inset-y-0 left-[var(--side-dock-left)] z-40 flex w-[var(--side-dock-width)] flex-col justify-center pt-[var(--safe-top)] pb-[var(--safe-bottom)]"
+    >
+      <motion.div
+        className="pointer-events-auto flex flex-col"
+        initial={{ opacity: 0, x: -24 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ ...springs.smooth, bounce: 0 }}
+      >
+        <div className="relative isolate h-[calc(3*var(--side-dock-tab)+0.5rem)] rounded-[var(--dock-radius)] border border-transparent">
+          <span
+            aria-hidden
+            className="glass pointer-events-none absolute -inset-px rounded-[inherit]"
+          />
+          <Tabs active={tab} swipePosition={null} vertical />
+        </div>
+        <DockActionButton back={tab === null} creating={creating} onBack={back} vertical />
+      </motion.div>
+    </div>
   );
 }
 
 function Tabs({
   active,
   swipePosition,
+  vertical = false,
 }: {
   active: TabPath | null;
   swipePosition: MotionValue<number> | null;
+  vertical?: boolean;
 }) {
   const navigate = useNavigate();
   const ref = useRef<HTMLElement>(null);
@@ -107,7 +145,7 @@ function Tabs({
   const shown = pressed ?? active;
   const slot = shown ? TAB_PATHS.indexOf(shown) : -1;
   const position = useMotionValue(Math.max(slot, 0));
-  const indicatorX = useTransform(position, (value) => `${value * 100}%`);
+  const indicatorOffset = useTransform(position, (value) => `${value * 100}%`);
   const reducedMotion = useReducedMotion();
   useLayoutEffect(() => {
     if (swipePosition && !reducedMotion) {
@@ -125,10 +163,13 @@ function Tabs({
     return () => animation.stop();
   }, [slot, position, swipePosition, reducedMotion]);
 
-  function tabAt(clientX: number): TabPath | null {
+  function tabAt(event: PointerEvent<HTMLElement>): TabPath | null {
     const box = ref.current?.getBoundingClientRect();
     if (!box) return active;
-    const index = Math.floor(((clientX - box.left) / box.width) * TABS.length);
+    const along = vertical
+      ? (event.clientY - box.top) / box.height
+      : (event.clientX - box.left) / box.width;
+    const index = Math.floor(along * TABS.length);
     return TABS[Math.min(TABS.length - 1, Math.max(0, index))]?.path ?? active;
   }
 
@@ -142,12 +183,12 @@ function Tabs({
   function onPointerDown(event: PointerEvent<HTMLElement>) {
     if (event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    setPressed(tabAt(event.clientX));
+    setPressed(tabAt(event));
   }
 
   function onPointerMove(event: PointerEvent<HTMLElement>) {
     if (!pressed) return;
-    const next = tabAt(event.clientX);
+    const next = tabAt(event);
     if (next && next !== pressed) {
       haptics.selection();
       setPressed(next);
@@ -165,7 +206,10 @@ function Tabs({
     <nav
       ref={ref}
       aria-label="Main"
-      className="absolute inset-0 grid touch-none select-none grid-cols-3 p-1 [-webkit-touch-callout:none]"
+      className={cn(
+        'absolute inset-0 grid touch-none select-none p-1 [-webkit-touch-callout:none]',
+        vertical ? 'grid-rows-3' : 'grid-cols-3',
+      )}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -179,8 +223,13 @@ function Tabs({
             key="indicator"
             data-dock-indicator=""
             aria-hidden
-            className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%_-_0.5rem)/3)] rounded-[calc(var(--dock-radius)-0.25rem)] bg-foreground/[0.08] shadow-[inset_0_1px_0_var(--glass-highlight)]"
-            style={{ x: indicatorX }}
+            className={cn(
+              'pointer-events-none absolute top-1 left-1 rounded-[calc(var(--dock-radius)-0.25rem)] bg-foreground/[0.08] shadow-[inset_0_1px_0_var(--glass-highlight)]',
+              vertical
+                ? 'right-1 h-[calc((100%_-_0.5rem)/3)]'
+                : 'bottom-1 w-[calc((100%_-_0.5rem)/3)]',
+            )}
+            style={vertical ? { y: indicatorOffset } : { x: indicatorOffset }}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1, scale: pressed ? 1.06 : 1 }}
             exit={{ opacity: 0 }}
@@ -212,6 +261,7 @@ function Tabs({
         >
           <TabIcon
             icon={tab.icon}
+            label={vertical ? tab.label : undefined}
             index={index}
             position={position}
             chosen={shown !== null || swipePosition !== null}
@@ -225,12 +275,15 @@ function Tabs({
 
 function TabIcon({
   icon: Icon,
+  label,
   index,
   position,
   chosen,
   pressed,
 }: {
   icon: typeof Activity;
+  /** Shown under the icon where there is room for it: the desktop's dock. */
+  label?: string;
   index: number;
   position: MotionValue<number>;
   /** Whether a tab is chosen at all: on Settings none is. */
@@ -243,11 +296,17 @@ function TabIcon({
   });
   return (
     <motion.span
+      className="flex flex-col items-center gap-1"
       style={{ color }}
       animate={{ scale: pressed ? 1.12 : 1 }}
       transition={springs.snappy}
     >
       <Icon className="size-6" aria-hidden />
+      {label && (
+        <span aria-hidden className="font-medium text-[0.6875rem] leading-none">
+          {label}
+        </span>
+      )}
     </motion.span>
   );
 }
@@ -257,14 +316,16 @@ function DockActionButton({
   back,
   creating,
   onBack,
+  vertical = false,
 }: {
   back: boolean;
   creating: boolean;
   onBack: () => void;
+  vertical?: boolean;
 }) {
   return (
     <motion.div
-      className="ml-3 shrink-0"
+      className={cn('shrink-0', vertical ? 'mt-3' : 'ml-3')}
       initial={{ opacity: 0, scale: 0.4 }}
       animate={{ opacity: 1, scale: 1 }}
       transition={springs.smooth}
@@ -281,7 +342,10 @@ function DockActionButton({
         }}
         whileTap={{ scale: 0.88 }}
         transition={springs.snappy}
-        className="relative flex size-[var(--dock-height)] items-center justify-center rounded-[var(--dock-radius)] outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+        className={cn(
+          'relative flex items-center justify-center rounded-[var(--dock-radius)] outline-none focus-visible:ring-2 focus-visible:ring-ring/70',
+          vertical ? 'size-[var(--side-dock-width)]' : 'size-[var(--dock-height)]',
+        )}
       >
         <span aria-hidden className="glass absolute inset-0 rounded-[var(--dock-radius)]" />
         <motion.span
