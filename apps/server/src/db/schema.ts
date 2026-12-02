@@ -285,3 +285,32 @@ export type CompletionRemoval = RemovedCompletion & {
   completedOn: string;
   zone: string;
 };
+
+// Push (ADR 0007). Server state of each user's own, never synced.
+
+/** A browser that asked for notifications for one account. */
+export const pushSubscriptions = pgTable(
+  'push_subscriptions',
+  {
+    endpoint: text().notNull(),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    p256dh: text().notNull(),
+    auth: text().notNull(),
+    createdAt: createdAt(),
+  },
+  // One browser can be signed in to several accounts, and rings for each.
+  (table) => [primaryKey({ columns: [table.endpoint, table.userId] }), index().on(table.userId)],
+);
+
+/**
+ * The key pair that identifies this server to push services (VAPID). Made on first use and
+ * kept here, so a restored backup still reaches the browsers subscribed under it.
+ */
+export const pushKeys = pgTable('push_keys', {
+  id: text().primaryKey(),
+  publicKey: text().notNull(),
+  privateKey: text().notNull(),
+  createdAt: createdAt(),
+});

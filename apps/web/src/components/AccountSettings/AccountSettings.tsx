@@ -5,6 +5,7 @@ import { AccountAvatar } from '@/components/AccountAvatar/AccountAvatar';
 import { AccountList } from '@/components/AccountSwitcher/AccountList';
 import { askToSignOut, refreshAccounts } from '@/components/AccountSwitcher/deviceAccounts';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
+import { NotificationSettings } from '@/components/NotificationSettings/NotificationSettings';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -52,6 +53,7 @@ export function AccountSettings() {
       >
         <AccountList className="p-2" />
       </SettingsSection>
+      <NotificationSettings />
       <SignOut />
     </div>
   );

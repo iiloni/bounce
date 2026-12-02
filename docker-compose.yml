@@ -20,6 +20,7 @@ services:
       AUTH_RATE_LIMIT: ${AUTH_RATE_LIMIT:-true}
       REGISTRATION: ${REGISTRATION:-closed}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      BOUNCE_PUSH_CONTACT: ${BOUNCE_PUSH_CONTACT:-}
     healthcheck:
       test:
         - CMD

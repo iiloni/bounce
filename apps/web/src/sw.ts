@@ -17,7 +17,108 @@ self.addEventListener('message', (event) => {
 });
 clientsClaim();
 cleanupOutdatedCaches();
-precacheAndRoute(self.__WB_MANIFEST);
+const precached = self.__WB_MANIFEST;
+// Release channels have icons of their own; the precache list names this build's.
+const appIcon = precached
+  .map((entry) => (typeof entry === 'string' ? entry : entry.url))
+  .find((url) => url.endsWith('pwa-192x192.png'));
+precacheAndRoute(precached);
 registerRoute(
   new NavigationRoute(createHandlerBoundToURL('/index.html'), { denylist: [/^\/api\//] }),
 );
+
+// Reminders arrive as Web Push messages from the Bounce server (ADR 0007).
+function pushMessage(event: PushEvent) {
+  let data: unknown = null;
+  try {
+    data = event.data?.json();
+  } catch {
+    // Not ours, or not JSON. iOS withdraws push from an app that shows nothing for a message.
+  }
+  const field = (name: string) => {
+    const value =
+      data && typeof data === 'object' ? (data as Record<string, unknown>)[name] : undefined;
+    return typeof value === 'string' ? value : null;
+  };
+  return {
+    title: field('title') ?? 'Bounce',
+    body: field('body') ?? '',
+    trackerId: field('trackerId'),
+    userId: field('userId'),
+  };
+}
+
+self.addEventListener('push', (event) => {
+  const { title, body, trackerId, userId } = pushMessage(event);
+  // `renotify` is in browsers but not yet in TypeScript's types.
+  const options: NotificationOptions & { renotify: boolean } = {
+    body,
+    icon: appIcon,
+    // A reminder that rings again replaces its last notification instead of stacking.
+    tag: trackerId ?? 'bounce',
+    // And alerts again when it does, which a replaced notification otherwise would not.
+    renotify: true,
+    // Whose it is: the browser may be signed in to several accounts.
+    data: { trackerId, userId },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+/**
+ * The window showing an account: tabs can show different accounts, and a notification is
+ * best opened where its account already is.
+ */
+async function windowShowing(windows: WindowClient[], userId: string) {
+  const answers = await Promise.all(
+    windows.map(
+      (client) =>
+        new Promise<WindowClient | null>((resolve) => {
+          const channel = new MessageChannel();
+          // A page that is still loading, or from before it could answer, says nothing.
+          const timer = setTimeout(() => resolve(null), 300);
+          channel.port1.onmessage = (message) => {
+            clearTimeout(timer);
+            resolve(message.data === userId ? client : null);
+          };
+          client.postMessage({ type: 'WHICH_ACCOUNT' }, [channel.port2]);
+        }),
+    ),
+  );
+  return answers.find((client) => client !== null) ?? null;
+}
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const userId: unknown = event.notification.data?.userId;
+  // The service worker does not know the device's account numbers; a page that loads with
+  // `account` opens as that account, at its own `/u/<n>`.
+  const path = typeof userId === 'string' ? `/?account=${encodeURIComponent(userId)}` : '/';
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      // Only the signed-in app answers; the sign-in page does not.
+      const outside = (client: WindowClient) =>
+        /^(\/u\/\d+)?\/login\b/.test(new URL(client.url).pathname);
+      const inside = windows.filter((client) => !outside(client));
+      if (typeof userId !== 'string') {
+        const open = inside[0] ?? windows[0];
+        await (open ? open.focus() : self.clients.openWindow(path));
+        return;
+      }
+      const showing = await windowShowing(inside, userId).catch(() => null);
+      if (showing) {
+        await showing.focus();
+        return;
+      }
+      // A window showing another account keeps what it shows; one at sign-in has nothing to
+      // lose.
+      const signIn = windows.find(outside);
+      if (signIn) {
+        await signIn.focus();
+        await signIn.navigate(path).catch(() => self.clients.openWindow(path));
+        return;
+      }
+      await self.clients.openWindow(path);
+    })(),
+  );
+});

@@ -4,7 +4,10 @@ import {
   type CreateCompletion,
   type CreateTag,
   type CreateTracker,
+  type PushSubscriptionInput,
+  pushKeySchema,
   type TxidResponse,
+  testPushResponseSchema,
   txidResponseSchema,
   type UpdateCategory,
   type UpdateCompletion,
@@ -69,6 +72,57 @@ async function write(method: string, path: string, body?: object): Promise<TxidR
   return answer.data;
 }
 
+/** Push requests answer now or not at all: none of them is queued. */
+const PUSH_TIMEOUT_MS = 15_000;
+const okSchema = z.object({ ok: z.literal(true) });
+const refusalReason = z.object({ error: z.string() });
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A request that needs the server's answer, as `token`'s account: one browser subscribes for
+ * every account signed in on it, not only this page's.
+ */
+async function request<T extends z.ZodType>(
+  method: string,
+  path: string,
+  schema: T,
+  {
+    body,
+    token = getAuthToken(),
+    signal,
+  }: { body?: object; token?: string | null; signal?: AbortSignal } = {},
+): Promise<z.infer<T>> {
+  const response = await compatibleFetch(`${getServerUrl()}/api${path}`, {
+    method,
+    cache: 'no-store',
+    credentials: 'omit',
+    signal: signal ?? AbortSignal.timeout(PUSH_TIMEOUT_MS),
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: body && JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    // The server's own reason is worth showing; anything else is not.
+    const reason = refusalReason.safeParse(parseJson(text));
+    throw new ApiError(
+      response.status,
+      reason.success ? reason.data.error : `The server answered ${response.status}.`,
+      isRefusal(text),
+    );
+  }
+  return schema.parse(await response.json());
+}
+
 export const api = {
   updateHome: (body: UpdateHome) => write('PATCH', '/home', body),
   createCategory: (body: CreateCategory) => write('POST', '/categories', body),
@@ -90,4 +144,11 @@ export const api = {
     write('PATCH', `/trackers/${trackerId}/completions/${id}`, body),
   removeCompletion: (trackerId: string, id: string) =>
     write('DELETE', `/trackers/${trackerId}/completions/${id}`),
+  pushKey: () => request('GET', '/push/key', pushKeySchema),
+  savePushSubscription: (body: PushSubscriptionInput, token: string) =>
+    request('POST', '/push/subscriptions', okSchema, { body, token }),
+  deletePushSubscription: (endpoint: string, token: string, signal?: AbortSignal) =>
+    request('DELETE', '/push/subscriptions', okSchema, { body: { endpoint }, token, signal }),
+  testPush: (endpoint: string) =>
+    request('POST', '/push/test', testPushResponseSchema, { body: { endpoint } }),
 };

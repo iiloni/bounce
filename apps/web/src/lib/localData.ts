@@ -1,5 +1,6 @@
 import { forgetAccount, removedKey, withAccountStorage } from './auth';
 import { deleteLocalDatabase, deleteOutbox } from './localStore';
+import { pushEnabledKey } from './push';
 
 let open: { userId: string; clear: () => Promise<void> } | null = null;
 
@@ -15,6 +16,7 @@ export function registerLocalData(userId: string, clear: () => Promise<void>) {
  * as it leaves, or else the next page to load does (`finishSignOuts`).
  */
 export async function clearLocalData(userId: string) {
+  localStorage.removeItem(pushEnabledKey(userId));
   if (open?.userId === userId) return open.clear();
   // Both are tried: what cannot be deleted must not keep the rest.
   const results = await Promise.allSettled([deleteOutbox(userId), deleteLocalDatabase(userId)]);

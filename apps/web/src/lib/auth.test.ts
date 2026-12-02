@@ -300,6 +300,24 @@ describe('several accounts on one device', () => {
       expect(address()).toBe('/u/1/');
     });
 
+    it('loads as the account a notification names, at its own number', async () => {
+      await signInBoth();
+      window.history.replaceState(null, '', `/?account=${user.id}`);
+      await load();
+      expect(auth.getSignedInUser()).toEqual(user);
+      expect(auth.getAccounts()).toHaveLength(2);
+      expect(address()).toBe('/u/1/');
+      // A notification chose the account, so the app says whose it is now.
+      expect(sessionStorage.getItem(auth.SWITCHED_KEY)).toBe('true');
+      // An account that is not signed in here changes nothing.
+      sessionStorage.removeItem(auth.SWITCHED_KEY);
+      window.history.replaceState(null, '', '/?account=nobody');
+      await load();
+      expect(auth.getSignedInUser()).toEqual(user);
+      expect(address()).toBe('/u/1/');
+      expect(sessionStorage.getItem(auth.SWITCHED_KEY)).toBeNull();
+    });
+
     it('keeps an address that names the only account', async () => {
       signIn('first-token');
       window.history.replaceState(null, '', '/u/1/board');

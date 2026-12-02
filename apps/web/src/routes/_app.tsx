@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { AppShell } from '@/components/AppShell/AppShell';
 import { arrivedBySwitching, followAccountChanges } from '@/lib/accounts';
 import { getAuthToken, getSignedInUser } from '@/lib/auth';
+import { answerAccountQueries, syncPush } from '@/lib/push';
 import { watchUpdates } from '@/lib/updates';
 
 export const Route = createFileRoute('/_app')({
@@ -17,6 +18,9 @@ function App() {
   // A tab whose account signs out elsewhere moves on to another (Throw's ADR 0016).
   useEffect(followAccountChanges, []);
   useEffect(watchUpdates, []);
+  // A device with notifications on gives the server its subscription again at each launch.
+  useEffect(() => void syncPush(), []);
+  useEffect(answerAccountQueries, []);
   useEffect(() => {
     // The pages look much the same for every account, so a switch says whose they are now.
     const user = getSignedInUser();

@@ -178,6 +178,52 @@ async function shapeRows(upstream, shape, token) {
   }
 }
 
+/**
+ * Push as the built service worker takes it: the settings offer notifications, and in Chromium,
+ * which alone can be sent a message through its DevTools protocol, one shows as the account it
+ * names.
+ */
+async function checkPush(browserType, context, page, base, user) {
+  if (browserType === chromium) await context.grantPermissions(['notifications']);
+  await page.goto('/settings/account');
+  await page.getByRole('heading', { name: 'Notifications on this device' }).waitFor();
+  await page.getByRole('switch', { name: 'Notifications' }).waitFor();
+  if (browserType !== chromium) return;
+
+  const cdp = await context.newCDPSession(page);
+  const registered = new Promise((resolve) =>
+    cdp.on('ServiceWorker.workerRegistrationUpdated', ({ registrations }) => {
+      const found = registrations.find(({ scopeURL }) => scopeURL === `${base}/`);
+      if (found) resolve(found.registrationId);
+    }),
+  );
+  await cdp.send('ServiceWorker.enable');
+  const registrationId = await registered;
+  const message = {
+    type: 'test',
+    trackerId: null,
+    title: 'Smoke test',
+    body: 'Hello',
+    userId: user.id,
+  };
+  await cdp.send('ServiceWorker.deliverPushMessage', {
+    origin: base,
+    registrationId,
+    data: JSON.stringify(message),
+  });
+  const shown = () =>
+    page.evaluate(async () =>
+      (await (await navigator.serviceWorker.ready).getNotifications()).map(
+        ({ title, body, data }) => ({ title, body, data }),
+      ),
+    );
+  await until('the notification shows', async () => (await shown()).length > 0);
+  assert.deepEqual(await shown(), [
+    { title: 'Smoke test', body: 'Hello', data: { trackerId: null, userId: user.id } },
+  ]);
+  await cdp.detach();
+}
+
 async function check(browserType, { upstream, origin, join }) {
   const signedUp = await join(`offline-${browserType.name()}`);
   const { user } = await signedUp.json();
@@ -188,7 +234,11 @@ async function check(browserType, { upstream, origin, join }) {
   // Chromium lets no service worker in by `ignoreHTTPSErrors` alone; Firefox knows no such option.
   const browser = await browserType.launch(
     browserType === chromium
-      ? { args: [`--ignore-certificate-errors-spki-list=${proxy.fingerprint}`] }
+      ? {
+          // Chromium itself rather than its headless shell, which turns every notification down.
+          channel: 'chromium',
+          args: [`--ignore-certificate-errors-spki-list=${proxy.fingerprint}`],
+        }
       : {},
   );
   const context = await browser.newContext({
@@ -316,9 +366,10 @@ async function check(browserType, { upstream, origin, join }) {
       (await names()).includes('Shed'),
     );
     assert.deepEqual(await names(), ['Cellar', 'Garden', 'Pantry', 'Shed']);
+    await checkPush(browserType, context, page, proxy.base, user);
     assert.deepEqual(violations, []);
     console.log(
-      `PASS: offline start, writes and updates in ${browserType.name()} ${browser.version()}.`,
+      `PASS: offline start, writes, updates and push${browserType === chromium ? '' : ' settings'} in ${browserType.name()} ${browser.version()}.`,
     );
   } catch (error) {
     if (page && !page.isClosed()) console.error(await page.locator('body').innerText());

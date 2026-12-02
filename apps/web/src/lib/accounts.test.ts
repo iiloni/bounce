@@ -8,6 +8,9 @@ const mocks = vi.hoisted(() => ({
   countQueuedWrites: vi.fn(async (_userId: string) => 0),
   assign: vi.fn((_url: string | URL) => {}),
   reload: vi.fn(() => {}),
+  leavePush: vi.fn(async (_account: unknown) => {}),
+  dropPushSubscription: vi.fn(async () => {}),
+  syncPush: vi.fn(async () => {}),
 }));
 vi.mock('./serverUrl', () => ({ getServerUrl: () => 'http://server' }));
 vi.mock('better-auth/react', () => ({
@@ -21,6 +24,11 @@ vi.mock('better-auth/react', () => ({
 vi.mock('./localData', () => ({ clearLocalData: mocks.clearLocalData }));
 vi.mock('./localStore', () => ({ countQueuedWrites: mocks.countQueuedWrites }));
 vi.mock('./pageLoad', () => ({ loadPage: mocks.assign, reloadPage: mocks.reload }));
+vi.mock('./push', () => ({
+  leavePush: mocks.leavePush,
+  dropPushSubscription: mocks.dropPushSubscription,
+  syncPush: mocks.syncPush,
+}));
 
 const first = { id: 'first-user', name: 'First', email: 'first@example.com' };
 const second = { id: 'second-user', name: '', email: 'second@example.com' };
@@ -145,6 +153,58 @@ describe('signing out', () => {
     await accounts.signOutCurrentAccount();
     expect(auth.getAccounts()).toEqual([]);
     expect(assign).toHaveBeenCalledWith('/login');
+  });
+});
+
+describe('notifications when signing out', () => {
+  it('takes another account off this browser while its session still stands', async () => {
+    await signInBoth();
+    const fetchMock = vi.fn(async (_url: string) => {
+      // The server is told before the session it is told with ends.
+      expect(mocks.leavePush).toHaveBeenCalled();
+      return new Response('{}');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const account = auth.getAccounts().find(({ user }) => user.id === first.id);
+    if (!account) throw new Error('First account is not listed');
+    await accounts.signOutAccount(account);
+    expect(mocks.leavePush.mock.calls).toEqual([[{ user: first, token: 'first-token' }]]);
+    expect(fetchMock).toHaveBeenCalled();
+    expect(mocks.dropPushSubscription).not.toHaveBeenCalled();
+    // The account that stays subscribes again if the browser had to drop the subscription.
+    expect(mocks.syncPush).toHaveBeenCalledOnce();
+  });
+
+  it('takes the account in use off this browser before ending its session', async () => {
+    await signInBoth();
+    mocks.serverSignOut.mockImplementationOnce(async () => {
+      expect(mocks.leavePush).toHaveBeenCalled();
+      return {};
+    });
+    await accounts.signOutCurrentAccount();
+    expect(mocks.leavePush.mock.calls).toEqual([[{ user: second, token: 'second-token' }]]);
+    expect(mocks.serverSignOut).toHaveBeenCalledOnce();
+  });
+
+  it('drops the browser subscription when the server cannot be told in time', async () => {
+    vi.useFakeTimers();
+    try {
+      await signInBoth();
+      mocks.leavePush.mockImplementationOnce(() => new Promise(() => {}));
+      const leaving = accounts.signOutCurrentAccount();
+      await vi.advanceTimersByTimeAsync(5000);
+      await leaving;
+      expect(mocks.dropPushSubscription).toHaveBeenCalledOnce();
+      expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops the browser subscription for a session that names no account', async () => {
+    await accounts.signOutCurrentAccount();
+    expect(mocks.leavePush).not.toHaveBeenCalled();
+    expect(mocks.dropPushSubscription).toHaveBeenCalledOnce();
   });
 });
 

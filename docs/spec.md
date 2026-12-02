@@ -283,7 +283,7 @@ Everything is computed on the device and works offline.
 ### Reminders
 
 Reminders are strictly opt-in. None is on by default, and notification permission is asked
-for only when one is first set.
+for only when one is first set or notifications are turned on in settings.
 
 - **Due reminders** follow the due date: a number of days before, a time, and optionally
   every day until done. A tracker can have several.

@@ -18,6 +18,7 @@ import { requestLogger } from './lib/requestLogger';
 import { adminRoutes } from './routes/admin';
 import { categoryRoutes } from './routes/categories';
 import { homeRoutes } from './routes/home';
+import { pushRoutes } from './routes/push';
 import { shapeRoutes } from './routes/shapes';
 import { tagRoutes } from './routes/tags';
 import { trackerRoutes } from './routes/trackers';
@@ -97,6 +98,7 @@ export function createApp() {
     .route('/admin', adminRoutes)
     .route('/categories', categoryRoutes)
     .route('/home', homeRoutes)
+    .route('/push', pushRoutes)
     .route('/shapes', shapeRoutes)
     .route('/tags', tagRoutes)
     .route('/trackers', trackerRoutes);

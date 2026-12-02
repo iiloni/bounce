@@ -82,9 +82,10 @@ export function accountPath(userId: string, path = '/') {
 
 /**
  * Settles whose page this is before anything reads it, from the address: `/u/<number>/…`
- * names an account, as a bookmark or another tab's link does. An address that names nobody
- * belongs to the tab's account, or for a new tab the one last used on the device. Returns the
- * account and the prefix its addresses carry.
+ * names an account, as a bookmark or another tab's link does, and a notification says whose it
+ * is (`?account=<id>`), since the service worker does not know the numbers. An address that
+ * names nobody belongs to the tab's account, or for a new tab the one last used on the device.
+ * Returns the account and the prefix its addresses carry.
  */
 function resolvePage(): { userId: string | null; prefix: string } {
   const url = new URL(window.location.href);
@@ -96,7 +97,14 @@ function resolvePage(): { userId: string | null; prefix: string } {
 
   let userId = tab;
   let named = false;
-  if (numbered) {
+  const linked = url.searchParams.get('account');
+  // Rewritten only when present: setting the query again would re-encode the rest of it.
+  if (linked !== null) url.searchParams.delete('account');
+  if (linked !== null && signedIn(linked)) {
+    userId = linked;
+    // Said once the app is up: a notification, not the user, chose the account.
+    if (linked !== tab) sessionStorage.setItem(SWITCHED_KEY, 'true');
+  } else if (numbered) {
     const numbers = accountNumbers();
     const owner = signedIn(Object.keys(numbers).find((id) => numbers[id] === Number(numbered[1])));
     if (owner) {
