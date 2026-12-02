@@ -15,6 +15,13 @@
       "when": 1796032639861,
       "tag": "0001_good_leader",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796084343824,
+      "tag": "0002_sleepy_spencer_smythe",
+      "breakpoints": true
     }
   ]
 }

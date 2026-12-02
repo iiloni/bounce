@@ -20,6 +20,41 @@ async function createCategory(request: APIRequestContext, account: TestAccount, 
   return values;
 }
 
+/** A row in every collection, with a name wherever there is text. */
+async function fill(request: APIRequestContext, account: TestAccount, name: string) {
+  const { headers } = account;
+  const post = async (path: string, data: object) => {
+    const response = await request.post(`/api/${path}`, { headers, data });
+    expect(response.status(), path).toBe(201);
+  };
+  const category = await createCategory(request, account, name);
+  const [tagId, trackerId, completionId] = [1, 2, 3].map(() => crypto.randomUUID());
+  await post('tags', { id: tagId, name });
+  await post('trackers', {
+    id: trackerId,
+    name,
+    notes: [{ type: 'paragraph', content: name }],
+    categoryId: category.id,
+    scheduleType: 'relative',
+    schedule: { every: 14, unit: 'day' },
+    leadDays: null,
+    escalation: 'standard',
+    priority: 'normal',
+    durationMinutes: null,
+    energy: null,
+  });
+  await post(`trackers/${trackerId}/tags`, { tagId });
+  await post(`trackers/${trackerId}/completions`, {
+    id: completionId,
+    completedAt: '2026-11-01T12:00:00.000Z',
+    timeKnown: true,
+    completedOn: '2026-11-01',
+    zone: 'UTC',
+    initial: false,
+    note: name,
+  });
+}
+
 const messages = z.array(
   z.object({ value: z.record(z.string(), z.unknown()).optional(), key: z.string().optional() }),
 );
@@ -27,11 +62,12 @@ const messages = z.array(
 test('an account streams only its own rows, whatever it asks for @api', async ({ request }) => {
   const ada = await createAccount(request, 'America/St_Johns');
   const bob = await createAccount(request, 'Pacific/Chatham');
-  await createCategory(request, ada, 'Ada’s secret');
-  await createCategory(request, bob, 'Bob’s own');
+  await fill(request, ada, 'Ada’s secret');
+  await fill(request, bob, 'Bob’s own');
   const [adasHome] = await shapeRows(request, 'homes', ada);
   const adasHomeId = String(adasHome?.id);
-  await shapeRows(request, 'categories', ada);
+  for (const shape of Object.keys(COLUMNS))
+    expect(await shapeRows(request, shape, ada), shape).toHaveLength(1);
   const adasShape = await request.get('/api/shapes/categories?offset=-1', { headers: ada.headers });
   const adasHandle = adasShape.headers()['electric-handle'] ?? '';
   expect(await adasShape.text()).toContain('Ada’s secret');
@@ -58,7 +94,7 @@ test('an account streams only its own rows, whatever it asks for @api', async ({
     `home_id=${adasHomeId}&user_id=${ada.user.id}&userId=${ada.user.id}`,
     'secret=guess',
   ];
-  for (const shape of ['homes', 'categories']) {
+  for (const [shape, allowed] of Object.entries(COLUMNS)) {
     for (const way of ways) {
       const what = `${shape}?${way}`;
       const response = await request.get(
@@ -80,7 +116,7 @@ test('an account streams only its own rows, whatever it asks for @api', async ({
         .parse(JSON.parse(body))
         .flatMap(({ value }) => Object.keys(value ?? {}));
       expect(
-        columns.filter((column) => !COLUMNS[shape as keyof typeof COLUMNS].includes(column)),
+        columns.filter((column) => !allowed.includes(column)),
         what,
       ).toEqual([]);
     }
@@ -103,6 +139,8 @@ test('an account streams only its own rows, whatever it asks for @api', async ({
     'users',
     'session',
     'home_members',
+    'completion_tombstones',
+    'completionTombstones',
     'constructor',
     '__proto__',
     'categories%3Ftable=users',
@@ -125,6 +163,40 @@ test('an account streams only its own rows, whatever it asks for @api', async ({
 const COLUMNS = {
   homes: ['id', 'time_zone', 'created_at', 'updated_at'],
   categories: ['home_id', 'id', 'name', 'icon', 'color', 'position', 'created_at', 'updated_at'],
+  tags: ['home_id', 'id', 'name', 'created_at', 'updated_at'],
+  trackers: [
+    'home_id',
+    'id',
+    'name',
+    'notes',
+    'category_id',
+    'schedule_type',
+    'schedule',
+    'lead_days',
+    'escalation',
+    'priority',
+    'duration_minutes',
+    'energy',
+    'deleted_at',
+    'created_at',
+    'updated_at',
+  ],
+  trackerTags: ['home_id', 'tracker_id', 'tag_id'],
+  completions: [
+    'home_id',
+    'id',
+    'tracker_id',
+    'completed_at',
+    'time_known',
+    'completed_on',
+    'zone',
+    'due_on',
+    'outside_window',
+    'initial',
+    'note',
+    'completed_by',
+    'created_at',
+  ],
 };
 
 test('an account writes only its own rows, whatever it sends @api', async ({ request }) => {

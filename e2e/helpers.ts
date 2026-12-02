@@ -9,6 +9,7 @@ import {
 } from '@playwright/test';
 import { z } from 'zod';
 import { TIME_ZONE_HEADER } from '../packages/shared/src/homes.ts';
+import { parseTimestamptz } from '../packages/shared/src/sync.ts';
 
 // Signing in reloads the page. The dev server sends the app unbundled, so on a busy machine
 // that load far outlasts the default five seconds.
@@ -149,11 +150,101 @@ export async function deleteCategory(page: Page, name: string) {
 /** What the header says about sync: nothing when all is well. */
 export const syncStatus = (page: Page) => page.getByRole('banner').getByRole('status');
 
+export type Collection =
+  | 'homes'
+  | 'categories'
+  | 'tags'
+  | 'trackers'
+  | 'trackerTags'
+  | 'completions';
+
+/** A collection's rows as a page shows them, unsent changes included. */
+export const shownRows = (page: Page, collection: Collection) =>
+  page.evaluate(async (id) => {
+    const collections = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+    const rows = [...collections[`${id}Collection`].values()] as Record<string, unknown>[];
+    return rows.map((row) =>
+      Object.fromEntries(Object.entries(row).filter(([field]) => !field.startsWith('$'))),
+    );
+  }, collection);
+
+/** Columns that are not text, as Electric streams them, and what they are on a device. */
+const parsers: Record<string, (value: string) => unknown> = {
+  completedAt: parseTimestamptz,
+  createdAt: parseTimestamptz,
+  updatedAt: parseTimestamptz,
+  deletedAt: parseTimestamptz,
+  timeKnown: (value) => value === 't',
+  outsideWindow: (value) => value === 't',
+  initial: (value) => value === 't',
+  leadDays: Number,
+  durationMinutes: Number,
+  schedule: (value) => JSON.parse(value),
+  notes: (value) => JSON.parse(value),
+};
+
+/** A collection's rows as the server has them, in the form a device keeps. */
+export async function serverRows(
+  request: APIRequestContext,
+  account: TestAccount,
+  collection: Collection,
+) {
+  const rows = await shapeRows(request, collection, account);
+  return rows.map(({ home_id: _, ...row }) =>
+    Object.fromEntries(
+      Object.entries(row).map(([column, value]) => {
+        const field = column.replace(/_(.)/g, (_match, letter: string) => letter.toUpperCase());
+        const parse = parsers[field];
+        return [field, parse && value !== null ? parse(String(value)) : value];
+      }),
+    ),
+  );
+}
+
+const sorted = (rows: Record<string, unknown>[]) => {
+  const key = ({ id, trackerId, tagId }: Record<string, unknown>) =>
+    String(id ?? `${trackerId}${tagId}`);
+  return [...rows].sort((a, b) => (key(a) < key(b) ? -1 : 1));
+};
+
+/** Waits until a page shows exactly what the server has. */
+export async function expectAgreement(
+  page: Page,
+  account: TestAccount,
+  collections: Collection[] = ['categories', 'tags', 'trackers', 'trackerTags', 'completions'],
+) {
+  for (const collection of collections) {
+    await expect(async () => {
+      const server = sorted(await serverRows(page.request, account, collection));
+      expect(sorted(await shownRows(page, collection)), collection).toEqual(server);
+    }).toPass({ timeout: SYNC_TIMEOUT });
+  }
+}
+
+export const tracker = (page: Page, name: string) =>
+  page.getByRole('article', { name, exact: true });
+
+/** Adds a tracker on the placeholder home page: every so many days, after a day it was done. */
+export async function addTracker(page: Page, name: string, days: number, lastDone?: string) {
+  await page.getByLabel('New tracker').fill(name);
+  await page.getByLabel('Days', { exact: true }).fill(String(days));
+  if (lastDone) await page.getByLabel('Last done (optional)').fill(lastDone);
+  await page.getByRole('button', { name: 'Create tracker' }).click();
+  await expect(tracker(page, name)).toBeVisible();
+}
+
+export const completeTracker = (page: Page, name: string) =>
+  page.getByRole('button', { name: `Complete ${name}`, exact: true }).click();
+
+/** A tracker's history as the page lists it, latest first. */
+export const trackerHistory = (page: Page, name: string) =>
+  tracker(page, name).getByRole('listitem', { includeHidden: true });
+
 /**
  * Waits until a collection's rows are in the device's database. A streamed row is shown before
  * it is stored, so going offline right after would test luck.
  */
-export async function expectStored(page: Page, collection: 'categories' | 'homes', count: number) {
+export async function expectStored(page: Page, collection: Collection, count: number) {
   await expect
     .poll(
       () =>

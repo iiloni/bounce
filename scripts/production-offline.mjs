@@ -2,14 +2,59 @@
 // service worker and sends no content security policy. Run by `production-smoke.mjs`; set
 // E2E_FIREFOX=1 to repeat it in Firefox.
 import assert from 'node:assert/strict';
-import { createServer, request as forward } from 'node:http';
+import { execFileSync } from 'node:child_process';
+import { createHash, X509Certificate } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { request as forward } from 'node:http';
+import { constants, createSecureServer } from 'node:http2';
+import { tmpdir } from 'node:os';
+import { join as joinPath } from 'node:path';
 import { chromium, firefox } from '@playwright/test';
 
 const PROTOCOL = { 'X-Bounce-Protocol': '1' };
 
+/** A certificate for localhost, and the fingerprint by which Chromium takes it. */
+function selfSigned() {
+  const directory = mkdtempSync(joinPath(tmpdir(), 'bounce-smoke-'));
+  try {
+    const [keyFile, certFile] = ['key.pem', 'cert.pem'].map((name) => joinPath(directory, name));
+    execFileSync(
+      'openssl',
+      [
+        ...['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'],
+        ...['-days', '2', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'],
+        ...['-keyout', keyFile, '-out', certFile],
+      ],
+      { stdio: 'pipe' },
+    );
+    const cert = readFileSync(certFile);
+    const publicKey = new X509Certificate(cert).publicKey.export({ type: 'spki', format: 'der' });
+    return {
+      key: readFileSync(keyFile),
+      cert,
+      fingerprint: createHash('sha256').update(publicKey).digest('base64'),
+    };
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+}
+
+/** What HTTP/1.1 says of its connection, and HTTP/2 refuses to send. */
+const CONNECTION_HEADERS = ['connection', 'keep-alive', 'transfer-encoding'];
+
+function withoutConnection(headers) {
+  return Object.fromEntries(
+    Object.entries(headers).filter(
+      ([name]) => !name.startsWith(':') && !CONNECTION_HEADERS.includes(name),
+    ),
+  );
+}
+
 /**
  * Stands between the browser and the server, which it can cut off, whose answers it can lose and
- * which it can make look like a newer build. On localhost, where browsers allow service workers.
+ * which it can make look like a newer build. It speaks HTTP/2, as the proxy in front of a server
+ * must: over HTTP/1.1 the shapes' long polls use up the browser's six connections. It is on
+ * localhost, where browsers allow service workers.
  */
 async function startProxy(upstream, origin) {
   const proxy = {
@@ -22,11 +67,15 @@ async function startProxy(upstream, origin) {
     lose: null,
     lost: 0,
   };
-  const server = createServer((incoming, outgoing) => {
+  const { fingerprint, ...certificate } = selfSigned();
+  const sessions = new Set();
+  const server = createSecureServer(certificate, (incoming, outgoing) => {
+    const cutOff = () => outgoing.stream.close(constants.NGHTTP2_INTERNAL_ERROR);
     const path = incoming.url.split('?')[0];
     const isApi = path.startsWith('/api/');
-    if (proxy.connection === 'down' || (proxy.connection === 'no api' && isApi))
-      return incoming.socket.destroy();
+    if (proxy.connection === 'down') return incoming.stream.session.destroy();
+    // Only the request: the app's files are on the same connection.
+    if (proxy.connection === 'no api' && isApi) return cutOff();
     if (proxy.protocol && isApi) {
       const blocked = path !== '/api/compatibility';
       outgoing.writeHead(blocked ? 426 : 200, { 'content-type': 'application/json' });
@@ -39,7 +88,11 @@ async function startProxy(upstream, origin) {
       );
       return;
     }
-    const headers = { ...incoming.headers, 'accept-encoding': 'identity' };
+    const headers = {
+      ...withoutConnection(incoming.headers),
+      host: incoming.authority,
+      'accept-encoding': 'identity',
+    };
     if (headers.origin) headers.origin = origin;
     const sent = forward(
       new URL(incoming.url, upstream),
@@ -50,7 +103,7 @@ async function startProxy(upstream, origin) {
           proxy.newBuild && ['/', '/index.html', '/sw.js', '/build.json'].includes(path);
         const lose = proxy.lose === incoming.method && isApi;
         if (!rewrite && !lose) {
-          outgoing.writeHead(answer.statusCode, answer.headers);
+          outgoing.writeHead(answer.statusCode, withoutConnection(answer.headers));
           answer.pipe(outgoing);
           return;
         }
@@ -58,7 +111,7 @@ async function startProxy(upstream, origin) {
         for await (const chunk of answer) chunks.push(chunk);
         if (lose) {
           proxy.lost++;
-          outgoing.destroy();
+          cutOff();
           return;
         }
         let body = Buffer.concat(chunks).toString();
@@ -69,20 +122,25 @@ async function startProxy(upstream, origin) {
         else if (path === '/build.json') {
           if (proxy.newBuildId) body = JSON.stringify({ id: proxy.newBuildId });
         } else body = body.replace('<title>Bounce</title>', '<title>New Bounce</title>');
-        const { 'content-length': _length, ...rest } = answer.headers;
+        const { 'content-length': _length, ...rest } = withoutConnection(answer.headers);
         outgoing.writeHead(answer.statusCode, rest);
         outgoing.end(body);
       },
     );
-    sent.on('error', () => outgoing.destroy());
+    sent.on('error', cutOff);
     outgoing.on('close', () => sent.destroy());
     incoming.pipe(sent);
   });
+  server.on('session', (session) => {
+    sessions.add(session);
+    session.on('close', () => sessions.delete(session));
+  });
   await new Promise((listening) => server.listen(0, '127.0.0.1', listening));
   return Object.assign(proxy, {
-    base: `http://localhost:${server.address().port}`,
+    base: `https://localhost:${server.address().port}`,
+    fingerprint,
     stop: () => {
-      server.closeAllConnections();
+      for (const session of sessions) session.destroy();
       server.close();
     },
   });
@@ -127,9 +185,15 @@ async function check(browserType, { upstream, origin, join }) {
   const names = async () =>
     (await shapeRows(upstream, 'categories', token)).map(({ name }) => name).sort();
   const proxy = await startProxy(upstream, origin);
-  const browser = await browserType.launch();
+  // Chromium lets no service worker in by `ignoreHTTPSErrors` alone; Firefox knows no such option.
+  const browser = await browserType.launch(
+    browserType === chromium
+      ? { args: [`--ignore-certificate-errors-spki-list=${proxy.fingerprint}`] }
+      : {},
+  );
   const context = await browser.newContext({
     baseURL: proxy.base,
+    ignoreHTTPSErrors: true,
     storageState: {
       cookies: [],
       origins: [

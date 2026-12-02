@@ -1,9 +1,16 @@
 import {
+  type AddTrackerTag,
   type CreateCategory,
+  type CreateCompletion,
+  type CreateTag,
+  type CreateTracker,
   type TxidResponse,
   txidResponseSchema,
   type UpdateCategory,
+  type UpdateCompletion,
   type UpdateHome,
+  type UpdateTag,
+  type UpdateTracker,
 } from '@bounce/shared';
 import { z } from 'zod';
 import { getAuthToken } from './auth';
@@ -67,4 +74,20 @@ export const api = {
   createCategory: (body: CreateCategory) => write('POST', '/categories', body),
   updateCategory: (id: string, body: UpdateCategory) => write('PATCH', `/categories/${id}`, body),
   deleteCategory: (id: string) => write('DELETE', `/categories/${id}`),
+  createTag: (body: CreateTag) => write('POST', '/tags', body),
+  updateTag: (id: string, body: UpdateTag) => write('PATCH', `/tags/${id}`, body),
+  deleteTag: (id: string) => write('DELETE', `/tags/${id}`),
+  createTracker: (body: CreateTracker) => write('POST', '/trackers', body),
+  updateTracker: (id: string, body: UpdateTracker) => write('PATCH', `/trackers/${id}`, body),
+  removeTracker: (id: string) => write('DELETE', `/trackers/${id}`),
+  addTrackerTag: (trackerId: string, body: AddTrackerTag) =>
+    write('POST', `/trackers/${trackerId}/tags`, body),
+  removeTrackerTag: (trackerId: string, tagId: string) =>
+    write('DELETE', `/trackers/${trackerId}/tags/${tagId}`),
+  createCompletion: (trackerId: string, body: CreateCompletion) =>
+    write('POST', `/trackers/${trackerId}/completions`, body),
+  updateCompletion: (trackerId: string, id: string, body: UpdateCompletion) =>
+    write('PATCH', `/trackers/${trackerId}/completions/${id}`, body),
+  removeCompletion: (trackerId: string, id: string) =>
+    write('DELETE', `/trackers/${trackerId}/completions/${id}`),
 };

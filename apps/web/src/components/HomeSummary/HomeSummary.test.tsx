@@ -10,6 +10,9 @@ const collections = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/collections', () => ({ useHome: () => collections }));
 vi.mock('@/components/CategoryList/CategoryList', () => ({ CategoryList: () => null }));
+vi.mock('@/components/TrackerList/TrackerList', () => ({
+  TrackerList: ({ zone }: { zone: string }) => <p>Trackers in {zone}</p>,
+}));
 vi.mock('@/lib/auth', () => ({
   getSignedInUser: () => ({ id: 'one', name: 'Ada', email: 'ada@example.com' }),
 }));
@@ -34,6 +37,7 @@ it('shows who is signed in and the zone of their home', () => {
   render(<HomeSummary />);
   expect(screen.getByText('Signed in as Ada')).toBeInTheDocument();
   expect(screen.getByText('Time zone: Europe/Berlin')).toBeInTheDocument();
+  expect(screen.getByText('Trackers in Europe/Berlin')).toBeInTheDocument();
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
 });
 

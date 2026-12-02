@@ -15,9 +15,9 @@ columns are snake case.
   the parent row. A client never chooses it.
 - `reminders` and `userSettings` also belong to one user, and their shapes filter on
   `userId`.
-- An id in another home answers as if it did not exist, also to a create. `categories` is
-  therefore keyed by `homeId` and `id` together. References (category, tag, tracker) must be in
-  the same home.
+- An id in another home answers as if it did not exist, also to a create. A table whose ids devices
+  make is therefore keyed by `homeId` and `id` together. References (category, tag, tracker) must be
+  in the same home, so they are foreign keys on both.
 - **Who sets it** is *Client* (the value in the write is stored), *Server* (set when the
   write is applied) or *Fixed* (set at creation and never changed).
 - Times come from the server's clock, except where a completion says otherwise
@@ -26,7 +26,8 @@ columns are snake case.
   server: last write wins per field.
 - Every write is safe to replay. A create whose id already exists in the home, and a delete
   of a row that is gone, answer `{ txid: null }`.
-- A write under a permanently removed tracker answers 404 and is dropped with a notice.
+- A write under a permanently removed tracker answers 404 and is dropped with a notice, except one
+  that only takes something away, which is gone as it wanted: `{ txid: null }`.
 - Synced tables are `homes`, `categories`, `tags`, `trackerTags`, `trackers`, `completions`,
   `reminders` and `userSettings`, each with an explicit column list. Where `homeId` is part of
   the key it is synced, because Electric needs the key columns, and the device drops it.
@@ -72,9 +73,9 @@ Flat. Deleting one sets its trackers' `categoryId` to null, including deleted tr
 | `name` | Client | Trimmed, 1 to 100 characters **(default)**. Need not be unique. |
 | `createdAt`, `updatedAt` | Server | |
 
-Flat. `trackerTags` has `trackerId`, `tagId` (together the key) and `homeId`. Adds and
-removes are separate writes, so different tags never conflict. Deleting a tag, or removing a
-tracker for good, deletes the rows; it never deletes a tracker.
+Flat. `trackerTags` has `homeId`, `trackerId` and `tagId`, together the key. Adds and removes are
+separate writes, so different tags never conflict. Adding a tag that is gone answers 404. Deleting
+a tag, or removing a tracker for good, deletes the rows; it never deletes a tracker.
 
 ## Tracker
 
@@ -97,13 +98,16 @@ tracker for good, deletes the rows; it never deletes a tracker.
 - `scheduleType` and `schedule` are one field for conflicts and are always written together,
   so two devices' edits can never combine into an invalid pair.
 - A schedule edit never rewrites any completion's `dueOn`. It recomputes reminders.
-- Deleting sets `deletedAt`, and restoring clears it. A deleted tracker keeps its
-  completions, tags and reminders, does not ring and counts nowhere. It still accepts
-  completions, so one made offline elsewhere is not lost.
+- An update says `deleted`: true sets `deletedAt` unless it is set, and false clears it. A deleted
+  tracker keeps its completions, tags and reminders, does not ring and counts nowhere. It still
+  accepts completions and edits, so one made offline elsewhere is not lost.
 - Permanent removal applies only to a deleted tracker and cascades to its completions, tags
   and reminders. On one that was restored elsewhere it does nothing and answers
   `{ txid: null }`.
+- A replay of the create of a tracker removed for good makes it again, without its history: the
+  server keeps no trace of it. What was undone under it stays undone.
 - A create or update naming a category that no longer exists stores null.
+- Notes lose NULs and halves of surrogate pairs, which Postgres cannot store in JSON.
 
 ### Schedule JSON
 
@@ -155,13 +159,14 @@ The device sets `startsOn`:
 | `outsideWindow` | Server | Calendar only: logged before an early window, set or default, or after a late one. |
 | `initial` | Client, fixed | True for the Last Done entry made at creation. |
 | `note` | Client | Nullable, at most 500 characters **(default)**. |
-| `completedBy` | Server, fixed | The user. |
+| `completedBy` | Server, fixed | The user. Null once that account is gone. |
 | `createdAt` | Server | When the server received it. |
 
 **Dates.** With a known time, `completedOn` is the date of the capped `completedAt` in
 `zone`. With only a day, `completedOn` is the day picked, at most today in `zone`, and
 `completedAt` is noon that day (capped): a placeholder for ordering, never shown or used for
-time of day.
+time of day. Instants are from 1900 to 2999 **(default)**, as dates are. The server goes by the
+zone the device sent, which was the home's when it was made, also when the home has moved since.
 
 **Order.** Completions are ordered by `completedOn`, then `completedAt`, then `id`. The first
 on a date is primary; the others on it are duplicates. The duplicate test is derived.
@@ -195,20 +200,40 @@ current schedule; a calendar completion dated before `startsOn` keeps what it ha
 - Before `startsOn`, a new completion takes what its date has, or null. One moved there from a
   tracked date no longer satisfies anything.
 
-**Writes.** All run under a lock on the tracker's row and recompute its reminders.
+**Writes.** All are under their tracker, whose id is in the path, run under a lock on its row and
+recompute its reminders.
 
 - Create inserts one row. It never replaces another completion.
 - Edit changes `completedOn`, `completedAt`, `timeKnown` and `zone` as one field, and `note`
-  as another. Nothing else can change.
-- Undo and removal delete the row and leave a tombstone. Undoing a removal creates a new
-  completion with a new id and the same values.
+  as another. Nothing else can change. One that changes nothing answers `{ txid: null }`: there is
+  no `updatedAt` to touch, so nothing would stream.
+- Undo and removal delete the row and leave a tombstone, also when the row is not there.
+- Undoing a removal creates a completion with a new id that `restores` the removed one.
+
+**Undoing a removal** restores the entry rather than logging it again. After a removal and its
+undo, with nothing in between, history reads as it did, the neighbor included, also when the
+schedule was edited earlier.
+
+- The tombstone keeps the removed row's four dates, its `dueOn` and `outsideWindow`, and the
+  `dueOn` and `outsideWindow` of the completions on its date and on the next one, before the
+  removal and after it. The restored row takes its dates and target from it, and the note and
+  `initial` from the request. `completedBy` is the user who restores it.
+- The server takes them from its own tombstone, never from the request, and only from one of the
+  same tracker in the same home. Otherwise, and when the removal found nothing to remove, it is an
+  ordinary create, judged now.
+- A neighbor gets back the target it had while it still has the one the removal gave it. One that
+  was changed since is judged as after any other create.
+- On a date that has gained another completion the two share what that one is for.
+- A removal can be undone more than once, by two devices say. Each undo makes a row of its own,
+  and they share the date's target.
 
 **Derived, not stored.** Drift is `completedOn - dueOn` in days, negative when early.
 Duplicates, `initial` entries and entries without `dueOn` are left out of averages.
 
-`completionTombstones` is server-only: `homeId` and `id` (together the key) and `deletedAt`.
-A create whose id has a tombstone does nothing and answers `{ txid: null }`, so an undo that
-arrives before its completion still wins.
+`completionTombstones` is server-only: `homeId` and `id` (together the key), `deletedAt`, and
+`removed`, which is what an undo restores and null when the row had not arrived. It outlives its
+tracker. A create whose id has a tombstone does nothing and answers `{ txid: null }`, so an undo
+that arrives before its completion still wins.
 
 ## Reminder
 

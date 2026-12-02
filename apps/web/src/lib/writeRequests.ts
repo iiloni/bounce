@@ -1,10 +1,25 @@
 import {
+  type AddTrackerTag,
+  addTrackerTagSchema,
+  COMPLETION_DATE_FIELDS,
   type CreateCategory,
+  type CreateCompletion,
+  type CreateTag,
+  type CreateTracker,
   createCategorySchema,
+  createCompletionSchema,
+  createTagSchema,
+  createTrackerSchema,
   type UpdateCategory,
+  type UpdateCompletion,
   type UpdateHome,
+  type UpdateTag,
+  type UpdateTracker,
   updateCategorySchema,
+  updateCompletionSchema,
   updateHomeSchema,
+  updateTagSchema,
+  updateTrackerSchema,
 } from '@bounce/shared';
 import type { z } from 'zod';
 
@@ -20,6 +35,18 @@ function changedFields<T extends z.ZodObject>(schema: T, changes: object): z.inf
   return sent.length === 0 ? null : schema.parse(Object.fromEntries(sent));
 }
 
+/** What an update did: the fields it changed, and the row after it. */
+interface Update {
+  changes: object;
+  modified: object;
+}
+
+/** Fields that travel as one: all of them as they are in the row, when any of them changed. */
+function asOne(fields: readonly string[], { changes, modified }: Update) {
+  if (!fields.some((field) => field in changes)) return {};
+  return Object.fromEntries(Object.entries(modified).filter(([field]) => fields.includes(field)));
+}
+
 export const homeUpdateRequest = (changes: object): UpdateHome | null =>
   changedFields(updateHomeSchema, changes);
 
@@ -29,3 +56,32 @@ export const categoryCreateRequest = (category: object): CreateCategory =>
 
 export const categoryUpdateRequest = (changes: object): UpdateCategory | null =>
   changedFields(updateCategorySchema, changes);
+
+export const tagCreateRequest = (tag: object): CreateTag => createTagSchema.parse(tag);
+
+export const tagUpdateRequest = (changes: object): UpdateTag | null =>
+  changedFields(updateTagSchema, changes);
+
+export const trackerTagAddRequest = (trackerTag: object): AddTrackerTag =>
+  addTrackerTagSchema.parse(trackerTag);
+
+export const trackerCreateRequest = (tracker: object): CreateTracker =>
+  createTrackerSchema.parse(tracker);
+
+/** When it was deleted is the server's to say, so a device sends only whether it is. */
+export const trackerUpdateRequest = (update: Update): UpdateTracker | null =>
+  changedFields(updateTrackerSchema, {
+    ...update.changes,
+    ...asOne(['scheduleType', 'schedule'], update),
+    ...('deletedAt' in update.changes ? { deleted: update.changes.deletedAt !== null } : {}),
+  });
+
+export const completionCreateRequest = (completion: object): CreateCompletion =>
+  createCompletionSchema.parse(completion);
+
+/** Null for a change of nothing but the target, which the server works out for itself. */
+export const completionUpdateRequest = (update: Update): UpdateCompletion | null =>
+  changedFields(updateCompletionSchema, {
+    ...update.changes,
+    ...asOne(COMPLETION_DATE_FIELDS, update),
+  });

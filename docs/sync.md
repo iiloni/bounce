@@ -32,7 +32,9 @@ streams the transaction the server named.
 
 **Tabs.** One tab per account keeps the outbox (`lib/outboxLeader.ts`), and the next in line
 takes it over when that one closes, and reads what was left in it before it sends anything new.
-The others send straight away and need a connection.
+The others send straight away and need a connection. In the browser, tabs that start at
+once use the SQLite database one after another, because the file changes hands slowly
+(`startInTurn` in `lib/localStore.ts`).
 
 **Accounts.** A page belongs to one account. Its database, its outbox and its lock are named
 after the user id, and its requests carry that account's token and no cookie. Signing out marks
@@ -45,33 +47,43 @@ Known limits:
 - An edit whose answer was lost is sent again, and counts as arriving then: it wins over one that
   another device made in between. A create sent again after another device deleted the row brings
   the row back. The server keeps no list of changes it has seen.
+- A row can name another that is gone: a tracker's category or tag that was just deleted, or a
+  completion whose tracker was. Each shape streams on its own, too. Readers take it for none.
 - A second tab's changes are not ordered with those the first has queued.
 - A change leaves the outbox a moment before it streams back. A page that reloads in that moment
   and has no connection shows it only once it has one.
 
 ## Add a collection
 
-1. **Row.** In `packages/shared`, add the row's Zod schema with `timestampSchema` for the
-   server's times, and the create and update schemas derived from it. The update schema is
-   partial, `strict` and refuses an empty change. Neither has a `homeId`.
+1. **Row.** In `packages/shared`, add the row's Zod schema with `idSchema` for ids and
+   `timestampSchema` for the server's times, and the create and update schemas derived from it. The
+   update schema is partial, `strict` and refuses an empty change, and a part of fields that travel
+   as one. Neither has a `homeId`.
 2. **Table.** Add it to `apps/server/src/db/schema.ts` with the primary key `(homeId, id)`, so an
    id another home uses is neither blocked nor given away, and an `updatedAt` with `$onUpdate`.
    Run `./scripts/dev.sh generate` and commit what it writes. One branch at a time may do this.
-3. **Writes.** Add `routes/<name>.ts` behind `requireHome`, and mount it in `app.ts`. Every query
+3. **Writes.** Add `routes/<name>.ts` behind `requireHome`, and mount it in `app.ts`, or under its
+   parent as completions are under `/trackers/:trackerId`. Every query
    filters on `c.get('homeId')`. Return `currentTxid(tx)` from inside the transaction. A create
    that finds its id, and a delete that finds nothing, answer `{ txid: null }`; an edit that finds
    nothing answers 404. An edit writes only the fields it was sent, and touches the row even when
-   they are what it had, or the device waits for a transaction that never streams.
+   they are what it had, or the device waits for a transaction that never streams. Without an
+   `updatedAt` to touch, as completions are, it answers `{ txid: null }` to such an edit instead.
 4. **Shape.** Add it to `SHAPES` with an explicit column list and the membership filter. Include
    every key column, which Electric names rows by, and `updated_at`, so that such an edit streams.
 5. **Collection.** In `lib/collections.ts`, add it with `schemaVersion` 1, its key in
    `writableCollections` and its requests in `writers`. Build requests in `lib/writeRequests.ts`
-   from the mutation's fields alone.
+   from the mutation's fields alone: the outbox keeps nothing else of it, so what a request needs
+   besides the row's own columns is an optional field of the device's row (`restores`).
 6. **Operations.** Add `lib/<name>.ts` with functions that call `write()`, as `lib/categories.ts`
    does, with ids from `uuidv7()`. Make one change per `write()` where you can: changes in one
    `write()` are sent as separate requests, and the device undoes them all when one is refused.
-7. **Tests.** Add the collection to `sync.integration.test.ts` (isolation, replay, last write
-   wins), to `writeRequests.test.ts`, and to an E2E spec that edits it offline.
+   A change the server makes by itself, such as another completion's new `dueOn`, belongs in the
+   `write()` that causes it. It is shown at once, and its request is null, so nothing is sent.
+7. **Tests.** Add the collection to `sync.integration.test.ts` (isolation), its routes to a suite
+   like `trackers.integration.test.ts` (replay, races, last write wins), its requests to
+   `writeRequests.test.ts` and `collections.test.ts`, its shape to `sync-api.spec.ts`, and edit it
+   offline in an E2E spec. `expectAgreement` waits until a page shows what the server has.
 
 Import `lib/collections` only from components the router loads lazily, never from a route's
 `beforeLoad`, `main.tsx` or the sign-in page. Loading it opens the account's data.
@@ -89,13 +101,15 @@ Import `lib/collections` only from components the router loads lazily, never fro
 
 ## Test it
 
-- `e2e/sync*.spec.ts` drive the development stack. It has no service worker, so they cut off
-  `/api` and leave the app's files reachable.
+- `e2e/sync*.spec.ts` and `trackers.spec.ts` drive the development stack. It has no service worker,
+  so they cut off `/api` and leave the app's files reachable.
 - `./scripts/dev.sh production-smoke` also runs `scripts/production-offline.mjs` against the
   production image: opening offline, queueing, a lost answer, an update and the content security
-  policy. Add `E2E_FIREFOX=1` to run it in Firefox too.
+  policy, over HTTP/2 with a certificate made by `openssl`. Add `E2E_FIREFOX=1` to run it in
+  Firefox too.
 - Browsers give OPFS, Web Locks and service workers only to `https://` and `localhost`. On a
   stack's other addresses rows are kept in memory, a lone tab takes about ten seconds to get the
   outbox, and the app does not open offline. Use `http://localhost:<port>` to try those.
 - Over HTTP, development polls shapes once a second, because long polls would use up the
-  browser's six connections to the server. Production holds them open, so serve it over HTTP/2.
+  browser's six connections to the server. Production holds them open, so serve it over HTTP/2:
+  over HTTP/1.1 the six shapes leave no connection, and a write waits up to 20 seconds for one.

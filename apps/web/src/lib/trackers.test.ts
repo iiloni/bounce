@@ -1,0 +1,215 @@
+import { createTrackerSchema, type TrackerSchedule } from '@bounce/shared';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { completionCreateRequest, trackerCreateRequest } from './writeRequests';
+
+const mocks = vi.hoisted(() => ({
+  writes: [] as { collection: string; type: string; key: unknown; changes: object }[][],
+  timeZone: 'Asia/Kathmandu',
+}));
+vi.mock('./auth', () => ({ getSignedInUser: () => ({ id: 'user-1' }) }));
+vi.mock('./collections', async () => {
+  const { createCollection, createTransaction, localOnlyCollectionOptions } = await import(
+    '@tanstack/react-db'
+  );
+  const { completionSchema, tagSchema, trackerSchema, trackerTagSchema } = await import(
+    '@bounce/shared'
+  );
+  const byId = { getKey: ({ id }: { id: string }) => id };
+  const trackerTagKey = ({ trackerId, tagId }: { trackerId: string; tagId: string }) =>
+    `${trackerId}:${tagId}`;
+  return {
+    homesCollection: { values: () => [{ timeZone: mocks.timeZone }] },
+    trackersCollection: createCollection(
+      localOnlyCollectionOptions({ ...byId, id: 'trackers', schema: trackerSchema }),
+    ),
+    completionsCollection: createCollection(
+      localOnlyCollectionOptions({ ...byId, id: 'completions', schema: completionSchema }),
+    ),
+    tagsCollection: createCollection(
+      localOnlyCollectionOptions({ ...byId, id: 'tags', schema: tagSchema }),
+    ),
+    trackerTagKey,
+    trackerTagsCollection: createCollection(
+      localOnlyCollectionOptions({
+        id: 'trackerTags',
+        schema: trackerTagSchema,
+        getKey: trackerTagKey,
+      }),
+    ),
+    write: (mutate: () => void) => {
+      const transaction = createTransaction({
+        mutationFn: async () => new Promise(() => {}),
+        autoCommit: false,
+      });
+      transaction.mutate(mutate);
+      mocks.writes.push(
+        transaction.mutations.map(({ collection, type, key, changes }) => ({
+          collection: collection.id,
+          type,
+          key,
+          changes,
+        })),
+      );
+      void transaction.commit();
+      return transaction;
+    },
+  };
+});
+const { completionsCollection, trackersCollection, trackerTagsCollection } = await import(
+  './collections'
+);
+const { createTag, deleteTag, renameTag, addTrackerTag, removeTrackerTag } = await import('./tags');
+const {
+  createTracker,
+  deleteTracker,
+  removeTracker,
+  rescheduleTracker,
+  restoreTracker,
+  updateTracker,
+} = await import('./trackers');
+
+const days: TrackerSchedule = { scheduleType: 'relative', schedule: { every: 14, unit: 'day' } };
+const sundays: TrackerSchedule = {
+  scheduleType: 'fixed_calendar',
+  schedule: {
+    frequency: 'weekly',
+    interval: 1,
+    anchor: '2026-01-01',
+    startsOn: '1999-01-01',
+    earlyDays: null,
+    lateDays: null,
+    weekdays: [0],
+  },
+};
+const schedule = (id: string) => trackersCollection.get(id)!.schedule;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-30T20:00:00.000Z') });
+  mocks.writes = [];
+});
+
+describe('a new tracker', () => {
+  it('has the defaults, and its times are the device’s for now', () => {
+    const id = createTracker({ ...days, name: ' Bed sheets ', priority: 'high' }, null);
+    expect(trackersCollection.get(id)).toMatchObject({
+      name: 'Bed sheets',
+      notes: null,
+      categoryId: null,
+      ...days,
+      leadDays: null,
+      escalation: 'standard',
+      priority: 'high',
+      durationMinutes: null,
+      energy: null,
+      deletedAt: null,
+      createdAt: '2026-11-30T20:00:00.000Z',
+    });
+    expect(mocks.writes).toHaveLength(1);
+    expect(mocks.writes[0]!.map(({ collection, type }) => [collection, type])).toEqual([
+      ['trackers', 'insert'],
+    ]);
+    createTrackerSchema.parse(trackersCollection.get(id));
+  });
+
+  it('is made with its Last Done entry in one write, the tracker first', () => {
+    const id = createTracker({ ...sundays, name: 'Bins' }, '2026-11-22');
+    expect(mocks.writes).toHaveLength(1);
+    const [tracker, completion, ...rest] = mocks.writes[0]!;
+    expect(rest).toEqual([]);
+    expect(tracker).toMatchObject({ collection: 'trackers', type: 'insert', key: id });
+    expect(completion).toMatchObject({ collection: 'completions', type: 'insert' });
+    expect(trackerCreateRequest(tracker!.changes)).toMatchObject({ id, name: 'Bins' });
+    expect(completionCreateRequest(completion!.changes)).toEqual({
+      id: completion!.key,
+      completedAt: '2026-11-22T06:15:00.000Z',
+      timeKnown: false,
+      completedOn: '2026-11-22',
+      zone: 'Asia/Kathmandu',
+      initial: true,
+      note: null,
+    });
+    expect(completionsCollection.get(completion!.key as string)).toMatchObject({
+      trackerId: id,
+      dueOn: null,
+      outsideWindow: false,
+      completedBy: 'user-1',
+    });
+  });
+
+  it('is tracked from the day after it was last done, or from the home’s today', () => {
+    const done = createTracker({ ...sundays, name: 'Bins' }, '2026-11-22');
+    expect(schedule(done)).toMatchObject({ startsOn: '2026-11-23' });
+    const never = createTracker({ ...sundays, name: 'Bins' }, null);
+    expect(schedule(never)).toMatchObject({ startsOn: '2026-12-01' });
+  });
+});
+
+describe('an edit of a tracker', () => {
+  it('changes only what it names', () => {
+    const id = createTracker({ ...days, name: 'Bed sheets' }, null);
+    updateTracker(id, { name: 'Sheets', energy: 'low' });
+    expect(mocks.writes[1]).toMatchObject([
+      { type: 'update', key: id, changes: { name: 'Sheets', energy: 'low' } },
+    ]);
+    expect(Object.keys(mocks.writes[1]![0]!.changes)).toEqual(['name', 'energy']);
+  });
+
+  it('of its rule is tracked from today, and of its windows from where it was', () => {
+    const id = createTracker({ ...sundays, name: 'Bins' }, '2026-11-01');
+    const from = trackersCollection.get(id)!;
+    const rule = sundays.schedule as object;
+    rescheduleTracker(id, { ...sundays, schedule: { ...rule, lateDays: 1 } } as TrackerSchedule);
+    expect(schedule(id)).toEqual({ ...from.schedule, lateDays: 1 });
+    rescheduleTracker(id, { ...sundays, schedule: { ...rule, weekdays: [1] } } as TrackerSchedule);
+    expect(schedule(id)).toEqual({ ...from.schedule, weekdays: [1], startsOn: '2026-12-01' });
+    rescheduleTracker(id, days);
+    expect(trackersCollection.get(id)).toMatchObject(days);
+    vi.setSystemTime('2027-01-05T00:00:00.000Z');
+    rescheduleTracker(id, sundays);
+    expect(schedule(id)).toMatchObject({ startsOn: '2027-01-05' });
+  });
+
+  it('deletes, restores and removes it, keeping its completions until the server says', () => {
+    const id = createTracker({ ...days, name: 'Bed sheets' }, '2026-11-01');
+    deleteTracker(id);
+    expect(trackersCollection.get(id)).toMatchObject({ deletedAt: '2026-11-30T20:00:00.000Z' });
+    restoreTracker(id);
+    expect(trackersCollection.get(id)).toMatchObject({ deletedAt: null });
+    deleteTracker(id);
+    removeTracker(id);
+    expect(trackersCollection.has(id)).toBe(false);
+    expect([...completionsCollection.values()].some(({ trackerId }) => trackerId === id)).toBe(
+      true,
+    );
+  });
+});
+
+describe('tags', () => {
+  it('are made, renamed and deleted', () => {
+    const id = createTag(' Quick ');
+    renameTag(id, 'Short');
+    deleteTag(id);
+    expect(mocks.writes).toMatchObject([
+      [{ collection: 'tags', type: 'insert', key: id, changes: { name: 'Quick' } }],
+      [{ collection: 'tags', type: 'update', key: id, changes: { name: 'Short' } }],
+      [{ collection: 'tags', type: 'delete', key: id }],
+    ]);
+  });
+
+  it('are added to a tracker and removed from it once', () => {
+    const trackerId = createTracker({ ...days, name: 'Bed sheets' }, null);
+    const tagId = createTag('Quick');
+    mocks.writes = [];
+    removeTrackerTag(trackerId, tagId);
+    addTrackerTag(trackerId, tagId);
+    addTrackerTag(trackerId, tagId);
+    expect(trackerTagsCollection.has(`${trackerId}:${tagId}`)).toBe(true);
+    removeTrackerTag(trackerId, tagId);
+    removeTrackerTag(trackerId, tagId);
+    const key = `${trackerId}:${tagId}`;
+    expect(mocks.writes).toMatchObject([
+      [{ collection: 'trackerTags', type: 'insert', key, changes: { trackerId, tagId } }],
+      [{ collection: 'trackerTags', type: 'delete', key }],
+    ]);
+  });
+});
