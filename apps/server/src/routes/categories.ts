@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { db } from '../db/client';
-import { categories } from '../db/schema';
+import { categories, trackers } from '../db/schema';
 import { type HomeEnv, requireHome } from '../lib/requireHome';
 import { currentTxid } from '../lib/txid';
 
@@ -42,14 +42,31 @@ export const categoryRoutes = new Hono<HomeEnv>()
     if (txid === null) return c.json({ error: 'Category not found' }, 404);
     return c.json({ txid } satisfies TxidResponse);
   })
-  /** Answers a null txid when the category is gone already: the same delete, sent again. */
+  /**
+   * Leaves its trackers without a category, deleted ones too. Answers a null txid when the
+   * category is gone already: the same delete, sent again.
+   */
   .delete('/:id', idParam, async (c) => {
+    const homeId = c.get('homeId');
+    const { id } = c.req.valid('param');
     const txid = await db.transaction(async (tx) => {
-      const deleted = await tx
-        .delete(categories)
-        .where(categoryIn(c.get('homeId'), c.req.valid('param').id))
-        .returning({ id: categories.id });
-      return deleted.length > 0 ? currentTxid(tx) : null;
+      // From here on no tracker can come to name it (`existingCategory`).
+      const [category] = await tx
+        .select({ id: categories.id })
+        .from(categories)
+        .where(categoryIn(homeId, id))
+        .for('update');
+      if (!category) return null;
+      const theirs = and(eq(trackers.homeId, homeId), eq(trackers.categoryId, id));
+      await tx
+        .select({ id: trackers.id })
+        .from(trackers)
+        .where(theirs)
+        .orderBy(trackers.id)
+        .for('no key update');
+      await tx.update(trackers).set({ categoryId: null }).where(theirs);
+      await tx.delete(categories).where(categoryIn(homeId, id));
+      return currentTxid(tx);
     });
     return c.json({ txid } satisfies TxidResponse);
   });

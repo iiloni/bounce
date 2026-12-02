@@ -8,6 +8,7 @@ import {
   dayNumber,
   daysBetween,
   fromDay,
+  instantInZone,
   toDay,
   weekdayOf,
 } from './dates';
@@ -188,5 +189,61 @@ describe('the date in a zone', () => {
       expect(() => dateInZone(instant, 'UTC')).toThrow(RangeError);
     }
     expect(() => dateInZone(new Date('nonsense'), 'UTC')).toThrow(RangeError);
+  });
+});
+
+describe('the instant of a time of day in a zone', () => {
+  it.each([
+    ['2026-07-01', '09:00', 'America/New_York', '2026-07-01T13:00:00.000Z'],
+    ['2026-01-01', '09:00', 'Asia/Kolkata', '2026-01-01T03:30:00.000Z'],
+    ['2026-12-01', '00:00', 'Pacific/Kiritimati', '2026-11-30T10:00:00.000Z'],
+    ['2026-12-01', '23:59', 'Pacific/Pago_Pago', '2026-12-02T10:59:00.000Z'],
+    ['2028-02-29', '12:00', 'UTC', '2028-02-29T12:00:00.000Z'],
+    // Offsets were to the second once.
+    ['1910-06-01', '12:00', 'Asia/Kathmandu', '1910-06-01T06:18:44.000Z'],
+    ['1900-01-01', '00:00', 'America/New_York', '1900-01-01T05:00:00.000Z'],
+    // A time skipped: 02:30 EST would be 03:30 EDT.
+    ['2026-03-08', '01:59', 'America/New_York', '2026-03-08T06:59:00.000Z'],
+    ['2026-03-08', '02:30', 'America/New_York', '2026-03-08T07:30:00.000Z'],
+    ['2026-03-08', '03:00', 'America/New_York', '2026-03-08T07:00:00.000Z'],
+    ['2026-10-04', '02:30', 'Australia/Sydney', '2026-10-03T16:30:00.000Z'],
+    ['2026-10-04', '02:15', 'Australia/Lord_Howe', '2026-10-03T15:45:00.000Z'],
+    ['2018-11-04', '00:00', 'America/Sao_Paulo', '2018-11-04T03:00:00.000Z'],
+    // A time shown twice is the first.
+    ['2026-11-01', '01:30', 'America/New_York', '2026-11-01T05:30:00.000Z'],
+    ['2026-11-01', '00:30', 'America/Havana', '2026-11-01T04:30:00.000Z'],
+    // Apia had no 2011-12-30: a day after the change, as a skipped time is.
+    ['2011-12-30', '12:00', 'Pacific/Apia', '2011-12-30T22:00:00.000Z'],
+    ['2011-12-31', '12:00', 'Pacific/Apia', '2011-12-30T22:00:00.000Z'],
+  ])('%s %s in %s is %s', (date, time, zone, instant) => {
+    expect(instantInZone(date, time, zone).toISOString()).toBe(instant);
+  });
+
+  it('is what that zone’s clocks show, at noon of any day', () => {
+    holds(
+      fc.property(
+        fc.constantFrom(...Intl.supportedValuesOf('timeZone')),
+        fc.integer({ min: toDay('1970-01-02'), max: toDay('2037-12-31') }),
+        (zone, day) => {
+          const date = fromDay(day);
+          const noon = instantInZone(date, '12:00', zone);
+          const shown = noon.toLocaleString('sv-SE', { timeZone: zone });
+          // A zone that changed sides of the date line skipped a whole day.
+          if (shown.startsWith(date)) expect(shown).toBe(`${date} 12:00:00`);
+          else expect(dateInZone(noon, zone) > date).toBe(true);
+          if (shown.startsWith(date)) expect(dateInZone(noon, zone)).toBe(date);
+        },
+      ),
+      1000,
+    );
+  });
+
+  it('refuses what is not a date, a time or a zone', () => {
+    expect(() => instantInZone('2026-02-30', '12:00', 'UTC')).toThrow(RangeError);
+    for (const time of ['24:00', '12:60', '9:00', '12:00:00', '', '1a:00']) {
+      expect(() => instantInZone('2026-02-01', time, 'UTC')).toThrow(RangeError);
+    }
+    expect(() => instantInZone('2026-02-01', '12:00', '+05:30')).toThrow(RangeError);
+    expect(() => instantInZone('2026-02-01', '12:00', 'Mars/Olympus')).toThrow(RangeError);
   });
 });

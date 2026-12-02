@@ -35,3 +35,9 @@ export function parseTimestamptz(value: string) {
         : zone.replace(/(\d{2})(\d{2})$/, '$1:$2');
   return new Date(`${date}T${time}.${fraction.padEnd(3, '0').slice(0, 3)}${offset}`).toISOString();
 }
+
+/**
+ * The id of a row, a UUID in the lower case Postgres prints: rows are found and ordered by their
+ * ids as text.
+ */
+export const idSchema = z.uuid().toLowerCase();

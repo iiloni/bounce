@@ -46,8 +46,8 @@ open, so serve it through an HTTP/2 proxy. Offline use needs a secure origin: us
 `http://localhost:<port>` to try it ([sync guide](docs/sync.md#test-it)).
 
 `up` also seeds the database. The `demo` profile (default) makes the two accounts in
-[DEVELOPMENT.md](DEVELOPMENT.md#start-the-app), `basic` only the admin and `none` neither. Rerun
-seeding with `./scripts/dev.sh seed [demo|basic|none]`; it must stay idempotent and never overwrite existing data.
+[DEVELOPMENT.md](DEVELOPMENT.md#start-the-app) and gives trackers to each home that has none,
+`basic` makes only the admin and `none` neither. Rerun seeding with `./scripts/dev.sh seed [demo|basic|none]`; it must stay idempotent and never overwrite existing data.
 
 ## Create a worktree
 

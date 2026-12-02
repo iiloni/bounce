@@ -1,117 +1,60 @@
-import { randomUUID } from 'node:crypto';
-import { API_PROTOCOL_HEADER, TIME_ZONE_HEADER, txidResponseSchema } from '@bounce/shared';
-import { migrate } from 'drizzle-orm/postgres-js/migrator';
-import postgres from 'postgres';
+import { API_PROTOCOL_HEADER } from '@bounce/shared';
 import { uuidv7 } from 'uuidv7';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { z } from 'zod';
-import type { AppType } from '../app';
-import { migrationsFolder } from '../db/migrations';
-
-const signupResponse = z.object({ user: z.object({ id: z.string() }) });
-const testPostgres = process.env.BOUNCE_TEST_POSTGRES;
-const origin = 'http://localhost:3000';
+import {
+  newCategory as category,
+  expectTxid,
+  newCompletion,
+  newTag,
+  newTracker,
+  type RequestOptions,
+  startTestServer,
+  type TestAccount,
+  type TestServer,
+  testPostgres,
+} from '../testing/server';
 
 // Run inside the worktree stack. Each suite migrates and drops its own empty database.
 describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_000 }, () => {
-  const database = `bounce_sync_test_${randomUUID().replaceAll('-', '')}`;
-  let control: postgres.Sql;
-  let sql: postgres.Sql;
-  let app: AppType;
-  let shapes: typeof import('./shapes').SHAPES;
-  let ada: Account;
-  let bob: Account;
+  let server: TestServer;
+  let sql: TestServer['sql'];
+  let shapes: TestServer['shapes'];
+  let ada: TestAccount;
+  let bob: TestAccount;
 
-  type Account = Awaited<ReturnType<typeof account>>;
-  type RequestOptions = {
-    method?: string;
-    body?: unknown;
-    as?: Account;
-    headers?: Record<string, string>;
-  };
-
-  function request(
-    path: string,
-    { body, as, headers, method = body === undefined ? 'GET' : 'POST' }: RequestOptions = {},
-  ): Promise<Response> {
-    return Promise.resolve(
-      app.request(`${origin}/api/${path}`, {
-        method,
-        headers: {
-          [API_PROTOCOL_HEADER]: '1',
-          'Content-Type': 'application/json',
-          Origin: origin,
-          ...(as ? { Authorization: `Bearer ${as.token}` } : {}),
-          ...headers,
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      }),
-    );
-  }
-
-  async function account(zone: string) {
-    const response = await request('auth/sign-up/email', {
-      body: { name: '', email: `${randomUUID()}@example.com`, password: 'password123' },
-      headers: { [TIME_ZONE_HEADER]: zone },
-    });
-    const { user } = signupResponse.parse(await response.json());
-    const [home] = await sql`SELECT home_id FROM home_members WHERE user_id=${user.id}`;
-    return {
-      id: user.id,
-      homeId: home!.home_id as string,
-      token: response.headers.get('set-auth-token')!,
-      cookie: response.headers.get('set-cookie')!.split(';')[0]!,
-    };
-  }
-
-  const category = (changes: Record<string, unknown> = {}) => ({
-    id: uuidv7(),
-    name: 'Kitchen',
-    icon: null,
-    color: null,
-    position: 'a0',
-    ...changes,
-  });
-
-  async function expectTxid(response: Response, status = 200) {
-    expect(response.status, await response.clone().text()).toBe(status);
-    return txidResponseSchema.strict().parse(await response.json()).txid;
-  }
-  const create = (as: Account, body: unknown) => request('categories', { body, as });
-  const update = (as: Account, id: string, body: unknown) =>
+  const request: TestServer['request'] = (path, options) => server.request(path, options);
+  const account = (zone: string) => server.account(zone);
+  const create = (as: TestAccount, body: unknown) => request('categories', { body, as });
+  const update = (as: TestAccount, id: string, body: unknown) =>
     request(`categories/${id}`, { method: 'PATCH', body, as });
-  const remove = (as: Account, id: string) => request(`categories/${id}`, { method: 'DELETE', as });
+  const remove = (as: TestAccount, id: string) =>
+    request(`categories/${id}`, { method: 'DELETE', as });
+
+  /** A row in every synced table, for an account. */
+  async function fill(as: TestAccount) {
+    const own = { category: category(), tag: newTag(), completion: newCompletion('2026-11-01') };
+    const tracker = newTracker({ categoryId: own.category.id });
+    await expectTxid(create(as, own.category), 201);
+    await expectTxid(request('tags', { body: own.tag, as }), 201);
+    await expectTxid(request('trackers', { body: tracker, as }), 201);
+    const under = `trackers/${tracker.id}`;
+    await expectTxid(request(`${under}/tags`, { body: { tagId: own.tag.id }, as }), 201);
+    await expectTxid(request(`${under}/completions`, { body: own.completion, as }), 201);
+    return { ...own, tracker };
+  }
 
   const rows = () => sql`SELECT *, xmin::text FROM categories ORDER BY home_id, id`;
-  const row = async (as: Account, id: string) =>
+  const row = async (as: TestAccount, id: string) =>
     (await sql`SELECT * FROM categories WHERE home_id=${as.homeId} AND id=${id}`)[0];
 
   beforeAll(async () => {
-    control = postgres(testPostgres!);
-    await control`CREATE DATABASE ${control(database)}`;
-    const url = new URL(testPostgres!);
-    url.pathname = database;
-    vi.stubEnv('DATABASE_URL', url.href);
-    const { env } = await import('../env');
-    env.REGISTRATION = 'open';
-    env.ELECTRIC_SECRET = 'electric-secret';
-    const client = await import('../db/client');
-    ({ sql } = client);
-    await migrate(client.db, { migrationsFolder });
-    ({ SHAPES: shapes } = await import('./shapes'));
-    app = (await import('../app')).createApp();
+    server = await startTestServer('sync');
+    ({ sql, shapes } = server);
     ada = await account('Asia/Kathmandu');
     bob = await account('Pacific/Chatham');
   }, 60_000);
   afterEach(() => vi.restoreAllMocks());
-  afterAll(async () => {
-    await sql?.end();
-    if (control) {
-      await control`DROP DATABASE IF EXISTS ${control(database)}`;
-      await control.end();
-    }
-    vi.unstubAllEnvs();
-  });
+  afterAll(() => server?.stop());
 
   describe('category writes', () => {
     it('create a row in the account’s own home and name its transaction', async () => {
@@ -277,15 +220,35 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
     it('refuses every write without a session, a home or the protocol', async () => {
       const body = category();
       await create(ada, body);
-      const before = await rows();
+      const adas = await fill(ada);
+      const under = `trackers/${adas.tracker.id}`;
+      const completion = `${under}/completions/${adas.completion.id}`;
       const writes: [string, string, unknown][] = [
         ['POST', 'categories', category()],
         ['PATCH', `categories/${body.id}`, { name: 'No' }],
         ['DELETE', `categories/${body.id}`, undefined],
         ['PATCH', 'home', { timeZone: 'UTC' }],
+        ['POST', 'tags', newTag()],
+        ['PATCH', `tags/${adas.tag.id}`, { name: 'No' }],
+        ['DELETE', `tags/${adas.tag.id}`, undefined],
+        ['POST', 'trackers', newTracker()],
+        ['PATCH', under, { deleted: true }],
+        ['DELETE', under, undefined],
+        ['POST', `${under}/tags`, { tagId: adas.tag.id }],
+        ['DELETE', `${under}/tags/${adas.tag.id}`, undefined],
+        ['POST', `${under}/completions`, newCompletion('2026-11-02')],
+        ['PATCH', completion, { note: 'No' }],
+        ['DELETE', completion, undefined],
       ];
+      const everything = async () =>
+        Promise.all(
+          [...Object.values(shapes).map(({ table }) => table), 'completion_tombstones'].map(
+            (table) => sql`SELECT *, xmin::text FROM ${sql(table)} ORDER BY 1, 2, 3`,
+          ),
+        );
       const homeless = await account('UTC');
       await sql`DELETE FROM home_members WHERE user_id=${homeless.id}`;
+      const before = await everything();
       for (const [method, path, changes] of writes) {
         const write = (options: RequestOptions) =>
           request(path, { method, body: changes, ...options });
@@ -295,18 +258,27 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
         const outdated = { [API_PROTOCOL_HEADER]: '2' };
         expect((await write({ as: ada, headers: outdated })).status).toBe(426);
       }
-      expect(await rows()).toEqual(before);
+      expect(await everything()).toEqual(before);
     });
 
-    it('deletes an account’s categories with its home, and nobody else’s', async () => {
+    it('deletes an account’s rows with its home, and nobody else’s', async () => {
       const leaving = await account('UTC');
-      const theirs = category();
-      const kept = category();
-      await create(leaving, theirs);
-      await create(ada, kept);
+      const tables = [...Object.values(shapes).map(({ table }) => table), 'completion_tombstones'];
+      const count = async (as: TestAccount, table: string) => {
+        const key = table === 'homes' ? 'id' : 'home_id';
+        return (await sql`SELECT * FROM ${sql(table)} WHERE ${sql(key)}=${as.homeId}`).length;
+      };
+      for (const as of [leaving, ada]) {
+        const { tracker } = await fill(as);
+        const path = `trackers/${tracker.id}/completions/${uuidv7()}`;
+        await expectTxid(request(path, { method: 'DELETE', as }));
+        for (const table of tables) expect(await count(as, table), table).toBeGreaterThan(0);
+      }
       await sql`DELETE FROM homes WHERE id=${leaving.homeId}`;
-      expect(await row(leaving, theirs.id)).toBeUndefined();
-      expect(await row(ada, kept.id)).toBeDefined();
+      for (const table of tables) {
+        expect(await count(leaving, table), table).toBe(0);
+        expect(await count(ada, table), table).toBeGreaterThan(0);
+      }
     });
   });
 
@@ -329,8 +301,8 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
 
     it('select only the rows of the user’s own homes', async () => {
       // `home_id` and `id` belong to a home, whatever table a shape reads.
-      await create(ada, category());
-      await create(bob, category());
+      await fill(ada);
+      await fill(bob);
       for (const [name, shape] of Object.entries(shapes)) {
         const key = shape.columns.includes('home_id') ? 'home_id' : 'id';
         for (const user of [ada, bob]) {
@@ -412,7 +384,8 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
       expect((await request(path, { headers: { Authorization: 'Bearer ' } })).status).toBe(401);
       const outdated = { [API_PROTOCOL_HEADER]: '2' };
       expect((await request(path, { as: ada, headers: outdated })).status).toBe(426);
-      for (const name of ['user', 'session', 'home_members', '__proto__', 'constructor', '']) {
+      const none = ['user', 'session', 'home_members', 'completionTombstones', '__proto__', ''];
+      for (const name of [...none, 'completion_tombstones', 'constructor']) {
         expect((await request(`shapes/${name}?offset=-1`, { as: ada })).status, name).toBe(404);
       }
       for (const method of ['POST', 'PUT', 'DELETE']) {

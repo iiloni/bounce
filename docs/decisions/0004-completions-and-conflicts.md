@@ -16,11 +16,18 @@ a row's date and note; that is the only update.
 **Undo is a delete.** Creates and deletes are safe to replay and to arrive in either order.
 A server-only tombstone keeps an undone id from being created by a later replay.
 
+**Undoing a removal restores the entry** (2026-11-30). It is a new row with a new id, because the
+old one is undone for good, and it is not judged again: the tombstone keeps what the removed row
+and the next one were for, and the server puts that back from there. So a removal and its undo
+leave history as it read, also after a schedule edit. The request names the removed completion and
+nothing of what it was for, and only a removed completion of the same tracker in the same home
+counts. What has changed in between stays changed.
+
 **`due_on` is a snapshot** of the target, computed by the server with the shared engine when
 the row is written. The device computes the same value for its optimistic row. Schedule
 edits do not touch it, so history keeps saying what was true then.
 
-**A backdate, edit or undo recomputes only the next completion's `due_on`** (and the changed
+**A backdate, edit or removal recomputes only the next completion's `due_on`** (and the changed
 row's own), under a lock on the tracker's row. Later rows stay as they were.
 
 **A second completion on the same date reuses the first's `due_on`** and is left out of
@@ -40,3 +47,6 @@ is no activity log. `schedule_type` and `schedule` count as one field.
   none. An occurrence is satisfied by any completion that names it.
 - An offline device can overwrite a newer edit. It can never remove another device's
   completion unless the user removes that completion.
+- Undoing a removal that was undone already, as two devices can, leaves two rows on one date.
+- Undoing a backdated completion judges the next one by the schedule as it is then. Only the
+  undo of a removal restores.

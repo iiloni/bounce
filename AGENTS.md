@@ -20,22 +20,26 @@ gate and the hidden home: signup makes the account, its `homes` row and its memb
 transaction (`auth.ts`). The web app has sign-in and sign-up, several accounts per device at
 `/u/<n>` with the switcher, and settings with an account page and an admin's users page.
 
-Two collections sync: `homes`, whose time zone can be edited, and `categories`. The server has
-the shape proxy and their write routes; the device has a SQLite database and an outbox per
-account, and the sync indicator (`docs/sync.md`). The app is a PWA that opens offline and offers
-updates. The home page is a placeholder: the home's time zone and the plainest list that can add,
-rename and delete categories.
+Six collections sync: `homes`, whose time zone can be edited, `categories`, `tags`, `trackers`,
+`trackerTags` and `completions`. The server has the shape proxy and their write routes; the device
+has a SQLite database and an outbox per account, and the sync indicator (`docs/sync.md`). The app
+is a PWA that opens offline and offers updates.
 
 The Android app is the same web app in a Capacitor shell (`docs/android.md`), with a native SQLite
 database, `/setup` for the server's address, and placeholder icons. It has no notifications, app
 updates or release builds.
 
-The only tables are Better Auth's, `invites`, `homes`, `home_members` and `categories`. There are
-no trackers, tags or completions, no search and no push. Update this section
-as those land, rather than describing what is planned.
-
 The time engine is in `packages/shared/src/engine`: schedules, occurrences, windows, tracker
-state, completion targets and Home Freshness % (ADRs 0003 to 0006). Nothing calls it yet.
+state, completion targets and Home Freshness % (ADRs 0003 to 0006). Completions are judged with it
+on both sides, by `lib/completions.ts` of the server and of the web app.
+
+The home page is a placeholder: the home's time zone, and the plainest lists that can add, complete,
+undo, delete and restore trackers and add, rename and delete categories. Editing a tracker, its
+category and its tags have operations (`lib/trackers.ts`, `lib/tags.ts`) and no screen.
+
+The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of the collections and
+`completion_tombstones`. There are no reminders or user settings, no search and no push. Update
+this section as those land, rather than describing what is planned.
 
 ## Layout
 
@@ -296,6 +300,11 @@ a shared package: the apps release independently.
   accounts. Production is `closed`, which `production-smoke` covers.
 - Every route under `/api` except `/api/auth`, `/api/compatibility` and `/api/health` answers 426
   without `X-Bounce-Protocol`, unknown routes included. Clients go through `compatibleFetch`.
+- Completions change only through the two `lib/completions.ts`. The server's holds the tracker's row
+  (`lockTracker`) for the whole write; a write that takes more locks goes category, trackers by id,
+  then the rest, or it deadlocks.
+- A row read from a collection also has the collection's own `$` fields. Parse it with its schema
+  before keeping or comparing it.
 - Signup hooks run inside Better Auth's transaction (`currentTransaction` in `auth.ts`). A write
   that uses `db` there is not rolled back with the account.
 - A page belongs to one account for its whole life (`lib/auth.ts`). Changing account is a full
@@ -307,9 +316,9 @@ a shared package: the apps release independently.
   `finishSignOuts` has deleted what a signed-out account left.
 - The outbox gives up on errors whose message names a 4xx. Retried errors keep their fixed messages
   (`classifyWriteError`).
-- Electric names the rows of a shape by its key columns, so `home_id` is synced with `categories`;
-  devices drop it. An edit that changes nothing must still touch `updated_at`, or the device waits
-  for a transaction that never streams.
+- Electric names the rows of a shape by its key columns, so `home_id` is synced with every collection
+  but `homes`; devices drop it. An edit that changes nothing must still touch `updated_at`, or answer
+  a null txid, or the device waits for a transaction that never streams.
 - `patches/` carries a fix to the SQLite persistence: a collection reset by a `schemaVersion` bump
   must also forget where it was in its shape.
 - The service worker exists only in a production build. `scripts/production-offline.mjs`, which

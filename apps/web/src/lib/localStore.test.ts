@@ -314,6 +314,84 @@ describe('saving rows from several tabs', () => {
   });
 });
 
+describe('starting several tabs at once', () => {
+  function useLocks(
+    request: (
+      name: string,
+      options: { signal: AbortSignal },
+      hold: () => Promise<void>,
+    ) => Promise<void>,
+  ) {
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+  }
+
+  /** Notes the tab of each statement. Tabs are named in the order they open the database. */
+  function watchStatements() {
+    const open = mocks.open.getMockImplementation();
+    const asked: string[] = [];
+    let tabs = 0;
+    mocks.open.mockImplementation(async () => {
+      const tab = String.fromCharCode('a'.charCodeAt(0) + tabs++);
+      const database = await open?.();
+      return {
+        ...database,
+        execute: (...statement: unknown[]) => {
+          asked.push(tab);
+          return database.execute(...statement);
+        },
+      };
+    });
+    return asked;
+  }
+
+  const openTab = () => openLocalDatabase('starting-test');
+
+  /** Has a tab start three collections. */
+  const start = (local: Awaited<ReturnType<typeof openTab>>) =>
+    Promise.all(
+      ['homes', 'categories', 'trackers'].map((collectionId) =>
+        local?.persistence
+          .resolvePersistenceForCollection?.({ collectionId, mode: 'sync-present' })
+          .adapter.getStreamPosition?.(collectionId),
+      ),
+    );
+
+  it('lets one ask all it needs before the next', async () => {
+    useSqlite();
+    let turns = Promise.resolve();
+    useLocks((_name, _options, hold) => {
+      turns = turns.then(hold);
+      return turns;
+    });
+    const asked = watchStatements();
+    const tabs = [await openTab(), await openTab(), await openTab()];
+    const started = await Promise.all(tabs.map(start));
+    expect(started.flat().map((position) => position?.latestSeq)).toEqual(Array(9).fill(0));
+    expect(asked.join('')).toMatch(/^a{20,}b{20,}c{20,}$/);
+    // The last one ends its turn too, so a tab opened later does not wait for it.
+    await turns;
+  });
+
+  it('does not wait for a tab that is stuck', async () => {
+    useSqlite();
+    const waited = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(waited.signal);
+    useLocks(
+      (_name, { signal }) =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason));
+        }),
+    );
+    const asked = watchStatements();
+    const starting = start(await openTab());
+    await vi.waitFor(() => expect(timeout).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(asked).toEqual([]);
+    waited.abort();
+    expect(await starting).toHaveLength(3);
+  });
+});
+
 it('rejects an outbox count when its transactions store cannot be read', async () => {
   const close = vi.fn();
   const failure = new Error('Store unavailable');

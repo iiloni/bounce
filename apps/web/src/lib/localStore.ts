@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Network } from '@capacitor/network';
 import type { SQLiteConnection } from '@capacitor-community/sqlite';
+import type { BrowserWASQLiteDatabase } from '@tanstack/browser-db-sqlite-persistence';
 import type {
   PersistedCollectionPersistence,
   PersistedTx,
@@ -338,13 +339,58 @@ function orderedAdapters(persistence: PersistedCollectionPersistence, inTurn: Sa
   };
 }
 
+/** How long a tab that starts waits for others. */
+const TURN_MS = 3000;
+
+/**
+ * Lets tabs that start at once use the database one after another: each from its first statement
+ * until it has nothing more to ask. Left to themselves they hand the file to each other at every
+ * statement. In Firefox that takes far longer than the statement, and a collection starts with
+ * more than a dozen.
+ */
+function startInTurn(database: BrowserWASQLiteDatabase, name: string): BrowserWASQLiteDatabase {
+  let running = 0;
+  let turn: Promise<void> | undefined;
+  let endTurn = () => {};
+  const takeTurn = () =>
+    new Promise<void>((begin, fail) => {
+      const signal = AbortSignal.timeout(TURN_MS);
+      navigator.locks
+        .request(`${name}:start`, { signal }, () => {
+          begin();
+          return new Promise<void>((end) => {
+            endTurn = end;
+          });
+        })
+        .catch(fail);
+      // A tab that is stuck must not keep the others from starting.
+    }).catch(() => {});
+  return {
+    ...database,
+    execute: async (sql, params) => {
+      running += 1;
+      turn ??= takeTurn();
+      try {
+        await turn;
+        return await database.execute(sql, params);
+      } finally {
+        running -= 1;
+        setTimeout(() => running === 0 && endTurn());
+      }
+    },
+  };
+}
+
 async function openBrowserDatabase(name: string): Promise<LocalDatabase> {
   const {
     BrowserCollectionCoordinator,
     createBrowserWASQLitePersistence,
     openBrowserWASQLiteOPFSDatabase,
   } = await import('@tanstack/browser-db-sqlite-persistence');
-  const database = await openBrowserWASQLiteOPFSDatabase({ databaseName: databaseFile(name) });
+  const database = startInTurn(
+    await openBrowserWASQLiteOPFSDatabase({ databaseName: databaseFile(name) }),
+    name,
+  );
   const persistence = createBrowserWASQLitePersistence({ database });
   type CoordinatorAdapter = NonNullable<
     ConstructorParameters<typeof BrowserCollectionCoordinator>[0]['adapter']
