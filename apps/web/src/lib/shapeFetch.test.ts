@@ -9,8 +9,7 @@ const liveUrl =
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.stubEnv('DEV', true);
-  // Remote HTTP dev URLs lack randomUUID, while getRandomValues remains available.
+  // Pages served over plain HTTP lack randomUUID, while getRandomValues remains available.
   vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
   fetcher.mockReset();
   fetcher.mockImplementation(async () => new Response('[]'));
@@ -21,7 +20,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('development shape transport', () => {
+describe('shape transport over HTTP', () => {
   it('leaves browser connections free between live shape reads', async () => {
     const shapes = ['homes', 'categories'];
     const pending = shapes.map((shape) =>
@@ -137,10 +136,14 @@ describe('development shape transport', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('keeps production long polling unchanged even over HTTP', async () => {
+  it('polls in production too, which an admin may serve over HTTP', async () => {
     vi.stubEnv('DEV', false);
-    await shapeFetch(liveUrl);
-    expect(fetcher).toHaveBeenCalledWith(liveUrl, undefined);
-    expect(vi.getTimerCount()).toBe(0);
+    const pending = shapeFetch(liveUrl);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetcher).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+    const [input] = fetcher.mock.calls[0] ?? [];
+    expect(new URL(String(input)).searchParams.has('live')).toBe(false);
   });
 });

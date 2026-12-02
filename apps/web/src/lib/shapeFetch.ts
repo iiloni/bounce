@@ -1,9 +1,11 @@
 import { uuidv7 } from 'uuidv7';
 import { compatibleShapeFetch } from './compatibility';
 
-/** Keep HTTP development sync from occupying every browser connection (Throw's ADR 0007). */
+/** Keeps sync over plain HTTP from occupying every browser connection (Throw's ADR 0007). Browsers
+ * speak HTTP/2 only over TLS, so over `http:` each long poll holds one of the six connections to the
+ * server, and six collections hold them all. Unlike Throw's, this applies to production too: an
+ * admin may serve Bounce without HTTPS. */
 export const shapeFetch: typeof fetch = async (input, init) => {
-  if (!import.meta.env.DEV) return compatibleShapeFetch(input, init);
   const url = new URL(input instanceof Request ? input.url : input.toString(), location.href);
   if (url.protocol !== 'http:' || url.searchParams.get('live') !== 'true')
     return compatibleShapeFetch(input, init);
