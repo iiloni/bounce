@@ -158,12 +158,14 @@ resolve_worktree() {
 DISPOSABLE='(^|/)(node_modules|dist|dev-dist|coverage|playwright-report|test-results|\.tanstack)(/|$)|\.(tsbuildinfo|log)$'
 DISPOSABLE+='|^apps/web/android/(\.gradle|build|app/build|capacitor-cordova-android-plugins|app/src/main/assets/public)(/|$)'
 DISPOSABLE+='|^apps/web/android/app/src/main/(assets/capacitor\.(config|plugins)\.json|res/xml/config\.xml)$'
+# Kept wherever they are, build output included.
+PROTECTED='\.(jks|keystore)$'
 
 remove_worktree() {
     local query=$1
     shift
     local delete_branch=false bypass=false allow_artifacts=true option
-    local match target branch status ignored filter
+    local match target branch status all_ignored ignored filter
     for option in "$@"; do
         case "$option" in
             --delete-branch) delete_branch=true ;;
@@ -183,12 +185,15 @@ remove_worktree() {
 
     filter='^\.env\.worktree$'
     $allow_artifacts && filter="$filter|$DISPOSABLE"
-    ignored=$(
+    all_ignored=$(
         git -C "$target" -c core.quotePath=false status --porcelain --ignored --untracked-files=all -z \
             | tr '\0' '\n' \
-            | sed -n 's/^!! //p' \
-            | grep -E -v "$filter" || true
+            | sed -n 's/^!! //p'
     )
+    ignored=$(
+        grep -E -v "$filter" <<< "$all_ignored"
+        grep -E "$PROTECTED" <<< "$all_ignored" | grep -E "$filter"
+    ) || true
     if [[ -n "$ignored" ]]; then
         echo "Refusing to remove a worktree containing unexpected ignored files:" >&2
         printf '%s\n' "$ignored" >&2

@@ -232,6 +232,11 @@ case "$command" in
         port=$(env_value BOUNCE_PORT)
         host=$(env_value BOUNCE_PUBLIC_HOST)
         forward=()
+        if ! $usb && [[ $host == localhost || $host == 127.0.0.1 ]]; then
+            # On the device, localhost is the device itself.
+            echo "No address the device can reach was found for this machine; forwarding through adb."
+            usb=true
+        fi
         if $usb; then
             # Reach the dev server through adb instead of Tailscale.
             host=localhost

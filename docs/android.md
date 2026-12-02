@@ -29,7 +29,8 @@ Install JDK 21, and the Android SDK's platform 36, build-tools 36.0.0 and platfo
 ```
 
 Each starts this checkout's stack and installs Bounce Dev, whatever `BOUNCE_CHANNEL` says. Other
-arguments go to `cap run android`. Without `--usb` the phone must reach the stack's URL itself. With
+arguments go to `cap run android`. Without `--usb` the phone must reach the stack's URL itself; when that URL is `localhost`, the
+command forwards through adb anyway. With
 it, adb forwards the worktree's own port, so sessions of other worktrees and of the other two apps
 are left alone. Ctrl+C, `down` and removing the worktree end a live-reload session.
 
@@ -88,6 +89,6 @@ this on a phone, or on an emulator of API 36:
 7. Leave the app for a minute and return. The page is there at once, in both themes.
 
 An emulator draws with software, where the launch screen's animation alone can hold the page up past
-the three seconds. Set `animator_duration_scale` to 0 (`adb shell settings put global …`) to tell
-that from a real delay. If the emulator crashes or hangs while drawing, try
+the three seconds. Turn animations off to tell that from a real delay:
+`adb shell settings put global animator_duration_scale 0`, and `1` to restore them. If the emulator crashes or hangs while drawing, try
 `-gpu swangle_indirect`. Neither says how a phone paints.

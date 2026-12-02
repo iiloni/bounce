@@ -51,5 +51,11 @@ it('closes the latest active overlay, uses its latest callback and resumes histo
   act(() => back({ canGoBack: true }));
   expect(native.minimizeApp).toHaveBeenCalledTimes(2);
   expect(history).toHaveBeenCalledOnce();
+  // Home with a search, such as a dialog kept in the URL, goes back to plain home.
+  window.history.replaceState(null, '', '/?dialog=1');
+  act(() => back({ canGoBack: true }));
+  expect(history).toHaveBeenCalledTimes(2);
+  expect(native.minimizeApp).toHaveBeenCalledTimes(2);
+  window.history.replaceState(null, '', '/');
   history.mockRestore();
 });

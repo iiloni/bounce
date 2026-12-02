@@ -7,12 +7,15 @@ import { test } from 'node:test';
 
 const root = join(import.meta.dirname, '..');
 
-// The pattern exactly as worktree.sh builds it, appended lines included.
-const disposable = execFileSync(
-  'bash',
-  ['-c', 'eval "$(grep -E "^DISPOSABLE\\+?=" scripts/worktree.sh)"; printf %s "$DISPOSABLE"'],
-  { cwd: root, encoding: 'utf8' },
-);
+// The patterns exactly as worktree.sh builds them, appended lines included.
+const fromScript = (name: string) =>
+  execFileSync(
+    'bash',
+    ['-c', `eval "$(grep -E "^${name}\\+?=" scripts/worktree.sh)"; printf %s "$${name}"`],
+    { cwd: root, encoding: 'utf8' },
+  );
+const disposable = fromScript('DISPOSABLE');
+const kept = new RegExp(fromScript('PROTECTED'));
 
 // The ignored paths remove_worktree would refuse, read the way it reads them. Every file given
 // must be ignored: one that is not would be refused as an untracked file instead.
@@ -51,7 +54,7 @@ function unexpectedIgnored(files: string[]): string[] {
       .map((line) => line.slice(3));
     assert.deepEqual(ignored.toSorted(), files.toSorted());
     const pattern = new RegExp(`^\\.env\\.worktree$|${disposable}`);
-    return ignored.filter((path) => !pattern.test(path));
+    return ignored.filter((path) => !pattern.test(path) || kept.test(path));
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
@@ -89,6 +92,7 @@ test('signing keys and local settings still block removing a worktree', () => {
     'apps/web/android/local.properties',
     'apps/web/android/release.keystore',
     'apps/web/android/app/upload.jks',
+    'apps/web/android/app/build/release.keystore',
     'apps/web/android/.idea/workspace.xml',
   ];
   assert.deepEqual(unexpectedIgnored(protectedFiles).sort(), protectedFiles.sort());
