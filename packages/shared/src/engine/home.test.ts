@@ -189,11 +189,9 @@ describe('Home Freshness %', () => {
           const index = pick % list.length;
           const done = homes[index]!;
           const doneRows = log(done.tracker, done.rows, today, { id: 'now' });
-          const { leadDays } = done.tracker;
-          const { intervalDays } = trackerState(done.tracker, doneRows, today);
-          // ADR 0006: a tracker whose lead window is its whole interval starts at 0.9.
-          fc.pre(leadDays === null || leadDays < intervalDays!);
-
+          // Whatever its Lead Time, a cycle that starts today starts full.
+          const doneState = trackerState(done.tracker, doneRows, today);
+          if (doneState.elapsedDays === 0) expect(doneState.freshness).toBe(1);
           const read = (doneNow: boolean) =>
             homeFreshness(
               homes.map(({ tracker, priority, rows }, at) => ({
@@ -212,20 +210,25 @@ describe('Home Freshness %', () => {
     expect(raised).toBeGreaterThan(300);
   });
 
-  it('can fall when the next interval is all lead window', () => {
+  it('rises to full when the next interval is all lead window', () => {
     const to = tracker(monthly([1, 4]), { leadDays: 3 });
     const rows = [row('2026-11-01', '2026-11-01'), row('2026-11-04', '2026-11-04')];
     const read = (completions: typeof rows) => {
       const state = trackerState(to, completions, '2026-11-18');
       return {
         dueOn: state.dueOn,
+        phase: state.phase,
+        freshness: state.freshness,
         percent: homeFreshness([{ tracker: { priority: 'normal', deletedAt: null }, state }]),
       };
     };
-    expect(read(rows)).toEqual({ dueOn: '2026-12-01', percent: expect.closeTo(96.6, 1) });
+    expect(read(rows)).toMatchObject({ dueOn: '2026-12-01', percent: expect.closeTo(96.6, 1) });
+    // Dec 1 to Dec 4 is shorter than the Lead Time, so it is coming up from its first day.
     expect(read(log(to, rows, '2026-11-18'))).toEqual({
       dueOn: '2026-12-04',
-      percent: expect.closeTo(90, 10),
+      phase: 'comingUp',
+      freshness: 1,
+      percent: 100,
     });
   });
 });

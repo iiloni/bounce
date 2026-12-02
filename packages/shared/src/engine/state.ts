@@ -133,6 +133,9 @@ export function curve(
   }
   const leadDays = leadLength(interval, tracker.leadDays);
   const opens = interval - leadDays;
+  // With no fresh part to fall from, the lead window starts full, so a tracker just done
+  // reads fully fresh whatever its Lead Time.
+  if (opens === 0) return { lead: 1 - elapsed / interval, severity: 0 };
   if (elapsed < opens) {
     const share = elapsed / opens;
     return { lead: 1 - FRESH_LEAD_DROP * share * share, severity: 0 };
