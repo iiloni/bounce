@@ -45,6 +45,11 @@ describe('web push', () => {
     expect(body.toString('latin1')).not.toContain('Water the plants');
     // The record ends with the delimiter that marks it as the last.
     expect(decrypt(body, receiver, auth).toString()).toBe('Water the plants\x02');
+    // Another subscription's keys, or this one's with another secret, read nothing.
+    const other = createECDH('prime256v1');
+    other.generateKeys();
+    expect(() => decrypt(body, other, auth)).toThrow();
+    expect(() => decrypt(body, receiver, Buffer.from('fedcba9876543210'))).toThrow();
   });
 
   it('refuses a message too large for a push service', () => {

@@ -217,6 +217,24 @@ describe.skipIf(!testPostgres)('push subscriptions against Postgres', { timeout:
     await unsubscribe(bob, dropped.endpoint);
   });
 
+  it('keeps a subscription its browser saved again while a send was refused', async () => {
+    const renewed = browser();
+    expect((await subscribe(ada, renewed)).status).toBe(200);
+    const again = browser(renewed.endpoint);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        // The browser saves new keys for the endpoint while the push service answers.
+        expect((await subscribe(ada, again)).status).toBe(200);
+        return new Response('gone', { status: 410 });
+      }),
+    );
+    expect(await sendTest(ada, renewed.endpoint)).toBe(0);
+    const [row] = await sql`SELECT p256dh FROM push_subscriptions WHERE user_id=${ada.id}`;
+    expect(row?.p256dh).toBe(again.keys.p256dh);
+    await unsubscribe(ada, renewed.endpoint);
+  });
+
   it('keeps a user to their newest browsers', async () => {
     const carol = await server.account('UTC');
     const browsers = Array.from({ length: 22 }, () => browser());

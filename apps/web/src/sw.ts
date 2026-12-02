@@ -54,8 +54,9 @@ self.addEventListener('push', (event) => {
   const options: NotificationOptions & { renotify: boolean } = {
     body,
     icon: appIcon,
-    // A reminder that rings again replaces its last notification instead of stacking.
-    tag: trackerId ?? 'bounce',
+    // A reminder that rings again replaces its last notification instead of stacking. Each
+    // account's test replaces only its own, which opens that account.
+    tag: trackerId ?? `bounce:${userId ?? ''}`,
     // And alerts again when it does, which a replaced notification otherwise would not.
     renotify: true,
     // Whose it is: the browser may be signed in to several accounts.

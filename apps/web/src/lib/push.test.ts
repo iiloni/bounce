@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
 vi.mock('./auth', () => ({
+  removedKey: (userId: string) => `bounce-account-removed:${userId}`,
   getAccounts: () => mocks.accounts,
   getSignedInUser: () => mocks.accounts[0]?.user ?? null,
 }));
@@ -31,6 +32,7 @@ import { renderHook } from '@testing-library/react';
 import {
   answerAccountQueries,
   disablePush,
+  dropLeftSubscription,
   enablePush,
   leavePush,
   refreshPushState,
@@ -223,6 +225,29 @@ describe('notifications for every account on the device', () => {
   });
 });
 
+describe('an account signing out in another tab', () => {
+  it('is not saved again while it leaves', async () => {
+    browser();
+    localStorage.setItem('bounce-push:ada', 'true');
+    // Bob's tab has asked the server to forget him, and has yet to forget his session.
+    localStorage.setItem('bounce-account-removed:bob', 'true');
+    await syncPush();
+    expect(savedFor()).toEqual(['a']);
+  });
+
+  it('is not saved when it starts leaving while the others are being saved', async () => {
+    browser();
+    localStorage.setItem('bounce-push:ada', 'true');
+    mocks.save.mockImplementation(async () => {
+      localStorage.setItem('bounce-account-removed:ada', 'true');
+      return { ok: true };
+    });
+    await syncPush();
+    // Bob is saved first, as the account not in use; Ada has started leaving by her turn.
+    expect(savedFor()).toEqual(['b']);
+  });
+});
+
 describe('turning notifications on and off', () => {
   it('asks, subscribes for every account and shows them on', async () => {
     const { notification, endpoint } = browser({ permission: 'default' });
@@ -264,6 +289,18 @@ describe('turning notifications on and off', () => {
     expect(endpoint()).toBeNull();
     expect(localStorage.getItem('bounce-push:ada')).toBeNull();
     expect(localStorage.getItem('bounce-push:bob')).toBeNull();
+  });
+
+  it('stays on when neither the server nor the browser lets go', async () => {
+    const { current } = browser();
+    localStorage.setItem('bounce-push:ada', 'true');
+    await syncPush();
+    mocks.remove.mockRejectedValue(new Error('offline'));
+    current()?.unsubscribe.mockResolvedValueOnce(false);
+    const { result } = renderHook(() => usePushState());
+    await expect(disablePush()).rejects.toThrow('Could not turn notifications off');
+    expect(localStorage.getItem('bounce-push:ada')).toBe('true');
+    await vi.waitFor(() => expect(result.current).toBe('on'));
   });
 
   it('sends a test to this browser only', async () => {
@@ -310,6 +347,31 @@ describe('the Android app', () => {
 });
 
 describe('an account leaving the device', () => {
+  it('is taken off by dropping the subscription when its sign-out was cut short', async () => {
+    const { endpoint } = browser();
+    localStorage.setItem('bounce-push:ada', 'true');
+    await syncPush();
+    await dropLeftSubscription();
+    expect(endpoint()).toBeNull();
+    // The launch that follows makes a new one for those still here.
+    mocks.accounts = [ada];
+    await syncPush();
+    expect(endpoint()).toBe('https://push.example/2');
+  });
+
+  it('says so when neither the server nor the browser let go', async () => {
+    const { current, endpoint } = browser();
+    localStorage.setItem('bounce-push:ada', 'true');
+    await syncPush();
+    mocks.remove.mockRejectedValue(new Error('offline'));
+    current()?.unsubscribe.mockResolvedValueOnce(false);
+    await expect(leavePush(bob)).rejects.toThrow('Could not take the account off');
+    // The owners still name Bob, so the next launch replaces the subscription.
+    mocks.accounts = [ada];
+    await syncPush();
+    expect(endpoint()).toBe('https://push.example/2');
+  });
+
   it('closes the notifications it left showing, and only those', async () => {
     const { show } = browser();
     const bobs = show({ trackerId: null, userId: 'bob' });

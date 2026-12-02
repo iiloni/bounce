@@ -89,6 +89,18 @@ describe('NotificationSettings', () => {
     expect(screen.queryByRole('switch')).toBeNull();
   });
 
+  it('looks again when the page is back in view, as after allowing notifications', () => {
+    push.state = 'blocked';
+    const { unmount } = render(<NotificationSettings />);
+    expect(push.refreshPushState).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(push.refreshPushState).toHaveBeenCalledTimes(3);
+    unmount();
+    window.dispatchEvent(new Event('focus'));
+    expect(push.refreshPushState).toHaveBeenCalledTimes(3);
+  });
+
   it.each([null, 'unsupported'] as const)('shows nothing while %s', (state) => {
     push.state = state;
     const { container } = render(<NotificationSettings />);

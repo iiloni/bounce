@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { z } from 'zod';
 import { api } from './api';
-import { type Account, getAccounts, getSignedInUser } from './auth';
+import { type Account, getAccounts, getSignedInUser, removedKey } from './auth';
 import { createStore } from './store';
 
 /**
@@ -85,6 +85,14 @@ export async function refreshPushState() {
   state.set(await detect());
 }
 
+/**
+ * The accounts signed in here that are not on their way out. One signing out in another tab
+ * is still listed, with a session that still works, until that tab forgets it; saving it
+ * then would undo its leaving.
+ */
+const staying = () =>
+  getAccounts().filter(({ user }) => localStorage.getItem(removedKey(user.id)) !== 'true');
+
 const sameKey = (a: ArrayBuffer | null, b: Uint8Array) => {
   if (!a) return false;
   const bytes = new Uint8Array(a);
@@ -101,7 +109,7 @@ function decodeKey(key: string) {
  * for every account signed in here. Throws if the account in use could not be saved.
  */
 async function subscribe(worker: ServiceWorkerRegistration) {
-  const accounts = getAccounts();
+  const accounts = staying();
   const ids = accounts.map(({ user }) => user.id);
   const key = decodeKey((await api.pushKey()).publicKey);
   let subscription = await worker.pushManager.getSubscription();
@@ -135,7 +143,7 @@ async function subscribe(worker: ServiceWorkerRegistration) {
   for (const account of ordered) {
     // Signed out, perhaps in another tab, since the loop began: saving it now would leave
     // its reminders arriving here with nobody left to take them off.
-    if (!getAccounts().some(({ user }) => user.id === account.user.id)) continue;
+    if (!staying().some(({ user }) => user.id === account.user.id)) continue;
     try {
       await api.savePushSubscription(
         { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } },
@@ -189,6 +197,7 @@ const forgetEnabled = () => {
 /** Turns notifications off for the device: every account signed in on it stops ringing here. */
 export function disablePush() {
   const accounts = getAccounts();
+  const enabled = accounts.filter(({ user }) => isEnabled(user.id));
   forgetEnabled();
   return inTurn(async () => {
     const subscription = await (await registration())?.pushManager.getSubscription();
@@ -201,7 +210,9 @@ export function disablePush() {
       );
       const dropped = await subscription.unsubscribe().catch(() => false);
       if (!dropped && told.some((result) => result.status === 'rejected')) {
-        // Neither end let go, so this browser would still be sent someone's reminders.
+        // Neither end let go, so this browser would still be sent someone's reminders: it
+        // still says so, rather than showing off.
+        for (const { user } of enabled) localStorage.setItem(pushEnabledKey(user.id), 'true');
         await refreshPushState();
         throw new Error('Could not turn notifications off.');
       }
@@ -259,7 +270,10 @@ export function leavePush(account: Account) {
     // The server could not be told, so the browser drops the subscription itself and the
     // push service refuses whatever is still sent. The accounts that stay subscribe again
     // at the next launch.
-    await subscription.unsubscribe().catch(() => {});
+    const dropped = await subscription.unsubscribe().catch(() => false);
+    // Neither end let go. The owners still name this account, so the next launch replaces
+    // the subscription; the caller may try dropping it again now.
+    if (!dropped) throw new Error('Could not take the account off notifications.');
     localStorage.removeItem(OWNERS_KEY);
   });
 }
@@ -270,6 +284,15 @@ export async function dropPushSubscription() {
   const subscription = await (await registration())?.pushManager.getSubscription();
   await subscription?.unsubscribe().catch(() => {});
   localStorage.removeItem(OWNERS_KEY);
+}
+
+/**
+ * For sign-outs a closed page left half done, whose accounts the server may still send this
+ * browser's notifications: the subscription is dropped, after whatever push work is under way,
+ * and the launch's `syncPush` makes it again for the accounts that stay.
+ */
+export function dropLeftSubscription() {
+  return inTurn(dropPushSubscription);
 }
 
 /**

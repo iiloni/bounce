@@ -95,7 +95,7 @@ describe('a push message', () => {
       expect.objectContaining({
         body: 'Reminders will show up here.',
         icon: 'pwa-192x192.png',
-        tag: 'bounce',
+        tag: 'bounce:ada',
         renotify: true,
         data: { trackerId: null, userId: 'ada' },
       }),

@@ -159,15 +159,24 @@ describe('signing out', () => {
 describe('notifications when signing out', () => {
   it('takes another account off this browser while its session still stands', async () => {
     await signInBoth();
-    const fetchMock = vi.fn(async (_url: string) => {
-      // The server is told before the session it is told with ends.
-      expect(mocks.leavePush).toHaveBeenCalled();
-      return new Response('{}');
-    });
+    const fetchMock = vi.fn(async (_url: string) => new Response('{}'));
     vi.stubGlobal('fetch', fetchMock);
+    let left = () => {};
+    mocks.leavePush.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          left = resolve;
+        }),
+    );
     const account = auth.getAccounts().find(({ user }) => user.id === first.id);
     if (!account) throw new Error('First account is not listed');
-    await accounts.signOutAccount(account);
+    const leaving = accounts.signOutAccount(account);
+    await vi.waitFor(() => expect(mocks.leavePush).toHaveBeenCalled());
+    // The session it tells the server with ends only once the server has been told.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fetchMock).not.toHaveBeenCalled();
+    left();
+    await leaving;
     expect(mocks.leavePush.mock.calls).toEqual([[{ user: first, token: 'first-token' }]]);
     expect(fetchMock).toHaveBeenCalled();
     expect(mocks.dropPushSubscription).not.toHaveBeenCalled();
@@ -177,11 +186,19 @@ describe('notifications when signing out', () => {
 
   it('takes the account in use off this browser before ending its session', async () => {
     await signInBoth();
-    mocks.serverSignOut.mockImplementationOnce(async () => {
-      expect(mocks.leavePush).toHaveBeenCalled();
-      return {};
-    });
-    await accounts.signOutCurrentAccount();
+    let left = () => {};
+    mocks.leavePush.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          left = resolve;
+        }),
+    );
+    const leaving = accounts.signOutCurrentAccount();
+    await vi.waitFor(() => expect(mocks.leavePush).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mocks.serverSignOut).not.toHaveBeenCalled();
+    left();
+    await leaving;
     expect(mocks.leavePush.mock.calls).toEqual([[{ user: second, token: 'second-token' }]]);
     expect(mocks.serverSignOut).toHaveBeenCalledOnce();
   });

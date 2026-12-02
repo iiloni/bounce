@@ -35,6 +35,16 @@ export function NotificationSettings() {
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     void refreshPushState();
+    // Notifications allowed in the browser's settings meanwhile can be turned on at once.
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void refreshPushState();
+    };
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+    };
   }, []);
 
   if (state === null || state === 'unsupported') return null;

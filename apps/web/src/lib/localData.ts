@@ -1,6 +1,6 @@
-import { forgetAccount, removedKey, withAccountStorage } from './auth';
+import { forgetAccount, getAccounts, removedKey, withAccountStorage } from './auth';
 import { deleteLocalDatabase, deleteOutbox } from './localStore';
-import { pushEnabledKey } from './push';
+import { dropLeftSubscription, pushEnabledKey } from './push';
 
 let open: { userId: string; clear: () => Promise<void> } | null = null;
 
@@ -35,14 +35,20 @@ export async function finishSignOuts() {
     .map((key) => key.slice(prefix.length))
     // Another server's, in a development app that has been built for both.
     .filter((userId) => !userId.includes('/'));
+  let finished = false;
   await Promise.allSettled(
     userIds.map((userId) =>
       withAccountStorage(userId, async () => {
         // It signed in again meanwhile.
         if (localStorage.getItem(removedKey(userId)) !== 'true') return;
         await clearLocalData(userId);
+        // Still listed: its sign-out stopped before the end, maybe before the server was told.
+        if (getAccounts().some(({ user }) => user.id === userId)) finished = true;
         forgetAccount(userId);
       }),
     ),
   );
+  // The server may not have been told to stop sending this browser the account's
+  // notifications. Not waited for: the page need not.
+  if (finished) void dropLeftSubscription().catch(() => undefined);
 }

@@ -95,8 +95,18 @@ export async function notifyUser(userId: string, message: PushMessage, endpoint?
       try {
         const result = await sendPush(target, payload, keys, contact());
         if (result === 'gone') {
-          // Only this user's row: each account on the browser learns of it for itself.
-          await removeSubscription(target.userId, target.endpoint);
+          // Only this user's row, and only as it was sent: each account on the browser learns
+          // of it for itself, and a browser that saved new keys meanwhile keeps them.
+          await db
+            .delete(pushSubscriptions)
+            .where(
+              and(
+                eq(pushSubscriptions.userId, target.userId),
+                eq(pushSubscriptions.endpoint, target.endpoint),
+                eq(pushSubscriptions.p256dh, target.p256dh),
+                eq(pushSubscriptions.auth, target.auth),
+              ),
+            );
         }
         return result === 'sent';
       } catch (error) {
