@@ -70,3 +70,34 @@ it('gives up on a connection that hangs, so the writes behind it are not held up
   await api.deleteCategory('id');
   expect(timeout).toHaveBeenCalledWith(30_000);
 });
+
+it('asks about push as the account it names, which need not be this page’s', async () => {
+  compatibleFetch.mockResolvedValueOnce(json({ ok: true }));
+  await api.deletePushSubscription('https://fcm.googleapis.com/fcm/send/abc', 'other-token');
+  expect(compatibleFetch).toHaveBeenCalledExactlyOnceWith(
+    'https://bounce.example/api/push/subscriptions',
+    expect.objectContaining({
+      method: 'DELETE',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer other-token' },
+      body: '{"endpoint":"https://fcm.googleapis.com/fcm/send/abc"}',
+    }),
+  );
+  compatibleFetch.mockResolvedValueOnce(json({ sent: 1 }));
+  expect(await api.testPush('https://fcm.googleapis.com/fcm/send/abc')).toEqual({ sent: 1 });
+  expect(compatibleFetch.mock.calls[1]?.[1]?.headers).toMatchObject({
+    Authorization: 'Bearer token',
+  });
+});
+
+it('shows the server’s reason when push is refused', async () => {
+  compatibleFetch.mockResolvedValueOnce(json({ error: 'Unknown push service.' }, 400));
+  const error = await failure(api.pushKey());
+  expect(error).toBeInstanceOf(ApiError);
+  expect(error).toMatchObject({ status: 400, message: 'Unknown push service.', refused: true });
+  compatibleFetch.mockResolvedValueOnce(new Response('<html>Bad gateway</html>', { status: 502 }));
+  expect(await failure(api.pushKey())).toMatchObject({
+    message: 'The server answered 502.',
+    refused: false,
+  });
+});

@@ -37,9 +37,15 @@ The home page is a placeholder: the home's time zone, and the plainest lists tha
 undo, delete and restore trackers and add, rename and delete categories. Editing a tracker, its
 category and its tags have operations (`lib/trackers.ts`, `lib/tags.ts`) and no screen.
 
-The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of the collections and
-`completion_tombstones`. There are no reminders or user settings, no search and no push. Update
-this section as those land, rather than describing what is planned.
+Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` keeps each user's
+browser subscriptions, and `lib/push.ts` subscribes the device for every account signed in on it and
+takes an account off as it signs out. The service worker shows a message and opens its account.
+The account page can turn notifications on and send a test; nothing sends a reminder yet. The
+Android app has no Web Push and does not offer it.
+
+The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of the collections,
+`completion_tombstones`, `push_subscriptions` and `push_keys`. There are no reminders or user
+settings and no search. Update this section as those land, rather than describing what is planned.
 
 ## Layout
 

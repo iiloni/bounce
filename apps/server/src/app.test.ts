@@ -79,7 +79,7 @@ describe('protocol gate', () => {
     ['an older client', String(SUPPORTED_API_PROTOCOLS.min - 1)],
     ['a malformed header', '1.5'],
   ])('refuses data requests from %s', async (_name, header) => {
-    for (const path of ['/api/shapes/homes', '/api/admin/users', '/api/nothing']) {
+    for (const path of ['/api/shapes/homes', '/api/admin/users', '/api/push/key', '/api/nothing']) {
       const res = await app.request(path, {
         headers: header === undefined ? {} : { [API_PROTOCOL_HEADER]: header },
       });

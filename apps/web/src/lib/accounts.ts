@@ -16,6 +16,7 @@ import {
 import { clearLocalData } from './localData';
 import { countQueuedWrites } from './localStore';
 import { loadPage, reloadPage } from './pageLoad';
+import { dropPushSubscription, leavePush, syncPush } from './push';
 import { getServerUrl } from './serverUrl';
 import { getSyncStatus } from './syncStatus';
 import { isUpdateReloadBlocked, watchUpdateReloadBlocked } from './useUpdateReloadBlocked';
@@ -101,6 +102,23 @@ export async function unsyncedChanges({ user }: Account) {
   return sharedTab ? queued + pending : Math.max(queued, pending);
 }
 
+/**
+ * While the session still stands, the server must stop sending this browser the account's
+ * notifications. Not for long, though: a connection that never answers must not hold up
+ * leaving, and then the browser drops its subscription instead, for the accounts that stay to
+ * make again.
+ */
+async function stopRinging(account: Account) {
+  const left = await Promise.race([
+    leavePush(account).then(
+      () => true,
+      () => false,
+    ),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000)),
+  ]);
+  if (!left) await dropPushSubscription().catch(() => undefined);
+}
+
 async function deleteData(userId: string) {
   await clearLocalData(userId).catch((error: unknown) => {
     // A tab that has it open deletes it as it leaves (`followAccountChanges`). What is left
@@ -114,6 +132,7 @@ export async function signOutAccount(account: Account) {
   if (account.user.id === getSignedInUser()?.id) return signOutCurrentAccount();
   const { id } = account.user;
   localStorage.setItem(removedKey(id), 'true');
+  await stopRinging(account);
   // Offline the server keeps the session until it expires; the device forgets it either way.
   await fetch(`${getServerUrl()}/api/auth/sign-out`, {
     method: 'POST',
@@ -129,12 +148,19 @@ export async function signOutAccount(account: Account) {
     await deleteData(id);
     forgetAccount(id);
   });
+  // The browser's subscription was dropped if the server could not be told; this makes one
+  // again for the accounts that stay.
+  void syncPush();
 }
 
 /** Signs out the account in use, then carries on as another if one is signed in. */
 export async function signOutCurrentAccount() {
   const user = getSignedInUser();
+  const account = getAccounts().find((other) => other.user.id === user?.id);
   if (user) localStorage.setItem(removedKey(user.id), 'true');
+  // The accounts that stay signed in go on ringing.
+  if (account) await stopRinging(account);
+  else await dropPushSubscription().catch(() => undefined);
   // Offline the server keeps the session until it expires; the device forgets it either way.
   await authClient
     .signOut({ fetchOptions: { signal: AbortSignal.timeout(5000) } })

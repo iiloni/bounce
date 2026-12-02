@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   deleteOutbox: vi.fn(async (_userId: string) => {}),
   forgetAccount: vi.fn(),
   lock: vi.fn(async (_userId: string) => {}),
+  dropLeftSubscription: vi.fn(async () => {}),
+  accounts: [] as { user: { id: string } }[],
   // What a development build pinned to a server puts before the id.
   server: '',
 }));
@@ -12,8 +14,13 @@ vi.mock('./localStore', () => ({
   deleteLocalDatabase: mocks.deleteLocalDatabase,
   deleteOutbox: mocks.deleteOutbox,
 }));
+vi.mock('./push', () => ({
+  dropLeftSubscription: mocks.dropLeftSubscription,
+  pushEnabledKey: (userId: string) => `bounce-push:${userId}`,
+}));
 vi.mock('./auth', () => ({
   forgetAccount: mocks.forgetAccount,
+  getAccounts: () => mocks.accounts,
   removedKey: (userId: string) => `bounce-account-removed${mocks.server}:${userId}`,
   withAccountStorage: async (userId: string, operation: () => unknown) => {
     await mocks.lock(userId);
@@ -26,6 +33,7 @@ beforeEach(async () => {
   localStorage.clear();
   vi.clearAllMocks();
   mocks.server = '';
+  mocks.accounts = [];
   vi.resetModules();
   localData = await import('./localData');
 });
@@ -49,6 +57,14 @@ describe('clearing an account’s data', () => {
     await expect(localData.clearLocalData('bob')).rejects.toThrow('In use');
     expect(mocks.deleteOutbox).toHaveBeenCalledWith('bob');
   });
+
+  it('forgets whether the account had notifications on here', async () => {
+    localStorage.setItem('bounce-push:bob', 'true');
+    localStorage.setItem('bounce-push:ada', 'true');
+    await localData.clearLocalData('bob');
+    expect(localStorage.getItem('bounce-push:bob')).toBeNull();
+    expect(localStorage.getItem('bounce-push:ada')).toBe('true');
+  });
 });
 
 describe('sign-outs left half done', () => {
@@ -59,9 +75,20 @@ describe('sign-outs left half done', () => {
     mocks.lock.mockImplementation(async (userId) => {
       if (userId === 'bob') localStorage.removeItem('bounce-account-removed:bob');
     });
+    mocks.accounts = [{ user: { id: 'ada' } }, { user: { id: 'bob' } }];
     await localData.finishSignOuts();
     expect(mocks.deleteOutbox.mock.calls).toEqual([['ada']]);
     expect(mocks.forgetAccount.mock.calls).toEqual([['ada']]);
+    // Nobody may have told the server to stop sending Ada's notifications here.
+    expect(mocks.dropLeftSubscription).toHaveBeenCalledOnce();
+  });
+
+  it('leave the subscription alone for a sign-out that had finished', async () => {
+    // The mark stays until the account signs in again.
+    localStorage.setItem('bounce-account-removed:ada', 'true');
+    await localData.finishSignOuts();
+    expect(mocks.forgetAccount.mock.calls).toEqual([['ada']]);
+    expect(mocks.dropLeftSubscription).not.toHaveBeenCalled();
   });
 
   it('are only those of this server', async () => {
@@ -84,5 +111,6 @@ describe('sign-outs left half done', () => {
     await expect(localData.finishSignOuts()).resolves.toBeUndefined();
     // Tried again at the next load, and still listed until it works.
     expect(mocks.forgetAccount).not.toHaveBeenCalled();
+    expect(mocks.dropLeftSubscription).not.toHaveBeenCalled();
   });
 });
