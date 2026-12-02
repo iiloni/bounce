@@ -110,7 +110,6 @@ Import `lib/collections` only from components the router loads lazily, never fro
 - Browsers give OPFS, Web Locks and service workers only to `https://` and `localhost`. On a
   stack's other addresses rows are kept in memory, a lone tab takes about ten seconds to get the
   outbox, and the app does not open offline. Use `http://localhost:<port>` to try those.
-- Over plain HTTP the app polls shapes once a second, in production too, because long polls would
-  use up the browser's six connections to the server (`lib/shapeFetch.ts`). Over HTTPS it holds them
-  open, so an HTTPS proxy must speak HTTP/2: over HTTP/1.1 the six shapes leave no connection, and a
-  write waits up to 20 seconds for one.
+- Over HTTP, development polls shapes once a second, because long polls would use up the
+  browser's six connections to the server. Production holds them open, so serve it over HTTP/2:
+  over HTTP/1.1 the six shapes leave no connection, and a write waits up to 20 seconds for one.
