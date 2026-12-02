@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   deleteOutbox: vi.fn(async (_userId: string) => {}),
   forgetAccount: vi.fn(),
   lock: vi.fn(async (_userId: string) => {}),
+  // What a development build pinned to a server puts before the id.
+  server: '',
 }));
 vi.mock('./localStore', () => ({
   deleteLocalDatabase: mocks.deleteLocalDatabase,
@@ -12,7 +14,7 @@ vi.mock('./localStore', () => ({
 }));
 vi.mock('./auth', () => ({
   forgetAccount: mocks.forgetAccount,
-  removedKey: (userId: string) => `bounce-account-removed:${userId}`,
+  removedKey: (userId: string) => `bounce-account-removed${mocks.server}:${userId}`,
   withAccountStorage: async (userId: string, operation: () => unknown) => {
     await mocks.lock(userId);
     return operation();
@@ -23,6 +25,7 @@ let localData: typeof import('./localData');
 beforeEach(async () => {
   localStorage.clear();
   vi.clearAllMocks();
+  mocks.server = '';
   vi.resetModules();
   localData = await import('./localData');
 });
@@ -59,6 +62,20 @@ describe('sign-outs left half done', () => {
     await localData.finishSignOuts();
     expect(mocks.deleteOutbox.mock.calls).toEqual([['ada']]);
     expect(mocks.forgetAccount.mock.calls).toEqual([['ada']]);
+  });
+
+  it('are only those of this server', async () => {
+    mocks.server = ':http://localhost:17903';
+    localStorage.setItem('bounce-account-removed:http://devbox:17080:ada', 'true');
+    localStorage.setItem('bounce-account-removed:http://localhost:17903:bob', 'true');
+    await localData.finishSignOuts();
+    expect(mocks.deleteLocalDatabase.mock.calls).toEqual([['bob']]);
+  });
+
+  it('leave out those of a pinned build, in a build that is not pinned', async () => {
+    localStorage.setItem('bounce-account-removed:http://devbox:17080:ada', 'true');
+    await localData.finishSignOuts();
+    expect(mocks.deleteLocalDatabase).not.toHaveBeenCalled();
   });
 
   it('never keep the page from starting', async () => {

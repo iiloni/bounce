@@ -13,13 +13,13 @@ const run = {
   conclusion: 'success',
   html_url: 'https://github.com/example/bounce/actions/runs/1',
 };
-const jobs = ['check', 'e2e (desktop)', 'e2e (android)'].map((name) => ({
+const jobs = ['check', 'android build', 'e2e (desktop)', 'e2e (android)'].map((name) => ({
   name,
   status: 'completed',
   conclusion: 'success',
 }));
 
-test('a completed run with all three required jobs is reused', async () => {
+test('a completed run with all four required jobs is reused', async () => {
   const inspected: number[] = [];
   const readJobs = async (id: number) => {
     inspected.push(id);

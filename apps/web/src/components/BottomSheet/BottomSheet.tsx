@@ -4,6 +4,7 @@ import { Dialog } from 'radix-ui';
 import { type ReactNode, type RefObject, useRef } from 'react';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { ScrollBox } from '@/components/ui/scroll-area';
+import { useBackHandler } from '@/lib/backButton';
 import { useDesktop } from '@/lib/media';
 import { springs } from '@/lib/motion';
 
@@ -25,6 +26,7 @@ export function BottomSheet({
   const controls = useDragControls();
   const desktop = useDesktop();
   const reduced = useReducedMotion();
+  useBackHandler(open, () => onOpenChange(false));
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <AnimatePresence>
@@ -61,7 +63,7 @@ export function BottomSheet({
               }}
             >
               <motion.div
-                className="glass-thick fixed inset-x-3 bottom-[max(var(--safe-bottom),0.75rem)] z-50 mx-auto flex max-h-[min(85dvh,calc(100dvh-var(--safe-top)-max(var(--safe-bottom),0.75rem)-1rem))] max-w-md flex-col rounded-[28px] pb-4 outline-none md:top-1/2 md:bottom-auto md:-translate-y-1/2"
+                className="glass-thick fixed inset-x-3 bottom-(--sheet-bottom) z-50 mx-auto flex max-h-[min(85dvh,calc(100dvh-var(--safe-top)-var(--sheet-bottom)-1rem))] [--sheet-bottom:max(var(--safe-bottom),calc(var(--keyboard)+0.75rem))] max-w-md flex-col rounded-[28px] pb-4 outline-none md:top-1/2 md:bottom-auto md:-translate-y-1/2"
                 initial={{ y: reduced ? 0 : desktop ? 16 : '110%', opacity: desktop ? 0 : 1 }}
                 animate={{ y: 0, opacity: 1 }}
                 exit={{ y: reduced ? 0 : desktop ? 16 : '110%', opacity: desktop ? 0 : 1 }}

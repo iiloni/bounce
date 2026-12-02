@@ -1,6 +1,8 @@
+import { Capacitor } from '@capacitor/core';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { endExpiredSession } from '@/lib/auth';
+import { checkCompatibility } from '@/lib/compatibility';
 import { prepareToLeavePage, StayError } from '@/lib/leavePage';
 import { useSyncStatus } from '@/lib/syncStatus';
 import { reloadForWebUpdate, useWebUpdates } from '@/lib/webUpdates';
@@ -8,7 +10,14 @@ import { reloadForWebUpdate, useWebUpdates } from '@/lib/webUpdates';
 /** Says why the server turns this page's requests down, with what to do about it. */
 export function SessionNotice() {
   const { signedOut, incompatibility } = useSyncStatus();
-  if (incompatibility) return <UpdateNotice outdated={incompatibility === 'client-too-old'} />;
+  if (incompatibility) {
+    const outdated = incompatibility === 'client-too-old';
+    return Capacitor.isNativePlatform() ? (
+      <AppUpdateNotice outdated={outdated} />
+    ) : (
+      <UpdateNotice outdated={outdated} />
+    );
+  }
   return signedOut ? <SignInNotice /> : null;
 }
 
@@ -26,6 +35,38 @@ function UpdateNotice({ outdated }: { outdated: boolean }) {
       busy={reloading}
       // A plain reload would open the same version from the cache.
       onAction={() => void reloadForWebUpdate()}
+    />
+  );
+}
+
+/** The Android app brings its own files, so loading it again changes nothing. */
+function AppUpdateNotice({ outdated }: { outdated: boolean }) {
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function check() {
+    setChecking(true);
+    setError(null);
+    try {
+      await checkCompatibility(true);
+    } catch {
+      setError('Could not reach the Bounce server. Check your connection and try again.');
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <Notice
+      text={
+        outdated
+          ? 'This app is older than the Bounce server. Install a newer version. Your changes stay on this device until then.'
+          : 'This app is newer than the Bounce server. Update the server. Your changes stay on this device until then.'
+      }
+      error={error}
+      action="Check again"
+      busy={checking}
+      onAction={() => void check()}
     />
   );
 }

@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const current = '00000000-0000-4000-8000-000000000001';
 const next = '00000000-0000-4000-8000-000000000002';
 const mocks = vi.hoisted(() => ({
+  native: false,
   blocked: false,
   stored: vi.fn(),
 }));
+vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
 vi.mock('./useUpdateReloadBlocked', () => ({ isUpdateReloadBlocked: () => mocks.blocked }));
 vi.mock('./collections', () => ({ waitForPendingWritesStored: mocks.stored }));
 vi.mock('./store', () => ({
@@ -38,6 +40,7 @@ let reload: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.resetModules();
+  mocks.native = false;
   mocks.blocked = false;
   mocks.stored.mockReset().mockResolvedValue(undefined);
   vi.stubEnv('BOUNCE_WEB_BUILD', 'true');
@@ -204,13 +207,17 @@ describe('web updates', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('does not register or fetch in development', async () => {
-    vi.stubEnv('BOUNCE_WEB_BUILD', 'false');
-    const updates = await import('./webUpdates');
-    updates.initializeWebUpdates();
-    await updates.checkForWebUpdates();
-    expect(container.register).not.toHaveBeenCalled();
-    expect(fetchBuild).not.toHaveBeenCalled();
-    expect(reload).not.toHaveBeenCalled();
-  });
+  it.each(['in development', 'in the Android app'])(
+    'does not register or fetch %s',
+    async (where) => {
+      if (where === 'in development') vi.stubEnv('BOUNCE_WEB_BUILD', 'false');
+      else mocks.native = true;
+      const updates = await import('./webUpdates');
+      updates.initializeWebUpdates();
+      await updates.checkForWebUpdates();
+      expect(container.register).not.toHaveBeenCalled();
+      expect(fetchBuild).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+    },
+  );
 });

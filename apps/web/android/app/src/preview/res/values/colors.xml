@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tells the channels apart on a home screen. -->
+    <color name="launcherBackground">#8A857D</color>
+    <color name="launcherMark">#F6F3ED</color>
+</resources>

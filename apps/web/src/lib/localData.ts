@@ -30,7 +30,9 @@ export async function finishSignOuts() {
   const prefix = removedKey('');
   const userIds = Object.keys(localStorage)
     .filter((key) => key.startsWith(prefix))
-    .map((key) => key.slice(prefix.length));
+    .map((key) => key.slice(prefix.length))
+    // Another server's, in a development app that has been built for both.
+    .filter((userId) => !userId.includes('/'));
   await Promise.allSettled(
     userIds.map((userId) =>
       withAccountStorage(userId, async () => {

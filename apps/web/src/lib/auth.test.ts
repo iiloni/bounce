@@ -1,11 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type SuccessContext = { response: Response; request: { url: string }; data: unknown };
 const mocks = vi.hoisted(() => ({
+  native: vi.fn(() => false),
+  server: vi.fn(() => 'http://server'),
   updateUser: vi.fn(),
   success: undefined as ((context: SuccessContext) => void) | undefined,
 }));
-vi.mock('./serverUrl', () => ({ getServerUrl: () => 'http://server' }));
+vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: mocks.native } }));
+vi.mock('./serverUrl', () => ({ getServerUrl: mocks.server }));
 vi.mock('better-auth/react', () => ({
   createAuthClient: (options: {
     fetchOptions: { onSuccess: (context: SuccessContext) => void };
@@ -42,10 +45,91 @@ async function openTab() {
 
 beforeEach(async () => {
   mocks.updateUser.mockReset();
+  mocks.native.mockReturnValue(false);
+  mocks.server.mockReturnValue('http://server');
   localStorage.clear();
   sessionStorage.clear();
   window.history.replaceState(null, '', '/');
   await load();
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe('bundled development sessions', () => {
+  beforeEach(async () => {
+    mocks.native.mockReturnValue(true);
+    mocks.server.mockReturnValue('http://devbox:17080');
+    vi.stubEnv('BOUNCE_DEV_SERVER_URL', 'http://devbox:17080');
+    await load();
+  });
+
+  it('does not reuse an unscoped session from another server or remove its data', async () => {
+    localStorage.setItem('bounce-auth-token', 'legacy-token');
+    localStorage.setItem('bounce-user', JSON.stringify(user));
+    await load();
+    expect(auth.getAuthToken()).toBeNull();
+    expect(auth.getSignedInUser()).toBeNull();
+    signIn('current-token');
+    auth.clearAuthToken();
+    expect(auth.getAuthToken()).toBeNull();
+    expect(localStorage.getItem('bounce-auth-token')).toBe('legacy-token');
+    expect(localStorage.getItem('bounce-user')).toBe(JSON.stringify(user));
+  });
+
+  it('keeps sessions separate and restores the right one when switching worktrees', async () => {
+    signIn('first-token');
+    mocks.server.mockReturnValue('http://devbox:17081');
+    await load();
+    expect(auth.getAuthToken()).toBeNull();
+    expect(auth.getSignedInUser()).toBeNull();
+    signIn('second-token', other);
+    expect(auth.getSignedInUser()?.id).toBe('second-user');
+    auth.clearAuthToken();
+    mocks.server.mockReturnValue('http://devbox:17080');
+    await load();
+    expect(auth.getAuthToken()).toBe('first-token');
+    expect(auth.getSignedInUser()).toEqual(user);
+  });
+
+  it('marks sign-outs per server, with the account last for the next start to find', () => {
+    expect(auth.removedKey('ada')).toBe('bounce-account-removed:http://devbox:17080:ada');
+    expect(auth.removedKey('ada').startsWith(auth.removedKey(''))).toBe(true);
+  });
+
+  it.each(['web', 'native release', 'native live reload'])(
+    'keeps the plain storage keys for %s',
+    (platform) => {
+      if (platform === 'web') mocks.native.mockReturnValue(false);
+      else vi.stubEnv('BOUNCE_DEV_SERVER_URL', '');
+      signIn('ordinary-token');
+      expect(localStorage.getItem('bounce-auth-token')).toBe('ordinary-token');
+      expect(auth.getSignedInUser()).toEqual(user);
+      expect(auth.removedKey('ada')).toBe('bounce-account-removed:ada');
+      auth.clearAuthToken();
+      expect(localStorage.getItem('bounce-user')).toBeNull();
+    },
+  );
+});
+
+describe('the Android app', () => {
+  it('has no account numbers in its addresses, with several accounts too', async () => {
+    mocks.native.mockReturnValue(true);
+    window.history.replaceState(null, '', '/settings');
+    signIn('first-token');
+    await load();
+    signIn('second-token', other);
+    await load();
+    expect(auth.getSignedInUser()).toEqual(other);
+    expect(window.location.pathname).toBe('/settings');
+    expect(auth.accountPath(user.id)).toBe('/');
+    expect(auth.accountPath(user.id, '/settings/account')).toBe('/settings/account');
+    // Still never another site.
+    expect(auth.accountPath(user.id, '//evil.example')).toBe('/evil.example');
+    auth.reorderAccounts([other.id, user.id]);
+    expect(window.location.pathname).toBe('/settings');
+    expect(auth.activateAccount(user.id)).toBe(true);
+    await load();
+    expect(auth.getSignedInUser()).toEqual(user);
+  });
 });
 
 describe('several accounts on one device', () => {

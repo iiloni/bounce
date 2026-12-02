@@ -7,15 +7,23 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "android:sync": "vite build && cap sync android",
+    "android:open": "cap open android"
   },
   "dependencies": {
     "@bounce/shared": "workspace:*",
+    "@capacitor-community/sqlite": "^8.1.1",
+    "@capacitor/android": "^8.5.3",
+    "@capacitor/app": "8.1.1",
+    "@capacitor/core": "^8.5.2",
+    "@capacitor/network": "^8.0.1",
     "@electric-sql/client": "^1.5.28",
     "@fontsource-variable/bricolage-grotesque": "^5.3.0",
     "@fontsource-variable/figtree": "^5.3.0",
     "@journeyapps/wa-sqlite": "^1.7.2",
     "@tanstack/browser-db-sqlite-persistence": "^0.2.23",
+    "@tanstack/capacitor-db-sqlite-persistence": "^0.2.23",
     "@tanstack/db": "0.9.2",
     "@tanstack/db-sqlite-persistence-core": "^0.2.23",
     "@tanstack/electric-db-collection": "^0.4.10",
@@ -36,6 +44,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.5.2",
     "@tailwindcss/vite": "^4.3.3",
     "@tanstack/router-plugin": "^1.168.41",
     "@testing-library/jest-dom": "^7.0.1",

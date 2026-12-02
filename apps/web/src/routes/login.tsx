@@ -5,7 +5,7 @@ import {
   inviteFromText,
   TIME_ZONE_HEADER,
 } from '@bounce/shared';
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, Link, redirect } from '@tanstack/react-router';
 import { type FormEvent, useState } from 'react';
 import { BrandLockup } from '@/components/BrandLockup/BrandLockup';
 import { Button } from '@/components/ui/button';
@@ -19,16 +19,21 @@ import {
   takeExpiredUser,
 } from '@/lib/auth';
 import { authRedirectSearchSchema, authReturnTo } from '@/lib/authRedirect';
+import { choosesServer, getServerUrl, needsServerUrl } from '@/lib/serverUrl';
 
 export const Route = createFileRoute('/login')({
   validateSearch: authRedirectSearchSchema,
+  beforeLoad: ({ search, location }) => {
+    if (needsServerUrl()) throw redirect({ to: '/setup', search, hash: location.hash });
+  },
   component: LoginPage,
 });
 
-// Prefill the seeded admin in development. Production bundles strip this.
-const devCredentials = import.meta.env.DEV
-  ? { email: 'admin@example.com', password: 'adminadmin' }
-  : undefined;
+// Prefill the seeded admin for Vite and bundled worktree builds. Other bundles strip this.
+const devCredentials =
+  import.meta.env.DEV || import.meta.env.BOUNCE_DEV_SERVER_URL
+    ? { email: 'admin@example.com', password: 'adminadmin' }
+    : undefined;
 
 function LoginPage() {
   const { redirect: returnTo } = Route.useSearch();
@@ -47,7 +52,7 @@ function LoginPage() {
     const form = new FormData(event.currentTarget);
     const email = String(form.get('email'));
     const password = String(form.get('password'));
-    // A page the link's fragment did not reach takes the link here.
+    // The Android app, and a page the link's fragment did not reach, take the link here.
     const pasted = mode === 'sign-up' ? String(form.get('invite') ?? '').trim() : '';
     const token = invite ?? (pasted ? inviteFromText(pasted) : null);
     if (pasted && !token) {
@@ -93,7 +98,7 @@ function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center gap-6 p-4">
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-6 px-4 pt-[calc(var(--safe-top)+1rem)] pb-[calc(max(var(--safe-bottom),var(--keyboard))+1rem)]">
       <h1>
         <BrandLockup />
       </h1>
@@ -160,6 +165,17 @@ function LoginPage() {
           </Button>
         )}
       </form>
+      {/* With an account signed in, the server is the one that account is on. */}
+      {!signedIn && choosesServer() && (
+        <p className="flex max-w-full flex-wrap items-center justify-center gap-x-1 text-muted-foreground text-sm">
+          <span className="break-all">{new URL(getServerUrl()).host}</span>
+          <Button asChild variant="link">
+            <Link to="/setup" search={{ redirect: returnTo }}>
+              Change server
+            </Link>
+          </Button>
+        </p>
+      )}
     </main>
   );
 }

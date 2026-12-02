@@ -12,7 +12,8 @@ does not apply: here the last write wins per field
 **Down.** The server's shape proxy (`apps/server/src/routes/shapes.ts`) chooses the table, the
 columns and the filter; a request chooses only where to resume. Each tab streams every shape,
 and saves what it streamed to the account's SQLite database on OPFS (`lib/localStore.ts`).
-Without one, rows are kept in memory. Electric's client ends a stream for good over an answer that
+Without one, rows are kept in memory. The Android app keeps them in a native SQLite database
+instead, through the same adapter and the same saves in order. Electric's client ends a stream for good over an answer that
 is not Electric's, such as a proxy's, or one cut off halfway. `compatibleShapeFetch` makes those
 errors it tries again.
 
@@ -35,6 +36,14 @@ takes it over when that one closes, and reads what was left in it before it send
 The others send straight away and need a connection. In the browser, tabs that start at
 once use the SQLite database one after another, because the file changes hands slowly
 (`startInTurn` in `lib/localStore.ts`).
+
+**Android.** The app is one page, so it needs no Web Locks and no tabs take turns. Native
+connections outlive the page that opened them: `nativeConnections` is the page's only
+`SQLiteConnection`, and its one consistency check closes what an earlier page left, rolling back a
+transaction that page was in the middle of. `NativeOnlineDetector` asks the OS for the connection.
+A bundled build serves the page from `https://localhost` and sends requests to the server's own
+origin. Live reload serves it from the stack's `http://` address, which has Web Locks only when
+it is `localhost`; the native driver does not use them.
 
 **Accounts.** A page belongs to one account. Its database, its outbox and its lock are named
 after the user id, and its requests carry that account's token and no cookie. Signing out marks
