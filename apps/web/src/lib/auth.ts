@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { inferAdditionalFields } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
 import { z } from 'zod';
@@ -14,6 +15,13 @@ const ACTIVE_KEY = 'bounce-active-account';
 /** Set in the tab when the next page load is a change of account, to say so once. */
 export const SWITCHED_KEY = 'bounce-account-switched';
 
+function sessionKey(key: string) {
+  // Bundled development apps share https://localhost across worktrees; their servers do not.
+  return Capacitor.isNativePlatform() && import.meta.env.BOUNCE_DEV_SERVER_URL
+    ? `${key}:${getServerUrl()}`
+    : key;
+}
+
 const signedInUserSchema = z.object({ id: z.string().min(1), name: z.string(), email: z.string() });
 const accountSchema = z.object({ user: signedInUserSchema, token: z.string().min(1) });
 
@@ -23,14 +31,14 @@ export type Account = z.infer<typeof accountSchema>;
 
 function read<T extends z.ZodType>(key: string, schema: T): z.infer<T> | null {
   try {
-    const parsed = schema.safeParse(JSON.parse(localStorage.getItem(key) ?? ''));
+    const parsed = schema.safeParse(JSON.parse(localStorage.getItem(sessionKey(key)) ?? ''));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
 }
 
-const activeToken = () => localStorage.getItem(TOKEN_KEY);
+const activeToken = () => localStorage.getItem(sessionKey(TOKEN_KEY));
 const activeUser = () => read(USER_KEY, signedInUserSchema);
 
 /**
@@ -40,7 +48,7 @@ const activeUser = () => read(USER_KEY, signedInUserSchema);
 const TAB_KEY = 'bounce-tab-account';
 
 function tabUserId() {
-  const userId = sessionStorage.getItem(TAB_KEY);
+  const userId = sessionStorage.getItem(sessionKey(TAB_KEY));
   // Signed out since, in this tab or another.
   return userId && getAccounts().some(({ user }) => user.id === userId) ? userId : null;
 }
@@ -60,10 +68,12 @@ function accountNumbers() {
     numbers[user.id] = ++last;
     added = true;
   }
-  if (added) localStorage.setItem(NUMBERS_KEY, JSON.stringify(numbers));
+  if (added) localStorage.setItem(sessionKey(NUMBERS_KEY), JSON.stringify(numbers));
   return numbers;
 }
 
+// The Android app has no address bar to read one from, and nothing to bookmark.
+const numbersAddresses = () => !Capacitor.isNativePlatform();
 const NUMBERED = /^\/u\/(\d+)(?=[/?#]|$)/;
 const prefixFor = (userId: string) => `/u/${accountNumbers()[userId]}`;
 
@@ -77,7 +87,7 @@ export function accountPath(userId: string, path = '/') {
   const plain = path.replace(NUMBERED, '') || '/';
   // One leading slash: `//host` would be another site, and what follows a number can start so.
   const rest = `/${plain.replace(/^[/\\]+/, '')}`;
-  return getAccounts().length > 1 ? prefixFor(userId) + rest : rest;
+  return numbersAddresses() && getAccounts().length > 1 ? prefixFor(userId) + rest : rest;
 }
 
 /**
@@ -89,7 +99,7 @@ export function accountPath(userId: string, path = '/') {
  */
 function resolvePage(): { userId: string | null; prefix: string } {
   const url = new URL(window.location.href);
-  const numbered = NUMBERED.exec(url.pathname);
+  const numbered = numbersAddresses() ? NUMBERED.exec(url.pathname) : null;
   if (numbered) url.pathname = url.pathname.slice(numbered[0].length) || '/';
   const signedIn = (userId: string | undefined) =>
     getAccounts().find(({ user }) => user.id === userId)?.user.id;
@@ -122,9 +132,10 @@ function resolvePage(): { userId: string | null; prefix: string } {
   }
   // A new tab on the account last used has nothing to change on the device.
   if (userId && userId !== tab) activateAccount(userId);
-  if (userId) sessionStorage.setItem(TAB_KEY, userId);
+  if (userId) sessionStorage.setItem(sessionKey(TAB_KEY), userId);
 
-  const prefix = userId && (named || getAccounts().length > 1) ? prefixFor(userId) : '';
+  const prefix =
+    userId && numbersAddresses() && (named || getAccounts().length > 1) ? prefixFor(userId) : '';
   url.pathname = prefix + url.pathname;
   if (url.href !== window.location.href) {
     window.history.replaceState(window.history.state, '', url);
@@ -175,7 +186,7 @@ export function getAccounts(): Account[] {
   const user = activeUser();
   const token = activeToken();
   // An older build ended or replaced the session this one had in use, and with it the account.
-  const marked = localStorage.getItem(ACTIVE_KEY);
+  const marked = localStorage.getItem(sessionKey(ACTIVE_KEY));
   if (marked && (!token || user?.id !== marked)) {
     accounts = accounts.filter((account) => account.user.id !== marked);
   }
@@ -190,22 +201,22 @@ export function getAccounts(): Account[] {
 
 function writeAccounts(accounts: Account[]) {
   if (accounts.length > 0) {
-    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+    localStorage.setItem(sessionKey(ACCOUNTS_KEY), JSON.stringify(accounts));
   } else {
-    localStorage.removeItem(ACCOUNTS_KEY);
+    localStorage.removeItem(sessionKey(ACCOUNTS_KEY));
   }
 }
 
 function writeActive(account: Account) {
-  localStorage.setItem(TOKEN_KEY, account.token);
-  localStorage.setItem(USER_KEY, JSON.stringify(account.user));
-  localStorage.setItem(ACTIVE_KEY, account.user.id);
+  localStorage.setItem(sessionKey(TOKEN_KEY), account.token);
+  localStorage.setItem(sessionKey(USER_KEY), JSON.stringify(account.user));
+  localStorage.setItem(sessionKey(ACTIVE_KEY), account.user.id);
 }
 
 function clearActive() {
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(USER_KEY);
-  localStorage.removeItem(ACTIVE_KEY);
+  localStorage.removeItem(sessionKey(TOKEN_KEY));
+  localStorage.removeItem(sessionKey(USER_KEY));
+  localStorage.removeItem(sessionKey(ACTIVE_KEY));
 }
 
 function saveAccount(account: Account, activate: boolean) {
@@ -248,7 +259,7 @@ export function getSignedInUser(): SignedInUser | null {
 export function activateAccount(userId: string): boolean {
   const account = getAccounts().find(({ user }) => user.id === userId);
   if (!account) return false;
-  sessionStorage.setItem(TAB_KEY, userId);
+  sessionStorage.setItem(sessionKey(TAB_KEY), userId);
   // Written to the list first: making it the session in use must not drop the one it replaces.
   writeAccounts(getAccounts());
   writeActive(account);
@@ -287,7 +298,7 @@ export function reorderAccounts(userIds: string[]) {
   }
   for (const userId of displaced) numbers[userId] = ++last;
   writeAccounts(ordered);
-  localStorage.setItem(NUMBERS_KEY, JSON.stringify(numbers));
+  localStorage.setItem(sessionKey(NUMBERS_KEY), JSON.stringify(numbers));
   followAccountNumber();
 }
 
@@ -296,7 +307,7 @@ export function reorderAccounts(userIds: string[]) {
  * or in another tab. The page stays as it is: only the number in the address bar changes.
  */
 export function followAccountNumber() {
-  if (!pageUserId || pageAccountGone()) return;
+  if (!numbersAddresses() || !pageUserId || pageAccountGone()) return;
   if (!prefix && getAccounts().length < 2) return;
   const next = prefixFor(pageUserId);
   if (next === prefix) return;
@@ -355,7 +366,9 @@ export function clearAuthToken() {
 }
 
 /** Blocks new writes until a fresh sign-in and marks local data for cleanup in other tabs. */
-export const removedKey = (userId: string) => `bounce-account-removed:${userId}`;
+export const removedKey = (userId: string) =>
+  // The id comes last, for `finishSignOuts` to read it back.
+  `${sessionKey('bounce-account-removed')}:${userId}`;
 
 // Signing in can reuse the same files a sign-out is deleting. Serialize publication of
 // the new session with cleanup, including cleanup by a tab that held the database open.
@@ -371,7 +384,7 @@ const EXPIRED_KEY = 'bounce-expired-user';
  */
 export function endExpiredSession() {
   const id = getSignedInUser()?.id;
-  if (id) localStorage.setItem(EXPIRED_KEY, id);
+  if (id) localStorage.setItem(sessionKey(EXPIRED_KEY), id);
   clearAuthToken();
   const { search, hash } = window.location;
   const params = new URLSearchParams({ redirect: currentPath() + search });
@@ -380,7 +393,7 @@ export function endExpiredSession() {
 
 /** The account whose session expired before this sign-in, read once. */
 export function takeExpiredUser(): string | null {
-  const key = EXPIRED_KEY;
+  const key = sessionKey(EXPIRED_KEY);
   const id = localStorage.getItem(key);
   localStorage.removeItem(key);
   return id;
@@ -421,14 +434,14 @@ export const authClient = createAuthClient({
             localStorage.removeItem(removedKey(user.id));
             saveAccount({ user, token }, true);
             // The load that follows is this tab's, as the account that just signed in.
-            sessionStorage.setItem(TAB_KEY, user.id);
+            sessionStorage.setItem(sessionKey(TAB_KEY), user.id);
             pageUserId ??= user.id;
           });
         } else {
           // Kept in the list first, since the keys below are about to name someone else.
           writeAccounts(getAccounts());
           clearActive();
-          localStorage.setItem(TOKEN_KEY, token);
+          localStorage.setItem(sessionKey(TOKEN_KEY), token);
         }
         return;
       }
@@ -441,7 +454,7 @@ export const authClient = createAuthClient({
       if (!current) return;
       const user = (session && userOf(context.data)) || getSignedInUser();
       if (!user) {
-        if (token) localStorage.setItem(TOKEN_KEY, token);
+        if (token) localStorage.setItem(sessionKey(TOKEN_KEY), token);
         return;
       }
       if (pageUserId && user.id !== pageUserId) return;

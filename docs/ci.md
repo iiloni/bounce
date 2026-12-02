@@ -11,18 +11,17 @@ shards as it grows. The API and container unit tests run once, on the first mobi
 Playwright logs each test's result and duration. Mobile E2E emulates Android in Chromium.
 
 The required check is **`validation`**. For a code PR, it requires `merge on pass`, passing
-checks, and passing results for both E2E projects. On a label change,
+checks and a native Android build, and passing results for both E2E projects. On a label change,
 CI can reuse those results from a completed run on the same PR and exact merge commit.
 The gate verifies current approval when it reuses results. A PR with only `run e2e` still
 has a failing `validation` check after successful E2E, with a message that approval is
 required. A PR with neither label also has a failing `validation` check; its ordinary
 `check` job still reports whether development checks passed. Skipped E2E jobs do not satisfy
 the gate. Main pushes and manual CI requests run the full suite, unless a run on the exact commit
-already passed (`scripts/wait-for-ci.ts`). There is no release workflow or native Android
-build yet.
+already passed (`scripts/wait-for-ci.ts`). There is no release workflow yet.
 
-A change confined to documentation is the exception: it runs `check` and skips E2E, on
-its PR and on the push to `main` that follows. See
+A change confined to documentation is the exception: it runs `check` and skips E2E and the
+Android build, on its PR and on the push to `main` that follows. See
 [Documentation-only changes](#documentation-only-changes).
 
 Optional [AI code review](ai-reviews.md) is requested separately with the `ai review`
@@ -57,7 +56,7 @@ owner in GitHub's settings; agents do not change it.
 The protection is in **Settings → Rules → Rulesets**, as an active **PR Checks** ruleset with
 an empty bypass list. Leave **Require branches to be up to date before merging** off.
 
-`validation` covers `check`, `e2e (desktop)` and `e2e (android)`. Requiring only E2E jobs
+`validation` covers `check`, `android build`, `e2e (desktop)` and `e2e (android)`. Requiring only E2E jobs
 is insufficient because GitHub accepts conditionally skipped jobs as successful checks.
 See [required-check behavior](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
 and [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets).
@@ -220,6 +219,14 @@ unchanged base revision with the same browser and targeted cases before treating
 pre-existing. Record the commit, actual browser version, tested cases and results when
 establishing a Bounce baseline.
 
+## Native Android build
+
+For code changes, `android build` syncs and compiles the dev, stable and preview debug APKs on one
+runner with JDK 21 and SDK 36, and runs each flavor's Robolectric tests. It caches Gradle, and uses
+no emulator, signing key or secret. `validation` requires it, and documentation changes skip it.
+The E2E `android` project is still Chromium with a phone viewport. [android.md](android.md) says
+what to check on a device.
+
 ## Documentation-only changes
 
 A change needs no E2E when every file it touches is one the app, its image and its tests
@@ -242,6 +249,7 @@ For such a change:
   is still required, because it records approval, so an unlabeled documentation PR fails
   `validation` like any other.
 - `run e2e` still starts the full suite, and `validation` then waits for it.
+- The Android build is skipped.
 - The push to `main` skips E2E as well. That run is green without being a full pass.
   Manual CI requests and merge groups always run everything.
 

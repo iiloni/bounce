@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- sRGB equivalent of the web app canvas in styles.css. -->
+    <color name="splashBackground">#F6F3ED</color>
+    <!-- Neutral placeholders until Bounce has a brand. -->
+    <color name="accent">#8A857D</color>
+    <color name="splashGlow">#8A857D</color>
+    <color name="launcherBackground">#F6F3ED</color>
+    <color name="launcherMark">#8A857D</color>
+</resources>

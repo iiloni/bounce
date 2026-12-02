@@ -2,13 +2,17 @@ import { createFileRoute, redirect } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { toast } from 'sonner';
 import { AppShell } from '@/components/AppShell/AppShell';
+import { GpuWarmup } from '@/components/GpuWarmup/GpuWarmup';
 import { arrivedBySwitching, followAccountChanges } from '@/lib/accounts';
 import { getAuthToken, getSignedInUser } from '@/lib/auth';
 import { answerAccountQueries, syncPush } from '@/lib/push';
+import { needsServerUrl } from '@/lib/serverUrl';
 import { watchUpdates } from '@/lib/updates';
 
 export const Route = createFileRoute('/_app')({
   beforeLoad: ({ location }) => {
+    if (needsServerUrl())
+      throw redirect({ to: '/setup', search: { redirect: location.href }, hash: location.hash });
     if (!getAuthToken()) throw redirect({ to: '/login', search: { redirect: location.href } });
   },
   component: App,
@@ -26,5 +30,10 @@ function App() {
     const user = getSignedInUser();
     if (user && arrivedBySwitching()) toast(`Switched to ${user.name || user.email}`);
   }, []);
-  return <AppShell />;
+  return (
+    <>
+      <AppShell />
+      <GpuWarmup />
+    </>
+  );
 }

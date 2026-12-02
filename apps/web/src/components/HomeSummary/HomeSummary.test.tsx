@@ -8,6 +8,9 @@ const collections = vi.hoisted(() => ({
   home: undefined as Home | undefined,
   isLoading: false,
 }));
+const launch = vi.hoisted(() => ({ localRows: true, ready: vi.fn() }));
+vi.mock('@/lib/launchScreen', () => ({ useLaunchScreenReady: launch.ready }));
+vi.mock('@/lib/localRows', () => ({ useLocalRowsReady: () => launch.localRows }));
 vi.mock('@/lib/collections', () => ({ useHome: () => collections }));
 vi.mock('@/components/CategoryList/CategoryList', () => ({ CategoryList: () => null }));
 vi.mock('@/components/TrackerList/TrackerList', () => ({
@@ -27,6 +30,8 @@ const home: Home = {
 beforeEach(() => {
   collections.home = undefined;
   collections.isLoading = false;
+  launch.localRows = true;
+  launch.ready.mockClear();
   updateSyncStatus({ offline: false, signedOut: false, incompatibility: null });
 });
 
@@ -48,4 +53,18 @@ it('says it is loading until the first sync, unless there is no connection to wa
   updateSyncStatus({ offline: true });
   rerender(<HomeSummary />);
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
+});
+
+it('holds the launch screen until the device’s rows are on the page', () => {
+  launch.localRows = false;
+  const { rerender } = render(<HomeSummary />);
+  expect(launch.ready).toHaveBeenLastCalledWith(false);
+  // The device has none, and the server's are on their way.
+  launch.localRows = true;
+  collections.isLoading = true;
+  rerender(<HomeSummary />);
+  expect(launch.ready).toHaveBeenLastCalledWith(false);
+  collections.home = home;
+  rerender(<HomeSummary />);
+  expect(launch.ready).toHaveBeenLastCalledWith(true);
 });

@@ -7,11 +7,13 @@ const bob: Account = { user: { id: 'bob', name: '', email: 'bob@example.com' }, 
 const KEY = 'AQID';
 
 const mocks = vi.hoisted(() => ({
+  native: false,
   accounts: [] as Account[],
   save: vi.fn(),
   remove: vi.fn(),
   test: vi.fn(),
 }));
+vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
 vi.mock('./auth', () => ({
   getAccounts: () => mocks.accounts,
   getSignedInUser: () => mocks.accounts[0]?.user ?? null,
@@ -101,6 +103,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.native = false;
   localStorage.clear();
   mocks.accounts = [ada, bob];
   mocks.save.mockResolvedValue({ ok: true });
@@ -285,6 +288,24 @@ describe('turning notifications on and off', () => {
     vi.stubGlobal('navigator', { ...navigator, userAgent: 'iPhone', standalone: false });
     await refreshPushState();
     await vi.waitFor(() => expect(result.current).toBe('needs-install'));
+  });
+});
+
+describe('the Android app', () => {
+  it('offers no Web Push and leaves the browser’s push alone', async () => {
+    const { pushManager, show } = browser();
+    mocks.native = true;
+    const close = show({ trackerId: null, userId: 'bob' });
+    localStorage.setItem('bounce-push:ada', 'true');
+    const { result } = renderHook(() => usePushState());
+    await syncPush();
+    await vi.waitFor(() => expect(result.current).toBe('unsupported'));
+    await leavePush(bob);
+    await expect(enablePush()).rejects.toThrow('cannot receive');
+    expect(pushManager.subscribe).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.remove).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
   });
 });
 

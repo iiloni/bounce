@@ -41,6 +41,7 @@ import { getAuthToken, removedKey, resolveSignedInUser } from './auth';
 import { CompatibilityError } from './compatibility';
 import { StayError } from './leavePage';
 import { registerLocalData } from './localData';
+import { trackLocalRows } from './localRows';
 import { createOnlineDetector, openLocalDatabase, openOutbox, outboxName } from './localStore';
 import { OutboxLeader } from './outboxLeader';
 import { getServerUrl } from './serverUrl';
@@ -94,11 +95,12 @@ const persistence = database?.persistence ?? memoryOnly;
  * kept apart from it and are still sent.
  */
 function persisted<TOptions extends object>(options: TOptions, schemaVersion: number): TOptions {
-  return persistedCollectionOptions({
+  const wrapped = persistedCollectionOptions({
     ...(options as PersistedSyncWrappedOptions<object, string | number>),
     persistence,
     schemaVersion,
-  }) as unknown as TOptions;
+  });
+  return (database ? trackLocalRows(wrapped) : wrapped) as unknown as TOptions;
 }
 
 const shapeOptions = (shape: string) => ({

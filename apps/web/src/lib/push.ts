@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { z } from 'zod';
 import { api } from './api';
 import { type Account, getAccounts, getSignedInUser } from './auth';
@@ -10,6 +11,7 @@ import { createStore } from './store';
  *
  * - `needs-install`: iOS only allows push to a web app added to the Home Screen.
  * - `unsupported`: no push in this browser, or no service worker (the dev server has none).
+ *   The Android app is one too: its WebView has no Web Push, and it will ring its own alarms.
  * - `blocked`: the user turned notifications down in the browser or for the app.
  */
 export type PushState = 'needs-install' | 'unsupported' | 'blocked' | 'off' | 'on';
@@ -65,9 +67,11 @@ async function registration() {
   return (await navigator.serviceWorker.getRegistration().catch(() => undefined)) ?? null;
 }
 
-const supported = () => 'PushManager' in window && 'Notification' in window;
+const supported = () =>
+  !Capacitor.isNativePlatform() && 'PushManager' in window && 'Notification' in window;
 
 async function detect(): Promise<PushState> {
+  if (Capacitor.isNativePlatform()) return 'unsupported';
   if (isIos() && !isInstalled()) return 'needs-install';
   if (!supported()) return 'unsupported';
   const worker = await registration();
@@ -213,6 +217,7 @@ export function disablePush() {
  * answers must not hold up leaving. The accounts that stay keep ringing.
  */
 export function leavePush(account: Account) {
+  if (!supported()) return Promise.resolve();
   const { id } = account.user;
   const wanted = deviceWantsPush();
   localStorage.removeItem(pushEnabledKey(id));
@@ -261,6 +266,7 @@ export function leavePush(account: Account) {
 
 /** For a sign-out that knows no account to leave: the browser stops taking anyone's pushes. */
 export async function dropPushSubscription() {
+  if (!supported()) return;
   const subscription = await (await registration())?.pushManager.getSubscription();
   await subscription?.unsubscribe().catch(() => {});
   localStorage.removeItem(OWNERS_KEY);

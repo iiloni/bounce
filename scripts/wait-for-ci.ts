@@ -24,7 +24,7 @@ const jobsSchema = z.object({
   ),
 });
 export const e2eJobs = ['e2e (desktop)', 'e2e (android)'] as const;
-export const requiredJobs = ['check', ...e2eJobs] as const;
+export const requiredJobs = ['check', 'android build', ...e2eJobs] as const;
 
 type ReadJobs = (runId: number) => Promise<unknown>;
 

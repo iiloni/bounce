@@ -3,13 +3,14 @@
 Bounce is a self-hosted, offline-first tracker for recurring chores and maintenance. It is a
 companion to [Catch](https://github.com/iiloni/catch) (notes) and
 [Throw](https://github.com/iiloni/throw) (projects): the same design language and stack, with
-its own repository, server, accounts and data. It ships as a web app and an installable PWA; a
-Capacitor Android app from the same code comes later.
+its own repository, server, accounts and data. It ships as a web app and an installable PWA, with a
+Capacitor Android app from the same code.
 
 Read `docs/spec.md` before building a feature: it says what the product is and what is out
 of scope. Read `docs/decisions/` and `docs/data-model.md` before changing architecture. If a
 decision or the spec no longer holds, update it in the same change rather than working around
-it. Read `docs/sync.md` before adding or changing a synced collection.
+it. Read `docs/sync.md` before adding or changing a synced collection, and `docs/android.md` before
+changing the Android app.
 
 ## What exists
 
@@ -24,6 +25,10 @@ Six collections sync: `homes`, whose time zone can be edited, `categories`, `tag
 has a SQLite database and an outbox per account, and the sync indicator (`docs/sync.md`). The app
 is a PWA that opens offline and offers updates.
 
+The Android app is the same web app in a Capacitor shell (`docs/android.md`), with a native SQLite
+database, `/setup` for the server's address, and placeholder icons. It has no notifications, app
+updates or release builds.
+
 The time engine is in `packages/shared/src/engine`: schedules, occurrences, windows, tracker
 state, completion targets and Home Freshness % (ADRs 0003 to 0006). Completions are judged with it
 on both sides, by `lib/completions.ts` of the server and of the web app.
@@ -35,23 +40,24 @@ category and its tags have operations (`lib/trackers.ts`, `lib/tags.ts`) and no 
 Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` keeps each user's
 browser subscriptions, and `lib/push.ts` subscribes the device for every account signed in on it and
 takes an account off as it signs out. The service worker shows a message and opens its account.
-The account page can turn notifications on and send a test; nothing sends a reminder yet.
+The account page can turn notifications on and send a test; nothing sends a reminder yet. The
+Android app has no Web Push and does not offer it.
 
 The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of the collections,
 `completion_tombstones`, `push_subscriptions` and `push_keys`. There are no reminders or user
-settings, no search and no Android project. Update this section as those land, rather than
-describing what is planned.
+settings and no search. Update this section as those land, rather than describing what is planned.
 
 ## Layout
 
 | Path | What lives there |
 | --- | --- |
 | `apps/web` | Vite + React SPA, TanStack Router (file routes in `src/routes`), Tailwind v4. |
+| `apps/web/android` | The Capacitor Android project, with a source set per channel. |
 | `apps/server` | Hono API on Node, Drizzle (Postgres). Serves the built web app in production. |
 | `packages/shared` | Zod schemas, types and pure helpers used by both apps. Exported as TypeScript source (no build step). |
 | `e2e` | Playwright tests that drive the real app against the dev stack. |
 | `scripts` | Development stacks, worktrees and the CI gate, with their tests. |
-| `docs` | The spec, decisions, data model, and the sync, CI and review guides. |
+| `docs` | The spec, decisions, data model, and the sync, Android, CI and review guides. |
 
 ## Names
 
@@ -80,6 +86,7 @@ checkout's stack. Never hard-code container or project names.
 - `./scripts/dev.sh check`: lint, typecheck, unit tests, build. **Must pass before you finish.**
 - `./scripts/dev.sh e2e <file> [--grep <pattern>]`: targeted Playwright tests
   against this worktree's stack. Select the affected specs or cases; see the E2E policy below.
+- `./scripts/dev.sh android [--static] [--usb]`: install Bounce Dev on a phone or emulator.
 - `./scripts/dev.sh generate`: create a migration after editing `apps/server/src/db/schema.ts`.
   Commit the generated SQL, snapshot and journal.
 - `./scripts/dev.sh production-smoke`: build and boot a disposable production image, and use it
@@ -338,8 +345,11 @@ a shared package: the apps release independently.
   stack. CI's `check` job skips them; the stack's own `./scripts/dev.sh test` runs them.
 - A shard count in `ci.yml` can change freely. Each E2E project's result is reported by its
   `e2e (<project>)` job, whose name the CI reuse scripts look for.
-- `scripts/worktree-processes.sh` stops Android live-reload sessions, which nothing starts
-  until the Android project exists.
+- `lib/localStore.ts` makes one `SQLiteConnection` per page on Android. A second one's consistency
+  check would close the first's databases.
+- On Android a route that reads rows holds the launch screen (`holdsLaunchScreen`), and an overlay
+  that is not in the URL closes on Back through `useBackHandler`.
+- `ResumeRepaint.java` is Throw's. Keep it a copy, so that its fixes carry over.
 
 ## Shipping and operating
 

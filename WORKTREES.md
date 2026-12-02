@@ -135,9 +135,8 @@ removes the checkout. Pulled images such as Postgres and Electric are shared and
 branch is kept unless `--delete-branch` is given, which uses a non-forced `git branch -d`,
 so unmerged work is never deleted.
 
-Host processes are `cap run android` live-reload sessions and their children. Bounce has no
-Android app yet, so nothing starts one, but the cleanup is in place and tested. Removal and
-`./scripts/dev.sh down` or `destroy` interrupt them as Ctrl+C would, then terminate and
+Host processes are `cap run android` live-reload sessions (`./scripts/dev.sh android`) and their
+children. Removal and `./scripts/dev.sh down` or `destroy` interrupt them as Ctrl+C would, then terminate and
 finally kill what is left; removal stops if any are still running. Shells, editors and agents
 working in the checkout are left alone, as is everything the command runs under. This needs
 Linux's `/proc`.

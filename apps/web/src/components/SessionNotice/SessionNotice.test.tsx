@@ -5,11 +5,15 @@ import { updateSyncStatus } from '@/lib/syncStatus';
 import { SessionNotice } from './SessionNotice';
 
 const mocks = vi.hoisted(() => ({
+  native: false,
+  checkCompatibility: vi.fn(),
   endExpiredSession: vi.fn(),
   prepareToLeavePage: vi.fn(),
   reloadForWebUpdate: vi.fn(),
   updates: { target: null, reloading: false, error: null as string | null },
 }));
+vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
+vi.mock('@/lib/compatibility', () => ({ checkCompatibility: mocks.checkCompatibility }));
 vi.mock('@/lib/auth', () => ({ endExpiredSession: mocks.endExpiredSession }));
 vi.mock('@/lib/leavePage', async (original) => ({
   ...(await original<typeof import('@/lib/leavePage')>()),
@@ -22,6 +26,8 @@ vi.mock('@/lib/webUpdates', () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.native = false;
+  mocks.checkCompatibility.mockResolvedValue(undefined);
   mocks.prepareToLeavePage.mockResolvedValue(undefined);
   mocks.updates = { target: null, reloading: false, error: null };
   updateSyncStatus({ signedOut: false, incompatibility: null });
@@ -67,4 +73,19 @@ it('says which side is out of date, before anything about the session', () => {
   render(<SessionNotice />);
   expect(screen.getByRole('alert')).toHaveTextContent('newer than the Bounce server');
   expect(screen.getByRole('alert')).toHaveTextContent('Connect and try again.');
+});
+
+it('asks for a newer Android app, which no reload brings', async () => {
+  mocks.native = true;
+  updateSyncStatus({ incompatibility: 'client-too-old' });
+  render(<SessionNotice />);
+  expect(screen.getByRole('alert')).toHaveTextContent('Install a newer version');
+  expect(screen.queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
+  mocks.checkCompatibility.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  const check = screen.getByRole('button', { name: 'Check again' });
+  fireEvent.click(check);
+  expect(check).toBeDisabled();
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Could not reach'));
+  expect(mocks.checkCompatibility).toHaveBeenCalledWith(true);
+  expect(mocks.reloadForWebUpdate).not.toHaveBeenCalled();
 });

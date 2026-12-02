@@ -1,8 +1,15 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { BottomSheet } from './BottomSheet';
+
+const back = vi.hoisted(() => ({ press: null as (() => void) | null }));
+vi.mock('@/lib/backButton', () => ({
+  useBackHandler: (active: boolean, onBack: () => void) => {
+    back.press = active ? onBack : null;
+  },
+}));
 
 beforeEach(() => {
   // jsdom has no media queries: every device is a phone with motion.
@@ -46,4 +53,14 @@ it('closes from its button', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Open' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+});
+
+it('closes on Android’s back gesture, which it then leaves alone', async () => {
+  render(<Example />);
+  expect(back.press).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  await screen.findByRole('dialog');
+  act(() => back.press?.());
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(back.press).toBeNull();
 });

@@ -40,6 +40,11 @@ test('signing in again returns to the page that was asked for', async ({ page })
   });
 });
 
+test('the web app has no server to choose', async ({ page }) => {
+  await page.goto('/setup');
+  await expect(page).toHaveURL(/\/login/, { timeout: APP_LOAD_TIMEOUT });
+});
+
 test('a session the server ended asks to sign in again, and returns to its page', async ({
   page,
 }) => {

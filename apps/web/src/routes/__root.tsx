@@ -1,8 +1,17 @@
-import { createRootRoute, type ErrorComponentProps, Outlet } from '@tanstack/react-router';
+import {
+  createRootRoute,
+  type ErrorComponentProps,
+  Outlet,
+  useRouterState,
+} from '@tanstack/react-router';
 import { MotionConfig } from 'motion/react';
 import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { useBackButton } from '@/lib/backButton';
+import { useKeyboardTracking } from '@/lib/keyboard';
+import { useLaunchScreenReady } from '@/lib/launchScreen';
+import { useSystemBarsStyle } from '@/lib/systemBars';
 
 export const Route = createRootRoute({
   component: Root,
@@ -10,6 +19,7 @@ export const Route = createRootRoute({
 });
 
 function RootError({ error, reset }: ErrorComponentProps) {
+  useLaunchScreenReady(true);
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center gap-3 p-4 text-center">
       <h1 className="font-bold text-2xl">Something went wrong</h1>
@@ -25,6 +35,16 @@ function RootError({ error, reset }: ErrorComponentProps) {
 const toastOffset = { top: 'calc(var(--safe-top) + 0.5rem)' };
 
 function Root() {
+  useBackButton();
+  useSystemBarsStyle();
+  useKeyboardTracking();
+  const launchReady = useRouterState({
+    select: (state) =>
+      state.status === 'idle' &&
+      state.resolvedLocation !== undefined &&
+      !state.matches.some((match) => match.staticData.holdsLaunchScreen),
+  });
+  useLaunchScreenReady(launchReady);
   return (
     <MotionConfig reducedMotion="user">
       <TooltipProvider>

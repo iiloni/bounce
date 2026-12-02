@@ -15,7 +15,7 @@ import '@/lib/collections';
 /** What every signed-in page shows around its own content. */
 export function AppShell() {
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col pt-[var(--safe-top)] pr-[max(1rem,var(--safe-right))] pb-[calc(var(--safe-bottom)+1.5rem)] pl-[max(1rem,var(--safe-left))]">
+    <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col pt-[var(--safe-top)] pr-[max(1rem,var(--safe-right))] pb-[calc(max(var(--safe-bottom),var(--keyboard))+1.5rem)] pl-[max(1rem,var(--safe-left))]">
       <header className="flex items-center gap-1 py-2">
         <Link
           to="/"
