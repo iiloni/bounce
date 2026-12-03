@@ -87,8 +87,8 @@ the cached push keys and works out every reminder again.
 The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of the collections,
 `completion_tombstones`, `push_subscriptions` and `push_keys`. A Bounce, a tap that satisfies
 nothing and an Undo each have their own haptic (`lib/haptics.ts`) and short WebAudio sound
-(`lib/sound.ts`), played by `lib/bounce.ts` from the tap alone, never for a completion that syncs
-in. The sound follows the user's `sound` setting (Appearance's Sound), and the Android app is quiet
+(`lib/sound.ts`), played by `feel` (`lib/feedback.ts`) from the taps on Pulse and in a tracker's
+detail alone, never for a completion that syncs in. The sound follows the user's `sound` setting (Appearance's Sound), and the Android app is quiet
 on silent or vibrate (`RingerModePlugin`). Nothing reads `snoozeMinutes` or `reminderTimes` of the
 user settings yet, and there is no search. Update this section as those land, rather than describing what is planned.
 

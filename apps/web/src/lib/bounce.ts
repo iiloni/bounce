@@ -1,10 +1,8 @@
 import { dateInZone, type Tracker } from '@bounce/shared';
 import { toast } from 'sonner';
 import { complete, homeZone, outcomeOf, removeCompletion } from './completions';
-import { haptics } from './haptics';
+import { feel } from './feedback';
 import { shortDate } from './pulse';
-import { type Cue, playSound } from './sound';
-import { soundOn } from './userSettings';
 
 /** Long enough to reach Undo after the card has gone. */
 export const BOUNCE_TOAST_MS = 6000;
@@ -12,15 +10,6 @@ export const BOUNCE_TOAST_MS = 6000;
 /** A second tap this soon is the same tap again, landing on a card on its way out. */
 const REPEAT_TAP_MS = 1000;
 const lastTaps = new Map<string, number>();
-
-/**
- * The haptic and the sound of something the user did on this device. Only taps call it: a
- * completion that syncs in, from another device or on load, is never felt or heard.
- */
-function feel(cue: Cue) {
-  haptics[cue]();
-  playSound(cue, soundOn());
-}
 
 /**
  * One-tap Bounce: logs the tracker as done now, at once and offline too, and offers Undo and a
