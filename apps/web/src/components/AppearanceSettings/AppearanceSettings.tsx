@@ -36,7 +36,7 @@ export function AppearanceSettings() {
         <SettingsRow
           icon={Volume2}
           label="Sound"
-          description="A short chime when you bounce or undo"
+          description="A short sound when you bounce or undo"
         >
           <Switch
             aria-label="Sound"

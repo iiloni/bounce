@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { SECOND_STRIKE_S } from './sound';
 
 type Effect = 'tick' | 'light' | 'medium' | 'success' | 'warning' | 'threshold';
 
@@ -22,6 +23,16 @@ function perform(effect: Effect, vibration?: number | number[]) {
 }
 
 /**
+ * Two effects, the second `gapS` after the first, in step with a sound's two strikes. A browser
+ * vibrates the pair as one pattern: on for `pulses[0]` ms, off until the gap, on for `pulses[1]`.
+ */
+function performTwice([first, second]: [Effect, Effect], gapS: number, pulses: [number, number]) {
+  const gapMs = Math.round(gapS * 1000);
+  perform(first, [pulses[0], gapMs - pulses[0], pulses[1]]);
+  if (native) setTimeout(() => perform(second), gapMs);
+}
+
+/**
  * Haptics named by what happened, so components never choose raw strengths. Native ones use
  * the device's tuned effects and respect its touch feedback setting.
  */
@@ -38,10 +49,10 @@ export const haptics = {
   threshold: () => perform('threshold'),
   /** Something destructive, such as removing for good. */
   warning: () => perform('warning'),
-  /** A Bounce that satisfies an occurrence: the device's confirmation. */
-  bounce: () => perform('success'),
-  /** A tap that is logged but satisfies nothing, such as one before a calendar window. */
-  logged: () => perform('light'),
-  /** An Undo takes a Bounce back: the lightest tick, twice on the web to tell it apart. */
-  undo: () => perform('tick', [4, 50, 4]),
+  /** A Bounce that satisfies an occurrence: a tap, then the device's confirmation, as it sounds. */
+  bounce: () => performTwice(['light', 'success'], SECOND_STRIKE_S.bounce, [10, 14]),
+  /** A tap that is logged but satisfies nothing, such as one before a calendar window: one tap. */
+  logged: () => perform('light', 10),
+  /** An Undo takes a Bounce back: the lightest tick, twice, in step with its sound. */
+  undo: () => performTwice(['tick', 'tick'], SECOND_STRIKE_S.undo, [4, 4]),
 };

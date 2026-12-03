@@ -47,6 +47,11 @@ class Oscillator extends Node {
   }
 }
 
+/** A buffer of noise played once: the knock. */
+class Source extends Oscillator {
+  buffer: unknown = null;
+}
+
 class Gain extends Node {
   gain = new Param();
 }
@@ -54,6 +59,7 @@ class Gain extends Node {
 class Filter extends Node {
   type = '';
   frequency = new Param();
+  Q = new Param();
 }
 
 let contexts: FakeContext[] = [];
@@ -62,8 +68,10 @@ let resume: () => Promise<void>;
 class FakeContext {
   state: 'running' | 'suspended' | 'closed' = 'suspended';
   currentTime = 1;
+  sampleRate = 48_000;
   destination = new Node();
   oscillators: Oscillator[] = [];
+  sources: Source[] = [];
   gains: Gain[] = [];
   filters: Filter[] = [];
   options: unknown;
@@ -81,6 +89,15 @@ class FakeContext {
   createOscillator() {
     const node = new Oscillator();
     this.oscillators.push(node);
+    return node;
+  }
+  createBuffer(_channels: number, length: number) {
+    const samples = new Float32Array(length);
+    return { getChannelData: () => samples };
+  }
+  createBufferSource() {
+    const node = new Source();
+    this.sources.push(node);
     return node;
   }
   createGain() {
@@ -128,76 +145,94 @@ it('makes no audio at all while the user has sound off', async () => {
   expect(contexts).toEqual([]);
 });
 
-/** A note's settled pitch, after the flick up from where it was struck. */
+/** A tone's settled pitch, at the end of its sweep. */
 const settled = (oscillator: Oscillator | undefined) => pitch(oscillator).at(-1) ?? 0;
+/** The loudest a gain is ever set to. */
+const peak = (gain: Gain) => Math.max(...gain.gain.events.map(([, value]) => value));
+/** Each tone's fundamental: a tone has three harmonics, the fundamental first. */
+const fundamentals = (context: FakeContext) => context.oscillators.filter((_, i) => i % 3 === 0);
 
-it('rises a fourth to land on the tonic for a Bounce: a small win, kept quiet', async () => {
+it('rebounds twice for a Bounce, rising a fifth, each struck with a woody knock', async () => {
   const playSound = await load();
   playSound('bounce', true);
   await settle();
   const [context] = contexts;
   expect(context?.resume).toHaveBeenCalled();
-  // Two notes, each with the bar's overtone two octaves up.
-  const [first, firstOvertone, second, secondOvertone] = context!.oscillators;
-  expect(context!.oscillators).toHaveLength(4);
+  expect(context!.oscillators).toHaveLength(6);
+  const [first, second] = fundamentals(context!);
   expect(first!.type).toBe('sine');
-  expect(settled(second)! / settled(first)!).toBeCloseTo(4 / 3, 2);
-  expect(second!.started!).toBeGreaterThan(first!.started!);
-  expect(settled(firstOvertone)).toBe(settled(first) * 4);
-  expect(settled(secondOvertone)).toBe(settled(second) * 4);
-  // Each is struck a touch flat and springs up, as a bounce.
-  const [struck = 0, landed = 0] = pitch(first);
-  expect(struck).toBeLessThan(landed);
-  // The second note rings longest and loudest, and still quiet.
-  const peak = (gain: Gain | undefined) => gain?.gain.events[1]?.[1] ?? 0;
-  const peaks = context!.gains.map(peak);
-  expect(Math.max(...peaks)).toBe(peak(context!.gains[2]));
-  expect(Math.max(...peaks)).toBeLessThan(0.1);
-  expect(second!.stopped!).toBe(Math.max(...context!.oscillators.map((o) => o.stopped!)));
-  // Through a low-pass, so no overtone rings harsh.
-  const [filter] = context!.filters;
-  expect(filter!.type).toBe('lowpass');
-  expect(filter!.connected).toEqual([context!.destination]);
+  // Each dips as it lands, then springs up an octave.
+  const [struck = 0, dipped = 0, sprung = 0] = pitch(first);
+  expect(dipped).toBeLessThan(struck);
+  expect(sprung).toBe(struck * 2);
+  // The second a fifth above the first, 130 ms on.
+  expect(settled(second) / settled(first)).toBeCloseTo(3 / 2, 2);
+  expect(second!.started! - first!.started!).toBeCloseTo(0.13, 5);
+  // Its harmonics ring above it.
+  expect(pitch(context!.oscillators[1])[0]).toBe(struck * 2);
+  expect(pitch(context!.oscillators[2])[0]).toBe(struck * 3);
+  // A knock of band-passed noise with each strike.
+  expect(context!.sources.map(({ started }) => started)).toEqual([first!.started, second!.started]);
+  const bands = context!.filters.filter(({ type }) => type === 'bandpass');
+  expect(bands).toHaveLength(2);
+  expect(bands[0]!.frequency.value).toBe(1800);
+  // Quiet: nothing peaks at a tenth of full scale.
+  expect(Math.max(...context!.gains.map(peak))).toBeLessThan(0.1);
+  const [master] = context!.filters;
+  expect(master!.type).toBe('lowpass');
+  expect(master!.connected).toEqual([context!.destination]);
 });
 
-it('falls back down, muted, for Undo, and plays the first note alone for a tap that satisfies nothing', async () => {
+it('falls back down, muted, for Undo, and rebounds once for a tap that satisfies nothing', async () => {
   const playSound = await load();
-  playSound('undo', true);
-  await settle();
-  const [high, low] = contexts[0]!.oscillators;
-  // No overtone: two notes, falling.
-  expect(contexts[0]!.oscillators).toHaveLength(2);
-  expect(settled(low)).toBeLessThan(settled(high));
-  expect(low!.started!).toBeGreaterThan(high!.started!);
-
   playSound('bounce', true);
   await settle();
-  playSound('logged', true);
+  const [win] = fundamentals(contexts[0]!);
+  const bright = contexts[0]!.filters[0]!.frequency.value;
+
+  playSound('undo', true);
   await settle();
   // One context for the page.
   expect(contexts).toHaveLength(1);
-  const [, , win, , , , logged, overtone] = contexts[0]!.oscillators;
-  expect(contexts[0]!.oscillators).toHaveLength(8);
-  expect(settled(logged)).toBe(settled(win));
-  expect(settled(overtone)).toBe(settled(logged) * 4);
+  const [, , high, low] = fundamentals(contexts[0]!);
+  const [from = 0, to = 0] = pitch(high);
+  expect(to).toBe(from / 2);
+  expect(settled(low)).toBeLessThan(settled(high));
+  expect(low!.started! - high!.started!).toBeCloseTo(0.09, 5);
+  const muted = contexts[0]!.filters.filter(({ type }) => type === 'lowpass')[1]!;
+  expect(muted.frequency.value).toBeLessThan(bright);
+  // One softer knock.
+  expect(contexts[0]!.sources).toHaveLength(3);
+
+  playSound('logged', true);
+  await settle();
+  const logged = fundamentals(contexts[0]!).slice(4);
+  expect(logged).toHaveLength(1);
+  expect(pitch(logged[0])).toEqual(pitch(win));
+  expect(contexts[0]!.sources).toHaveLength(4);
 });
 
-it('lets go of each tone once it has rung, and of the device’s audio once idle', async () => {
+it('lets go of each tone and knock once it has rung, and of the device’s audio once idle', async () => {
   const playSound = await load();
   playSound('bounce', true);
   await settle();
   const context = contexts[0]!;
-  for (const oscillator of context.oscillators) oscillator.onended?.();
-  for (const node of [...context.oscillators, ...context.gains, ...context.filters])
+  for (const source of [...context.oscillators, ...context.sources]) source.onended?.();
+  for (const node of [
+    ...context.oscillators,
+    ...context.sources,
+    ...context.gains,
+    ...context.filters,
+  ])
     expect(node.disconnect).toHaveBeenCalled();
   expect(context.suspend).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(3000);
   expect(context.suspend).toHaveBeenCalled();
   // And takes it back at the next tap.
-  playSound('undo', true);
+  playSound('logged', true);
   await settle();
   expect(context.resume).toHaveBeenCalledTimes(2);
-  expect(context.oscillators).toHaveLength(6);
+  expect(context.oscillators).toHaveLength(9);
 });
 
 it('stays quiet, and never throws, where audio is missing or refused', async () => {
@@ -239,5 +274,5 @@ it('asks the Android app, and stays quiet on silent or vibrate', async () => {
 
   playSound('bounce', true);
   await settle();
-  expect(contexts[0]!.oscillators).toHaveLength(4);
+  expect(contexts[0]!.oscillators).toHaveLength(6);
 });

@@ -41,19 +41,27 @@ it('tells a Bounce, a tap that satisfies nothing and an Undo apart in a phone br
   haptics.bounce();
   haptics.logged();
   haptics.undo();
-  expect(vibrate.mock.calls).toEqual([[14], [8], [[4, 50, 4]]]);
+  // Two pulses in step with the sound's two strikes, 130 ms and 90 ms apart; one for a tap.
+  expect(vibrate.mock.calls).toEqual([[[10, 120, 14]], [10], [[4, 86, 4]]]);
 });
 
-it('and in the Android app, with its tuned effects', async () => {
+it('and in the Android app, with its tuned effects in step with the sound', async () => {
+  vi.useFakeTimers();
   const { haptics } = await load(true);
   haptics.bounce();
+  expect(mocks.perform.mock.calls).toEqual([[{ effect: 'light' }]]);
+  vi.advanceTimersByTime(130);
+  expect(mocks.perform.mock.calls).toEqual([[{ effect: 'light' }], [{ effect: 'success' }]]);
+  mocks.perform.mockClear();
   haptics.logged();
   haptics.undo();
+  vi.advanceTimersByTime(90);
   expect(mocks.perform.mock.calls).toEqual([
-    [{ effect: 'success' }],
     [{ effect: 'light' }],
     [{ effect: 'tick' }],
+    [{ effect: 'tick' }],
   ]);
+  vi.useRealTimers();
 });
 
 it('does nothing where vibration is missing, refused or not yet allowed', async () => {

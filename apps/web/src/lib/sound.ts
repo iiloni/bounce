@@ -3,43 +3,88 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 /** What the user just did, each with its own sound. They match the haptics of the same names. */
 export type Cue = 'bounce' | 'logged' | 'undo';
 
-/** One struck note: a mallet on a marimba's bar. */
-interface Note {
-  /** Seconds after the cue starts. */
-  at: number;
-  /** Hz once it settles. It is struck a touch flat and springs up to it, as a bounce. */
-  pitch: number;
-  /** Seconds until it has died away. */
-  decay: number;
-  /** Peak gain: quiet, under a tenth of full scale. */
-  gain: number;
-  /** The bar also rings two octaves up, briefly: its share of the peak, or 0 for none. */
-  overtone: number;
+/** A pitch's path as it rings: seconds after the strike, and the multiple of its pitch by then. */
+type Sweep = readonly (readonly [number, number])[];
+
+/** A tone that sweeps in pitch, or a knock of band-passed noise: a mallet on wood. */
+type Voice =
+  | { kind: 'tone'; at: number; pitch: number; gain: number; decay: number; sweep: Sweep }
+  | { kind: 'knock'; at: number; gain: number; decay: number };
+
+interface Sound {
+  /** Brightness above this is taken off. */
+  cutoff: number;
+  voices: Voice[];
 }
 
-const G5 = 784;
-const C6 = 1047;
+/** Seconds from a cue's first strike to its second, which its haptic follows (`lib/haptics.ts`). */
+export const SECOND_STRIKE_S = { bounce: 0.13, undo: 0.09 } as const;
 
-/** A cue is a few notes. G5 to C6 rises a fourth and lands on the tonic: a small win, resolved. */
-const CUES: Record<Cue, Note[]> = {
-  bounce: [
-    { at: 0, pitch: G5, decay: 0.12, gain: 0.05, overtone: 0.2 },
-    { at: 0.075, pitch: C6, decay: 0.4, gain: 0.07, overtone: 0.3 },
-  ],
-  // The win's first note alone: logged, though nothing was due yet.
-  logged: [{ at: 0, pitch: G5, decay: 0.16, gain: 0.05, overtone: 0.15 }],
-  // The win in reverse, quieter and without the bright overtone.
-  undo: [
-    { at: 0, pitch: C6, decay: 0.1, gain: 0.035, overtone: 0 },
-    { at: 0.07, pitch: G5, decay: 0.2, gain: 0.04, overtone: 0 },
-  ],
+const C4 = 262;
+const G4 = 392;
+
+/** A tone's harmonics: each one's multiple of the pitch, and its share of the peak and the decay. */
+const PARTIALS = [
+  [1, 1, 1],
+  [2, 0.1, 0.4],
+  [3, 0.03, 0.2],
+] as const;
+
+// Dips as it lands, then springs up an octave: the rebound.
+const REBOUND: Sweep = [
+  [0, 1],
+  [0.05, 0.82],
+  [0.15, 2],
+];
+// Falls an octave: a rebound taken back.
+const FALL: Sweep = [
+  [0, 1],
+  [0.13, 0.5],
+];
+
+/** Where the knock's noise rings: a woody band, rather than a bright tick. */
+const KNOCK_HZ = 1800;
+const KNOCK_Q = 1.5;
+
+const rebound = (at: number, pitch: number, gain: number): Voice => ({
+  kind: 'tone',
+  at,
+  pitch,
+  gain,
+  decay: 0.32,
+  sweep: REBOUND,
+});
+const fall = (at: number, pitch: number, gain: number): Voice => ({
+  kind: 'tone',
+  at,
+  pitch: pitch * 2,
+  gain,
+  decay: 0.22,
+  sweep: FALL,
+});
+const knock = (at: number, gain: number): Voice => ({ kind: 'knock', at, gain, decay: 0.018 });
+
+/** Peak gains stay under a tenth of full scale. */
+const CUES: Record<Cue, Sound> = {
+  // Two rebounds rising a fifth, C4 to C5 then G4 to G5, each struck with a knock: a small win.
+  bounce: {
+    cutoff: 8000,
+    voices: [
+      rebound(0, C4, 0.09),
+      knock(0, 0.09),
+      rebound(SECOND_STRIKE_S.bounce, G4, 0.08),
+      knock(SECOND_STRIKE_S.bounce, 0.09),
+    ],
+  },
+  // The first rebound alone: logged, though nothing was due yet.
+  logged: { cutoff: 8000, voices: [rebound(0, C4, 0.09), knock(0, 0.09)] },
+  // Both falling back, muted, with a softer knock.
+  undo: {
+    cutoff: 2500,
+    voices: [fall(0, G4, 0.05), knock(0, 0.04), fall(SECOND_STRIKE_S.undo, C4, 0.06)],
+  },
 };
 
-/** How far below its pitch a note is struck, and how long it takes to spring up. */
-const FLICK = 0.96;
-const FLICK_S = 0.02;
-/** Brightness above this is taken off, so no cue rings harsh at any volume. */
-const CUTOFF_HZ = 6000;
 /** A sound that could not start this soon after its tap would land on something else. */
 const LATE_MS = 250;
 /** The device's audio output is let go this long after the last sound. */
@@ -52,6 +97,7 @@ const RingerMode = registerPlugin<{ get(): Promise<{ silent: boolean }> }>('Ring
 const native = Capacitor.isNativePlatform();
 
 let context: AudioContext | null = null;
+let noise: { of: AudioContext; buffer: AudioBuffer } | null = null;
 let idle: ReturnType<typeof setTimeout> | undefined;
 
 function audio(): AudioContext | null {
@@ -76,38 +122,68 @@ async function silenced() {
   );
 }
 
-function strike(audio: AudioContext, notes: Note[]) {
+/** A short buffer of white noise, made once for each audio context. */
+function noiseOf(audio: AudioContext) {
+  if (noise?.of !== audio) {
+    const buffer = audio.createBuffer(1, Math.ceil(audio.sampleRate * 0.05), audio.sampleRate);
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i += 1) samples[i] = Math.random() * 2 - 1;
+    noise = { of: audio, buffer };
+  }
+  return noise.buffer;
+}
+
+function strike(audio: AudioContext, { cutoff, voices }: Sound) {
   const start = audio.currentTime + 0.005;
   const filter = audio.createBiquadFilter();
   filter.type = 'lowpass';
-  filter.frequency.value = CUTOFF_HZ;
+  filter.frequency.value = cutoff;
   filter.connect(audio.destination);
-  const voices = notes.flatMap(({ at, pitch, decay, gain, overtone }) => [
-    { at: start + at, pitch, peak: gain, decay },
-    ...(overtone > 0
-      ? [{ at: start + at, pitch: pitch * 4, peak: gain * overtone, decay: decay * 0.35 }]
-      : []),
-  ]);
-  let ringing = voices.length;
-  for (const { at, pitch, peak, decay } of voices) {
-    const oscillator = audio.createOscillator();
-    oscillator.type = 'sine';
-    oscillator.frequency.setValueAtTime(pitch * FLICK, at);
-    oscillator.frequency.exponentialRampToValueAtTime(pitch, at + FLICK_S);
-    const envelope = audio.createGain();
-    // A few milliseconds of attack, so the strike has no click.
-    envelope.gain.setValueAtTime(0.0001, at);
-    envelope.gain.linearRampToValueAtTime(peak, at + 0.004);
-    envelope.gain.exponentialRampToValueAtTime(0.0001, at + decay);
-    oscillator.connect(envelope).connect(filter);
-    oscillator.onended = () => {
-      oscillator.disconnect();
-      envelope.disconnect();
+  let ringing = 0;
+  function ring(source: AudioScheduledSourceNode, nodes: AudioNode[], at: number, end: number) {
+    ringing += 1;
+    source.onended = () => {
+      for (const node of [source, ...nodes]) node.disconnect();
       ringing -= 1;
       if (ringing === 0) filter.disconnect();
     };
-    oscillator.start(at);
-    oscillator.stop(at + decay + 0.02);
+    source.start(at);
+    source.stop(end + 0.02);
+  }
+  for (const voice of voices) {
+    const at = start + voice.at;
+    const end = at + voice.decay;
+    if (voice.kind === 'knock') {
+      const source = audio.createBufferSource();
+      source.buffer = noiseOf(audio);
+      const band = audio.createBiquadFilter();
+      band.type = 'bandpass';
+      band.frequency.value = KNOCK_HZ;
+      band.Q.value = KNOCK_Q;
+      const envelope = audio.createGain();
+      envelope.gain.setValueAtTime(voice.gain, at);
+      envelope.gain.exponentialRampToValueAtTime(0.0001, end);
+      source.connect(band).connect(envelope).connect(filter);
+      ring(source, [band, envelope], at, end);
+      continue;
+    }
+    for (const [ratio, share, decayShare] of PARTIALS) {
+      const pitch = voice.pitch * ratio;
+      const fades = at + voice.decay * decayShare;
+      const oscillator = audio.createOscillator();
+      oscillator.type = 'sine';
+      const [[, from = 1] = [], ...path] = voice.sweep;
+      oscillator.frequency.setValueAtTime(pitch * from, at);
+      for (const [after, multiple] of path)
+        oscillator.frequency.exponentialRampToValueAtTime(pitch * multiple, at + after);
+      const envelope = audio.createGain();
+      // A few milliseconds of attack, so the tone has no click of its own: the knock is the strike.
+      envelope.gain.setValueAtTime(0.0001, at);
+      envelope.gain.linearRampToValueAtTime(voice.gain * share, at + 0.003);
+      envelope.gain.exponentialRampToValueAtTime(0.0001, fades);
+      oscillator.connect(envelope).connect(filter);
+      ring(oscillator, [envelope], at, fades);
+    }
   }
 }
 
