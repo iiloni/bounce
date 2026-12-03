@@ -10,3 +10,4 @@ apps/web/android
 test-results
 playwright-report
 
+.backups

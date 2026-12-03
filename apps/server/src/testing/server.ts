@@ -87,7 +87,7 @@ export async function startTestServer(name: string) {
     vi.unstubAllEnvs();
   }
 
-  return { sql, db, shapes, request, account, stop };
+  return { sql, db, shapes, app, origin, request, account, stop };
 }
 
 /** The txid a write answered with. */

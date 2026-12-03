@@ -21,6 +21,13 @@ services:
       REGISTRATION: ${REGISTRATION:-closed}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       BOUNCE_PUSH_CONTACT: ${BOUNCE_PUSH_CONTACT:-}
+      BOUNCE_BACKUPS_DIR: /data/backups
+      BOUNCE_UPDATE_BACKUPS: ${BOUNCE_UPDATE_BACKUPS:-true}
+      BOUNCE_UPDATE_BACKUPS_KEPT: ${BOUNCE_UPDATE_BACKUPS_KEPT:-10}
+    volumes:
+      # Server backups (docs/backups.md). Set BOUNCE_BACKUPS_MOUNT to a directory on another
+      # disk, writable by UID 1000, so they outlive the database's disk.
+      - ${BOUNCE_BACKUPS_MOUNT:-backup_data}:/data/backups
     healthcheck:
       test:
         - CMD
@@ -69,3 +76,4 @@ services:
 volumes:
   postgres_data:
   electric_data:
+  backup_data:

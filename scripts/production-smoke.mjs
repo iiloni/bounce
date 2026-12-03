@@ -76,7 +76,8 @@ try {
     '.',
   ]);
   dc(['up', '-d', '--wait', '--wait-timeout', '180']);
-  const base = `http://${dc(['port', 'app', '3000'], { capture: true })}`;
+  const published = () => `http://${dc(['port', 'app', '3000'], { capture: true })}`;
+  let base = published();
 
   const health = await fetch(`${base}/api/health`);
   assert.equal(health.status, 200);
@@ -202,6 +203,54 @@ try {
     { capture: true },
   );
   assert.equal(migrations, 'drizzle.__drizzle_migrations');
+
+  // Server backups with the CLI the image ships, as scripts/backup.sh runs it (docs/backups.md).
+  const sql = (query) =>
+    dc(
+      [...['exec', '-T', 'postgres', 'psql', '-U', 'bounce', '-d', 'bounce', '-At', '-c'], query],
+      { capture: true },
+    );
+  const cli = (args, run = 'exec') =>
+    dc(
+      [
+        run,
+        ...(run === 'run' ? ['--rm'] : []),
+        '-T',
+        'app',
+        'node',
+        'dist/backups/cli.mjs',
+        ...args,
+      ],
+      {
+        capture: true,
+      },
+    );
+  assert.equal((await api('push/key', { token: admin })).status, 200);
+  const pushKey = sql('SELECT public_key FROM push_keys');
+  assert.ok(pushKey);
+  const made = cli(['create']);
+  const backup = made.split(/\s+/)[0];
+  assert.match(backup, /^bounce-backup-[\d_-]+-manual\.zip$/);
+  assert.match(made, /\d+ users/);
+  assert.match(cli(['inspect', backup]), /Every file matches its checksum/);
+  assert.ok(Number(sql('SELECT count(*) FROM session')) > 0);
+  sql("UPDATE homes SET time_zone = 'Pacific/Auckland'; DELETE FROM push_keys;");
+  // Nothing may write while the tables are replaced, so the app is stopped first.
+  dc(['stop', 'app']);
+  assert.match(cli(['restore', backup, '--yes'], 'run'), /Restored the backup made at/);
+  dc(['up', '-d', '--no-deps', '--wait', 'app']);
+  // A new container publishes its port anew.
+  base = published();
+  const zones = sql('SELECT time_zone FROM homes').split('\n');
+  assert.ok(zones.includes('Asia/Tokyo') && zones.includes('Europe/Berlin'), zones.join());
+  assert.ok(!zones.includes('Pacific/Auckland'), zones.join());
+  assert.equal(sql('SELECT public_key FROM push_keys'), pushKey);
+  // Sessions are never in a backup, and a restore leaves none behind.
+  assert.equal(sql('SELECT count(*) FROM session'), '0');
+  assert.equal((await api('push/key', { token: admin })).status, 401);
+  assert.equal(sql("SELECT count(*) FROM pg_database WHERE datname LIKE 'bounce_restore_%'"), '0');
+  assert.match(cli(['list']), /-pre-restore\.zip/);
+
   // Docker's stop signal reaches the server, which exits by itself instead of being killed.
   dc(['stop', 'app']);
   const stopped = dc(['ps', '-a', '--format', '{{.ExitCode}}', 'app'], { capture: true });
@@ -210,7 +259,7 @@ try {
   await new Promise((settled) => setImmediate(settled));
   assert.ok(!interrupted, 'interrupted');
   console.log(
-    'PASS: production build, boot, migrations, health, accounts, invites, the protocol gate, sync, web app, offline use, updates, security headers and shutdown.',
+    'PASS: production build, boot, migrations, health, accounts, invites, the protocol gate, sync, web app, offline use, updates, security headers, backup and restore, and shutdown.',
   );
 } catch (error) {
   dc(['logs', '--tail', '80'], { allowFailure: true });

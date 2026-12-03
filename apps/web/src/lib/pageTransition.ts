@@ -20,6 +20,7 @@ const PAGE_ORDER: Record<string, number> = {
   '/settings/account': 3.1,
   '/settings/home': 3.2,
   '/settings/admin/users': 3.3,
+  '/settings/admin/backups': 3.4,
 };
 
 const inSettings = (pathname: string) => pathname.startsWith('/settings/');
