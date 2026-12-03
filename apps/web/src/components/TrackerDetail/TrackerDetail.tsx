@@ -18,6 +18,7 @@ import {
   useTrackers,
 } from '@/lib/collections';
 import { complete, type Removal, removeCompletion, restoreCompletion } from '@/lib/completions';
+import { feel } from '@/lib/feedback';
 import { haptics } from '@/lib/haptics';
 import { closeDetail, detailPane, showDetail } from '@/lib/splitView';
 import { useTags, useTrackerTagIds } from '@/lib/tags';
@@ -111,16 +112,23 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
   function bounce() {
     const id = complete(tracker.id);
     if (id === null) return;
-    haptics.success();
     const rows = [...completionsCollection.values()]
       .filter(({ trackerId }) => trackerId === tracker.id)
       .map((row) => ({ ...row, completedAt: new Date(row.completedAt) }));
     const outcome = completionOutcome(tracker, rows, id, today);
+    feel(outcome.kind === 'satisfiesNothing' ? 'logged' : 'bounce');
     const message =
       outcome.kind === 'satisfiesNothing' && outcome.nextDueOn
         ? `Logged. ${shortDate(outcome.nextDueOn, today)} is still due.`
         : `${tracker.name} bounced.`;
-    setLast({ message, undo: undoRemoval(id), where: 'top' });
+    setLast({
+      message,
+      // Quiet when there was nothing left to undo, such as a completion another device removed.
+      undo: () => {
+        if (removeCompletion(id)) feel('undo');
+      },
+      where: 'top',
+    });
   }
 
   function undo() {

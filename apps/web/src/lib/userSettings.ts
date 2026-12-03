@@ -55,3 +55,14 @@ export function updateUserSettings(changes: UpdateUserSettings) {
 export function setShowHomeFreshness(show: boolean) {
   return updateUserSettings({ showHomeFreshness: show });
 }
+
+export function setSound(on: boolean) {
+  return updateUserSettings({ sound: on });
+}
+
+/** Whether the user's taps play a sound, as their settings stand at the moment of a tap. */
+export function soundOn() {
+  const userId = getSignedInUser()?.id;
+  const row = userId === undefined ? undefined : userSettingsCollection.get(userId);
+  return values(row ?? DEFAULT_USER_SETTINGS).sound;
+}

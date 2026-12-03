@@ -1,7 +1,7 @@
 import { dateInZone, type Tracker } from '@bounce/shared';
 import { toast } from 'sonner';
 import { complete, homeZone, outcomeOf, removeCompletion } from './completions';
-import { haptics } from './haptics';
+import { feel } from './feedback';
 import { shortDate } from './pulse';
 
 /** Long enough to reach Undo after the card has gone. */
@@ -14,7 +14,8 @@ const lastTaps = new Map<string, number>();
 /**
  * One-tap Bounce: logs the tracker as done now, at once and offline too, and offers Undo and a
  * note in a toast. A tap that satisfies nothing is logged the same way, and the toast says which
- * date is still due (ADR 0005). Sonner announces the toast politely, with Undo reachable.
+ * date is still due (ADR 0005). Both are felt and heard, each its own way, and so is Undo.
+ * Sonner announces the toast politely, with Undo reachable.
  *
  * Returns the completion's id, or null when the tracker is gone or the tap repeats one just made.
  */
@@ -29,8 +30,7 @@ export function bounce(
   if (id === null) return null;
   const outcome = outcomeOf(id);
   const stillDue = outcome?.kind === 'satisfiesNothing' ? outcome.nextDueOn : null;
-  if (stillDue === null) haptics.success();
-  else haptics.toggle();
+  feel(stillDue === null ? 'bounce' : 'logged');
   const today = dateInZone(new Date(), homeZone());
   const title =
     stillDue === null
@@ -39,7 +39,13 @@ export function bounce(
   toast(title, {
     id: `bounce-${id}`,
     duration: BOUNCE_TOAST_MS,
-    action: { label: 'Undo', onClick: () => removeCompletion(id) },
+    action: {
+      label: 'Undo',
+      onClick: () => {
+        // Quiet when there was nothing left to undo, such as a completion another device removed.
+        if (removeCompletion(id)) feel('undo');
+      },
+    },
     cancel: {
       label: 'Add note',
       onClick: (event) => {

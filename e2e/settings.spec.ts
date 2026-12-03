@@ -172,3 +172,36 @@ test('Show Home Freshness % is the account’s, and changes offline', async ({ p
     { showHomeFreshness: true },
   ]);
 });
+
+test('Sound is the account’s, and changes offline', async ({ page, context }) => {
+  const account = await signUp(page);
+  await page.goto('/settings/appearance');
+  const toggle = page.getByRole('switch', { name: 'Sound' });
+  // On until the user turns it off: nobody has a row yet.
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expectAgreement(page, account, ['userSettings']);
+  expect(await serverRows(page.request, account, 'userSettings')).toMatchObject([
+    { userId: account.user.id, showHomeFreshness: true, sound: false },
+  ]);
+  await expectStored(page, 'userSettings', 1);
+
+  const reconnect = await disconnect(context);
+  await page.reload();
+  await expect(toggle).not.toBeChecked({ timeout: APP_LOAD_TIMEOUT });
+  // Turning it on plays it once, which must never get in the way offline.
+  const errors: Error[] = [];
+  page.on('pageerror', (error) => errors.push(error));
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
+  await page.reload();
+  await expect(toggle).toBeChecked({ timeout: APP_LOAD_TIMEOUT });
+
+  await reconnect();
+  await expectAgreement(page, account, ['userSettings']);
+  await expect(syncStatus(page)).toHaveCount(0);
+  expect(await serverRows(page.request, account, 'userSettings')).toMatchObject([{ sound: true }]);
+  expect(errors).toEqual([]);
+});
