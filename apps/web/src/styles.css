@@ -4,8 +4,8 @@
 /*
  * Theme tokens use light-dark(), so switching theme only means changing
  * `color-scheme` on <html>. Prefer these tokens over `dark:` variants.
- * The warm neutrals are Catch's and Throw's. Bounce has no accent of its own yet, so `--brand`
- * is a neutral placeholder.
+ * The warm neutrals are Catch's and Throw's; Bounce's accent is its stable cobalt
+ * (docs/branding.md).
  */
 :root {
   color-scheme: light dark;
@@ -29,8 +29,13 @@
   --input: var(--border);
   --ring: var(--brand);
 
-  --brand: light-dark(oklch(0.42 0.016 70), oklch(0.82 0.012 85));
-  --brand-foreground: light-dark(oklch(0.98 0.006 85), oklch(0.22 0.012 70));
+  /*
+   * The stable icon's cobalt, authored here rather than imported: the brand package keeps its
+   * channel paints out of the UI. Light uses the icon's deep cobalt with cream lettering, dark its
+   * pale ring blue with charcoal, so each keeps at least 6.4:1 against every surface it sits on.
+   */
+  --brand: light-dark(#1b4c96, #79b6f6);
+  --brand-foreground: light-dark(#fff9f0, #292b2d);
 
   /* Frosted material for floating surfaces. */
   --glass: light-dark(oklch(0.99 0.005 85 / 0.66), oklch(0.29 0.012 70 / 0.6));

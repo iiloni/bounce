@@ -67,7 +67,7 @@ export function ServerSetup({ returnTo }: { returnTo?: string }) {
 
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center gap-6 px-4 pt-[calc(var(--safe-top)+1rem)] pb-[calc(max(var(--safe-bottom),var(--keyboard))+1rem)]">
-      <BrandLockup />
+      <BrandLockup orientation="stacked" iconSize={96} />
       <form onSubmit={submit} className="flex w-full max-w-sm flex-col gap-3">
         <h1 className="text-center font-bold font-display text-2xl">Connect to your server</h1>
         <Input
