@@ -8,6 +8,10 @@ const mocks = vi.hoisted(() => ({
   setServerUrl: vi.fn(),
   server: '',
 }));
+// The lockup measures its width and reads the theme, which jsdom does not provide.
+vi.mock('@/components/BrandLockup/BrandLockup', () => ({
+  BrandLockup: () => <img alt="Bounce" />,
+}));
 vi.mock('@/lib/pageLoad', () => ({ loadPage: mocks.loadPage }));
 vi.mock('@/lib/serverUrl', () => ({
   getServerUrl: () => mocks.server,

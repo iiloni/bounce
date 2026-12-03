@@ -12,14 +12,16 @@ import { developmentServerUrl } from '../../scripts/dev-server.ts';
 const channel = buildChannel(process.env.BOUNCE_CHANNEL);
 const webBuild = webBuildSchema.parse({ id: randomUUID() } satisfies WebBuild);
 
-// The icons are neutral stand-ins, like the mark, until Bounce has a brand.
+// The artwork comes from bounce-brand/ through scripts/generate-brand-assets.mjs.
 const manifest = {
   name: APP_NAMES[channel],
   short_name: APP_NAMES[channel],
   description: 'Self-hosted tracker for recurring chores that works offline.',
-  theme_color: '#f7f6f2',
+  // The light --brand of styles.css (docs/branding.md).
+  theme_color: '#1b4c96',
   background_color: '#f7f6f2',
   display: 'standalone',
+  // One identity for every icon's manifest, so switching icons keeps the installed app.
   id: '/',
   start_url: '/',
   icons: [
@@ -28,6 +30,17 @@ const manifest = {
     { src: '/maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
   ],
 } satisfies Partial<ManifestOptions>;
+
+// The app icon switcher (lib/appIcon.ts) points the page at one of these.
+function iconManifest(icon: 'stable' | 'preview' | 'dev') {
+  return {
+    ...manifest,
+    icons: manifest.icons.map((entry) => ({
+      ...entry,
+      src: icon === 'stable' ? entry.src : `/${icon}${entry.src}`,
+    })),
+  };
+}
 
 export default defineConfig(({ command }) => ({
   define: {
@@ -43,6 +56,24 @@ export default defineConfig(({ command }) => ({
       name: 'web-build-metadata',
       generateBundle() {
         this.emitFile({ type: 'asset', fileName: 'build.json', source: JSON.stringify(webBuild) });
+        for (const icon of ['stable', 'preview', 'dev'] as const) {
+          this.emitFile({
+            type: 'asset',
+            fileName: `manifest-${icon}.webmanifest`,
+            source: JSON.stringify(iconManifest(icon)),
+          });
+        }
+      },
+    },
+    {
+      name: 'channel-icons',
+      transformIndexHtml(html) {
+        return html
+          .replaceAll('__BOUNCE_CHANNEL__', channel)
+          .replace(
+            /href="\/(favicon\.ico|favicon-mark\.svg|apple-touch-icon\.png)"/g,
+            `href="${channel === 'stable' ? '' : `/${channel}`}/$1"`,
+          );
       },
     },
     tanstackRouter({ target: 'react', autoCodeSplitting: true }),
@@ -55,9 +86,9 @@ export default defineConfig(({ command }) => ({
       strategies: 'injectManifest',
       srcDir: 'src',
       filename: 'sw.ts',
-      manifest,
+      manifest: iconManifest(channel),
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2,wasm,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,wasm,webmanifest}'],
       },
     }),
   ],

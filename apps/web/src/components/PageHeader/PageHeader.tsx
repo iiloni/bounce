@@ -116,7 +116,7 @@ export function PageHeader({ title }: { title: string }) {
           transition={collapsed ? { duration: 0.16 } : slide}
           aria-hidden={collapsed}
         >
-          <BrandLockup size="small" />
+          <BrandLockup orientation="horizontal" iconSize={28} />
         </motion.div>
         <motion.div
           className="pointer-events-none absolute inset-x-0 top-1 h-[50px]"

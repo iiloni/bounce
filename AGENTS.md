@@ -9,8 +9,8 @@ Capacitor Android app from the same code.
 Read `docs/spec.md` before building a feature: it says what the product is and what is out
 of scope. Read `docs/decisions/` and `docs/data-model.md` before changing architecture. If a
 decision or the spec no longer holds, update it in the same change rather than working around
-it. Read `docs/sync.md` before adding or changing a synced collection, and `docs/android.md` before
-changing the Android app.
+it. Read `docs/sync.md` before adding or changing a synced collection, `docs/android.md` before
+changing the Android app, and `docs/branding.md` before changing artwork or accent colors.
 
 ## What exists
 
@@ -31,8 +31,14 @@ their write routes; the device has a SQLite database and an outbox per account, 
 indicator (`docs/sync.md`). The app is a PWA that opens offline and offers updates.
 
 The Android app is the same web app in a Capacitor shell (`docs/android.md`), with a native SQLite
-database, `/setup` for the server's address, and placeholder icons. It has no notifications, app
-updates or release builds.
+database and `/setup` for the server's address. It has no notifications, app updates or release
+builds.
+
+The brand is the owner's source package in `bounce-brand/` (`docs/branding.md`).
+`scripts/generate-brand-assets.mjs` makes every favicon, PWA icon, lockup and Android launcher and
+splash icon from it, for each channel, and `pnpm check` verifies them. `BrandLockup` shows the
+stable lockup in the app, and Appearance has dev and preview builds' app icon switcher
+(`AppIconPicker`, Android's `AppIconsPlugin`).
 
 The time engine is in `packages/shared/src/engine`: schedules, occurrences, windows, tracker
 state, completion targets, Home Freshness % and when a reminder rings (ADRs 0003 to 0007).
@@ -81,7 +87,8 @@ The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of 
 | `packages/shared` | Zod schemas, types and pure helpers used by both apps. Exported as TypeScript source (no build step). |
 | `e2e` | Playwright tests that drive the real app against the dev stack. |
 | `scripts` | Development stacks, worktrees and the CI gate, with their tests. |
-| `docs` | The spec, decisions, data model, and the sync, Android, backups, CI and review guides. |
+| `bounce-brand` | The brand source package: geometry, tokens, lettering and its own tools. Never edited by hand. |
+| `docs` | The spec, decisions, data model, and the sync, Android, backups, branding, CI and review guides. |
 
 ## Names
 
@@ -303,7 +310,8 @@ checkout's stack. Never hard-code container or project names.
   lists what is stored).
 - Style with Tailwind utilities and the tokens in `apps/web/src/styles.css`. Tokens already
   handle dark mode via `light-dark()`, so avoid `dark:` variants. The neutrals are Catch's and
-  Throw's; `--brand` is a neutral placeholder until Bounce has a brand.
+  Throw's; `--brand` is Bounce's cobalt (`docs/branding.md`), which a new accent must match in
+  contrast.
 - Design for touch first: no hover-only controls on mobile widths, and targets at least 44 px
   tall. The app draws edge to edge, so pad fixed UI with the `--safe-*` tokens.
 - Controls appear only when they are usable. Do not add UI that advertises capability.
@@ -382,6 +390,9 @@ a shared package: the apps release independently.
 - On Android a route that reads rows holds the launch screen (`holdsLaunchScreen`), and an overlay
   that is not in the URL closes on Back through `useBackHandler`.
 - `ResumeRepaint.java` is Throw's. Keep it a copy, so that its fixes carry over.
+- Favicons, PWA icons, lockups and Android launcher and splash PNGs are generated. Change
+  `bounce-brand/` and run `pnpm brand:generate` in the stack; `pnpm check` refuses hand edits and
+  any brand source whose hash is not in its manifest.
 
 ## Shipping and operating
 

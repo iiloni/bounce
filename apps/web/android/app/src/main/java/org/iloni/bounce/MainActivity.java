@@ -1,5 +1,6 @@
 package org.iloni.bounce;
 
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -18,9 +19,13 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        int icon = AppIcons.launchIndex(this, getIntent().getComponent());
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            getTheme().applyStyle(AppIcons.compatSplashIcon(icon), true);
+        }
         // Holding the system's first frame would also stop the WebView drawing underneath it.
         SplashScreen.installSplashScreen(this).setOnExitAnimationListener(provider -> {
-            launchScreen = new LaunchScreenAnimation(this, provider, getColor(R.color.splashGlow));
+            launchScreen = new LaunchScreenAnimation(this, provider, AppIcons.glowColor(this, icon));
             if (launching) launchScreen.breathe();
             else launchScreen.finish();
         });
@@ -28,6 +33,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(LaunchScreenPlugin.class);
         registerPlugin(HapticFeedbackPlugin.class);
         registerPlugin(KeyboardInsetsPlugin.class);
+        registerPlugin(AppIconsPlugin.class);
         super.onCreate(savedInstanceState);
         // Nested CSS scrollers own the page's scrollbars.
         WebView webView = getBridge().getWebView();

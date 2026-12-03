@@ -1,8 +1,8 @@
 # The Android app
 
 A [Capacitor](https://capacitorjs.com) shell around the web app, in `apps/web/android`. It is
-Throw's, without the parts Bounce has no use for yet: updates, an icon picker, notifications,
-sharing and widgets, along with their permissions. There is no release workflow and nothing is
+Throw's, without the parts Bounce has no use for yet: updates, notifications, sharing and widgets,
+along with their permissions. There is no release workflow and nothing is
 signed or published. Android 7 (API 24) is the minimum.
 
 | Channel | Name | Application ID |
@@ -12,8 +12,8 @@ signed or published. Android 7 (API 24) is the minimum.
 | `dev` | Bounce Dev | `org.iloni.bounce.dev` |
 
 Each channel has its own source set. They install beside each other, and beside Throw and Catch.
-The launcher icon and the launch screen are placeholders: a plain ring, with a different ground per
-channel.
+Each has its own launcher icon and launch screen, generated from `bounce-brand/`, and dev and
+preview builds can wear the icon of an earlier channel ([branding.md](branding.md#app-icon-switcher)).
 
 ## Build it
 
@@ -87,6 +87,8 @@ this on a phone, or on an emulator of API 36:
 6. Force-stop and open the app. The launch screen gives way to the rows, with no loading text or
    empty page in between. Check painted frames (a screen recording), not the DOM.
 7. Leave the app for a minute and return. The page is there at once, in both themes.
+8. In Settings > Appearance, choose each app icon. The launcher shows one Bounce entry with the
+   chosen icon, and launching from it shows that icon on the launch screen.
 
 An emulator draws with software, where the launch screen's animation alone can hold the page up past
 the three seconds. Turn animations off to tell that from a real delay:
