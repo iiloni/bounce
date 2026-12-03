@@ -107,5 +107,7 @@ docker compose up -d --build --wait
 `BETTER_AUTH_SECRET` signs sessions and has no default: Compose refuses to start without it.
 [README.md](README.md#who-can-make-an-account) covers who can make an account.
 
-It serves on port 3200 by default. Nothing is published yet, so a checkout has to build its own
-image. A build is on the `dev` channel unless `BOUNCE_CHANNEL` in `.env` names `stable` or `preview`.
+It serves on port 3200 by default. Released images are `ghcr.io/iiloni/bounce` once the owner
+enables publishing ([releases](docs/releases.md)); until then a checkout builds its own image. A
+build is on the `dev` channel unless `BOUNCE_CHANNEL` in `.env` names `stable` or `preview`, and
+reports no version.

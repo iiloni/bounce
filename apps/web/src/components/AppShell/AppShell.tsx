@@ -2,6 +2,7 @@ import { Outlet } from '@tanstack/react-router';
 import { motion } from 'motion/react';
 import { useEffect } from 'react';
 import { SignOutAccountHost } from '@/components/AccountSwitcher/SignOutAccountHost';
+import { AppUpdatePrompt } from '@/components/AppUpdatePrompt/AppUpdatePrompt';
 import { DetailPane } from '@/components/DetailPane/DetailPane';
 import { Dock, SideDock } from '@/components/Dock/Dock';
 import { MainPagePager } from '@/components/MainPagePager/MainPagePager';
@@ -72,6 +73,7 @@ export function AppShell() {
       <DetailPane layout={layout} />
       <NewTracker />
       <SignOutAccountHost />
+      <AppUpdatePrompt />
       <WebUpdatePrompt />
     </>
   );

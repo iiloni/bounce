@@ -1,4 +1,4 @@
-import { CircleUser, House, type LucideIcon, Palette, Users } from 'lucide-react';
+import { CircleUser, Download, House, type LucideIcon, Palette, Users } from 'lucide-react';
 import { z } from 'zod';
 import { authClient } from './auth';
 
@@ -24,6 +24,7 @@ export function useAdminAccess() {
 export const SETTINGS_PAGES = [
   { path: '/settings/appearance', label: 'Appearance', icon: Palette, section: 'You' },
   { path: '/settings/account', label: 'Account', icon: CircleUser, section: 'You' },
+  { path: '/settings/update', label: 'Update', icon: Download, section: 'You' },
   { path: '/settings/home', label: 'Home', icon: House, section: 'Home' },
   { path: '/settings/admin/users', label: 'Users', icon: Users, section: 'Admin' },
 ] as const satisfies ReadonlyArray<{
@@ -34,6 +35,9 @@ export const SETTINGS_PAGES = [
 }>;
 
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
+
+/** The page that installs updates, marked with `UpdateDot` while one is waiting. */
+export const UPDATE_SETTINGS_PATH = '/settings/update' satisfies SettingsPath;
 
 /** Where Settings opens, and where a page this account cannot open sends it. */
 export const DEFAULT_SETTINGS_PATH = SETTINGS_PAGES[0].path;

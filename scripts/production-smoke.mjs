@@ -71,6 +71,8 @@ try {
     'production',
     '--build-arg',
     'BOUNCE_CHANNEL=preview',
+    '--build-arg',
+    'BOUNCE_VERSION=0.0.1-preview',
     '-t',
     image,
     '.',
@@ -125,6 +127,12 @@ try {
   assert.equal(first.status, 200, await first.clone().text());
   assert.equal((await first.json()).user.role, 'admin');
   const admin = first.headers.get('set-auth-token');
+  // Version discovery answers without the protocol header, so an outgrown app finds its update.
+  const updates = await fetch(`${base}/api/updates`, {
+    headers: { Authorization: `Bearer ${admin}` },
+  });
+  assert.equal(updates.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await updates.json(), { version: '0.0.1-preview', channel: 'preview' });
   // Electric takes the secret it was given, through the proxy that knows whose rows to ask for.
   assert.deepEqual(
     (await homesOf(admin)).map((home) => home.time_zone),

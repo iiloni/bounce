@@ -18,6 +18,7 @@ const PAGE_ORDER: Record<string, number> = {
   // Settings' pages in the order they are listed (`SETTINGS_PAGES`).
   '/settings/appearance': 3,
   '/settings/account': 3.1,
+  '/settings/update': 3.15,
   '/settings/home': 3.2,
   '/settings/admin/users': 3.3,
 };

@@ -21,6 +21,7 @@ import { Route as AppSettingsAccountRouteImport } from './routes/_app/settings/a
 import { Route as AppSettingsAdminRouteImport } from './routes/_app/settings/admin'
 import { Route as AppSettingsAppearanceRouteImport } from './routes/_app/settings/appearance'
 import { Route as AppSettingsHomeRouteImport } from './routes/_app/settings/home'
+import { Route as AppSettingsUpdateRouteImport } from './routes/_app/settings/update'
 import { Route as AppSettingsAdminIndexRouteImport } from './routes/_app/settings/admin/index'
 import { Route as AppSettingsAdminUsersRouteImport } from './routes/_app/settings/admin/users'
 
@@ -83,6 +84,11 @@ const AppSettingsHomeRoute = AppSettingsHomeRouteImport.update({
   path: '/home',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsUpdateRoute = AppSettingsUpdateRouteImport.update({
+  id: '/update',
+  path: '/update',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsAdminIndexRoute = AppSettingsAdminIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -105,6 +111,7 @@ export interface FileRoutesByFullPath {
   '/settings/admin': typeof AppSettingsAdminRouteWithChildren
   '/settings/appearance': typeof AppSettingsAppearanceRoute
   '/settings/home': typeof AppSettingsHomeRoute
+  '/settings/update': typeof AppSettingsUpdateRoute
   '/settings/': typeof AppSettingsIndexRoute
   '/settings/admin/users': typeof AppSettingsAdminUsersRoute
   '/settings/admin/': typeof AppSettingsAdminIndexRoute
@@ -118,6 +125,7 @@ export interface FileRoutesByTo {
   '/settings/account': typeof AppSettingsAccountRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
   '/settings/home': typeof AppSettingsHomeRoute
+  '/settings/update': typeof AppSettingsUpdateRoute
   '/settings': typeof AppSettingsIndexRoute
   '/settings/admin/users': typeof AppSettingsAdminUsersRoute
   '/settings/admin': typeof AppSettingsAdminIndexRoute
@@ -135,6 +143,7 @@ export interface FileRoutesById {
   '/_app/settings/admin': typeof AppSettingsAdminRouteWithChildren
   '/_app/settings/appearance': typeof AppSettingsAppearanceRoute
   '/_app/settings/home': typeof AppSettingsHomeRoute
+  '/_app/settings/update': typeof AppSettingsUpdateRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
   '/_app/settings/admin/users': typeof AppSettingsAdminUsersRoute
   '/_app/settings/admin/': typeof AppSettingsAdminIndexRoute
@@ -152,6 +161,7 @@ export interface FileRouteTypes {
     | '/settings/admin'
     | '/settings/appearance'
     | '/settings/home'
+    | '/settings/update'
     | '/settings/'
     | '/settings/admin/users'
     | '/settings/admin/'
@@ -165,6 +175,7 @@ export interface FileRouteTypes {
     | '/settings/account'
     | '/settings/appearance'
     | '/settings/home'
+    | '/settings/update'
     | '/settings'
     | '/settings/admin/users'
     | '/settings/admin'
@@ -181,6 +192,7 @@ export interface FileRouteTypes {
     | '/_app/settings/admin'
     | '/_app/settings/appearance'
     | '/_app/settings/home'
+    | '/_app/settings/update'
     | '/_app/settings/'
     | '/_app/settings/admin/users'
     | '/_app/settings/admin/'
@@ -278,6 +290,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsHomeRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/update': {
+      id: '/_app/settings/update'
+      path: '/update'
+      fullPath: '/settings/update'
+      preLoaderRoute: typeof AppSettingsUpdateRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/admin/': {
       id: '/_app/settings/admin/'
       path: '/'
@@ -313,6 +332,7 @@ interface AppSettingsRouteChildren {
   AppSettingsAdminRoute: typeof AppSettingsAdminRouteWithChildren
   AppSettingsAppearanceRoute: typeof AppSettingsAppearanceRoute
   AppSettingsHomeRoute: typeof AppSettingsHomeRoute
+  AppSettingsUpdateRoute: typeof AppSettingsUpdateRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
 }
 
@@ -321,6 +341,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsAdminRoute: AppSettingsAdminRouteWithChildren,
   AppSettingsAppearanceRoute: AppSettingsAppearanceRoute,
   AppSettingsHomeRoute: AppSettingsHomeRoute,
+  AppSettingsUpdateRoute: AppSettingsUpdateRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
 }
 

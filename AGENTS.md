@@ -10,7 +10,8 @@ Read `docs/spec.md` before building a feature: it says what the product is and w
 of scope. Read `docs/decisions/` and `docs/data-model.md` before changing architecture. If a
 decision or the spec no longer holds, update it in the same change rather than working around
 it. Read `docs/sync.md` before adding or changing a synced collection, `docs/android.md` before
-changing the Android app, and `docs/branding.md` before changing artwork or accent colors.
+changing the Android app, `docs/branding.md` before changing artwork or accent colors, and
+`docs/releases.md` before changing versions, release workflows, signing or the updaters.
 
 ## What exists
 
@@ -19,8 +20,8 @@ bearer tokens, registration (`open` or `closed`), invite links, user administrat
 gate and the hidden home: signup makes the account, its `homes` row and its membership in one
 transaction (`auth.ts`). The web app has sign-in and sign-up, several accounts per device at
 `/u/<n>` with the switcher, and Settings (`SettingsLayout`): Account, Appearance (the device's
-theme, `lib/theme.ts`, and Show Home Freshness %), Home (its time zone, `TimeZonePicker`) and the
-admin's Users. A desktop lists the pages beside the open one; a phone's dock picks between them
+theme, `lib/theme.ts`, and Show Home Freshness %), Update (`AppUpdate`), Home (its time zone,
+`TimeZonePicker`) and the admin's Users. A desktop lists the pages beside the open one; a phone's dock picks between them
 (`SettingsTabPicker`).
 
 Eight collections sync: `homes`, whose time zone can be edited, `categories`, `tags`, `trackers`,
@@ -31,8 +32,19 @@ their write routes; the device has a SQLite database and an outbox per account, 
 indicator (`docs/sync.md`). The app is a PWA that opens offline and offers updates.
 
 The Android app is the same web app in a Capacitor shell (`docs/android.md`), with a native SQLite
-database and `/setup` for the server's address. It has no notifications, app updates or release
-builds.
+database and `/setup` for the server's address. It has no notifications. Stable and preview builds
+update themselves from GitHub Releases (`AppUpdatesPlugin`), and their release builds are signed
+only in the Release workflow.
+
+Releases are Throw's pipeline (ADR 0010, `docs/releases.md`), with publishing off until the owner
+sets `RELEASES_ENABLED`: `tag-release.yml`, `promote-release.yml` and `release.yml` tag, build the
+GHCR image and the signed APKs, and publish them, from `scripts/{release,tag-release,changelog}.ts`.
+Android version codes are 1,100,000,000 plus the Release run number. The server reports its
+release at `/api/updates`, outside the protocol gate, and its channel's releases at
+`/api/updates/releases`. `lib/updates.ts` checks the server, the installed app and the web build
+(`lib/webUpdates.ts`); Settings › Update shows them, `UpdateDot` marks the ways into Settings,
+`WebUpdatePrompt` and `AppUpdatePrompt` offer an optional update, and `SessionNotice` a required
+one.
 
 The brand is the owner's source package in `bounce-brand/` (`docs/branding.md`).
 `scripts/generate-brand-assets.mjs` makes every favicon, PWA icon, lockup and Android launcher and
@@ -81,7 +93,7 @@ The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of 
 | `e2e` | Playwright tests that drive the real app against the dev stack. |
 | `scripts` | Development stacks, worktrees and the CI gate, with their tests. |
 | `bounce-brand` | The brand source package: geometry, tokens, lettering and its own tools. Never edited by hand. |
-| `docs` | The spec, decisions, data model, and the sync, Android, branding, CI and review guides. |
+| `docs` | The spec, decisions, data model, and the sync, Android, branding, release, CI and review guides. |
 
 ## Names
 
@@ -329,8 +341,12 @@ a shared package: the apps release independently.
   signed-in user's membership. Requests never carry a home id; do not add one to a schema.
 - Development stacks run with `REGISTRATION: open`, because seeding and the E2E tests make
   accounts. Production is `closed`, which `production-smoke` covers.
-- Every route under `/api` except `/api/auth`, `/api/compatibility` and `/api/health` answers 426
-  without `X-Bounce-Protocol`, unknown routes included. Clients go through `compatibleFetch`.
+- Every route under `/api` except `/api/auth`, `/api/compatibility`, `/api/health` and the reads
+  of `/api/updates` answers 426 without `X-Bounce-Protocol`, unknown routes included. Clients go
+  through `compatibleFetch`, except version discovery (`bootstrap` in `lib/api.ts`).
+- The release workflows' job outputs must not contain "bounce": the signing key's alias is a
+  secret with that value, and GitHub drops any output holding a secret. Name images and APKs in
+  `env` instead, as `release.yml` does.
 - Completions change only through the two `lib/completions.ts`. The server's holds the tracker's row
   (`lockTracker`) for the whole write; a write that takes more locks goes category, trackers by id,
   then the rest, or it deadlocks.
@@ -381,7 +397,8 @@ a shared package: the apps release independently.
 
 ## Shipping and operating
 
-There are no releases, published images or deployments yet. Publishing anything, pushing tags,
-creating repository secrets and changing repository settings each require specific owner
-approval. Collect credentials only through private secret entry, never chat; never commit
-signing keys.
+The release workflows exist but publish nothing until the owner configures signing and sets
+`RELEASES_ENABLED` (`docs/releases.md`); there are no releases or deployments yet. Publishing
+anything, running a release workflow, pushing tags, creating repository secrets or variables and
+changing repository settings each require specific owner approval. Collect credentials only
+through private secret entry, never chat; never commit signing keys.

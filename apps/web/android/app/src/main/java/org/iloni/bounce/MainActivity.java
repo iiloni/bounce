@@ -34,6 +34,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(HapticFeedbackPlugin.class);
         registerPlugin(KeyboardInsetsPlugin.class);
         registerPlugin(AppIconsPlugin.class);
+        registerPlugin(AppUpdatesPlugin.class);
         super.onCreate(savedInstanceState);
         // Nested CSS scrollers own the page's scrollbars.
         WebView webView = getBridge().getWebView();

@@ -10,6 +10,12 @@ import { expect, it, vi } from 'vitest';
 import { SETTINGS_PAGES, settingsPageFor } from '@/lib/settings';
 import { SettingsLayout } from './SettingsLayout';
 
+const updates = vi.hoisted(() => ({ ready: false }));
+vi.mock('@/lib/updateReady', async (original) => ({
+  ...(await original<typeof import('@/lib/updateReady')>()),
+  useUpdateReady: () => updates.ready,
+}));
+
 async function open(path: string, { wide = true, admin = false } = {}) {
   const root = createRootRoute({
     component: () => (
@@ -63,4 +69,16 @@ it('leaves the list to the dock on a phone', async () => {
   await open('/settings/account', { wide: false });
   expect(screen.queryByRole('navigation', { name: 'Settings pages' })).toBeNull();
   expect(screen.getByText('Page content')).toBeInTheDocument();
+});
+
+it('marks Update while an update waits, without renaming it', async () => {
+  updates.ready = true;
+  await open('/settings/account');
+  const nav = within(screen.getByRole('navigation', { name: 'Settings pages' }));
+  const update = nav.getByRole('link', { name: 'Update' });
+  expect(update).toHaveAttribute('href', '/settings/update');
+  expect(update).toHaveAttribute('aria-description', 'Update available');
+  expect(update.querySelector('[data-update-dot]')).not.toBeNull();
+  expect(nav.getByRole('link', { name: 'Account' })).not.toHaveAttribute('aria-description');
+  updates.ready = false;
 });

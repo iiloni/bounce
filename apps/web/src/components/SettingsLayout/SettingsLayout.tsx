@@ -1,9 +1,11 @@
 import { Link } from '@tanstack/react-router';
 import { motion } from 'motion/react';
 import type { ReactNode } from 'react';
+import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
-import { type SettingsPage, settingsSectionsFor } from '@/lib/settings';
+import { type SettingsPage, settingsSectionsFor, UPDATE_SETTINGS_PATH } from '@/lib/settings';
+import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { cn } from '@/lib/utils';
 
 type Props = {
@@ -47,6 +49,7 @@ export function SettingsLayout({ current, wide, admin, children }: Props) {
 
 /** Settings' pages as a column of tabs, whose selection slides between them. */
 function SettingsNav({ current, admin }: { current: SettingsPage | null; admin: boolean }) {
+  const updateReady = useUpdateReady();
   return (
     <nav
       aria-label="Settings pages"
@@ -58,6 +61,7 @@ function SettingsNav({ current, admin }: { current: SettingsPage | null; admin: 
           {section.pages.map((page) => {
             const Icon = page.icon;
             const selected = current?.path === page.path;
+            const update = page.path === UPDATE_SETTINGS_PATH;
             return (
               <Link
                 key={page.path}
@@ -65,6 +69,7 @@ function SettingsNav({ current, admin }: { current: SettingsPage | null; admin: 
                 // Switching pages replaces history, so Back leaves Settings in one step.
                 replace
                 aria-current={selected ? 'page' : undefined}
+                aria-description={update && updateReady ? UPDATE_READY_DESCRIPTION : undefined}
                 // Selection is drawn from the open page, which the router agrees with only for
                 // this exact location.
                 activeOptions={{ exact: true }}
@@ -88,6 +93,7 @@ function SettingsNav({ current, admin }: { current: SettingsPage | null; admin: 
                 )}
                 <Icon className="size-5" aria-hidden />
                 {page.label}
+                {update && <UpdateDot className="mr-1 ml-auto" />}
               </Link>
             );
           })}

@@ -1,9 +1,11 @@
 import { Capacitor } from '@capacitor/core';
+import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { endExpiredSession } from '@/lib/auth';
 import { checkCompatibility } from '@/lib/compatibility';
 import { prepareToLeavePage, StayError } from '@/lib/leavePage';
+import { UPDATE_SETTINGS_PATH } from '@/lib/settings';
 import { useSyncStatus } from '@/lib/syncStatus';
 import { reloadForWebUpdate, useWebUpdates } from '@/lib/webUpdates';
 
@@ -39,10 +41,17 @@ function UpdateNotice({ outdated }: { outdated: boolean }) {
   );
 }
 
-/** The Android app brings its own files, so loading it again changes nothing. */
+/**
+ * The Android app brings its own files, so loading it again changes nothing: Settings › Update
+ * installs the server's version.
+ */
 function AppUpdateNotice({ outdated }: { outdated: boolean }) {
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const onUpdatePage = useRouterState({
+    select: (state) => state.location.pathname === UPDATE_SETTINGS_PATH,
+  });
 
   async function check() {
     setChecking(true);
@@ -64,9 +73,13 @@ function AppUpdateNotice({ outdated }: { outdated: boolean }) {
           : 'This app is newer than the Bounce server. Update the server. Your changes stay on this device until then.'
       }
       error={error}
-      action="Check again"
-      busy={checking}
-      onAction={() => void check()}
+      {...(outdated && !onUpdatePage
+        ? {
+            action: 'Open Update',
+            busy: false,
+            onAction: () => void navigate({ to: UPDATE_SETTINGS_PATH }),
+          }
+        : { action: 'Check again', busy: checking, onAction: () => void check() })}
     />
   );
 }
