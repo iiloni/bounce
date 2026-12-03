@@ -63,7 +63,8 @@ home's midnight. Each card keeps the meter's slot, with a placeholder in it: the
 not built. Trackers holds a stand-in for the catalog: who is signed in, the home's time zone, and
 the plainest lists that complete, undo, delete and restore trackers and open their detail.
 Insights is an empty state. Settings' Categories & tags manages both: `CategoryManager` makes,
-edits (name, color and icon, `CategoryAppearance`), moves up and down and deletes categories, and
+edits (name, color and icon, `CategoryAppearance`), reorders by dragging a handle (or its arrow
+keys) and deletes categories, and
 `TagManager` makes, renames and deletes tags. Each row says how many trackers it is on, and a
 delete first says how many it affects (`DeleteConfirm`, `lib/trackerCounts.ts`). Their operations
 are in `lib/categories.ts` and `lib/tags.ts`. Made in place in the tracker form, a name the home

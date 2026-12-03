@@ -31,6 +31,43 @@ const TITLE_COLLAPSE_AT = 20;
 const PILL_FONT_SIZE = 17;
 const PILL_PADDING = 14;
 const TITLE_FONT_SIZE = 42;
+/** The smallest a long title shrinks to before it is cut off. */
+const MIN_TITLE_FONT_SIZE = 24;
+/** The room the title leaves at the header's sides (`max-w-[calc(100%-1.5rem)]`). */
+const TITLE_INSET = 24;
+
+/**
+ * The large title's size: its full size, or smaller where a long title such as "Categories &
+ * tags" would not fit a narrow screen's row. Both widths are watched, so the title fits again
+ * as the window turns or its font loads.
+ */
+function useTitleFontSize() {
+  const row = useRef<HTMLDivElement>(null);
+  const measure = useRef<HTMLSpanElement>(null);
+  const [size, setSize] = useState(TITLE_FONT_SIZE);
+  useEffect(() => {
+    const rowElement = row.current;
+    const measureElement = measure.current;
+    if (!rowElement || !measureElement || typeof ResizeObserver === 'undefined') return;
+    const fitTitle = () => {
+      const natural = measureElement.getBoundingClientRect().width;
+      const room = rowElement.getBoundingClientRect().width - TITLE_INSET;
+      if (natural <= 0 || room <= 0) return;
+      setSize(
+        Math.max(
+          MIN_TITLE_FONT_SIZE,
+          Math.min(TITLE_FONT_SIZE, Math.floor((TITLE_FONT_SIZE * room) / natural)),
+        ),
+      );
+    };
+    const observer = new ResizeObserver(fitTitle);
+    observer.observe(rowElement);
+    observer.observe(measureElement);
+    fitTitle();
+    return () => observer.disconnect();
+  }, []);
+  return { row, measure, size };
+}
 
 /**
  * The header of every page, Catch's: a fixed header whose large centred title moves into the
@@ -42,6 +79,7 @@ export function PageHeader({ title }: { title: string }) {
   const { scrollY: windowScrollY } = useScroll();
   const scrollY = pageSurface?.scrollY ?? windowScrollY;
   const reducedMotion = useReducedMotion();
+  const titleSize = useTitleFontSize();
   const scrollAnimation = useRef<ReturnType<typeof animate> | null>(null);
   // Not `window.scrollY`: on mount it still holds the previous page's scroll until the router
   // resets it, and `scrollY` would never report a change to correct it.
@@ -107,7 +145,19 @@ export function PageHeader({ title }: { title: string }) {
         animate={{ opacity: collapsed ? 1 : 0 }}
         transition={{ duration: 0.2 }}
       />
-      <div className="relative mx-auto h-[var(--header-height)] max-w-7xl pr-[var(--safe-right)] pl-[var(--safe-left)]">
+      <div
+        ref={titleSize.row}
+        className="relative mx-auto h-[var(--header-height)] max-w-7xl pr-[var(--safe-right)] pl-[var(--safe-left)]"
+      >
+        {/* The title at its full size, unseen, to measure whether it fits the row. */}
+        <span
+          ref={titleSize.measure}
+          aria-hidden
+          className="invisible pointer-events-none absolute top-0 left-0 whitespace-nowrap font-display font-extrabold leading-none tracking-[-0.03em]"
+          style={{ fontSize: TITLE_FONT_SIZE }}
+        >
+          {title}
+        </span>
         {/* Fixed, not in the page: scrolling would carry it under the system status bar. */}
         <motion.div
           className="pointer-events-none absolute top-1 left-3 flex h-[50px] origin-left items-center"
@@ -129,7 +179,7 @@ export function PageHeader({ title }: { title: string }) {
               left: collapsed ? '0%' : '50%',
               x: collapsed ? 12 : '-50%',
               y: collapsed ? TITLE_COLLAPSE_AT - TITLE_REST_Y : 0,
-              fontSize: collapsed ? PILL_FONT_SIZE : TITLE_FONT_SIZE,
+              fontSize: collapsed ? PILL_FONT_SIZE : titleSize.size,
               paddingInline: collapsed ? PILL_PADDING : 0,
             }}
             transition={titleSlide}

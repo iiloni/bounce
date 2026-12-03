@@ -71,14 +71,25 @@ it('says when there are none yet', () => {
   expect(screen.getByText(/No categories yet/)).toBeInTheDocument();
 });
 
-it('moves a category up or down, but offers neither past the ends', () => {
+it('moves a category with the arrow keys on its handle, but not past the ends', () => {
   render(<CategoryManager />);
-  expect(screen.queryByRole('button', { name: 'Move Kitchen up' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Move Garden down' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Move Garden up' }));
+  const garden = screen.getByRole('button', { name: 'Reorder Garden' });
+  fireEvent.keyDown(garden, { key: 'ArrowDown' });
+  expect(mocks.moveCategory).not.toHaveBeenCalled();
+  fireEvent.keyDown(garden, { key: 'ArrowUp' });
   expect(mocks.moveCategory).toHaveBeenCalledExactlyOnceWith('g', 0);
-  fireEvent.click(screen.getByRole('button', { name: 'Move Kitchen down' }));
-  expect(mocks.moveCategory).toHaveBeenLastCalledWith('k', 1);
+  // Held in its new place until the write reaches the collection.
+  expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+    'Garden0 trackers',
+    'Kitchen3 trackers',
+  ]);
+  expect(screen.getByRole('button', { name: 'Reorder Garden' })).toHaveFocus();
+});
+
+it('offers no handle with only one category', () => {
+  mocks.categories = [mocks.categories[0]!];
+  render(<CategoryManager />);
+  expect(screen.queryByRole('button', { name: /^Reorder / })).toBeNull();
 });
 
 it('adds a category with its color and icon', () => {

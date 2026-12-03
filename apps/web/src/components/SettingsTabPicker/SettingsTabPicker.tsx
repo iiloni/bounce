@@ -255,7 +255,8 @@ export function SettingsTabSelector({
         whileTap={{ scale: 0.97 }}
         transition={springs.snappy}
         className={cn(
-          'flex size-full touch-none select-none items-center gap-3 rounded-[calc(var(--dock-radius)-0.25rem)] pr-4 pl-5 font-medium text-[1.0625rem] outline-none transition-colors duration-200 [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-ring/70',
+          // Tighter on the narrowest phones, so a long page name such as Categories & tags fits.
+          'flex size-full touch-none select-none items-center gap-3 rounded-[calc(var(--dock-radius)-0.25rem)] pr-4 pl-5 font-medium text-[1.0625rem] outline-none max-[22.5rem]:gap-2 max-[22.5rem]:pr-3 max-[22.5rem]:pl-4 max-[22.5rem]:text-[0.9375rem] transition-colors duration-200 [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-ring/70',
           open && 'bg-foreground/[0.08] shadow-[inset_0_1px_0_var(--glass-highlight)]',
         )}
       >

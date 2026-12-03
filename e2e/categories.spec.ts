@@ -32,6 +32,19 @@ const listed = (page: Page, name: 'Categories' | 'Tags') =>
       buttons.map((button) => button.getAttribute('aria-label')?.replace(/^Edit /, '')),
     );
 
+/** Drags a category by its handle until it is above another, as a finger or mouse does. */
+async function dragAbove(page: Page, name: string, other: string) {
+  const handle = page.getByRole('button', { name: `Reorder ${name}`, exact: true });
+  const from = await handle.boundingBox();
+  const to = await page.getByRole('button', { name: `Edit ${other}`, exact: true }).boundingBox();
+  if (!from || !to) throw new Error('A row is not on screen');
+  const x = from.x + from.width / 2;
+  await page.mouse.move(x, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, to.y + 2, { steps: 12 });
+  await page.mouse.up();
+}
+
 /** The server's categories in the order they are grouped in. */
 async function serverOrder(page: Page, account: TestAccount) {
   const rows = await serverRows(page.request, account, 'categories');
@@ -80,9 +93,19 @@ test('categories are made, edited, ordered and deleted in Settings, and keep the
   await expect(garden.locator('[data-color="green"] .lucide-leaf')).toBeVisible();
   expect(await listed(page, 'Categories')).toEqual(['Garden', 'Kitchen', 'Car']);
 
-  await page.getByRole('button', { name: 'Move Car up', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Move Car up', exact: true })).toBeFocused();
-  await page.getByRole('button', { name: 'Move Garden down', exact: true }).click();
+  // Dragged by its handle to the top.
+  await dragAbove(page, 'Car', 'Garden');
+  await expect.poll(() => listed(page, 'Categories')).toEqual(['Car', 'Garden', 'Kitchen']);
+  await expect
+    .poll(() => serverOrder(page, account), { timeout: SYNC_TIMEOUT })
+    .toEqual(['Car', 'Garden', 'Kitchen']);
+  // The arrow keys on the handle move it a place at a time, and keep it focused.
+  const handle = page.getByRole('button', { name: 'Reorder Garden', exact: true });
+  await handle.focus();
+  await handle.press('ArrowDown');
+  await expect(handle).toBeFocused();
+  await expect.poll(() => listed(page, 'Categories')).toEqual(['Car', 'Kitchen', 'Garden']);
+  await handle.press('ArrowUp');
   await expect.poll(() => listed(page, 'Categories')).toEqual(['Car', 'Garden', 'Kitchen']);
   await expect
     .poll(() => serverOrder(page, account), { timeout: SYNC_TIMEOUT })
@@ -138,7 +161,7 @@ test('categories and tags are managed offline, and arrive as they were left', as
   await expect(syncStatus(page)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
 
   const reconnect = await disconnect(context);
-  await page.getByRole('button', { name: 'Move Garden up', exact: true }).click();
+  await dragAbove(page, 'Garden', 'Kitchen');
   await renameCategory(page, 'Kitchen', 'Pantry');
   await addTag(page, 'Quick');
   await renameTag(page, 'Quick', 'Fast');
@@ -152,4 +175,22 @@ test('categories and tags are managed offline, and arrive as they were left', as
   await expect(syncStatus(page)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
   await expectAgreement(page, account);
   expect(await serverOrder(page, account)).toEqual(['Garden', 'Pantry']);
+});
+
+test('the page’s name fits a narrow phone whole, in its title and in the dock', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, 'Only a phone shows a page of Settings under its own title.');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await signUp(page);
+  await openCategories(page);
+  const title = page.getByRole('heading', { level: 1, name: 'Categories & tags' });
+  const picker = page
+    .getByRole('button', { name: 'Settings page: Categories & tags' })
+    .getByText('Categories & tags', { exact: true });
+  for (const name of [title, picker])
+    await expect
+      .poll(() => name.evaluate((shown) => shown.scrollWidth - shown.clientWidth))
+      .toBeLessThanOrEqual(0);
 });
