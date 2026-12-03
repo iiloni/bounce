@@ -154,3 +154,14 @@ test('Pulse moves on at the home’s midnight, with the page left open', async (
   await expect(tracker(page, 'Bins')).toContainText('Due today');
   await expect(section(page, 'Needs Bounce').getByRole('article')).toHaveCount(1);
 });
+
+test('Pulse reads well with Home Freshness % turned off in Settings', async ({ page }) => {
+  await signUp(page, ZONE);
+  await addTracker(page, 'Bed sheets', 14, daysAgo(20));
+  await expect(freshness(page)).toBeVisible();
+  await page.goto('/settings/appearance');
+  await page.getByRole('switch', { name: 'Show Home Freshness %' }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(tracker(page, 'Bed sheets')).toContainText('6d overdue');
+  await expect(freshness(page)).toHaveCount(0);
+});

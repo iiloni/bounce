@@ -1,12 +1,13 @@
 import { Page } from '@/components/Page/Page';
 import { Pulse } from '@/components/Pulse/Pulse';
+import { useShowHomeFreshness } from '@/lib/userSettings';
 
 /** Pulse, the default page: the radar of what needs attention. */
 export default function PulsePage() {
-  // Shows Home Freshness % until the per-user setting that can hide it is read here.
+  const showHomeFreshness = useShowHomeFreshness();
   return (
     <Page title="Pulse">
-      <Pulse />
+      <Pulse showHomeFreshness={showHomeFreshness} />
     </Page>
   );
 }
