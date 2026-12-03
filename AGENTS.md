@@ -38,8 +38,9 @@ Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its 
 desktop (`SideDock`), and on a desktop a detail pane beside the page (`lib/splitView.ts`) that
 nothing opens yet. The dock has New tracker, which opens a stand-in form with a name, a schedule
 and Last Done. Pulse, the default page, is a placeholder: the home's time zone, and the plainest
-lists that can complete, undo, delete and restore trackers and add, rename and delete categories. Trackers and Insights are empty states. Editing a tracker,
-its category and its tags have operations (`lib/trackers.ts`, `lib/tags.ts`) and no screen.
+lists that can complete, undo, delete and restore trackers and add, rename and delete categories.
+Trackers and Insights are empty states. Editing a tracker, its category and its tags have
+operations (`lib/trackers.ts`, `lib/tags.ts`) and no screen.
 
 The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of the collections and
 `completion_tombstones`. There are no reminders or user settings, no search and no push. Update
