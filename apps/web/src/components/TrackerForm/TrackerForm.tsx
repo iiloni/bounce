@@ -1,0 +1,726 @@
+import {
+  addDays,
+  type CalendarDate,
+  daysInMonth,
+  FIRST_CALENDAR_DATE,
+  occurrenceAfter,
+  type Tracker,
+} from '@bounce/shared';
+import { ChevronDown } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useState,
+} from 'react';
+import { CategoryPicker } from '@/components/CategoryPicker/CategoryPicker';
+import { type Choice, ChoiceGroup, ChoiceToggles } from '@/components/ChoiceGroup/ChoiceGroup';
+import { DatePicker } from '@/components/DatePicker/DatePicker';
+import { TagPicker } from '@/components/TagPicker/TagPicker';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { haptics } from '@/lib/haptics';
+import { springs } from '@/lib/motion';
+import { createTracker, editTracker } from '@/lib/trackers';
+import {
+  durationText,
+  ENERGY_NAMES,
+  ESCALATION_NAMES,
+  fullDate,
+  MONTHS,
+  ORDINAL_NAMES,
+  ordinal,
+  PRIORITY_NAMES,
+  SCHEDULE_TYPE_TEXT,
+  WEEKDAYS_LONG,
+  WEEKDAYS_SHORT,
+} from '@/lib/trackerText';
+import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
+import { cn } from '@/lib/utils';
+import {
+  draftOf,
+  type Frequency,
+  fieldsOf,
+  type LastDone,
+  type MonthlyBy,
+  newDraft,
+  type Ordinal,
+  type ScheduleDraft,
+  type ScheduleMode,
+  scheduleOf,
+  type TrackerDraft,
+} from './trackerDraft';
+
+const select =
+  'h-11 min-w-0 rounded-md border border-input bg-background px-2 text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm';
+const number = 'w-20 text-center tabular-nums';
+
+const PERIODS: Record<Frequency, string> = {
+  daily: 'day',
+  weekly: 'week',
+  monthly: 'month',
+  yearly: 'year',
+};
+const plural = (word: string, count: string) => (count.trim() === '1' ? word : `${word}s`);
+
+const DURATIONS = ['5', '15', '30', '60', '120'];
+const CUSTOM = 'custom';
+const UNSET = '';
+
+/**
+ * A tracker's form, to make one or to change one. Only a name and a schedule are needed; the
+ * rest has the spec's defaults, and timing and severity wait in a panel that starts closed.
+ */
+export function TrackerForm({
+  tracker,
+  tagIds = [],
+  today,
+  nameRef,
+  onDone,
+  onCancel,
+}: {
+  /** The tracker being changed. Without one, the form makes a tracker. */
+  tracker?: Tracker;
+  tagIds?: string[];
+  today: CalendarDate;
+  nameRef?: RefObject<HTMLInputElement | null>;
+  /** After it was saved, with the tracker's id. */
+  onDone: (id: string) => void;
+  /** An edit's way out without saving. Escape takes it too. */
+  onCancel?: () => void;
+}) {
+  const ids = useId();
+  const [initial] = useState(() => (tracker ? draftOf(tracker, tagIds, today) : newDraft(today)));
+  const [draft, setDraft] = useState(initial);
+  const set = <K extends keyof TrackerDraft>(field: K, value: TrackerDraft[K]) =>
+    setDraft((previous) => ({ ...previous, [field]: value }));
+  const setSchedule = (changes: Partial<ScheduleDraft>) =>
+    setDraft((previous) => ({ ...previous, schedule: { ...previous.schedule, ...changes } }));
+  // Saved, it is no longer holding anything while its surface closes.
+  const [saved, setSaved] = useState(false);
+  const changed = tracker
+    ? JSON.stringify(draft) !== JSON.stringify(initial)
+    : draft.name.trim() !== '';
+  const dirty = !saved && changed;
+  useEffect(() => (dirty ? holdUpdateReload() : undefined), [dirty]);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!event.currentTarget.reportValidity()) return;
+    const fields = fieldsOf(draft);
+    const schedule = scheduleOf(draft.schedule, today, tracker);
+    if (!fields || !schedule) return;
+    haptics.success();
+    setSaved(true);
+    if (tracker) {
+      editTracker(tracker.id, { changes: fields, schedule, tagIds: draft.tagIds });
+      onDone(tracker.id);
+      return;
+    }
+    const lastDone =
+      draft.lastDone === 'today' ? today : draft.lastDone === 'past' ? draft.lastDoneOn : null;
+    onDone(createTracker({ ...schedule, ...fields, name: fields.name! }, lastDone, draft.tagIds));
+  }
+
+  function leave(event: KeyboardEvent) {
+    if (!onCancel || event.key !== 'Escape') return;
+    event.stopPropagation();
+    onCancel();
+  }
+
+  return (
+    <form
+      aria-label={tracker ? `Edit ${tracker.name}` : 'New tracker'}
+      onSubmit={submit}
+      onKeyDown={leave}
+      // An edit's Escape leaves the edit, not the surface it is in.
+      data-own-escape={onCancel ? '' : undefined}
+      className="flex flex-col gap-5 pb-1"
+    >
+      {/* biome-ignore lint/a11y/noLabelWithoutControl: the control is its child. */}
+      <label className="flex flex-col gap-1 text-muted-foreground text-xs">
+        Name
+        <Input
+          ref={nameRef}
+          required
+          pattern=".*\S.*"
+          value={draft.name}
+          maxLength={200}
+          enterKeyHint="done"
+          onChange={(event) => set('name', event.target.value)}
+        />
+      </label>
+
+      <ScheduleFields id={ids} draft={draft.schedule} today={today} onChange={setSchedule} />
+
+      {!tracker && (
+        <LastDoneField
+          id={ids}
+          value={draft.lastDone}
+          date={draft.lastDoneOn}
+          today={today}
+          onChange={(lastDone) => set('lastDone', lastDone)}
+          onDateChange={(date) => set('lastDoneOn', date)}
+        />
+      )}
+
+      <CategoryPicker value={draft.categoryId} onChange={(id) => set('categoryId', id)} />
+      <TagPicker value={draft.tagIds} onChange={(tagIds) => set('tagIds', tagIds)} />
+
+      <EffortFields id={ids} draft={draft} set={set} />
+
+      <TimingPanel
+        id={ids}
+        draft={draft}
+        set={set}
+        onScheduleChange={setSchedule}
+        calendar={draft.schedule.mode === 'fixed_calendar'}
+      />
+
+      <div className="flex gap-2">
+        {onCancel && (
+          <Button type="button" variant="ghost" className="flex-1" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+        <Button type="submit" className="flex-1">
+          {tracker ? 'Save' : 'Create tracker'}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function ScheduleFields({
+  id,
+  draft,
+  today,
+  onChange,
+}: {
+  id: string;
+  draft: ScheduleDraft;
+  today: CalendarDate;
+  onChange: (changes: Partial<ScheduleDraft>) => void;
+}) {
+  const relative = draft.mode === 'relative';
+  const schedule = relative ? null : scheduleOf({ ...draft, startsOn: today }, today);
+  const next =
+    schedule?.scheduleType === 'fixed_calendar'
+      ? occurrenceAfter(schedule.schedule, addDays(today, -1))
+      : null;
+  return (
+    <div className="flex flex-col gap-3">
+      <ChoiceGroup<ScheduleMode>
+        legend="Schedule"
+        name={`${id}-mode`}
+        value={draft.mode}
+        onChange={(mode) => onChange({ mode })}
+        options={[
+          { value: 'relative', label: SCHEDULE_TYPE_TEXT.relative.name },
+          { value: 'fixed_calendar', label: SCHEDULE_TYPE_TEXT.fixed_calendar.name },
+        ]}
+        description={SCHEDULE_TYPE_TEXT[draft.mode].explained}
+      />
+      <div className="flex items-center gap-2 text-sm">
+        <label htmlFor={`${id}-every`}>Every</label>
+        {relative ? (
+          <>
+            <Input
+              id={`${id}-every`}
+              type="number"
+              inputMode="numeric"
+              required
+              min={1}
+              max={999}
+              value={draft.every}
+              className={number}
+              onChange={(event) => onChange({ every: event.target.value })}
+            />
+            <select
+              aria-label="Period"
+              value={draft.unit}
+              className={select}
+              onChange={(event) => onChange({ unit: event.target.value as ScheduleDraft['unit'] })}
+            >
+              {(['day', 'week', 'month'] as const).map((unit) => (
+                <option key={unit} value={unit}>
+                  {plural(unit, draft.every)}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : (
+          <>
+            <Input
+              id={`${id}-every`}
+              type="number"
+              inputMode="numeric"
+              required
+              min={1}
+              max={999}
+              value={draft.interval}
+              className={number}
+              onChange={(event) => onChange({ interval: event.target.value })}
+            />
+            <select
+              aria-label="Period"
+              value={draft.frequency}
+              className={select}
+              onChange={(event) => onChange({ frequency: event.target.value as Frequency })}
+            >
+              {(Object.keys(PERIODS) as Frequency[]).map((frequency) => (
+                <option key={frequency} value={frequency}>
+                  {plural(PERIODS[frequency], draft.interval)}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+      </div>
+      {!relative && <CalendarRule id={id} draft={draft} onChange={onChange} />}
+      {next && (
+        <p className="text-muted-foreground text-xs">
+          Next on <time dateTime={next}>{fullDate(next)}</time>
+        </p>
+      )}
+    </div>
+  );
+}
+
+const weekdayChoices: Choice<string>[] = WEEKDAYS_SHORT.map((short, day) => ({
+  value: String(day),
+  label: short.slice(0, 2),
+  name: WEEKDAYS_LONG[day],
+}));
+const monthDayChoices: Choice<string>[] = Array.from({ length: 31 }, (_, index) => ({
+  value: String(index + 1),
+  label: String(index + 1),
+  name: ordinal(index + 1),
+}));
+
+function CalendarRule({
+  id,
+  draft,
+  onChange,
+}: {
+  id: string;
+  draft: ScheduleDraft;
+  onChange: (changes: Partial<ScheduleDraft>) => void;
+}) {
+  switch (draft.frequency) {
+    case 'daily':
+      return null;
+    case 'weekly':
+      return (
+        <ChoiceToggles
+          legend="On"
+          options={weekdayChoices}
+          values={draft.weekdays.map(String)}
+          minimum={1}
+          optionsClassName="grid grid-cols-7 gap-1 [&>label]:px-0"
+          onChange={(days) => onChange({ weekdays: days.map(Number) })}
+        />
+      );
+    case 'monthly':
+      return (
+        <div className="flex flex-col gap-3">
+          <ChoiceGroup<MonthlyBy>
+            legend="On"
+            name={`${id}-monthly`}
+            value={draft.monthlyBy}
+            onChange={(monthlyBy) => onChange({ monthlyBy })}
+            options={[
+              { value: 'days', label: 'Days of the month' },
+              { value: 'weekday', label: 'A weekday' },
+            ]}
+          />
+          {draft.monthlyBy === 'days' ? (
+            <ChoiceToggles
+              legend="Days of the month"
+              hideLegend
+              options={monthDayChoices}
+              values={draft.monthDays.map(String)}
+              minimum={1}
+              optionsClassName="grid grid-cols-7 gap-1 [&>label]:px-0"
+              description="A day past the end of a month falls on its last day."
+              onChange={(days) => onChange({ monthDays: days.map(Number) })}
+            />
+          ) : (
+            <div className="flex items-center gap-2 text-sm">
+              <span>The</span>
+              <select
+                aria-label="Which one"
+                value={draft.ordinal}
+                className={select}
+                onChange={(event) => onChange({ ordinal: Number(event.target.value) as Ordinal })}
+              >
+                {([1, 2, 3, 4, -1] as const).map((each) => (
+                  <option key={each} value={each}>
+                    {ORDINAL_NAMES[each]}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Weekday"
+                value={draft.ordinalWeekday}
+                className={cn(select, 'flex-1')}
+                onChange={(event) => onChange({ ordinalWeekday: Number(event.target.value) })}
+              >
+                {WEEKDAYS_LONG.map((name, day) => (
+                  <option key={name} value={day}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      );
+    case 'yearly': {
+      // A leap year, so February offers the 29th, which falls on the 28th in other years.
+      const days = daysInMonth(2000, draft.month);
+      return (
+        <div className="flex items-center gap-2 text-sm">
+          <span>On</span>
+          <select
+            aria-label="Month"
+            value={draft.month}
+            className={cn(select, 'flex-1')}
+            onChange={(event) => {
+              const month = Number(event.target.value);
+              onChange({ month, day: Math.min(draft.day, daysInMonth(2000, month)) });
+            }}
+          >
+            {MONTHS.map((name, index) => (
+              <option key={name} value={index + 1}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Day"
+            value={draft.day}
+            className={select}
+            onChange={(event) => onChange({ day: Number(event.target.value) })}
+          >
+            {Array.from({ length: days }, (_, index) => index + 1).map((day) => (
+              <option key={day} value={day}>
+                {day}
+              </option>
+            ))}
+          </select>
+        </div>
+      );
+    }
+  }
+}
+
+function LastDoneField({
+  id,
+  value,
+  date,
+  today,
+  onChange,
+  onDateChange,
+}: {
+  id: string;
+  value: LastDone;
+  date: CalendarDate;
+  today: CalendarDate;
+  onChange: (value: LastDone) => void;
+  onDateChange: (date: CalendarDate) => void;
+}) {
+  return (
+    <ChoiceGroup<LastDone>
+      legend="Last done"
+      name={`${id}-last-done`}
+      value={value}
+      onChange={onChange}
+      options={[
+        { value: 'today', label: 'Today' },
+        { value: 'past', label: 'Pick a date', name: 'Pick a past date' },
+        { value: 'never', label: 'Unknown / Never' },
+      ]}
+      description={
+        value === 'never'
+          ? 'It starts in Needs Bounce, with nothing logged.'
+          : value === 'past'
+            ? `Done on ${fullDate(date)}.`
+            : undefined
+      }
+      below={
+        value === 'past' && (
+          <DatePicker
+            value={date}
+            min={FIRST_CALENDAR_DATE}
+            max={today}
+            today={today}
+            onChange={onDateChange}
+            className="mt-1"
+          />
+        )
+      }
+    />
+  );
+}
+
+type SetField = <K extends keyof TrackerDraft>(field: K, value: TrackerDraft[K]) => void;
+
+function EffortFields({ id, draft, set }: { id: string; draft: TrackerDraft; set: SetField }) {
+  const preset = draft.durationMinutes === UNSET || DURATIONS.includes(draft.durationMinutes);
+  const [custom, setCustom] = useState(!preset);
+  return (
+    <div className="flex flex-col gap-3">
+      <ChoiceGroup
+        legend="Duration (optional)"
+        name={`${id}-duration`}
+        stretch={false}
+        value={custom ? CUSTOM : draft.durationMinutes}
+        onChange={(value) => {
+          setCustom(value === CUSTOM);
+          set('durationMinutes', value === CUSTOM ? '' : value);
+        }}
+        options={[
+          { value: UNSET, label: 'Not set', name: 'No duration' },
+          ...DURATIONS.map((minutes) => ({
+            value: minutes,
+            label: durationText(Number(minutes)),
+          })),
+          { value: CUSTOM, label: 'Other' },
+        ]}
+        below={
+          custom && (
+            // biome-ignore lint/a11y/noLabelWithoutControl: the control is its child.
+            // biome-ignore lint/a11y/noLabelWithoutControl: the control is its child.
+            <label className="mt-1 flex items-center gap-2 text-sm">
+              <Input
+                type="number"
+                inputMode="numeric"
+                required
+                min={1}
+                max={1440}
+                aria-label="Duration in minutes"
+                value={draft.durationMinutes}
+                className={number}
+                onChange={(event) => set('durationMinutes', event.target.value)}
+              />
+              minutes
+            </label>
+          )
+        }
+      />
+      <ChoiceGroup
+        legend="Energy (optional)"
+        name={`${id}-energy`}
+        value={draft.energy ?? UNSET}
+        onChange={(value) =>
+          set('energy', value === UNSET ? null : (value as TrackerDraft['energy']))
+        }
+        options={[
+          { value: UNSET, label: 'Not set', name: 'No energy level' },
+          ...(['low', 'medium', 'high'] as const).map((energy) => ({
+            value: energy,
+            label: ENERGY_NAMES[energy],
+          })),
+        ]}
+      />
+    </div>
+  );
+}
+
+const ESCALATION_TEXT = {
+  gentle: 'Once overdue, it grows urgent slowly.',
+  standard: 'Once overdue, it grows urgent at a steady pace.',
+  steep: 'Once overdue, it grows urgent quickly.',
+} as const;
+
+function TimingPanel({
+  id,
+  draft,
+  set,
+  onScheduleChange,
+  calendar,
+}: {
+  id: string;
+  draft: TrackerDraft;
+  set: SetField;
+  onScheduleChange: (changes: Partial<ScheduleDraft>) => void;
+  calendar: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const reduced = useReducedMotion();
+  const summary = [
+    draft.leadDays && `Lead ${draft.leadDays}d`,
+    draft.escalation !== 'standard' && ESCALATION_NAMES[draft.escalation],
+    draft.priority !== 'normal' && `${PRIORITY_NAMES[draft.priority]} priority`,
+    calendar && (draft.schedule.earlyDays || draft.schedule.lateDays) && 'Windows set',
+  ].filter(Boolean);
+  return (
+    <section className="flex flex-col rounded-2xl bg-foreground/[0.04]">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={`${id}-timing`}
+        onClick={() => {
+          haptics.toggle();
+          setOpen(!open);
+        }}
+        className="flex min-h-12 items-center gap-2 rounded-2xl px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset"
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium text-sm">Timing &amp; Severity</span>
+          <span className="block truncate text-muted-foreground text-xs">
+            {summary.length ? summary.join(' · ') : 'Defaults'}
+          </span>
+        </span>
+        <ChevronDown
+          aria-hidden
+          className={cn('size-4 shrink-0 transition-transform duration-200', open && 'rotate-180')}
+        />
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            id={`${id}-timing`}
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={reduced ? { duration: 0 } : springs.pane}
+            className="overflow-hidden"
+          >
+            <div className="flex flex-col gap-4 px-3 pt-1 pb-3">
+              <OverrideField
+                id={`${id}-lead`}
+                legend="Lead time"
+                value={draft.leadDays}
+                onChange={(value) => set('leadDays', value)}
+                min={1}
+                max={365}
+                inputLabel="Lead time in days"
+                unit="days before it is due"
+                defaultText="It moves to Coming Up a week before it is due, or a quarter of the way through a shorter interval."
+                customText="It moves to Coming Up this many days before it is due."
+              />
+              <ChoiceGroup
+                legend="Escalation"
+                name={`${id}-escalation`}
+                value={draft.escalation}
+                onChange={(value) => set('escalation', value)}
+                options={(['gentle', 'standard', 'steep'] as const).map((value) => ({
+                  value,
+                  label: ESCALATION_NAMES[value],
+                }))}
+                description={ESCALATION_TEXT[draft.escalation]}
+              />
+              <ChoiceGroup
+                legend="Priority"
+                name={`${id}-priority`}
+                value={draft.priority}
+                onChange={(value) => set('priority', value)}
+                options={(['low', 'normal', 'high'] as const).map((value) => ({
+                  value,
+                  label: PRIORITY_NAMES[value],
+                }))}
+                description="How much it weighs in Home Freshness and in the order of Needs Bounce."
+              />
+              {calendar && (
+                <>
+                  <OverrideField
+                    id={`${id}-early`}
+                    legend="Early window"
+                    value={draft.schedule.earlyDays}
+                    onChange={(earlyDays) => onScheduleChange({ earlyDays })}
+                    min={0}
+                    max={999}
+                    inputLabel="Early window in days"
+                    unit="days before the due date"
+                    defaultText="Doing it counts for the next date from halfway there, or from that date when the last one was not done."
+                    customText="Doing it counts for the next date from this many days before it."
+                  />
+                  <OverrideField
+                    id={`${id}-late`}
+                    legend="Late window"
+                    value={draft.schedule.lateDays}
+                    onChange={(lateDays) => onScheduleChange({ lateDays })}
+                    min={0}
+                    max={999}
+                    inputLabel="Late window in days"
+                    unit="days after the due date"
+                    defaultText="Doing it late still counts for that date until the next one."
+                    customText="After this many days a date that was not done shows as missed."
+                  />
+                </>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
+  );
+}
+
+/** A number that is either the default (empty) or the user's own. */
+function OverrideField({
+  id,
+  legend,
+  value,
+  onChange,
+  min,
+  max,
+  inputLabel,
+  unit,
+  defaultText,
+  customText,
+}: {
+  id: string;
+  legend: string;
+  value: string;
+  onChange: (value: string) => void;
+  min: number;
+  max: number;
+  inputLabel: string;
+  unit: ReactNode;
+  defaultText: string;
+  customText: string;
+}) {
+  const [custom, setCustom] = useState(value !== '');
+  return (
+    <ChoiceGroup
+      legend={legend}
+      name={id}
+      value={custom ? CUSTOM : UNSET}
+      onChange={(choice) => {
+        setCustom(choice === CUSTOM);
+        if (choice === UNSET) onChange('');
+      }}
+      options={[
+        { value: UNSET, label: 'Default', name: `Default ${legend.toLowerCase()}` },
+        { value: CUSTOM, label: 'Custom', name: `Custom ${legend.toLowerCase()}` },
+      ]}
+      below={
+        custom && (
+          // biome-ignore lint/a11y/noLabelWithoutControl: the control is its child.
+          <label className="mt-1 flex items-center gap-2 text-sm">
+            <Input
+              type="number"
+              inputMode="numeric"
+              required
+              min={min}
+              max={max}
+              aria-label={inputLabel}
+              value={value}
+              className={number}
+              onChange={(event) => onChange(event.target.value)}
+            />
+            {unit}
+          </label>
+        )
+      }
+      description={custom ? customText : defaultText}
+    />
+  );
+}

@@ -135,6 +135,16 @@ export function daysBetween(from: CalendarDate, to: CalendarDate): number {
   return toDay(to) - toDay(from);
 }
 
+/**
+ * A month (1 to 12) and day of the month as a date in the year of `from`, or in the first year
+ * after it that has that day (February 29). A yearly rule takes its anchor from it.
+ */
+export function monthDayDate(month: number, dayOfMonth: number, from: CalendarDate): CalendarDate {
+  let { year } = dateParts(toDay(from));
+  while (dayOfMonth > daysInMonth(year, month)) year += 1;
+  return fromDay(dayNumber(year, month, dayOfMonth));
+}
+
 /** The weekday of a date: 0 is Sunday. */
 export function weekdayOf(date: CalendarDate): Weekday {
   return dayWeekday(toDay(date));

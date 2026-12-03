@@ -1,15 +1,9 @@
 import { X } from 'lucide-react';
-import {
-  AnimatePresence,
-  motion,
-  useMotionValueEvent,
-  useReducedMotion,
-  useTransform,
-} from 'motion/react';
+import { motion, useMotionValueEvent, useTransform } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
+import { BottomSheet } from '@/components/BottomSheet/BottomSheet';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { useBackHandler } from '@/lib/backButton';
-import { springs } from '@/lib/motion';
 import {
   closeDetail,
   type Detail,
@@ -21,13 +15,14 @@ import {
 
 /**
  * Where a detail opens: a pane beside the page where the screen can split (Catch's list-detail
- * layout), and over the page where it cannot. The page stays usable beside the pane. Back,
- * Escape and the close button close it. Nothing opens one yet; tracker detail will.
+ * layout), and in a sheet over the page where it cannot. The page stays usable beside the
+ * pane. Back, Escape and the close button close it. Tracker detail opens one
+ * (`openTrackerDetail`).
  */
 export function DetailPane({ layout }: { layout: DetailLayout }) {
   const detail = detailPane.use();
-  const open = detail !== null;
-  useBackHandler(open, closeDetail);
+  // The sheet has its own.
+  useBackHandler(layout.split && detail !== null, closeDetail);
   return layout.split ? (
     <SplitPane detail={detail} width={layout.detailWidth} />
   ) : (
@@ -62,35 +57,18 @@ function SplitPane({ detail, width }: { detail: Detail | null; width: number }) 
   );
 }
 
-/** Over the page, on a screen too small to split. */
+/** In a sheet over the page, on a screen too small to split. */
 function CoveringPane({ detail }: { detail: Detail | null }) {
-  const reduced = useReducedMotion();
-  const opener = useRef<Element | null>(null);
-  useEffect(() => {
-    if (detail) opener.current ??= document.activeElement;
-    else if (opener.current instanceof HTMLElement) {
-      opener.current.focus();
-      opener.current = null;
-    }
-  }, [detail]);
   return (
-    <AnimatePresence>
-      {detail && (
-        <motion.div
-          key="detail"
-          role="dialog"
-          aria-modal
-          aria-label={detail.title}
-          className="fixed inset-0 z-50 flex flex-col bg-background pt-[var(--safe-top)] pr-[var(--safe-right)] pb-[var(--safe-bottom)] pl-[var(--safe-left)]"
-          initial={reduced ? { opacity: 0 } : { x: '100%' }}
-          animate={reduced ? { opacity: 1 } : { x: 0 }}
-          exit={reduced ? { opacity: 0 } : { x: '100%' }}
-          transition={reduced ? { duration: 0.15 } : springs.pane}
-        >
-          <Surface detail={detail} />
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <BottomSheet
+      open={detail !== null}
+      title={detail?.title ?? ''}
+      onOpenChange={(open) => {
+        if (!open) closeDetail();
+      }}
+    >
+      {detail?.content}
+    </BottomSheet>
   );
 }
 

@@ -1,0 +1,111 @@
+import { expect, type Page, test } from '@playwright/test';
+import { choose, signUp, tracker } from './helpers';
+
+/** A tracker's detail: beside the page where the screen splits, in a sheet on a phone. */
+const detail = (page: Page, name: string, isMobile: boolean) =>
+  isMobile
+    ? page.getByRole('dialog', { name, exact: true })
+    : page.getByRole('complementary', { name, exact: true });
+
+const openDetail = (page: Page, name: string) =>
+  tracker(page, name).getByRole('button', { name, exact: true }).click();
+
+test('a tracker is made with all it can have, then read, edited, bounced and deleted', async ({
+  page,
+  isMobile,
+}) => {
+  await signUp(page);
+  await page.getByRole('button', { name: 'New tracker', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'New tracker' });
+  await form.getByLabel('Name', { exact: true }).fill('Rent');
+  await expect(form.getByText('Resets from when you finish')).toBeVisible();
+  await choose(form, 'Fixed calendar');
+  await expect(form.getByText('Anchored to the calendar')).toBeVisible();
+  await form.getByLabel('Period', { exact: true }).selectOption('monthly');
+  await choose(form, 'A weekday');
+  await form.getByLabel('Which one').selectOption('1');
+  await form.getByLabel('Weekday', { exact: true }).selectOption('1');
+  await expect(form.getByText(/^Next on Monday/)).toBeVisible();
+
+  await form.getByRole('button', { name: 'New category' }).click();
+  await form.getByLabel('Category name').fill('Home admin');
+  await choose(form, 'Teal');
+  await choose(form, 'Wallet');
+  await form.getByRole('button', { name: 'Add category' }).click();
+  await expect(form.getByRole('radio', { name: 'Home admin' })).toBeChecked();
+  await form.getByRole('button', { name: 'New tag' }).click();
+  await form.getByLabel('Tag name').fill('Monthly');
+  await form.getByLabel('Tag name').press('Enter');
+  await expect(form.getByRole('checkbox', { name: 'Monthly' })).toBeChecked();
+  await choose(form, '15 min');
+
+  await form.getByRole('button', { name: /Timing & Severity/ }).click();
+  await choose(form, 'Steep');
+  await choose(form, 'Custom late window');
+  await form.getByLabel('Late window in days').fill('3');
+  await choose(form, 'Unknown / Never');
+  await form.getByRole('button', { name: 'Create tracker' }).click();
+  await expect(form).toBeHidden();
+
+  await openDetail(page, 'Rent');
+  const shown = detail(page, 'Rent', isMobile);
+  await expect(shown.getByText('Not logged yet').first()).toBeVisible();
+  await expect(shown.getByText(/^Every month on the first Monday · Next /)).toBeVisible();
+  await expect(shown.getByText('Fixed calendar. Anchored to the calendar')).toBeVisible();
+  await expect(shown.getByText('Home admin')).toBeVisible();
+  await expect(shown.getByText('Monthly', { exact: true })).toBeVisible();
+  await expect(shown.getByText('15 min')).toBeVisible();
+  await expect(shown.getByText('Steep escalation')).toBeVisible();
+
+  await shown.getByRole('button', { name: 'Edit' }).click();
+  const edit = shown.getByRole('form', { name: 'Edit Rent' });
+  await expect(edit.getByLabel('Name', { exact: true })).toBeFocused();
+  await expect(edit.getByRole('checkbox', { name: 'Monthly' })).toBeChecked();
+  await edit.getByLabel('Name', { exact: true }).fill('Rent and bills');
+  await edit.getByRole('button', { name: 'Save' }).click();
+  const renamed = detail(page, 'Rent and bills', isMobile);
+  await expect(renamed.getByRole('button', { name: 'Bounce' })).toBeVisible();
+
+  await renamed.getByRole('button', { name: 'Bounce' }).click();
+  await expect(renamed.getByText('Rent and bills bounced.')).toBeVisible();
+  await expect(renamed.getByText('Not logged yet')).toHaveCount(0);
+  await renamed.getByRole('button', { name: 'Undo' }).click();
+  await expect(renamed.getByText('Not logged yet').first()).toBeVisible();
+
+  await renamed.getByRole('button', { name: 'Delete tracker' }).click();
+  await expect(renamed).toBeHidden();
+  await expect(tracker(page, 'Rent and bills')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(tracker(page, 'Rent and bills')).toBeVisible();
+});
+
+test('Escape leaves an edit first, then the detail', async ({ page, isMobile }) => {
+  await signUp(page);
+  await page.getByRole('button', { name: 'New tracker', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'New tracker' });
+  await form.getByLabel('Name', { exact: true }).fill('Bed sheets');
+  await form.getByRole('button', { name: 'Create tracker' }).click();
+  await expect(form).toBeHidden();
+
+  const name = tracker(page, 'Bed sheets').getByRole('button', {
+    name: 'Bed sheets',
+    exact: true,
+  });
+  await name.focus();
+  await page.keyboard.press('Enter');
+  const shown = detail(page, 'Bed sheets', isMobile);
+  await expect(shown.getByText('In 7d')).toBeVisible();
+  await expect(shown.getByText('0d / 7d · Last')).toBeVisible();
+  await shown.getByRole('button', { name: 'Edit' }).click();
+  const edit = shown.getByRole('form', { name: 'Edit Bed sheets' });
+  await expect(edit.getByLabel('Name', { exact: true })).toBeFocused();
+  await edit.getByLabel('Name', { exact: true }).fill('Sheets');
+  await page.keyboard.press('Escape');
+  await expect(edit).toBeHidden();
+  await expect(shown.getByRole('button', { name: 'Edit' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(shown).toBeHidden();
+  // Nothing of the edit was saved.
+  await expect(name).toBeVisible();
+  if (isMobile) await expect(name).toBeFocused();
+});

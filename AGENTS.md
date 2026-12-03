@@ -36,12 +36,15 @@ app.
 
 The app shell is Catch's (ADR 0008): a floating dock and a swipe pager (`MainPagePager`) between
 Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of a
-desktop (`SideDock`), and on a desktop a detail pane beside the page (`lib/splitView.ts`) that
-nothing opens yet. The dock has New tracker, which opens a stand-in form with a name, a schedule
-and Last Done. Pulse, the default page, is a placeholder: the home's time zone, and the plainest
-lists that can complete, undo, delete and restore trackers and add, rename and delete categories.
-Trackers and Insights are empty states. Editing a tracker, its category and its tags have
-operations (`lib/trackers.ts`, `lib/tags.ts`) and no screen.
+desktop (`SideDock`), and on a desktop a detail pane beside the page (`lib/splitView.ts`), which
+is a sheet on a phone. The dock has New tracker, which opens the tracker form (`TrackerForm`): a
+name, a schedule of either type, Last Done, a category and tags that can be made in place, Duration
+and Energy, and the Timing & Severity panel. Tracker detail (`openTrackerDetail`) shows a tracker's
+status and dates, bounces it with Undo, edits it with the same form, and deletes or restores it; it
+has a slot for the due-line meter, and shows notes only as plain text. Pulse, the default page, is a
+placeholder: the home's time zone, and the plainest lists that can complete, undo, delete and
+restore trackers, open their detail, and add, rename and delete categories. Trackers and Insights
+are empty states. Renaming and deleting tags have operations (`lib/tags.ts`) and no screen.
 
 Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` keeps each user's
 browser subscriptions, and `lib/push.ts` subscribes the device for every account signed in on it and

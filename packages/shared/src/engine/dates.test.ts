@@ -9,6 +9,7 @@ import {
   daysBetween,
   fromDay,
   instantInZone,
+  monthDayDate,
   toDay,
   weekdayOf,
 } from './dates';
@@ -90,6 +91,13 @@ describe('calendar dates', () => {
       }),
     );
   });
+});
+
+it('puts a month and day in the year given, or the next that has it', () => {
+  expect(monthDayDate(3, 4, '2026-12-02')).toBe('2026-03-04');
+  expect(monthDayDate(12, 31, '2026-01-01')).toBe('2026-12-31');
+  expect(monthDayDate(2, 29, '2026-12-02')).toBe('2028-02-29');
+  expect(monthDayDate(2, 29, '2028-06-01')).toBe('2028-02-29');
 });
 
 describe('the date in a zone', () => {

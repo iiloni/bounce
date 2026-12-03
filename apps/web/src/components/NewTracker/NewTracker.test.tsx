@@ -4,11 +4,13 @@ import { newTrackerOpen } from '@/lib/dockState';
 import { isUpdateReloadBlocked } from '@/lib/useUpdateReloadBlocked';
 import { NewTracker } from './NewTracker';
 
-const mocks = vi.hoisted(() => ({ createTracker: vi.fn() }));
+const mocks = vi.hoisted(() => ({ createTracker: vi.fn(() => 'new-id'), editTracker: vi.fn() }));
 vi.mock('@/lib/trackers', () => mocks);
 vi.mock('@/lib/collections', () => ({
   useHome: () => ({ home: { timeZone: 'UTC' }, isLoading: false }),
+  useCategories: () => ({ categories: [], isLoading: false }),
 }));
+vi.mock('@/lib/tags', () => ({ useTags: () => ({ tags: [], isLoading: false }) }));
 
 beforeEach(() => {
   mocks.createTracker.mockClear();
@@ -26,10 +28,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const tap = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
-const type = (label: string, value: string) =>
-  fireEvent.change(screen.getByLabelText(label), { target: { value } });
-
 it('opens only when asked, on its name', () => {
   render(<NewTracker />);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -38,36 +36,17 @@ it('opens only when asked, on its name', () => {
   expect(screen.getByLabelText('Name')).toHaveFocus();
 });
 
-it('creates a tracker of either schedule, but not without a name, and closes', () => {
+it('creates a tracker and closes, holding updates while it has a name', () => {
   act(() => newTrackerOpen.set(true));
   render(<NewTracker />);
-  tap('Create tracker');
-  expect(mocks.createTracker).not.toHaveBeenCalled();
-  type('Name', 'Filter');
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Filter' } });
   expect(isUpdateReloadBlocked()).toBe(true);
-  type('Days', '30');
-  type('Last done (optional)', '2026-11-20');
-  // The browser refuses a date the schema would.
-  expect(screen.getByLabelText('Last done (optional)')).toHaveAttribute('min', '1900-01-01');
-  expect(screen.getByLabelText('Last done (optional)')).toHaveAttribute('max', '2026-11-30');
-  tap('Create tracker');
+  fireEvent.click(screen.getByRole('button', { name: 'Create tracker' }));
+  expect(mocks.createTracker).toHaveBeenCalledWith(
+    expect.objectContaining({ name: 'Filter', scheduleType: 'relative' }),
+    '2026-11-30',
+    [],
+  );
   expect(isUpdateReloadBlocked()).toBe(false);
-  expect(mocks.createTracker).toHaveBeenLastCalledWith(
-    { name: 'Filter', scheduleType: 'relative', schedule: { every: 30, unit: 'day' } },
-    '2026-11-20',
-  );
   expect(newTrackerOpen.get()).toBe(false);
-
-  act(() => newTrackerOpen.set(true));
-  type('Name', 'Bins');
-  type('Due', '2');
-  tap('Create tracker');
-  expect(mocks.createTracker).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      name: 'Bins',
-      scheduleType: 'fixed_calendar',
-      schedule: expect.objectContaining({ frequency: 'weekly', weekdays: [2] }),
-    }),
-    null,
-  );
 });

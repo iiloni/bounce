@@ -1,0 +1,230 @@
+import type {
+  CalendarDate,
+  Energy,
+  Escalation,
+  FixedCalendarSchedule,
+  Priority,
+  TrackerSchedule,
+  TrackerState,
+} from '@bounce/shared';
+
+/**
+ * How a tracker reads: its status, its schedule and its dates, in the plain words of the spec
+ * (`docs/spec.md`, "Rows"). Dates are calendar dates, apart from any zone, so they are
+ * formatted in UTC.
+ */
+
+const utc = (date: CalendarDate) => new Date(`${date}T00:00:00Z`);
+
+const monthDay = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+});
+const monthDayYear = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+const longDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeZone: 'UTC' });
+const weekdayShort = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
+const weekdayLong = new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' });
+const monthLong = new Intl.DateTimeFormat(undefined, { month: 'long', timeZone: 'UTC' });
+
+/** "Nov 8", with the year when it is not this one's. */
+export function shortDate(date: CalendarDate, today: CalendarDate) {
+  return (date.slice(0, 4) === today.slice(0, 4) ? monthDay : monthDayYear).format(utc(date));
+}
+
+/** "Sunday, November 8, 2026", for a screen reader or a tooltip. */
+export function fullDate(date: CalendarDate) {
+  return longDate.format(utc(date));
+}
+
+// 2023-01-01 was a Sunday.
+const sunday = (weekday: number) => utc(`2023-01-0${1 + weekday}`);
+/** Weekday names from Sunday (0), short ("Tue") and long ("Tuesday"). */
+export const WEEKDAYS_SHORT = Array.from({ length: 7 }, (_, day) =>
+  weekdayShort.format(sunday(day)),
+);
+export const WEEKDAYS_LONG = Array.from({ length: 7 }, (_, day) => weekdayLong.format(sunday(day)));
+/** Month names from January (1). */
+export const MONTHS = Array.from({ length: 12 }, (_, month) =>
+  monthLong.format(utc(`2023-${String(month + 1).padStart(2, '0')}-01`)),
+);
+
+/** 1st, 2nd, 3rd, 11th, 22nd. */
+export function ordinal(value: number) {
+  const tens = value % 100;
+  const suffix =
+    tens >= 11 && tens <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[value % 10] ?? 'th');
+  return `${value}${suffix}`;
+}
+
+export const ORDINAL_NAMES = { 1: 'first', 2: 'second', 3: 'third', 4: 'fourth', [-1]: 'last' };
+
+/** "a, b and c". */
+function list(items: string[]) {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+}
+
+function every(count: number, unit: string) {
+  return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
+}
+
+function calendarText(schedule: FixedCalendarSchedule) {
+  switch (schedule.frequency) {
+    case 'daily':
+      return every(schedule.interval, 'day');
+    case 'weekly': {
+      const days = [...schedule.weekdays].sort((a, b) => a - b);
+      return `${every(schedule.interval, 'week')} on ${list(days.map((day) => WEEKDAYS_SHORT[day]!))}`;
+    }
+    case 'monthly': {
+      const on =
+        'monthDays' in schedule
+          ? `the ${list([...schedule.monthDays].sort((a, b) => a - b).map(ordinal))}`
+          : `the ${ORDINAL_NAMES[schedule.weekdayOfMonth.ordinal]} ${WEEKDAYS_LONG[schedule.weekdayOfMonth.weekday]}`;
+      return `${every(schedule.interval, 'month')} on ${on}`;
+    }
+    case 'yearly':
+      return `${every(schedule.interval, 'year')} on ${monthDay.format(utc(schedule.anchor))}`;
+  }
+}
+
+/** "Every 14 days", "Every week on Tue and Fri", "Every month on the last Friday". */
+export function scheduleText({ scheduleType, schedule }: TrackerSchedule) {
+  return scheduleType === 'relative'
+    ? every(schedule.every, schedule.unit)
+    : calendarText(schedule);
+}
+
+/** Whether doing it late moves the next one, in a sentence for under the schedule. */
+export const SCHEDULE_TYPE_TEXT = {
+  relative: {
+    name: 'Bounce timer',
+    explained: 'Resets from when you finish, so doing it late moves the next one.',
+  },
+  fixed_calendar: {
+    name: 'Fixed calendar',
+    explained: 'Anchored to the calendar, so doing it late does not move the next one.',
+  },
+} as const;
+
+/** The bold status a tracker leads with: "In 19d", "3d overdue", "Missed Dec 1". */
+export function statusText(
+  { status, daysUntilDue, missedOn }: Pick<TrackerState, 'status' | 'daysUntilDue' | 'missedOn'>,
+  today: CalendarDate,
+) {
+  switch (status) {
+    case 'fresh':
+      return `In ${daysUntilDue}d`;
+    case 'comingUp':
+      return `Due in ${daysUntilDue}d`;
+    case 'dueToday':
+      return 'Due today';
+    case 'overdue':
+      return `${-(daysUntilDue ?? 0)}d overdue`;
+    case 'missed':
+      return missedOn ? `Missed ${shortDate(missedOn, today)}` : 'Missed';
+    case 'neverLogged':
+      return 'Not logged yet';
+  }
+}
+
+/**
+ * The line under the status. Elapsed time and the interval with the last date for a relative
+ * tracker (`17d / 14d · Last Nov 12`); the rule and the next date for a calendar one.
+ */
+export function timingText(tracker: TrackerSchedule, state: TrackerState, today: CalendarDate) {
+  const last = state.lastCompletedOn && `Last ${shortDate(state.lastCompletedOn, today)}`;
+  if (tracker.scheduleType === 'relative') {
+    if (state.elapsedDays === null || state.intervalDays === null) {
+      return [scheduleText(tracker), last].filter(Boolean).join(' · ');
+    }
+    return [`${state.elapsedDays}d / ${state.intervalDays}d`, last].filter(Boolean).join(' · ');
+  }
+  const next = state.dueOn ?? state.occurrence;
+  return [scheduleText(tracker), next && `Next ${shortDate(next, today)}`]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** "Missed Dec 1" for the line below the status, unless the status says it already. */
+export function missedText(
+  { status, missedOn }: Pick<TrackerState, 'status' | 'missedOn'>,
+  today: CalendarDate,
+) {
+  return missedOn && status !== 'missed' ? `Missed ${shortDate(missedOn, today)}` : null;
+}
+
+/** "15 min", "1 h", "1 h 30 min". */
+export function durationText(minutes: number) {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) return `${rest} min`;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+export const ENERGY_NAMES: Record<Energy, string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+};
+
+export const PRIORITY_NAMES: Record<Priority, string> = {
+  low: 'Low',
+  normal: 'Normal',
+  high: 'High',
+};
+
+/** Escalation is never called priority (spec, "The row indicator"). */
+export const ESCALATION_NAMES: Record<Escalation, string> = {
+  gentle: 'Gentle',
+  standard: 'Standard',
+  steep: 'Steep',
+};
+
+/**
+ * A tracker's notes as plain paragraphs, for a static preview until the editor loads
+ * (`docs/spec.md`, "Organization"). Each block is a paragraph, its children after it.
+ */
+export function notesText(notes: readonly Record<string, unknown>[] | null): string[] {
+  const paragraphs: string[] = [];
+  const visit = (blocks: unknown) => {
+    if (!Array.isArray(blocks)) return;
+    for (const block of blocks) {
+      if (typeof block !== 'object' || block === null) continue;
+      const { content, children } = block as { content?: unknown; children?: unknown };
+      const text = Array.isArray(content)
+        ? content
+            .map((inline) =>
+              typeof inline === 'object' && inline !== null && 'text' in inline
+                ? String(inline.text)
+                : typeof inline === 'object' && inline !== null && 'content' in inline
+                  ? notesInline(inline.content)
+                  : '',
+            )
+            .join('')
+        : '';
+      if (text.trim()) paragraphs.push(text);
+      visit(children);
+    }
+  };
+  visit(notes);
+  return paragraphs;
+}
+
+/** The text of a link's content. */
+function notesInline(content: unknown): string {
+  return Array.isArray(content)
+    ? content
+        .map((inline) =>
+          typeof inline === 'object' && inline !== null && 'text' in inline
+            ? String(inline.text)
+            : '',
+        )
+        .join('')
+    : '';
+}

@@ -1,13 +1,23 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { closeDetail, showDetail } from '@/lib/splitView';
 import { DetailPane } from './DetailPane';
 
 const layout = { split: false, shown: false, listWidth: 0, detailWidth: 0 };
 
-afterEach(() => act(closeDetail));
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+});
+afterEach(() => {
+  act(closeDetail);
+  vi.unstubAllGlobals();
+});
 
-it('covers the page with a detail on a screen too small to split, until it is closed', async () => {
+it('opens a detail in a sheet on a screen too small to split, until it is closed', async () => {
   render(<DetailPane layout={layout} />);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   act(() => showDetail({ key: 'sheets', title: 'Bed sheets', content: <p>Every 14 days</p> }));

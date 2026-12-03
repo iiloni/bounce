@@ -35,13 +35,15 @@ indicator, Settings and the account are in one place everywhere. Moving between 
 slides them on the pager's spring, as on a phone, without swiping. Catch keeps its dock at the
 bottom on desktops; this one is a candidate to port back if it serves well.
 
-**A detail pane, ready for tracker detail.** Where the screen is at least 672 × 480 px a detail
-opens in a pane beside the page (`lib/splitView.ts`, Catch's split view without its note
-expansion), and covers the page elsewhere. Fixed UI leaves `--detail-pane` free. Nothing opens one
-yet.
+**A detail pane for tracker detail.** Where the screen is at least 672 × 480 px a detail opens
+in a pane beside the page (`lib/splitView.ts`, Catch's split view without its note expansion),
+and rises in a sheet over the page elsewhere, the same sheet as New tracker's. Fixed UI leaves
+`--detail-pane` free. Tracker detail opens one (`openTrackerDetail`), and its Edit swaps the
+detail for the tracker's form in the same place. The sheet is modal, so what a tap there can undo
+is offered in the detail rather than in a toast outside it.
 
 **New tracker** opens a sheet on a phone and a dialog on a desktop, over any page, with the
-stand-in form until the full one lands.
+tracker form (`TrackerForm`), which an edit uses too.
 
 **Motion.** Other navigations use view transitions with `forward` and `back` types
 (`lib/pageTransition.ts`), clipped beside the desktop's dock; both docks stay live through them. A

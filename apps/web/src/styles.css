@@ -140,6 +140,8 @@
   --color-ring: var(--ring);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
+  --color-tint: var(--tint);
+  --color-tint-accent: var(--tint-accent);
 }
 
 @utility glass {
@@ -168,6 +170,89 @@
     background-color: var(--popover);
     backdrop-filter: none;
   }
+}
+
+/*
+ * Catch's chosen option among a setting's: tinted glass with a ring drawn inside, so the brand
+ * color is left to the action that saves and a chosen option keeps its size.
+ */
+@utility glass-chosen {
+  background-color: color-mix(in oklab, var(--card) 72%, transparent);
+  backdrop-filter: blur(24px) saturate(180%);
+  color: var(--foreground);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--foreground) 45%, transparent),
+    inset 0 1px 0 var(--glass-highlight),
+    0 1px 2px color-mix(in oklab, var(--glass-shadow) 50%, transparent);
+
+  @media (prefers-reduced-transparency: reduce) {
+    background-color: var(--card);
+    backdrop-filter: none;
+  }
+}
+
+/*
+ * Category colors, set with data-color: Throw's, and COLORS in @bounce/shared. Hues share one
+ * lightness and chroma per theme, so text contrast is the same on every color.
+ */
+[data-color] {
+  --tint: light-dark(oklch(0.925 0.06 var(--tint-hue, 0)), oklch(0.35 0.07 var(--tint-hue, 0)));
+  /* The color at full strength, for a mark drawn on it or beside it. */
+  --tint-accent: light-dark(
+    oklch(from var(--tint) 0.5 calc(c * 2) h),
+    oklch(from var(--tint) 0.78 calc(c * 1.5) h)
+  );
+}
+[data-color="red"] {
+  --tint-hue: 25;
+}
+[data-color="orange"] {
+  --tint-hue: 50;
+}
+[data-color="amber"] {
+  --tint-hue: 72;
+}
+[data-color="yellow"] {
+  --tint: light-dark(oklch(0.95 0.085 100), oklch(0.39 0.075 90));
+}
+[data-color="lime"] {
+  --tint-hue: 125;
+}
+[data-color="green"] {
+  --tint-hue: 150;
+}
+[data-color="mint"] {
+  --tint-hue: 168;
+}
+[data-color="teal"] {
+  --tint-hue: 190;
+}
+[data-color="cyan"] {
+  --tint-hue: 215;
+}
+[data-color="blue"] {
+  --tint-hue: 245;
+}
+[data-color="dark-blue"] {
+  --tint-hue: 270;
+}
+[data-color="violet"] {
+  --tint-hue: 292;
+}
+[data-color="purple"] {
+  --tint-hue: 312;
+}
+[data-color="magenta"] {
+  --tint-hue: 334;
+}
+[data-color="pink"] {
+  --tint-hue: 355;
+}
+[data-color="brown"] {
+  --tint: light-dark(oklch(0.91 0.03 70), oklch(0.34 0.035 60));
+}
+[data-color="gray"] {
+  --tint: light-dark(oklch(0.915 0.006 255), oklch(0.33 0.008 255));
 }
 
 /*

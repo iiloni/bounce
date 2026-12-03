@@ -62,6 +62,7 @@ const { createTag, deleteTag, renameTag, addTrackerTag, removeTrackerTag } = awa
 const {
   createTracker,
   deleteTracker,
+  editTracker,
   removeTracker,
   rescheduleTracker,
   restoreTracker,
@@ -136,6 +137,19 @@ describe('a new tracker', () => {
     });
   });
 
+  it('has its tags in the same write, after it and its Last Done entry', () => {
+    const tagId = createTag('Quick');
+    mocks.writes = [];
+    const id = createTracker({ ...days, name: 'Bed sheets' }, '2026-11-22', [tagId, tagId]);
+    expect(mocks.writes).toHaveLength(1);
+    expect(mocks.writes[0]!.map(({ collection, type }) => [collection, type])).toEqual([
+      ['trackers', 'insert'],
+      ['completions', 'insert'],
+      ['trackerTags', 'insert'],
+    ]);
+    expect(trackerTagsCollection.has(`${id}:${tagId}`)).toBe(true);
+  });
+
   it('is tracked from the day after it was last done, or from the home’s today', () => {
     const done = createTracker({ ...sundays, name: 'Bins' }, '2026-11-22');
     expect(schedule(done)).toMatchObject({ startsOn: '2026-11-23' });
@@ -167,6 +181,45 @@ describe('an edit of a tracker', () => {
     vi.setSystemTime('2027-01-05T00:00:00.000Z');
     rescheduleTracker(id, sundays);
     expect(schedule(id)).toMatchObject({ startsOn: '2027-01-05' });
+  });
+
+  it('saves a form in one write with only what differs, or writes nothing', () => {
+    const kept = createTag('Kept');
+    const dropped = createTag('Dropped');
+    const added = createTag('Added');
+    const id = createTracker({ ...sundays, name: 'Bins' }, '2026-11-01', [kept, dropped]);
+    const from = trackersCollection.get(id)!;
+    mocks.writes = [];
+    const { startsOn } = from.schedule as { startsOn: string };
+    const unchanged = { ...sundays.schedule, startsOn } as object;
+    expect(
+      editTracker(id, {
+        changes: { name: 'Bins', priority: 'normal' },
+        schedule: { ...sundays, schedule: unchanged } as TrackerSchedule,
+        tagIds: [dropped, kept],
+      }),
+    ).toBe(false);
+    expect(mocks.writes).toEqual([]);
+
+    expect(
+      editTracker(id, {
+        changes: { name: 'Bins', priority: 'high' },
+        schedule: { ...sundays, schedule: { ...unchanged, lateDays: 2 } } as TrackerSchedule,
+        tagIds: [kept, added],
+      }),
+    ).toBe(true);
+    expect(mocks.writes).toHaveLength(1);
+    expect(mocks.writes[0]).toMatchObject([
+      { collection: 'trackers', type: 'update', key: id },
+      { collection: 'trackerTags', type: 'insert', key: `${id}:${added}` },
+      { collection: 'trackerTags', type: 'delete', key: `${id}:${dropped}` },
+    ]);
+    expect(Object.keys(mocks.writes[0]![0]!.changes).sort()).toEqual(['priority', 'schedule']);
+    expect(schedule(id)).toEqual({ ...from.schedule, lateDays: 2 });
+
+    editTracker(id, { schedule: days });
+    expect(trackersCollection.get(id)).toMatchObject(days);
+    expect(editTracker('gone', { changes: { name: 'Gone' } })).toBe(false);
   });
 
   it('deletes, restores and removes it, keeping its completions until the server says', () => {

@@ -2,20 +2,27 @@ import { type Category, comparePositions, positionBetween } from '@bounce/shared
 import { uuidv7 } from 'uuidv7';
 import { categoriesCollection, write } from './collections';
 
-/** Adds a category after the others. Its times are placeholders until the server's arrive. */
-export function createCategory(name: string) {
+/**
+ * Adds a category after the others and returns its id. Its times are placeholders until the
+ * server's arrive.
+ */
+export function createCategory(
+  name: string,
+  { icon = null, color = null }: Partial<Pick<Category, 'icon' | 'color'>> = {},
+) {
   const positions = [...categoriesCollection.values()].map(({ position }) => position);
   const now = new Date().toISOString();
   const category: Category = {
     id: uuidv7(),
     name,
-    icon: null,
-    color: null,
+    icon,
+    color,
     position: positionBetween(positions.sort(comparePositions).at(-1) ?? null, null),
     createdAt: now,
     updatedAt: now,
   };
-  return write(() => categoriesCollection.insert(category));
+  write(() => categoriesCollection.insert(category));
+  return category.id;
 }
 
 export function renameCategory(id: string, name: string) {
