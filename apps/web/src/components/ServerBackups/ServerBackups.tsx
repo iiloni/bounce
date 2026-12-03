@@ -365,6 +365,8 @@ function useAnnounceResults(overview: BackupOverview | null) {
     if (restore && restore.finishedAt !== before.restore) {
       if (restore.error) {
         toast.error('The restore failed', { description: restore.error });
+      } else if (restore.warning) {
+        toast.warning('Server restored', { description: restore.warning });
       } else {
         toast.success('Server restored', {
           description: 'Every device syncs again on its own.',
@@ -408,8 +410,10 @@ function Schedule({
   useEffect(() => setDraft(schedule), [schedule]);
 
   async function save(change: Partial<BackupSchedule>) {
-    // The time is entered on this device, so it means this device's time zone.
-    const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    // A time entered or turned on here means this device's time zone. Another change keeps
+    // the zone the time was set in, which may be another admin's.
+    const timing = change.time !== undefined || (change.enabled && !draft.enabled);
+    const timeZone = timing ? new Intl.DateTimeFormat().resolvedOptions().timeZone : draft.timeZone;
     const next = { ...draft, ...change, timeZone };
     setDraft(next);
     try {

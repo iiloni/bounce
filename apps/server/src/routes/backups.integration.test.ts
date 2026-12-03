@@ -170,6 +170,21 @@ describe.skipIf(!available)('server backups through the API', { timeout: 120_000
     expect((await backups('/schedule', { method: 'PUT', body: bad })).status).toBe(400);
   });
 
+  it('starts a moved schedule tomorrow, but keeps a backup still due today due', async () => {
+    const { saveSchedule } = await import('../backups/service');
+    const { readSchedule } = await import('../backups/store');
+    const schedule = { enabled: true, time: '03:00', timeZone: 'UTC', keep: 7 };
+    await saveSchedule(schedule, new Date('2026-10-01T02:00:00Z'));
+    const { lastRunDate } = await readSchedule(dir);
+    expect(lastRunDate).not.toBe('2026-10-01');
+    // Due at 03:00, perhaps put off by a restore that was running then.
+    const later = new Date('2026-10-01T03:10:00Z');
+    await saveSchedule({ ...schedule, keep: 8 }, later);
+    expect((await readSchedule(dir)).lastRunDate).toBe(lastRunDate);
+    await saveSchedule({ ...schedule, keep: 8, time: '03:05' }, later);
+    expect((await readSchedule(dir)).lastRunDate).toBe('2026-10-01');
+  });
+
   it('restores with reminders paused, and puts back the push key and the admin’s session', async () => {
     const trackerBody = newTracker();
     await expectTxid(server.request('trackers', { body: trackerBody, as: ada }), 201);
@@ -213,7 +228,7 @@ describe.skipIf(!available)('server backups through the API', { timeout: 120_000
     expect(await fireAt()).toBe(passed.toISOString());
 
     const done = await settled();
-    expect(done.lastRestore).toMatchObject({ name, error: null });
+    expect(done.lastRestore).toMatchObject({ name, error: null, warning: null });
     expect(done.lastRestore!.safetyBackup).toMatch(/-pre-restore\.zip$/);
     // Ringing goes on, from the reminders as they were.
     expect(await fireAt()).toBe(waiting);

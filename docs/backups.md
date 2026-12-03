@@ -64,7 +64,9 @@ Copy finished archives elsewhere with rsync, restic or another tool you manage, 
 The server stops ringing reminders before it replaces the database, once a pass under way has
 finished, and starts again when the restore is done. Every reminder is then worked out again from
 the present: one whose time passed between the backup and the restore does not ring, because
-the live server may have rung it already. A restore loses a ring rather than repeating one.
+the live server may have rung it already. A restore loses a ring rather than repeating one. If
+working them out fails, the restore still stands and says so: every reminder then stays quiet
+until its tracker next changes, since the rings it brought back are cleared on the way in.
 
 ## Updating and recovery
 

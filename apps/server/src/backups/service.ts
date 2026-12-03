@@ -88,6 +88,7 @@ export async function runRestore(name: string, session: AuthSession['session'] |
       finishedAt: new Date().toISOString(),
       name,
       error: null,
+      warning: outcome.warning,
       safetyBackup: outcome.safetyBackup,
     };
   } catch (error) {
@@ -96,6 +97,7 @@ export async function runRestore(name: string, session: AuthSession['session'] |
       finishedAt: new Date().toISOString(),
       name,
       error: reason(error),
+      warning: null,
       safetyBackup: null,
     };
   } finally {
@@ -134,10 +136,15 @@ export async function restorableBackup(name: string) {
 
 export async function saveSchedule(schedule: BackupSchedule, now = new Date()) {
   const previous = await readSchedule(backupConfig.backupsDir);
+  const before = previous.schedule;
+  const moved =
+    (schedule.enabled && !before.enabled) ||
+    schedule.time !== before.time ||
+    schedule.timeZone !== before.timeZone;
   const today = backupDay(schedule, now);
   // Turning the schedule on, or moving its time, after today's time has passed starts it
-  // tomorrow rather than at once.
-  const lastRunDate = today.reached ? today.date : previous.lastRunDate;
+  // tomorrow rather than at once. Any other change leaves a backup still due today due.
+  const lastRunDate = moved && today.reached ? today.date : previous.lastRunDate;
   await writeSchedule(backupConfig.backupsDir, { schedule, lastRunDate });
 }
 

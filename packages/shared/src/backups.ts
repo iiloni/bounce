@@ -121,6 +121,8 @@ export const backupOverviewSchema = z.object({
       finishedAt: z.iso.datetime(),
       name: z.string(),
       error: z.string().nullable(),
+      /** Something that went wrong after the data was restored, which stays restored. */
+      warning: z.string().nullable(),
       /** The backup of the database as it was just before, to undo the restore with. */
       safetyBackup: z.string().nullable(),
     })

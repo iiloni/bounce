@@ -1,6 +1,7 @@
 import { type BackupItem, type BackupOverview, DEFAULT_BACKUP_SCHEDULE } from '@bounce/shared';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { toast } from 'sonner';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { formatMoment } from '@/lib/admin';
@@ -66,6 +67,19 @@ function show(state: ReturnType<typeof useServerBackups>['state']) {
     </TooltipProvider>,
   );
   return hook;
+}
+
+function Page({ overview }: { overview: BackupOverview }) {
+  vi.mocked(useServerBackups).mockReturnValue({
+    state: { status: 'ready', overview },
+    refresh: vi.fn().mockResolvedValue(undefined),
+    expectRestore: vi.fn(),
+  });
+  return (
+    <TooltipProvider>
+      <ServerBackups onAccessDenied={vi.fn()} />
+    </TooltipProvider>
+  );
 }
 
 async function choose(made: string, item: string) {
@@ -158,5 +172,30 @@ describe('server backups', () => {
         timeZone: zone,
       }),
     );
+  });
+
+  it('keeps the schedule’s time zone when only how many are kept changes', async () => {
+    const schedule = { enabled: true, time: '03:00', timeZone: 'Pacific/Chatham', keep: 7 };
+    show({ status: 'ready', overview: overview({ schedule }) });
+    const keep = screen.getByRole('spinbutton', { name: 'Backups to keep' });
+    fireEvent.change(keep, { target: { value: '9' } });
+    fireEvent.blur(keep);
+    await vi.waitFor(() =>
+      expect(serverBackups.saveSchedule).toHaveBeenCalledWith({ ...schedule, keep: 9 }),
+    );
+  });
+
+  it('warns when a restore could not schedule the reminders again', () => {
+    const warned = vi.spyOn(toast, 'warning');
+    const { rerender } = render(<Page overview={overview()} />);
+    const lastRestore = {
+      finishedAt: '2026-10-01T03:04:05.000Z',
+      name: backup().name,
+      error: null,
+      warning: 'Reminders could not be scheduled again.',
+      safetyBackup: null,
+    };
+    rerender(<Page overview={overview({ lastRestore })} />);
+    expect(warned).toHaveBeenCalledWith('Server restored', { description: lastRestore.warning });
   });
 });

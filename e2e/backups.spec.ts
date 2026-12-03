@@ -79,14 +79,14 @@ test('admins make, download, upload and delete backups and change the daily sche
   await expect(row).toContainText('Made by hand');
   await expect(row).toContainText(/\d+ trackers?/);
 
-  const choose = async (name: string, item: string) => {
+  const choose = async (name: string, item: string, options?: { timeout: number }) => {
     // A menu still animating closed dismisses one reopened from its trigger.
     await expect(page.getByRole('menu')).toHaveCount(0);
     await backups
       .getByRole('listitem', { name })
       .getByRole('button', { name: /^Manage the backup from/ })
-      .click();
-    await page.getByRole('menuitem', { name: item, exact: true }).click();
+      .click(options);
+    await page.getByRole('menuitem', { name: item, exact: true }).click(options);
   };
 
   const downloading = page.waitForEvent('download');
@@ -111,11 +111,15 @@ test('admins make, download, upload and delete backups and change the daily sche
   await expect(backups.getByRole('listitem', { name: uploaded })).toContainText('Uploaded');
 
   for (const name of [uploaded, made]) {
-    await choose(name, 'Delete');
-    const confirm = page.getByRole('dialog', { name: 'Delete this backup?' });
-    await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(confirm).toHaveCount(0);
-    await expect(backups.getByRole('listitem', { name })).toHaveCount(0);
+    // The server deletes nothing while a backup runs, and another layout's test may be making one.
+    await expect(async () => {
+      if ((await page.getByRole('menu').count()) > 0) await page.keyboard.press('Escape');
+      await choose(name, 'Delete', { timeout: 5_000 });
+      const confirm = page.getByRole('dialog', { name: 'Delete this backup?' });
+      await confirm.getByRole('button', { name: 'Delete', exact: true }).click({ timeout: 5_000 });
+      await expect(confirm).toHaveCount(0);
+      await expect(backups.getByRole('listitem', { name })).toHaveCount(0, { timeout: 5_000 });
+    }).toPass({ timeout: 60_000 });
   }
 
   // The schedule is the server's alone; only one layout changes it.
@@ -220,6 +224,9 @@ test('backups answer only the admin, and download from a plain link with a ticke
   } finally {
     await link.dispose();
   }
-  const removed = await request.delete(`/api/admin/backups/${name}`, { headers: admin });
-  expect(removed.status()).toBe(200);
+  // Refused while a backup runs, which another layout's test may have started.
+  await expect(async () => {
+    const removed = await request.delete(`/api/admin/backups/${name}`, { headers: admin });
+    expect(removed.status()).toBe(200);
+  }).toPass({ timeout: 45_000 });
 });

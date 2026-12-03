@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { addDays, dateInZone } from '@bounce/shared';
 import postgres from 'postgres';
 import { uuidv7 } from 'uuidv7';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { migrationsFolder } from '../db/migrations';
+import { rescheduleEverything } from '../lib/reminders';
 import { browser } from '../testing/push';
 import {
   expectTxid,
@@ -24,6 +25,11 @@ import { backUpBeforeUpdate } from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
 import { restoreDatabase } from './postgres';
 import { type BackupConfig, listBackups } from './store';
+
+vi.mock('../lib/reminders', async (actual) => {
+  const reminders = await actual<typeof import('../lib/reminders')>();
+  return { ...reminders, rescheduleEverything: vi.fn(reminders.rescheduleEverything) };
+});
 
 const available = Boolean(testPostgres) && spawnSync('pg_dump', ['--version']).status === 0;
 const connect = (url: string) => postgres(url, { max: 1, onnotice: () => {} });
@@ -281,6 +287,27 @@ describe.skipIf(!available)(
       expect(await sql`SELECT id, fire_at FROM reminders WHERE tracker_id=${sheets}`).toEqual(
         waiting,
       );
+    });
+
+    it('keeps the restore, and rings nothing, when the reminders cannot be worked out', async () => {
+      const before = await everything();
+      const name = await createBackup(config, { kind: 'manual' });
+      await change();
+      vi.mocked(rescheduleEverything).mockRejectedValueOnce(new Error('Connection lost'));
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const outcome = await restoreBackup(config, join(config.backupsDir, name));
+        expect(outcome.warning).toMatch(/Reminders could not be scheduled/);
+        expect(outcome.safetyBackup).toMatch(/-pre-restore\.zip$/);
+      } finally {
+        logged.mockRestore();
+      }
+      expect(await sql`SELECT id FROM reminders WHERE fire_at IS NOT NULL`).toEqual([]);
+      expect(await count('reminders')).toBeGreaterThan(0);
+
+      const again = await restoreBackup(config, join(config.backupsDir, name));
+      expect(again.warning).toBeNull();
+      expect(await everything()).toEqual(before);
     });
 
     it('leaves the database alone when the backup is damaged or from a newer Bounce', async () => {

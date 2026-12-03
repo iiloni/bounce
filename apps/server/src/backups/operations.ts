@@ -70,6 +70,8 @@ export type RestoreOutcome = {
   manifest: Manifest;
   /** The database as it was just before, or null on a server that had none. */
   safetyBackup: string | null;
+  /** What did not go as it should once the data was back, which the restore did not undo. */
+  warning: string | null;
 };
 
 /**
@@ -112,29 +114,33 @@ export async function restoreBackup(config: BackupConfig, path: string): Promise
     await restoreDatabase(config.databaseUrl, dumpFile, {
       workDir: work,
       migrationsFolder: config.migrationsFolder,
+      // Every ring is as of the backup, and may have rung since. Cleared on the way in, none
+      // can ring again if working them out below fails.
+      prepare: (scratch) => scratch`UPDATE reminders SET fire_at = NULL`,
     });
   } finally {
     await rm(work, { recursive: true, force: true });
   }
-  await rescheduleRestored(config.databaseUrl);
+  const warning = (await rescheduleRestored(config.databaseUrl))
+    ? null
+    : 'Reminders could not be scheduled again, so each stays quiet until its tracker next changes.';
 
-  return { manifest, safetyBackup };
+  return { manifest, safetyBackup, warning };
 }
 
 /**
- * Works out when the restored reminders ring. Their `fire_at` is as of the backup, and what it
- * waited for may have rung since; a ring already passed is dropped rather than repeated.
+ * Works out when the restored reminders ring, from the present: a ring that passed since the
+ * backup is dropped rather than repeated. Says whether it could; the data is restored either way.
  */
 async function rescheduleRestored(url: string) {
   const sql = postgres(url, { max: 1, onnotice: () => {} });
   try {
     await rescheduleEverything(drizzle(sql, { schema, casing: 'snake_case' }), new Date());
+    return true;
   } catch (error) {
     console.error('Could not schedule the restored reminders', error);
-    throw new BackupError(
-      'The backup was restored, but its reminders could not be scheduled. Restore it again.',
-    );
+    return false;
   } finally {
-    await sql.end();
+    await sql.end().catch(() => {});
   }
 }

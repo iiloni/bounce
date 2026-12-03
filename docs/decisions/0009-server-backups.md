@@ -40,8 +40,10 @@ cached, so browsers see a restored key at once.
 once the restore is done. A restored reminder's `fire_at` is as of the backup, and what it waited
 for may have rung since, so the restore works out every reminder again from the present, without
 keeping a ring that has already passed: a restore loses a ring rather than repeating one, as the
-scheduler does after a crash ([0007](0007-reminders.md)). The host CLI does the same, with the
-server stopped.
+scheduler does after a crash ([0007](0007-reminders.md)). The rings are cleared before the rows
+replace the live ones, so if working them out fails, reminders stay quiet until their trackers
+next change rather than ring again; the restore stands and warns. The host CLI does the same,
+with the server stopped.
 
 **The server refuses requests while it restores.** Every `/api` route but the health check
 answers `503` with `Retry-After`, so nothing writes to tables being replaced; the outbox retries.

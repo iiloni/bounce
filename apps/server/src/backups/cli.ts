@@ -117,6 +117,7 @@ async function main() {
       if (outcome.safetyBackup) {
         console.log(`The database as it was is in ${outcome.safetyBackup}.`);
       }
+      if (outcome.warning) console.warn(outcome.warning);
       return;
     }
     case 'export': {

@@ -183,7 +183,16 @@ async function publicTables(sql: postgres.Sql) {
 export async function restoreDatabase(
   url: string,
   dumpFile: string,
-  { workDir, migrationsFolder }: { workDir: string; migrationsFolder: string },
+  {
+    workDir,
+    migrationsFolder,
+    prepare,
+  }: {
+    workDir: string;
+    migrationsFolder: string;
+    /** Changes the loaded rows in the scratch database, before they replace the live ones. */
+    prepare?: (scratch: ReturnType<typeof connect>) => Promise<unknown>;
+  },
 ) {
   const live = connect(url);
   const scratchName = `bounce_restore_${randomBytes(6).toString('hex')}`;
@@ -248,6 +257,7 @@ export async function restoreDatabase(
       if (tables.join() !== restored.join()) {
         throw new BackupError('The backup’s tables do not match this version of Bounce.');
       }
+      await prepare?.(scratch);
     } finally {
       await scratch.end();
     }
