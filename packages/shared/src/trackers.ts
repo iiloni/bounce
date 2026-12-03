@@ -123,7 +123,7 @@ function startingOn<T extends TrackerSchedule>(tracker: T, startsOn: CalendarDat
 }
 
 /** Whether two schedules have the same occurrences, going by what they say. */
-function isSameRule(a: TrackerSchedule, b: TrackerSchedule) {
+export function isSameRule(a: TrackerSchedule, b: TrackerSchedule) {
   const rule = ({ schedule }: TrackerSchedule) =>
     JSON.stringify(
       Object.entries({ ...schedule, startsOn: null, earlyDays: null, lateDays: null })

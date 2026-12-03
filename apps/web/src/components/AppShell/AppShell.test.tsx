@@ -8,7 +8,6 @@ import {
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { newTrackerOpen } from '@/lib/dockState';
 import { AppShell } from './AppShell';
 
 vi.mock('@/lib/collections', () => ({}));
@@ -18,7 +17,6 @@ vi.mock('@/components/AccountSwitcher/SignOutAccountHost', () => ({
 vi.mock('@/components/WebUpdatePrompt/WebUpdatePrompt', () => ({
   WebUpdatePrompt: () => <p>Update offered</p>,
 }));
-vi.mock('@/components/NewTracker/NewTracker', () => ({ NewTracker: () => null }));
 // The pager's own tests cover it; here it shows whatever route is open.
 vi.mock('@/components/MainPagePager/MainPagePager', () => ({
   MainPagePager: ({ children }: { children: React.ReactNode }) => children,
@@ -43,7 +41,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  act(() => newTrackerOpen.set(false));
   vi.unstubAllGlobals();
 });
 
@@ -55,7 +52,7 @@ async function open(path = '/') {
       </TooltipProvider>
     ),
   });
-  const pages = ['/', '/trackers', '/insights', '/settings/account'].map((page) =>
+  const pages = ['/', '/trackers', '/insights', '/settings/account', '/trackers/new'].map((page) =>
     createRoute({
       getParentRoute: () => rootRoute,
       path: page,
@@ -73,32 +70,30 @@ async function open(path = '/') {
 
 it('gives a desktop the dock on its side, with the pages named and New tracker', async () => {
   desktop = true;
-  await open('/trackers');
+  const router = await open('/trackers');
   const dock = within(screen.getByRole('navigation', { name: 'Main' }));
   expect(dock.getByRole('link', { name: 'Pulse' })).toHaveAttribute('href', '/');
   expect(dock.getByRole('link', { name: 'Trackers' })).toHaveAttribute('aria-current', 'page');
   expect(dock.getByRole('link', { name: 'Insights' })).toHaveTextContent('Insights');
   expect(document.querySelector('[data-side-dock]')).toBeInTheDocument();
   expect(document.querySelector('[data-dock]')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'New tracker' }));
-  expect(newTrackerOpen.get()).toBe(true);
   expect(within(screen.getByRole('main')).getByText('The page at /trackers')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'New tracker' }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe('/trackers/new'));
   expect(screen.getByText('Update offered')).toBeInTheDocument();
 });
 
 it('gives a phone the dock at the bottom, its tabs icons alone', async () => {
   desktop = false;
-  await open('/insights');
+  const router = await open('/insights');
   expect(document.querySelector('[data-side-dock]')).not.toBeInTheDocument();
   const dock = within(screen.getByRole('navigation', { name: 'Main' }));
   expect(dock.getByRole('link', { name: 'Insights' })).toHaveAttribute('aria-current', 'page');
   expect(dock.getByRole('link', { name: 'Pulse' })).not.toHaveAttribute('aria-current');
   // A phone's tabs are icons alone.
   expect(dock.getByRole('link', { name: 'Insights' }).textContent).toBe('');
-  const create = screen.getByRole('button', { name: 'New tracker' });
-  expect(create).toHaveAttribute('aria-expanded', 'false');
-  fireEvent.click(create);
-  expect(newTrackerOpen.get()).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'New tracker' }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe('/trackers/new'));
 });
 
 it.each([

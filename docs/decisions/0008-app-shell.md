@@ -21,10 +21,11 @@ slides away after 48 px of scrolling down and back after 48 px up (`lib/dockScro
 replace history, so Back leaves the app rather than cycling tabs. A horizontal swipe moves between
 the three pages with the finger (`MainPagePager`, `lib/pageSwipe.ts`), and so does a tab, on the
 same spring; the dock's indicator follows the pager's position. The page views live in
-`routes/_app/-pages`; the three file routes only choose the URL. On other pages no tab is chosen
-and the button becomes Back to the last main page. In Settings the tabs become Catch's picker of
-its pages (`SettingsTabPicker`), which a desktop lists beside the open page instead
-(`SettingsLayout`); moving between them replaces history, so Back leaves Settings in one step. The header is Catch's: a large
+`routes/_app/-pages`; the three file routes only choose the URL. On other pages (Settings, a
+tracker's form) no tab is chosen and the button becomes Back to the last main page. In Settings
+the tabs become Catch's picker of its pages (`SettingsTabPicker`), which a desktop lists beside
+the open page instead (`SettingsLayout`); moving between them replaces history, so Back leaves
+Settings in one step. The header is Catch's: a large
 centred title that becomes a glass pill in the top left once the page scrolls 20 px, with the sync
 indicator, Settings and the account at the top right, and the edge blurs (`PageBottomBlur`).
 
@@ -37,13 +38,22 @@ indicator, Settings and the account are in one place everywhere. Moving between 
 slides them on the pager's spring, as on a phone, without swiping. Catch keeps its dock at the
 bottom on desktops; this one is a candidate to port back if it serves well.
 
-**A detail pane, ready for tracker detail.** Where the screen is at least 672 × 480 px a detail
-opens in a pane beside the page (`lib/splitView.ts`, Catch's split view without its note
-expansion), and covers the page elsewhere. Fixed UI leaves `--detail-pane` free. Nothing opens one
-yet.
+**A detail pane for tracker detail.** Where the screen is at least 672 × 480 px a detail opens
+in a pane beside the page (`lib/splitView.ts`, Catch's split view without its note expansion),
+and rises in a sheet over the page elsewhere. Fixed UI leaves `--detail-pane` free. Tracker
+detail opens one (`openTrackerDetail`). The sheet is modal, so what a tap there can undo is offered
+in the detail rather than in a toast outside it.
 
-**New tracker** opens a sheet on a phone and a dialog on a desktop, over any page, with the
-stand-in form until the full one lands.
+**The tracker form is a page.** New tracker opens `/trackers/new`, and a detail's Edit closes the
+detail for `/trackers/<id>/edit`; both show the tracker form (`TrackerForm`,
+`TrackerFormPage`). The form has too much in it for a sheet over the page: a schedule, Last Done,
+category and tag creation, effort and the Timing & Severity panel. A page gives it the screen,
+scrolls like any other, and is in the URL, so Back and the dock's Back leave it. Saving or
+cancelling goes back where the form was opened from, and an edit then shows the tracker's detail
+again. Making a tracker asks one thing a step: what it is, how often, and when it was last done,
+which is enough to make it; an optional last step holds the rest. Steps are not in the URL, so on
+Android the back gesture goes back a step (`useBackHandler`). An edit is usually for one field, so
+it shows everything at once, grouped on cards: Basics, Organize, Effort, and Timing & Severity.
 
 **Motion.** Other navigations use view transitions with `forward` and `back` types
 (`lib/pageTransition.ts`), clipped beside the desktop's dock; both docks stay live through them. A

@@ -12,8 +12,5 @@ export function isTabPath(path: string | undefined): path is TabPath {
 /** Present through a page drag and its spring, so the dock shares the same timeline. */
 export const pageSwipePosition = createStore<MotionValue<number> | null>(null);
 
-/**
- * Whether the new tracker form is open. The dock's create button opens it; the
- * shell draws it, so it opens over any page.
- */
-export const newTrackerOpen = createStore(false);
+/** The main page last open, which a page that is not one (Settings, a tracker's form) returns to. */
+export const lastMainPage = createStore<TabPath>('/');

@@ -264,16 +264,40 @@ export async function expectAgreement(
 export const tracker = (page: Page, name: string) =>
   page.getByRole('article', { name, exact: true });
 
+/** Chooses one of a form's pill options, as a tap on its label does. */
+export const choose = (scope: Locator, name: string) =>
+  scope
+    .locator('label')
+    .filter({ has: scope.page().getByRole('radio', { name, exact: true }) })
+    .click();
+
+/** Picks a date on or before today in a date picker, turning back through the months. */
+export async function pickDate(scope: Locator, date: string) {
+  const day = scope.locator(`[data-date="${date}"]`);
+  for (let turns = 0; turns < 24 && !(await day.isVisible()); turns += 1) {
+    await scope.getByRole('button', { name: 'Previous month' }).click();
+  }
+  await day.click();
+}
+
 /**
- * Adds a tracker from the dock's New tracker: every so many days, after a day it was done. A
- * fresh one is shown on Pulse only once Fresh is opened.
+ * Adds a tracker from the dock's New tracker: every so many days after it was done, on a past
+ * date or, without one, never. A fresh one is shown on Pulse only once Fresh is opened.
  */
 export async function addTracker(page: Page, name: string, days: number, lastDone?: string) {
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
-  const form = page.getByRole('dialog', { name: 'New tracker' });
+  const form = page.getByRole('form', { name: 'New tracker' });
   await form.getByLabel('Name', { exact: true }).fill(name);
-  await form.getByLabel('Days', { exact: true }).fill(String(days));
-  if (lastDone) await form.getByLabel('Last done (optional)').fill(lastDone);
+  await form.getByRole('button', { name: 'Next' }).click();
+  await form.getByLabel('Every', { exact: true }).fill(String(days));
+  await form.getByLabel('Period', { exact: true }).selectOption('day');
+  await form.getByRole('button', { name: 'Next' }).click();
+  if (lastDone) {
+    await choose(form, 'Pick a past date');
+    await pickDate(form, lastDone);
+  } else {
+    await choose(form, 'Unknown / Never');
+  }
   await form.getByRole('button', { name: 'Create tracker' }).click();
   await expect(form).toBeHidden();
   await expect
