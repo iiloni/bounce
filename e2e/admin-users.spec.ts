@@ -142,7 +142,7 @@ test('an invite link opens sign-up and makes the account', async ({ page }) => {
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill('password123');
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
-  await expect(page.getByText('Signed in as Invited Person')).toBeVisible({
+  await expect(page.getByRole('button', { name: 'Account: Invited Person' })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
   // The spent invite does not follow the person into the app.
@@ -175,7 +175,7 @@ test('a pasted invite link signs up, and a broken or revoked one is refused', as
 
   await field.fill(`${origin()}/login#invite=${token}`);
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
-  await expect(page.getByText(`Signed in as ${email}`)).toBeVisible({
+  await expect(page.getByRole('button', { name: `Account: ${email}` })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
 });

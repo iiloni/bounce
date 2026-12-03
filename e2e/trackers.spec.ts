@@ -10,6 +10,7 @@ import {
   expectAgreement,
   expectCategories,
   expectStored,
+  openTrackers,
   SYNC_TIMEOUT,
   serverRows,
   shownRows,
@@ -56,6 +57,7 @@ test('a tracker’s life offline is kept over a reload, and arrives as it was sh
   context,
 }) => {
   const account = await signUp(page, ZONE);
+  await openTrackers(page);
   await expectStored(page, 'homes', 1);
   const reconnect = await disconnect(context);
 
@@ -113,6 +115,7 @@ test('what a device shows of a history is what the server makes of it', async ({
   context,
 }) => {
   const account = await signUp(page, ZONE);
+  await openTrackers(page);
   await expectStored(page, 'homes', 1);
   const reconnect = await disconnect(context);
   // Backdates, edits, removals and their undos, on both kinds of schedule, across an edit of it.
@@ -175,6 +178,7 @@ test('every write whose answer was lost is sent again, and an undo stays undone'
   context,
 }) => {
   const account = await signUp(page, ZONE);
+  await openTrackers(page);
   const lost = new Set<string>();
   await context.route(/\/api\/trackers/, async (route) => {
     // Each kind of write reaches the server, which commits it, and its answer never comes back.
@@ -213,11 +217,12 @@ test('two devices that complete one tracker offline keep both, for one due date'
   browser,
 }) => {
   const account = await signUp(page, ZONE);
+  await openTrackers(page);
   await addTracker(page, 'Bed sheets', 14, daysAgo(20));
   await expectSynced(page, account);
   const other = await browser.newContext({ storageState: await page.context().storageState() });
   const tablet = await other.newPage();
-  await tablet.goto('/');
+  await tablet.goto('/trackers');
   await expect(tracker(tablet, 'Bed sheets')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await expect(trackerHistory(tablet, 'Bed sheets')).toHaveCount(1);
 
@@ -252,6 +257,7 @@ test('a completion made offline is kept by a tracker deleted elsewhere, unless f
   context,
 }) => {
   const account = await signUp(page, ZONE);
+  await openTrackers(page);
   await addTracker(page, 'Bed sheets', 14, daysAgo(20));
   await addTracker(page, 'Gutters', 14, daysAgo(20));
   await expectSynced(page, account);
@@ -291,6 +297,7 @@ test('categories and tags of trackers are set offline, and are cleared when they
   context,
 }) => {
   const account = await signUp(page, ZONE);
+  await openTrackers(page);
   await addTracker(page, 'Bed sheets', 14);
   await addTracker(page, 'Gutters', 30);
   await page.getByRole('button', { name: 'Delete Gutters' }).click();

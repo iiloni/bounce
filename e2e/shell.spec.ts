@@ -36,6 +36,7 @@ async function swipe(page: Page, dx: number) {
 test('Pulse opens first, and the dock moves between the three pages', async ({ page }) => {
   await signUp(page);
   await expect(heading(page, 'Pulse')).toBeVisible();
+  await expect(page.getByText('Nothing to bounce yet')).toBeVisible();
   await expect(pages(page).getByRole('link', { name: 'Pulse' })).toHaveAttribute(
     'aria-current',
     'page',

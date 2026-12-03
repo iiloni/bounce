@@ -1,6 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
-import { APP_LOAD_TIMEOUT, endSession, expectHomeOf, freshEmail, signIn, signUp } from './helpers';
+import {
+  APP_LOAD_TIMEOUT,
+  endSession,
+  expectHomeOf,
+  freshEmail,
+  openTrackers,
+  signIn,
+  signUp,
+} from './helpers';
 
 test.describe('a device in Kathmandu', () => {
   test.use({ timezoneId: 'Asia/Kathmandu' });
@@ -13,7 +21,10 @@ test.describe('a device in Kathmandu', () => {
     await page.getByLabel('Email').fill(freshEmail());
     await page.getByLabel('Password').fill('password123');
     await page.getByRole('button', { name: 'Create account', exact: true }).click();
-    await expect(page.getByText('Signed in as Ada')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await expect(page.getByRole('button', { name: 'Account: Ada' })).toBeVisible({
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    await openTrackers(page);
     // Browsers still report the zone by its old name, which names the same one.
     await expect(page.getByText(/^Time zone: Asia\/(Kathmandu|Katmandu)$/)).toBeVisible();
   });
@@ -82,7 +93,9 @@ test('a name and a password are changed from the account page', async ({ page })
   await page.getByLabel('Email').fill(account.email);
   await page.getByLabel('Password').fill('password456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByText('Signed in as Grace')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(page.getByRole('button', { name: 'Account: Grace' })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
 });
 
 test('a page the server has outgrown says so, and recovers by reloading', async ({ page }) => {
@@ -102,7 +115,7 @@ test('a page the server has outgrown says so, and recovers by reloading', async 
   await expect(notice).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await page.unroute('**/api/shapes/**');
   await notice.getByRole('button', { name: 'Reload' }).click();
-  await expect(page.getByText(/^Time zone: /)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(page.getByText('Nothing to bounce yet')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await expect(notice).toHaveCount(0);
 });
 

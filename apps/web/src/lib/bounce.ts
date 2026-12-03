@@ -1,0 +1,54 @@
+import { dateInZone, type Tracker } from '@bounce/shared';
+import { toast } from 'sonner';
+import { complete, homeZone, outcomeOf, removeCompletion } from './completions';
+import { haptics } from './haptics';
+import { shortDate } from './pulse';
+
+/** Long enough to reach Undo after the card has gone. */
+export const BOUNCE_TOAST_MS = 6000;
+
+/** A second tap this soon is the same tap again, landing on a card on its way out. */
+const REPEAT_TAP_MS = 1000;
+const lastTaps = new Map<string, number>();
+
+/**
+ * One-tap Bounce: logs the tracker as done now, at once and offline too, and offers Undo and a
+ * note in a toast. A tap that satisfies nothing is logged the same way, and the toast says which
+ * date is still due (ADR 0005). Sonner announces the toast politely, with Undo reachable.
+ *
+ * Returns the completion's id, or null when the tracker is gone or the tap repeats one just made.
+ */
+export function bounce(
+  tracker: Pick<Tracker, 'id' | 'name'>,
+  { onAddNote }: { onAddNote: (completionId: string) => void },
+): string | null {
+  const tapped = Date.now();
+  if (tapped - (lastTaps.get(tracker.id) ?? Number.NEGATIVE_INFINITY) < REPEAT_TAP_MS) return null;
+  lastTaps.set(tracker.id, tapped);
+  const id = complete(tracker.id);
+  if (id === null) return null;
+  const outcome = outcomeOf(id);
+  const stillDue = outcome?.kind === 'satisfiesNothing' ? outcome.nextDueOn : null;
+  if (stillDue === null) haptics.success();
+  else haptics.toggle();
+  const today = dateInZone(new Date(), homeZone());
+  const title =
+    stillDue === null
+      ? `Bounced ${tracker.name}`
+      : `Logged ${tracker.name}. ${shortDate(stillDue, today)} is still due.`;
+  toast(title, {
+    id: `bounce-${id}`,
+    duration: BOUNCE_TOAST_MS,
+    action: { label: 'Undo', onClick: () => removeCompletion(id) },
+    cancel: {
+      label: 'Add note',
+      onClick: (event) => {
+        // Sonner hands focus back to where it was whenever focus leaves the toast. Let it do so
+        // now, before the note's sheet takes focus, rather than from under the sheet.
+        if (event.currentTarget instanceof HTMLElement) event.currentTarget.blur();
+        onAddNote(id);
+      },
+    },
+  });
+  return id;
+}

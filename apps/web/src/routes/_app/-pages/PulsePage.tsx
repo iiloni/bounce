@@ -1,11 +1,12 @@
-import { HomeSummary } from '@/components/HomeSummary/HomeSummary';
 import { Page } from '@/components/Page/Page';
+import { Pulse } from '@/components/Pulse/Pulse';
 
-/** Pulse, the default page. Until it is built, the placeholder lists trackers and categories. */
+/** Pulse, the default page: the radar of what needs attention. */
 export default function PulsePage() {
+  // Shows Home Freshness % until the per-user setting that can hide it is read here.
   return (
     <Page title="Pulse">
-      <HomeSummary />
+      <Pulse />
     </Page>
   );
 }

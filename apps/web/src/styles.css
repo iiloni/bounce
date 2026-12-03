@@ -32,6 +32,12 @@
   --brand: light-dark(oklch(0.42 0.016 70), oklch(0.82 0.012 85));
   --brand-foreground: light-dark(oklch(0.98 0.006 85), oklch(0.22 0.012 70));
 
+  /*
+   * What needs a bounce urgently: a warm hue that gains contrast against the background in
+   * either scheme, darker on light and lighter on dark, and is kept for severe cards.
+   */
+  --attention: light-dark(oklch(0.53 0.15 45), oklch(0.78 0.12 55));
+
   /* Frosted material for floating surfaces. */
   --glass: light-dark(oklch(0.99 0.005 85 / 0.66), oklch(0.29 0.012 70 / 0.6));
   /* For surfaces that carry text over busy content: sheets, menus and tooltips. */
@@ -140,6 +146,7 @@
   --color-ring: var(--ring);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
+  --color-attention: var(--attention);
 }
 
 @utility glass {

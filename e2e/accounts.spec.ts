@@ -59,7 +59,7 @@ test('accounts signed in together keep their own homes, at their own addresses',
   });
   await expect(page).toHaveURL(/\/u\/1\/$/);
   await expectHomeOf(page, first);
-  await expect(page.getByText(`Signed in as ${second.email}`)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: `Account: ${second.email}` })).toHaveCount(0);
 
   // The list marks the account in use, and a tap on another switches to it.
   const list = await openAccounts(page);
