@@ -69,7 +69,11 @@ motion and words in `lib/meter.ts`), which the catalog and tracker detail can us
 completion that satisfies an occurrence, Pulse holds the card in place, with its new state, while
 the meter resets (`placeHeld`), then moves it on. Trackers holds a stand-in for the catalog: who is signed in, the home's time zone, and
 the plainest lists that complete, undo, delete and restore trackers, open their detail, and add,
-rename and delete categories. Insights is an empty state. Renaming and deleting tags have
+rename and delete categories. Insights (`components/Insights`, worked out by `lib/insights.ts`
+with the engine's `driftRanking` and `completionRhythm`) has Drift, the trackers by average
+lateness with the completions behind each, which open their detail (`DriftList`), and Completion
+Rhythm, the days done by day of week and by hour, as hand-built SVG charts (`RhythmChart`) with a
+table for screen readers. It leaves out deleted trackers. History is not built. Renaming and deleting tags have
 operations (`lib/tags.ts`) and no screen.
 
 Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` keeps each user's
