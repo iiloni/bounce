@@ -36,7 +36,9 @@ as Catch and Throw letter their accents. Contrast, with surfaces composited as t
 | `--brand` on a settings card | 6.84:1 | 7.47:1 |
 
 Every pair clears 4.5:1 for text and 3:1 for controls. A new accent or indicator color must do the
-same against these surfaces in both schemes. The neutrals, glass, typography and motion stay
+same against these surfaces in both schemes. Pulse's `--attention`, the warm status and border of
+the cards that most need a bounce, has 5.62:1 light and 7.64:1 dark on a card, 5.08:1 and 8.68:1 on
+the page background, and 5.10:1 and 6.82:1 on a severe card's tint. The neutrals, glass, typography and motion stay
 Catch's and Throw's. The install manifest's theme color is the light `--brand`; the browser's
 light and dark bars stay warm (`index.html`).
 

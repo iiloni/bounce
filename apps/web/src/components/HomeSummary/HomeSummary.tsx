@@ -7,7 +7,10 @@ import { useLaunchScreenReady } from '@/lib/launchScreen';
 import { useLocalRowsReady } from '@/lib/localRows';
 import { useAwaitingSync } from '@/lib/syncStatus';
 
-/** A stand-in for Pulse: who is signed in, and their home’s zone, trackers and categories. */
+/**
+ * A stand-in for the catalog on Trackers: who is signed in, their home’s zone, its trackers with
+ * their history, and its categories.
+ */
 export function HomeSummary() {
   const { home, isLoading } = useHome();
   const awaiting = useAwaitingSync(isLoading, home ? 1 : 0);

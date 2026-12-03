@@ -4,6 +4,7 @@ import {
   disconnect,
   expectAgreement,
   expectStored,
+  openTrackers,
   SYNC_TIMEOUT,
   serverRows,
   signUp,
@@ -118,9 +119,7 @@ test('the theme is this device’s and outlasts a reload', async ({ page }) => {
   await expect(root).not.toHaveAttribute('data-theme');
 });
 
-test('the home’s time zone changes from Settings, and what Pulse shows follows', async ({
-  page,
-}) => {
+test('the home’s time zone changes from Settings, and the app follows', async ({ page }) => {
   const account = await signUp(page, 'Europe/Lisbon');
   await page.goto('/settings/home');
   await expect(page.getByText(/^Europe\/Lisbon \(GMT(\+1)?\)$/)).toBeVisible({
@@ -138,6 +137,7 @@ test('the home’s time zone changes from Settings, and what Pulse shows follows
     })
     .toBe('Asia/Tokyo');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await openTrackers(page);
   await expect(page.getByText('Time zone: Asia/Tokyo')).toBeVisible();
 });
 

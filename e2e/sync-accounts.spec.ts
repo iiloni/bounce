@@ -8,11 +8,12 @@ import {
   disconnect,
   endSession,
   expectCategories,
-  expectHomeOf,
   expectStored,
   keptData,
   newSession,
   openAccounts,
+  openHomeOf,
+  openTrackers,
   SYNC_TIMEOUT,
   signIn,
   signOutAccount,
@@ -58,7 +59,7 @@ test('accounts on one device never see or send each otherâ€™s rows and queued wr
   // Both are open side by side when the connection comes back.
   const tab = await context.newPage();
   await tab.goto('/u/1/');
-  await expectHomeOf(tab, first);
+  await openHomeOf(tab, first);
   await expect(category(tab, 'First secret')).toBeVisible();
   await expect(category(tab, 'Second secret')).toHaveCount(0);
   const writes = watchWrites(context);
@@ -77,7 +78,7 @@ test('accounts on one device never see or send each otherâ€™s rows and queued wr
   // Nothing of it changes when a page is changed from one account to the other.
   await tab.close();
   await switchAccount(page, first);
-  await expectHomeOf(page, first);
+  await openHomeOf(page, first);
   await expect(category(page, 'First secret')).toBeVisible();
   await expect(category(page, 'Second secret')).toHaveCount(0);
   expect(await keptData(page)).toEqual([...dataOf(first), ...dataOf(second)].sort());
@@ -98,7 +99,7 @@ test('an account not open in any tab keeps its queue until it is switched to', a
   await expectCategories(page, first, []);
 
   await switchAccount(page, first);
-  await expectHomeOf(page, first);
+  await openHomeOf(page, first);
   await expectCategories(page, first, ['Waiting']);
   await expectCategories(page, second, ['Mine']);
 });
@@ -123,7 +124,7 @@ test('signing in as another account after a session ended leaves its queue alone
   // Until here the page may have tried the first account's again, as the first account.
   for (const { token } of writes.splice(0)) expect(token).toBe(first.token);
   await signIn(page, second);
-  await expectHomeOf(page, second);
+  await openHomeOf(page, second);
   await page.waitForTimeout(QUIET_MS);
   for (const name of ['Synced', 'Queued']) await expect(category(page, name)).toHaveCount(0);
   expect(writes).toEqual([]);
@@ -136,7 +137,7 @@ test('signing in as another account after a session ended leaves its queue alone
     timeout: APP_LOAD_TIMEOUT,
   });
   await signIn(page, first);
-  await expectHomeOf(page, first);
+  await openHomeOf(page, first);
   await expect(category(page, 'Queued')).toBeVisible();
   await expectCategories(page, second, []);
   await expect(syncStatus(page)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
@@ -165,7 +166,7 @@ test('signing out warns about unsent changes, then deletes them and the accountâ
   );
   await confirm.getByRole('button', { name: 'Cancel' }).click();
   await expect(confirm).toHaveCount(0);
-  await page.goto('/');
+  await page.goto('/trackers');
   await expect(category(page, 'Unsent')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
 
   await page.goto('/settings/account');
@@ -177,7 +178,7 @@ test('signing out warns about unsent changes, then deletes them and the accountâ
   const writes = watchWrites(context);
   await reconnect();
   await signIn(page, account);
-  await expectHomeOf(page, account);
+  await openHomeOf(page, account);
   await expect(category(page, 'Kitchen')).toBeVisible();
   await page.waitForTimeout(QUIET_MS);
   for (const name of ['Unsent', 'Unsent too']) await expect(category(page, name)).toHaveCount(0);
@@ -203,7 +204,7 @@ test('signing out where another tab keeps the queue clears both tabs, and only t
   await addCategory(page, 'Unsent');
   const tab = await context.newPage();
   await tab.goto('/u/2/');
-  await expectHomeOf(tab, second);
+  await openHomeOf(tab, second);
   const list = await openAccounts(tab);
   await list.getByRole('button', { name: `Sign out ${second.email}`, exact: true }).click();
   await expect(tab.getByRole('dialog', { name: `Sign out ${second.email}?` })).toContainText(
@@ -216,7 +217,7 @@ test('signing out where another tab keeps the queue clears both tabs, and only t
 
   // Both go on as the account left, with its rows and none of the other's.
   for (const shown of [tab, page]) {
-    await expectHomeOf(shown, first);
+    await openHomeOf(shown, first);
     await expect(category(shown, 'First kitchen')).toBeVisible();
     for (const name of ['Second kitchen', 'Unsent'])
       await expect(category(shown, name)).toHaveCount(0);
@@ -261,6 +262,7 @@ test('a page still open takes no writes for an account that is signing out', asy
     localStorage.setItem(`bounce-account-removed:${id}`, 'true');
   }, account.user.id);
   const writes = watchWrites(context);
+  await openTrackers(page);
   await page.getByLabel('New category').fill('Too late');
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(page.getByText('This account is signing out.')).toBeVisible();

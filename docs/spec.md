@@ -31,10 +31,10 @@ happened ("3 days after due") and never scolds.
 
 Feedback is tactile polish only:
 
-- a crisp, spring-physics reset of the row indicator;
+- a crisp, spring-physics reset of the card's indicator;
 - subtle haptics and sound, which can be turned off. Nothing plays for a synced change or
   another device's completion;
-- the row leaving the queue at once;
+- the card leaving the queue at once;
 - Home Freshness % rising with the freshness gained.
 
 There is no gamification: no XP, points, badges, streaks or playful mascots.
@@ -70,7 +70,7 @@ Each tracker has an explicit `schedule_type`. The first version has two; a later
 | `relative` (Bounce timer) | N days, weeks or months after the date it was actually done | Yes |
 | `fixed_calendar` | The next date of a calendar rule (the 1st of every month, every Sunday) | No |
 
-Both types share one row indicator, with their own calculations behind it. Plain subtext and
+Both types share one indicator, with their own calculations behind it. Plain subtext and
 a subtle schedule-type mark tell the user which one a tracker has and whether delaying it
 shifts the next cycle.
 
@@ -90,10 +90,10 @@ not too early. The exact rules are in
   Dec 17. The first tracked occurrence is open from the start. The late window runs to the
   next occurrence.
 - A tap before the early window, set or default, is logged but satisfies nothing. The app says
-  which date is still due, and the row does not reset.
+  which date is still due, and the card does not reset.
 - After a tightened late window the tracker shows "Missed Dec 1". A tap still attaches to
   that occurrence, flagged as outside its window, until the next early window opens.
-- Once the next occurrence takes over from one that was not done, its own status leads the row
+- Once the next occurrence takes over from one that was not done, its own status leads the card
   and "Missed Dec 1" stands on the line below until the next completion that satisfies an
   occurrence. After several misses in a row it names the latest.
 - Misses are derived from the schedule and the history. They are not stored.
@@ -132,16 +132,17 @@ registers honestly and a fresh one adds no daily noise. A tracker that has never
 is left out until its first completion, and so is a deleted one. When nothing counts, no
 percentage is shown.
 
-Freshness is never shown as a number on a row.
+Freshness is never shown as a number on a card.
 
 ## Completion
 
 **One-tap Bounce** logs `completed_at = now` at once, with tactile feedback and an Undo
-toast. A tap that satisfies nothing is logged the same way; the row stays, and the toast says
-which date is still due. Undo restores the row exactly. An optional short note can be added
-after the tap or in the tracker's detail, so the tap itself asks for nothing.
+toast. A tap that satisfies nothing is logged the same way; the card stays, and the toast says
+which date is still due. Undo restores the card exactly. An optional short note can be added
+after the tap, from the toast's Add note, or in the tracker's detail, so the tap itself asks for
+nothing.
 
-**Log past date** is a secondary action on long-press, in the row menu and in tracker detail.
+**Log past date** is a secondary action on long-press, in the card's menu and in tracker detail.
 The time of day is optional. The next cycle recalculates from that date at once, also
 offline.
 
@@ -185,7 +186,7 @@ awareness surface. From top to bottom:
 1. **Home Freshness %**, calm. A per-user setting hides it; it is shown by default, and the
    page reads well without it.
 2. **Needs Bounce**, ranked by severity and urgency. The rank is severity times the priority
-   weight, then priority, then the earliest due date, then name; rows that read as never
+   weight, then priority, then the earliest due date, then name; trackers that read as never
    logged come last **(default)**.
 3. **Coming Up**, filled by each tracker's lead time, soonest due first **(default)**.
 4. **Fresh**, collapsed.
@@ -193,9 +194,18 @@ awareness surface. From top to bottom:
 Section headings carry counts. State refreshes on a clock tick, when the app resumes and at
 the home's midnight.
 
-### Rows
+### Cards
 
-A row leads with a bold, plain status:
+Pulse is a focused, lower-density radar, not a list of settings rows: each tracker is a spacious
+card in one centred column, at a comfortable reading width on a desktop and with generous
+padding on a phone. A card has the tracker's name, a bold plain status, a line pairing relative
+time with concrete dates, the meter at full width (its due line at the same x on every card,
+down the column), and an unmistakable one-tap Bounce button at least 44 px tall. Severe cards
+in Needs Bounce carry more surface and border contrast; low-consequence drift stays calm. Coming
+Up's cards are quieter and lighter, and Fresh's, behind a disclosure bar with its count, are
+muted.
+
+A card leads with a bold, plain status:
 
 | State | Status |
 | --- | --- |
@@ -209,20 +219,20 @@ A row leads with a bold, plain status:
 A never-logged calendar tracker reads as overdue or missed once its first occurrence is
 **(default)**, so a real deadline is not hidden. It gets the Missed line too.
 
-Below it, a `relative` row shows elapsed time and the interval with the last date
-(`17d / 14d · Last Nov 12`). A calendar row shows its rule and next date, with "Missed Dec 1"
+Below it, a `relative` card shows elapsed time and the interval with the last date
+(`17d / 14d · Last Nov 12`). A calendar card shows its rule and due date, with "Missed Dec 1"
 while the occurrence before the active one is a miss: rent unpaid since Dec 1 reads "Due
 today" on Jan 1 with "Missed Dec 1" below. The line changes neither the status nor its
 severity, meter or rank. A pending one-off reminder shows quietly ("Reminder Tue 5:00 PM").
 
-### The row indicator
+### The indicator
 
 Pulse, the catalog and tracker detail share one due-line meter. It reads only `lead` and
-`severity`; the row's state chooses the marker.
+`severity`; the tracker's state chooses the marker.
 
 | State | Meter |
 | --- | --- |
-| All but never logged | A hairline track with a due line at the same x on every row, starting at 40%. |
+| All but never logged | A hairline track with a due line at the same x on every card, starting at 40%. |
 | Before due | A thin (4 px) lead-color fill ending at the due line. Its left edge moves right as `lead` falls. Full and faint when fresh. |
 | Due today | A diamond on the due line. |
 | Overdue | A thicker (8 px) severity fill growing right from the due line by `severity`. |
@@ -236,8 +246,8 @@ satisfies nothing plays none. With reduced motion this is a short crossfade.
 - Phase is never shown by color alone. Side of the line, thickness, marker and text carry
   it too.
 - Severity gains contrast against the background in light and dark; it does not simply get
-  darker. Priority softens or strengthens it, and the strongest color is for severe rows
-  only. Non-text contrast is at least 3:1.
+  darker. Priority softens or strengthens it, and the strongest color is for severe
+  cards only. Non-text contrast is at least 3:1.
 - There are no Gentle or Steep tags, no visible "Urgent" label and no idle motion.
 - Each state has a screen-reader phrase, and escalation is never called priority. A
   completion is announced politely, with Undo reachable.

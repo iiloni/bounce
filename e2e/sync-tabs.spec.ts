@@ -6,8 +6,9 @@ import {
   disconnect,
   endSession,
   expectCategories,
-  expectHomeOf,
   expectStored,
+  openHomeOf,
+  openTrackers,
   renameCategory,
   SYNC_TIMEOUT,
   signUp,
@@ -19,16 +20,17 @@ const WRITES = '**/api/categories**';
 
 async function openTab(page: Page) {
   const tab = await page.context().newPage();
-  await tab.goto('/');
+  await tab.goto('/trackers');
   return tab;
 }
 
 test('a second tab sends straight away, and says so when it cannot', async ({ page, context }) => {
   const account = await signUp(page);
   const second = await openTab(page);
-  await expectHomeOf(second, account);
+  await openHomeOf(second, account);
   await addCategory(second, 'Kitchen');
   await expectCategories(page, account, ['Kitchen']);
+  await openTrackers(page);
   await expect(category(page, 'Kitchen')).toBeVisible();
   await expectStored(page, 'categories', 1);
   await expectStored(page, 'homes', 1);
@@ -47,7 +49,7 @@ test('a second tab sends straight away, and says so when it cannot', async ({ pa
   await expect(syncStatus(second)).toHaveText('Offline · use the other tab');
   // A reload does not change which tab queues, nor what it has queued.
   await second.reload();
-  await expectHomeOf(second, account);
+  await openHomeOf(second, account);
   await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
 
   await reconnect();
@@ -66,7 +68,7 @@ for (const [what, reached] of [
   }) => {
     const account = await signUp(page);
     const second = await openTab(page);
-    await expectHomeOf(second, account);
+    await openHomeOf(second, account);
     // The first request never gets its answer: its tab closes before that.
     let arrived = () => {};
     const sending = new Promise<void>((resolve) => {
@@ -110,7 +112,7 @@ test('a second tab is offline no longer than it takes rows to arrive again', asy
 }) => {
   const account = await signUp(page);
   const second = await openTab(page);
-  await expectHomeOf(second, account);
+  await openHomeOf(second, account);
   const reconnect = await disconnect(context);
   await second.getByLabel('New category').fill('Attic');
   await second.getByRole('button', { name: 'Add', exact: true }).click();
@@ -132,7 +134,7 @@ test('a tab goes on keeping rows after another closed before it had any', async 
   const second = await context.newPage();
   await second.route('**/api/shapes/**', (route) => route.abort('connectionrefused'));
   await second.goto('/');
-  await expectHomeOf(second, account);
+  await openHomeOf(second, account);
   await expect(category(second, 'Kitchen')).toBeVisible();
   // Long enough for the first tab to read on meanwhile.
   await second.waitForTimeout(3000);
@@ -161,7 +163,7 @@ test('tabs opened at once show the same rows, and keep them all', async ({ page,
   const tabs = await Promise.all([1, 2, 3].map(() => context.newPage()));
   await Promise.all(tabs.map((tab) => tab.goto('/')));
   for (const tab of tabs) {
-    await expectHomeOf(tab, account);
+    await openHomeOf(tab, account);
     await expect(category(tab, 'Kitchen')).toBeVisible({ timeout: 5000 });
   }
   // Each adds while the others stream, and the device ends up with what they all did.
@@ -201,7 +203,7 @@ test('a browser without OPFS shows what it can read, and keeps its unsent writes
   await addCategory(page, 'Garden');
   await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
   await page.reload();
-  await expectHomeOf(page, account);
+  await openHomeOf(page, account);
   for (const name of ['Kitchen', 'Garden']) await expect(category(page, name)).toBeVisible();
   await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
   await reconnect();
@@ -227,7 +229,7 @@ test('a browser without Web Locks still queues in one tab at a time', async ({ p
   await addCategory(page, 'Garden');
   await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
   await page.reload();
-  await expectHomeOf(page, account);
+  await openHomeOf(page, account);
   await expect.poll(keepsQueue, { timeout: APP_LOAD_TIMEOUT }).toBe(true);
   await expect(category(page, 'Garden')).toBeVisible();
   await reconnect();

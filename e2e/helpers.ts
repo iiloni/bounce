@@ -47,11 +47,37 @@ export async function createAccount(request: APIRequestContext, timeZone = 'UTC'
 
 export type TestAccount = Awaited<ReturnType<typeof createAccount>>;
 
-/** The home page shows whose it is, and the time zone the server keeps for their home. */
+/**
+ * Opens Trackers, where a stand-in for the catalog says whose home it is, and lists its trackers
+ * with their history and its categories.
+ */
+export async function openTrackers(page: Page) {
+  if (new URL(page.url()).pathname.endsWith('/trackers')) return;
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'Trackers', exact: true })
+    .click({ timeout: APP_LOAD_TIMEOUT });
+  await expect(page.getByRole('heading', { level: 1, name: 'Trackers' })).toBeVisible();
+}
+
+/** The page is the account's: the header names it, and it has the home the server keeps. */
 export async function expectHomeOf(page: Page, account: TestAccount) {
-  await expect(page.getByText(`Signed in as ${account.email}`)).toBeVisible({
+  const name = account.user.name || account.email;
+  await expect(page.getByRole('button', { name: `Account: ${name}`, exact: true })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
+  await expect
+    .poll(async () => (await shownRows(page, 'homes')).map(({ timeZone }) => timeZone), {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toEqual([account.timeZone]);
+}
+
+/** The page is the account's, opened at Trackers, whose stand-in says whose home it is. */
+export async function openHomeOf(page: Page, account: TestAccount) {
+  await expectHomeOf(page, account);
+  await openTrackers(page);
+  await expect(page.getByText(`Signed in as ${account.email}`)).toBeVisible();
   await expect(page.getByText(`Time zone: ${account.timeZone}`)).toBeVisible();
 }
 
@@ -130,12 +156,14 @@ export async function expectCategories(page: Page, account: TestAccount, names: 
 export const category = (page: Page, name: string) => page.getByText(name, { exact: true });
 
 export async function addCategory(page: Page, name: string) {
+  await openTrackers(page);
   await page.getByLabel('New category').fill(name);
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(category(page, name)).toBeVisible();
 }
 
 export async function renameCategory(page: Page, name: string, next: string) {
+  await openTrackers(page);
   await page.getByRole('button', { name: `Rename ${name}`, exact: true }).click();
   await page.getByLabel(`Name of ${name}`, { exact: true }).fill(next);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -143,6 +171,7 @@ export async function renameCategory(page: Page, name: string, next: string) {
 }
 
 export async function deleteCategory(page: Page, name: string) {
+  await openTrackers(page);
   await page.getByRole('button', { name: `Delete ${name}`, exact: true }).click();
   await expect(category(page, name)).toHaveCount(0);
 }
@@ -236,8 +265,8 @@ export const tracker = (page: Page, name: string) =>
   page.getByRole('article', { name, exact: true });
 
 /**
- * Adds a tracker from the dock's New tracker, which Pulse's placeholder then
- * lists: every so many days, after a day it was done.
+ * Adds a tracker from the dock's New tracker: every so many days, after a day it was done. A
+ * fresh one is shown on Pulse only once Fresh is opened.
  */
 export async function addTracker(page: Page, name: string, days: number, lastDone?: string) {
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
@@ -247,11 +276,20 @@ export async function addTracker(page: Page, name: string, days: number, lastDon
   if (lastDone) await form.getByLabel('Last done (optional)').fill(lastDone);
   await form.getByRole('button', { name: 'Create tracker' }).click();
   await expect(form).toBeHidden();
-  await expect(tracker(page, name)).toBeVisible();
+  await expect
+    .poll(async () => (await shownRows(page, 'trackers')).map((row) => row.name))
+    .toContain(name);
 }
 
+/** Completes a tracker from Trackers' stand-in. */
 export const completeTracker = (page: Page, name: string) =>
   page.getByRole('button', { name: `Complete ${name}`, exact: true }).click();
+
+/** One-tap Bounce on a tracker's card in Pulse. */
+export const bounceTracker = (page: Page, name: string) =>
+  tracker(page, name)
+    .getByRole('button', { name: `Bounce ${name}`, exact: true })
+    .click();
 
 /** A tracker's history as the page lists it, latest first. */
 export const trackerHistory = (page: Page, name: string) =>

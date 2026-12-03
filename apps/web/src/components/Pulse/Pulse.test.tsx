@@ -1,0 +1,149 @@
+import type { Completion, Home, Reminder, Tracker } from '@bounce/shared';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { updateSyncStatus } from '@/lib/syncStatus';
+import { byTracker, completion, onceReminder, relativeTracker } from '@/test/trackers';
+import { Pulse } from './Pulse';
+
+const TODAY = '2026-12-03';
+
+const data = vi.hoisted(() => ({
+  home: undefined as Home | undefined,
+  homeLoading: false,
+  trackers: [] as Tracker[],
+  trackersLoading: false,
+  completions: new Map<string, Completion[]>(),
+  reminders: [] as Reminder[],
+}));
+const launch = vi.hoisted(() => ({ localRows: true, ready: vi.fn() }));
+const bounce = vi.hoisted(() => vi.fn());
+
+vi.mock('@/lib/collections', () => ({
+  remindersCollection: {},
+  useHome: () => ({ home: data.home, isLoading: data.homeLoading }),
+  useTrackers: () => ({ trackers: data.trackers, isLoading: data.trackersLoading }),
+  useCompletions: () => ({ byTracker: data.completions, isLoading: false }),
+}));
+vi.mock('@tanstack/react-db', () => ({ useLiveQuery: () => ({ data: data.reminders }) }));
+vi.mock('@/lib/clock', () => ({
+  useToday: () => TODAY,
+  useMinute: () => Date.parse(`${TODAY}T09:00:00.000Z`),
+  formatTime: () => '5:00 PM',
+}));
+vi.mock('@/lib/bounce', () => ({ bounce }));
+vi.mock('@/lib/launchScreen', () => ({ useLaunchScreenReady: launch.ready }));
+vi.mock('@/lib/localRows', () => ({ useLocalRowsReady: () => launch.localRows }));
+vi.mock('@/components/CompletionNote/CompletionNote', () => ({
+  CompletionNote: ({ completionId }: { completionId: string | null }) =>
+    completionId && <p>Note for {completionId}</p>,
+}));
+
+const home: Home = {
+  id: 'home-1',
+  timeZone: 'UTC',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+};
+
+const sheets = relativeTracker('Bed sheets', 14);
+const filter = relativeTracker('Water filter', 60);
+const fridge = relativeTracker('Fridge', 30);
+const vacuum = relativeTracker('Vacuum', 7);
+
+beforeEach(() => {
+  Object.assign(data, {
+    home,
+    homeLoading: false,
+    trackers: [sheets, filter, fridge, vacuum],
+    trackersLoading: false,
+    completions: byTracker(
+      completion(sheets.id, '2026-11-16'),
+      completion(fridge.id, '2026-11-06'),
+      completion(vacuum.id, '2026-12-01'),
+    ),
+    reminders: [],
+  });
+  launch.localRows = true;
+  launch.ready.mockClear();
+  bounce.mockReset();
+  updateSyncStatus({ offline: false, signedOut: false, incompatibility: null });
+});
+
+const region = (name: RegExp) => screen.getByRole('region', { name });
+const names = (element: HTMLElement) =>
+  within(element)
+    .queryAllByRole('article')
+    .map((card) => card.getAttribute('aria-label'));
+
+it('shows Home Freshness, then each section with its count, Fresh collapsed', () => {
+  render(<Pulse />);
+  expect(region(/^Home Freshness$/)).toHaveTextContent(/\d+%/);
+  const needs = region(/^Needs Bounce/);
+  expect(within(needs).getByRole('heading', { level: 2 })).toHaveTextContent('Needs Bounce2');
+  expect(names(needs)).toEqual(['Bed sheets', 'Water filter']);
+  expect(names(region(/^Coming Up/))).toEqual(['Fridge']);
+
+  const fresh = screen.getByRole('button', { name: /^Fresh/ });
+  expect(fresh).toHaveAttribute('aria-expanded', 'false');
+  expect(fresh).toHaveTextContent('1');
+  expect(screen.queryByRole('article', { name: 'Vacuum' })).not.toBeInTheDocument();
+  fireEvent.click(fresh);
+  expect(fresh).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('article', { name: 'Vacuum' })).toHaveTextContent('In 5d');
+});
+
+it('reads well without Home Freshness, when the setting hides it or nothing counts', () => {
+  const { rerender } = render(<Pulse showHomeFreshness={false} />);
+  expect(screen.queryByRole('region', { name: 'Home Freshness' })).not.toBeInTheDocument();
+  expect(region(/^Needs Bounce/)).toBeInTheDocument();
+  data.trackers = [filter];
+  rerender(<Pulse />);
+  expect(screen.queryByRole('region', { name: 'Home Freshness' })).not.toBeInTheDocument();
+});
+
+it('says so calmly when nothing needs a bounce, and when there is nothing at all', () => {
+  data.trackers = [vacuum];
+  const { rerender } = render(<Pulse />);
+  expect(region(/^Needs Bounce/)).toHaveTextContent('Nothing needs a bounce right now.');
+  expect(screen.queryByRole('region', { name: /^Coming Up/ })).not.toBeInTheDocument();
+  data.trackers = [];
+  rerender(<Pulse />);
+  expect(screen.getByText('Nothing to bounce yet')).toBeInTheDocument();
+});
+
+it('bounces from a card and offers a note after it', async () => {
+  bounce.mockImplementation((_tracker, { onAddNote }) => onAddNote('completion-1'));
+  render(<Pulse />);
+  fireEvent.click(screen.getByRole('button', { name: 'Bounce Bed sheets' }));
+  expect(bounce).toHaveBeenCalledWith(sheets, expect.anything());
+  expect(await screen.findByText('Note for completion-1')).toBeInTheDocument();
+});
+
+it('shows a pending one-off reminder on its card', () => {
+  data.reminders = [onceReminder(sheets.id, '2026-12-05T17:00', TODAY)];
+  render(<Pulse />);
+  expect(screen.getByRole('article', { name: 'Bed sheets' })).toHaveTextContent(
+    'Reminder Sat 5:00 PM',
+  );
+});
+
+it('says it is loading until the first sync, unless there is no connection to wait on', () => {
+  data.home = undefined;
+  data.homeLoading = true;
+  data.trackers = [];
+  data.trackersLoading = true;
+  const { rerender } = render(<Pulse />);
+  expect(screen.getByRole('status')).toHaveTextContent('Loading your home…');
+  updateSyncStatus({ offline: true });
+  rerender(<Pulse />);
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+});
+
+it('holds the launch screen until the device’s rows are on the page', () => {
+  launch.localRows = false;
+  const { rerender } = render(<Pulse />);
+  expect(launch.ready).toHaveBeenLastCalledWith(false);
+  launch.localRows = true;
+  rerender(<Pulse />);
+  expect(launch.ready).toHaveBeenLastCalledWith(true);
+});
