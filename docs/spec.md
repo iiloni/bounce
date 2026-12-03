@@ -227,8 +227,8 @@ severity, meter or rank. A pending one-off reminder shows quietly ("Reminder Tue
 
 ### The indicator
 
-Pulse, the catalog and tracker detail share one due-line meter. It reads only `lead` and
-`severity`; the tracker's state chooses the marker.
+Pulse, the catalog and tracker detail share one due-line meter. It reads only `lead`,
+`severity` and whether the tracker was ever logged; the card's own text names the state.
 
 | State | Meter |
 | --- | --- |
@@ -236,7 +236,7 @@ Pulse, the catalog and tracker detail share one due-line meter. It reads only `l
 | Before due | A thin (6 px) lead-color fill ending at the due line. Its left edge moves right as `lead` falls. Full and faint when fresh. |
 | Due today | Neither fill: the track is empty on both sides of the due line. |
 | Overdue | A thicker (12 px) severity fill, filling the track, growing right from the due line by `severity`. |
-| Missed | The severity fill, plus a crossed circle on the due line. Never grayed out. |
+| Missed | The severity fill, as overdue. Never grayed out; the card's text says it was missed. |
 | Never logged | A dashed, rounded track with no due line or fill. |
 
 **Reset.** On completion the severity retracts to the due line, then the lead side fills back
@@ -245,8 +245,7 @@ gets the same refill; a tap that satisfies nothing plays none. With reduced moti
 place, already showing its new state, until the refill lands (or the crossfade ends), then moves to
 its new section. Home Freshness % rises at once.
 
-- Phase is never shown by color alone. Side of the line, thickness, marker and text carry
-  it too.
+- Phase is never shown by color alone. Side of the line, thickness and text carry it too.
 - Severity gains contrast against the background in light and dark; it does not simply get
   darker. Priority softens or strengthens it, and the strongest color is for severe
   cards only. Non-text contrast is at least 3:1.

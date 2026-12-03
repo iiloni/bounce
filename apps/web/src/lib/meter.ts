@@ -15,24 +15,13 @@ export const LEAD_THICKNESS_PX = 6;
 export const SEVERITY_THICKNESS_PX = 12;
 /** The rounded track that contains both fills: as thick as the severity fill, which fills it. */
 export const TRACK_HEIGHT_PX = SEVERITY_THICKNESS_PX;
-/** The meter's own height, which its markers and the due line's ends fit inside. */
+/** The meter's own height, which the due line's ends reach past the track to. */
 export const METER_HEIGHT_PX = 18;
 /** The due line, thick and dark so it reads across every fill and on an empty track. */
 export const DUE_LINE_WIDTH_PX = 4;
 
 /** What the meter draws: only the engine's `lead`, `severity` and `status`, never stored. */
 export type MeterState = Pick<TrackerState, 'status' | 'lead' | 'severity'>;
-
-/**
- * The marker on the due line: a miss's crossed circle, which tells it from overdue by shape. Due
- * today needs none, as the only state with neither fill.
- */
-export type MeterMarker = 'crossedCircle' | null;
-
-export function markerOf(status: TrackerStatus): MeterMarker {
-  if (status === 'missed') return 'crossedCircle';
-  return null;
-}
 
 /**
  * The severity fill's color. Severity times the priority weight picks it, as it ranks Needs

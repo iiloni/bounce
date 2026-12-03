@@ -309,10 +309,8 @@ for (const theme of ['light', 'dark'] as const) {
     // Shape, side and thickness tell the states apart, not color alone.
     const part = (name: string, selector: string) => meterOf(page, name).locator(selector);
     const height = async (locator: Locator) => (await locator.boundingBox())?.height;
-    await expect(part('Bins', '[data-marker]')).toHaveCount(0);
     const width = async (locator: Locator) => (await locator.boundingBox())?.width;
     expect(await width(part('Trash', '[data-due-line]'))).toBeCloseTo(4, 0);
-    await expect(part('Bin day', '[data-marker="crossedCircle"]')).toBeVisible();
     await expect(part('Gutters', '[data-meter-track="dashed"]')).toBeVisible();
     await expect(part('Gutters', '[data-due-line]')).toHaveCount(0);
     // A rounded track contains both fills, and the dashed one keeps its shape.
@@ -345,7 +343,6 @@ for (const theme of ['light', 'dark'] as const) {
       ['Bed sheets', '[data-meter-severity]', 'backgroundColor'],
       ['Windows', '[data-meter-severity]', 'backgroundColor'],
       ['Bin day', '[data-meter-severity]', 'backgroundColor'],
-      ['Bin day', '[data-marker]', 'color'],
       ['Bins', '[data-due-line]', 'backgroundColor'],
       ['Vacuum', '[data-due-line]', 'backgroundColor'],
       ['Gutters', '[data-meter-track="dashed"]', 'borderTopColor'],

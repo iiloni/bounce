@@ -64,7 +64,6 @@ describe('each state', () => {
     expect(leadOf(lead)).toBeCloseTo(0.9);
     expect(part('data-meter-lead-full')).toHaveStyle({ opacity: '0' });
     expect(severityOf(part('data-meter-severity'))).toBe(0);
-    expect(part('data-marker')).toBeNull();
   });
 
   it('draws the lead side in full cobalt as it falls toward due', () => {
@@ -77,7 +76,6 @@ describe('each state', () => {
   it('leaves both sides of the due line empty on the due date', () => {
     const { meter, part } = show({ status: 'dueToday' });
     expect(meter).toHaveAccessibleName('Meter: at the due line');
-    expect(part('data-marker')).toBeNull();
     expect(severityOf(part('data-meter-severity'))).toBe(0);
     expect(leadOf(part('data-meter-lead'))).toBe(0);
   });
@@ -90,13 +88,11 @@ describe('each state', () => {
     expect(part('data-meter-severity-side')).toHaveStyle({ left: '40%' });
     expect(severityOf(fill)).toBeCloseTo(0.5);
     expect(fill).toHaveAttribute('data-tone', 'raised');
-    expect(part('data-marker')).toBeNull();
   });
 
-  it('keeps the severity fill when missed, with a crossed circle, never grayed out', () => {
+  it('keeps the severity fill when missed, never grayed out', () => {
     const { meter, part } = show({ status: 'missed', severity: 0.9 });
     expect(meter).toHaveAccessibleName('Meter: occurrence missed, well past the due line');
-    expect(part('data-marker')).toHaveAttribute('data-marker', 'crossedCircle');
     expect(severityOf(part('data-meter-severity'))).toBeCloseTo(0.9);
     expect(part('data-meter-severity')).toHaveAttribute('data-tone', 'severe');
   });

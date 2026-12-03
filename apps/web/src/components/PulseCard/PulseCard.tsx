@@ -41,8 +41,7 @@ const surfaces: Record<PulseSection, string> = {
 const emphases: Record<Emphasis, string> = {
   calm: '',
   raised: 'border-attention/35',
-  severe:
-    'border-attention/60 [--meter-surface:color-mix(in_oklch,var(--attention)_7%,var(--card))] bg-(--meter-surface)',
+  severe: 'border-attention/60 bg-[color-mix(in_oklch,var(--attention)_7%,var(--card))]',
 };
 
 const buttons: Record<PulseSection, string> = {

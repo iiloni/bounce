@@ -16,7 +16,6 @@ import {
   leadStrength,
   METER_HEIGHT_PX,
   type MeterState,
-  markerOf,
   meterFollow,
   meterPhrase,
   resetMotion,
@@ -112,7 +111,6 @@ function MeterBody({
       />
     );
   }
-  const marker = markerOf(status);
   const dueLine = `${DUE_LINE * 100}%`;
   return (
     <>
@@ -122,7 +120,6 @@ function MeterBody({
         className="absolute inset-y-0 -translate-x-1/2 rounded-full bg-foreground"
         style={{ left: dueLine, width: DUE_LINE_WIDTH_PX }}
       />
-      {marker && <Marker kind={marker} left={dueLine} />}
     </>
   );
 }
@@ -180,34 +177,6 @@ function Track({
         />
       </div>
     </div>
-  );
-}
-
-/** The size of a miss's crossed circle, a little inside the meter's height. */
-const CROSSED_CIRCLE_PX = 16;
-
-/** A miss's crossed circle, centred on the due line. */
-function Marker({ kind, left }: { kind: 'crossedCircle'; left: string }) {
-  return (
-    <svg
-      data-marker={kind}
-      aria-hidden
-      viewBox="0 0 12 12"
-      width={CROSSED_CIRCLE_PX}
-      height={CROSSED_CIRCLE_PX}
-      className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 overflow-visible text-foreground"
-      style={{ left }}
-    >
-      <circle
-        cx="6"
-        cy="6"
-        r="5.25"
-        fill="var(--meter-surface, var(--card))"
-        stroke="currentColor"
-        strokeWidth="1.5"
-      />
-      <path d="M2.3 9.7 9.7 2.3" stroke="currentColor" strokeWidth="1.5" />
-    </svg>
   );
 }
 

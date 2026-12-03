@@ -5,7 +5,6 @@ import {
   DUE_LINE,
   LEAD_THICKNESS_PX,
   leadStrength,
-  markerOf,
   meterFollow,
   meterPhrase,
   resetHoldMs,
@@ -22,18 +21,6 @@ it('keeps its geometry in named constants: the due line at 40%, a thin and a thi
   expect(DUE_LINE).toBe(0.4);
   expect(LEAD_THICKNESS_PX).toBe(6);
   expect(SEVERITY_THICKNESS_PX).toBe(12);
-});
-
-it('marks a miss with a crossed circle, and nothing else', () => {
-  const statuses: TrackerStatus[] = [
-    'fresh',
-    'comingUp',
-    'dueToday',
-    'overdue',
-    'missed',
-    'neverLogged',
-  ];
-  expect(statuses.map(markerOf)).toEqual([null, null, null, null, 'crossedCircle', null]);
 });
 
 it('draws the lead side faint while fresh and full cobalt as it nears due', () => {
