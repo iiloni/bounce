@@ -1,6 +1,7 @@
 import { type Tracker, trackerState } from '@bounce/shared';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { HOLD_MS } from '@/lib/longPress';
 import { emphasisOf } from '@/lib/pulse';
 import { completion, monthlyTracker, relativeTracker } from '@/test/trackers';
 import { PulseCard, type PulseSection } from './PulseCard';
@@ -83,4 +84,48 @@ it('opens the tracker from its name only when something can open it', () => {
   show(relativeTracker('Vacuum', 7), [TODAY], 'fresh', { onSelectTracker });
   fireEvent.click(screen.getByRole('button', { name: 'Vacuum' }));
   expect(onSelectTracker).toHaveBeenCalledOnce();
+});
+
+it('logs a past date on a long-press, but not on a slide, a scroll or a held Bounce', () => {
+  vi.useFakeTimers();
+  try {
+    const onLogPast = vi.fn();
+    const sheets = relativeTracker('Bed sheets', 14);
+    const { card, onBounce } = show(sheets, ['2026-11-16'], 'needsBounce', { onLogPast });
+    const press = (target: Element, moveBy = 0) => {
+      fireEvent.pointerDown(target, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
+      if (moveBy)
+        fireEvent.pointerMove(target, { pointerId: 1, clientX: 10, clientY: 10 + moveBy });
+      act(() => vi.advanceTimersByTime(HOLD_MS + 10));
+      fireEvent.pointerUp(target, { pointerId: 1, clientX: 10, clientY: 10 + moveBy });
+    };
+
+    press(card, 40);
+    expect(onLogPast).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(card, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
+    fireEvent.pointerCancel(card, { pointerId: 1 });
+    act(() => vi.advanceTimersByTime(HOLD_MS + 10));
+    expect(onLogPast).not.toHaveBeenCalled();
+
+    const bounce = screen.getByRole('button', { name: 'Bounce Bed sheets' });
+    press(bounce);
+    expect(onLogPast).not.toHaveBeenCalled();
+
+    press(card, 3);
+    expect(onLogPast).toHaveBeenCalledWith(sheets);
+    // The click that ends the hold does nothing.
+    fireEvent.click(bounce);
+    expect(onBounce).not.toHaveBeenCalled();
+
+    fireEvent.contextMenu(card);
+    expect(onLogPast).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('has a menu only when there is something in it', () => {
+  show(relativeTracker('Bed sheets', 14), ['2026-11-16']);
+  expect(screen.queryByRole('button', { name: 'More for Bed sheets' })).not.toBeInTheDocument();
 });

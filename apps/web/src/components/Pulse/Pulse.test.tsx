@@ -30,9 +30,27 @@ vi.mock('@/lib/clock', () => ({
   useMinute: () => Date.parse(`${TODAY}T09:00:00.000Z`),
   formatTime: () => '5:00 PM',
 }));
-vi.mock('@/lib/bounce', () => ({ bounce }));
+vi.mock('@/lib/bounce', () => ({ bounce, BOUNCE_TOAST_MS: 6000 }));
 vi.mock('@/lib/launchScreen', () => ({ useLaunchScreenReady: launch.ready }));
 vi.mock('@/lib/localRows', () => ({ useLocalRowsReady: () => launch.localRows }));
+const toast = vi.hoisted(() => vi.fn());
+const removeCompletion = vi.hoisted(() => vi.fn());
+vi.mock('sonner', () => ({ toast }));
+vi.mock('@/lib/completions', () => ({ removeCompletion }));
+vi.mock('@/components/CompletionSheet/CompletionSheet', () => ({
+  CompletionSheet: ({
+    request,
+    onLogged,
+  }: {
+    request: { trackerName: string } | null;
+    onLogged: (id: string, on: string) => void;
+  }) =>
+    request && (
+      <button type="button" onClick={() => onLogged('completion-past', '2026-11-30')}>
+        Log {request.trackerName}
+      </button>
+    ),
+}));
 vi.mock('@/components/CompletionNote/CompletionNote', () => ({
   CompletionNote: ({ completionId }: { completionId: string | null }) =>
     completionId && <p>Note for {completionId}</p>,
@@ -146,4 +164,15 @@ it('holds the launch screen until the device’s rows are on the page', () => {
   launch.localRows = true;
   rerender(<Pulse />);
   expect(launch.ready).toHaveBeenLastCalledWith(true);
+});
+
+it('logs a past date from a card’s menu, with Undo', () => {
+  render(<Pulse />);
+  fireEvent.keyDown(screen.getByRole('button', { name: 'More for Bed sheets' }), { key: 'Enter' });
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Log past date' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Log Bed sheets' }));
+  const [message, { action }] = toast.mock.lastCall!;
+  expect(message).toBe('Logged Bed sheets for Nov 30');
+  action.onClick();
+  expect(removeCompletion).toHaveBeenCalledWith('completion-past');
 });

@@ -266,6 +266,30 @@ export function instantInZone(date: CalendarDate, time: string, timeZone: string
   return new Date(shown.length > 0 ? Math.min(...shown) : Math.max(before, after));
 }
 
+/**
+ * The time of day (`HH:MM`, 24-hour) a zone's clocks show at an instant, to the minute. With
+ * `instantInZone` it gives back the instant, but for a time shown twice or skipped.
+ *
+ * Throws a `RangeError` for an unknown zone.
+ */
+export function timeInZone(instant: Date | number, timeZone: string): string {
+  const minutes = Math.floor(
+    (((wallClock(Number(instant), timeZone) % DAY_MS) + DAY_MS) % DAY_MS) / (60 * SECOND_MS),
+  );
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}
+
+/** The first date of the month a date is in. */
+export function monthStart(date: CalendarDate): CalendarDate {
+  return `${date.slice(0, 7)}-01`;
+}
+
+/** The first date of the month `months` from the one a date is in. */
+export function addMonths(date: CalendarDate, months: number): CalendarDate {
+  return fromDay(addMonthsToDay(toDay(monthStart(date)), months));
+}
+
 const offsetFormats = new Map<string, Intl.DateTimeFormat>();
 
 /**

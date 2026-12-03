@@ -2,6 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   addDays,
+  addMonths,
   calendarDateSchema,
   dateInZone,
   dateParts,
@@ -10,7 +11,9 @@ import {
   fromDay,
   instantInZone,
   monthDayDate,
+  monthStart,
   partsOf,
+  timeInZone,
   timeZoneOffset,
   toDay,
   weekdayOf,
@@ -281,4 +284,46 @@ describe('the offset of a zone', () => {
   it('is empty for a zone this runtime does not know', () => {
     expect(timeZoneOffset('Mars/Olympus', 0)).toBe('');
   });
+});
+
+describe('the time of day in a zone', () => {
+  it.each([
+    ['2026-07-01T13:00:00.000Z', 'America/New_York', '09:00'],
+    ['2026-01-01T03:30:59.000Z', 'Asia/Kolkata', '09:00'],
+    ['2026-12-02T10:59:00.000Z', 'Pacific/Pago_Pago', '23:59'],
+    ['2026-11-30T10:00:00.000Z', 'Pacific/Kiritimati', '00:00'],
+    ['1960-06-01T12:34:00.000Z', 'UTC', '12:34'],
+  ])('%s in %s is %s', (instant, zone, time) => {
+    expect(timeInZone(new Date(instant), zone)).toBe(time);
+  });
+
+  it('gives back the time a zone’s instant was made from', () => {
+    holds(
+      fc.property(
+        fc.constantFrom('UTC', 'Europe/Berlin', 'Asia/Kathmandu', 'America/St_Johns'),
+        fc.integer({ min: toDay('1980-01-01'), max: toDay('2037-12-31') }),
+        fc.integer({ min: 0, max: 23 * 60 + 59 }),
+        (zone, day, minutes) => {
+          const pad = (value: number) => String(value).padStart(2, '0');
+          const time = `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+          const instant = instantInZone(fromDay(day), time, zone).getTime();
+          // A time a clock change skipped reads as the one after it.
+          const shown = timeInZone(instant, zone);
+          if (dateInZone(instant, zone) === fromDay(day)) expect(shown >= time).toBe(true);
+        },
+      ),
+      500,
+    );
+  });
+
+  it('refuses an unknown zone', () => {
+    expect(() => timeInZone(0, 'Mars/Olympus')).toThrow(RangeError);
+  });
+});
+
+it('moves between months by their first dates', () => {
+  expect(monthStart('2026-02-17')).toBe('2026-02-01');
+  expect(addMonths('2026-01-31', 1)).toBe('2026-02-01');
+  expect(addMonths('2026-01-15', -1)).toBe('2025-12-01');
+  expect(addMonths('2026-12-04', 13)).toBe('2028-01-01');
 });

@@ -8,8 +8,10 @@ import {
   completionSchema,
   dateInZone,
   type EngineCompletion,
+  instantInZone,
   type RemovedCompletion,
   recomputeCompletions,
+  timeInZone,
 } from '@bounce/shared';
 import { uuidv7 } from 'uuidv7';
 import { getSignedInUser } from './auth';
@@ -23,6 +25,19 @@ export function homeZone(): string {
   const [home] = homesCollection.values();
   if (!home) throw new Error('The home has not synced to this device yet.');
   return home.timeZone;
+}
+
+/**
+ * When something was done, from a date and, if it is known, a time of day (`HH:MM`) in the home's
+ * zone. Without one it was done some time that day (`docs/data-model.md`).
+ */
+export function doneOn(on: CalendarDate, time: string | null): Done {
+  return time === null ? { on } : { at: instantInZone(on, time, homeZone()) };
+}
+
+/** The time of day a completion was logged at, in the zone it was read in, or null if unknown. */
+export function completionTime(row: Pick<Completion, 'completedAt' | 'timeKnown' | 'zone'>) {
+  return row.timeKnown ? timeInZone(new Date(row.completedAt), row.zone) : null;
 }
 
 /** The dates of a completion as the server will have them, unless the device's clock is ahead. */
