@@ -206,7 +206,7 @@ function NewCategory({
                 title={label}
                 data-color={each ?? undefined}
                 className={cn(
-                  'relative flex size-10 cursor-pointer items-center justify-center rounded-full border has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50',
+                  'relative flex h-11 w-full max-w-11 cursor-pointer items-center justify-center rounded-full border has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50',
                   each === null ? 'bg-muted text-muted-foreground' : 'bg-tint text-tint-accent',
                   each === color
                     ? 'border-foreground/70 ring-2 ring-foreground/15'
@@ -247,7 +247,7 @@ function NewCategory({
                 key={label}
                 title={label}
                 className={cn(
-                  'relative flex size-10 cursor-pointer items-center justify-center rounded-xl has-focus-visible:ring-2 has-focus-visible:ring-ring/70',
+                  'relative flex h-11 w-full max-w-11 cursor-pointer items-center justify-center rounded-xl has-focus-visible:ring-2 has-focus-visible:ring-ring/70',
                   each === icon ? 'glass-chosen' : 'hover:bg-foreground/[0.06]',
                   color ? 'text-tint-accent' : 'text-muted-foreground',
                 )}

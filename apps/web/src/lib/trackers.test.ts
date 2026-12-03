@@ -196,7 +196,7 @@ describe('an edit of a tracker', () => {
       editTracker(id, {
         changes: { name: 'Bins', priority: 'normal' },
         schedule: { ...sundays, schedule: unchanged } as TrackerSchedule,
-        tagIds: [dropped, kept],
+        tags: { added: [kept], removed: [added] },
       }),
     ).toBe(false);
     expect(mocks.writes).toEqual([]);
@@ -205,7 +205,7 @@ describe('an edit of a tracker', () => {
       editTracker(id, {
         changes: { name: 'Bins', priority: 'high' },
         schedule: { ...sundays, schedule: { ...unchanged, lateDays: 2 } } as TrackerSchedule,
-        tagIds: [kept, added],
+        tags: { added: [added], removed: [dropped] },
       }),
     ).toBe(true);
     expect(mocks.writes).toHaveLength(1);

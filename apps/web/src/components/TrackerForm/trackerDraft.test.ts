@@ -1,6 +1,13 @@
 import type { Tracker } from '@bounce/shared';
 import { describe, expect, it } from 'vitest';
-import { draftOf, fieldsOf, newDraft, type ScheduleDraft, scheduleOf } from './trackerDraft';
+import {
+  draftOf,
+  fieldsOf,
+  newDraft,
+  type ScheduleDraft,
+  scheduleOf,
+  wrongPart,
+} from './trackerDraft';
 
 const TODAY = '2026-12-02';
 const draft = (changes: Partial<ScheduleDraft>) => ({ ...newDraft(TODAY).schedule, ...changes });
@@ -51,6 +58,25 @@ describe('a new tracker', () => {
       month: 12,
       day: 2,
     });
+  });
+
+  it('offers the last weekday of the month past the 28th', () => {
+    expect(newDraft('2026-12-31').schedule).toMatchObject({ ordinal: -1, ordinalWeekday: 4 });
+  });
+
+  it('says which part holds what keeps it from being saved', () => {
+    const good = { ...newDraft(TODAY), name: 'Rent' };
+    expect(wrongPart(good, TODAY)).toBeNull();
+    expect(wrongPart({ ...good, name: ' ' }, TODAY)).toBe('name');
+    expect(wrongPart({ ...good, leadDays: '0' }, TODAY)).toBe('timing');
+    expect(wrongPart({ ...good, durationMinutes: '0' }, TODAY)).toBe('effort');
+    expect(wrongPart({ ...good, schedule: draft({ every: '' }) }, TODAY)).toBe('schedule');
+    const calendar = draft({ mode: 'fixed_calendar' });
+    expect(wrongPart({ ...good, schedule: { ...calendar, lateDays: '1000' } }, TODAY)).toBe(
+      'timing',
+    );
+    // A relative schedule has no windows, whatever the form still holds for one.
+    expect(wrongPart({ ...good, schedule: draft({ lateDays: '1000' }) }, TODAY)).toBeNull();
   });
 
   it('needs a name, and numbers within their bounds', () => {

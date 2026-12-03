@@ -26,9 +26,11 @@ export {
   FIRST_CALENDAR_DATE,
   instantInZone,
   monthDayDate,
+  partsOf,
   timeOfDaySchema,
   type Weekday,
   weekdayOf,
+  weekdayOrdinalOf,
 } from './dates';
 export { compareNeedsBounce, homeFreshness, type RankedTracker, type WeighedTracker } from './home';
 export { occurrenceAfter, occurrenceAtOrBefore, occurrencesBetween } from './occurrences';

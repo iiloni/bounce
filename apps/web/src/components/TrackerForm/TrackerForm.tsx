@@ -3,8 +3,10 @@ import {
   type CalendarDate,
   daysInMonth,
   FIRST_CALENDAR_DATE,
+  isSameRule,
   occurrenceAfter,
   type Tracker,
+  type TrackerSchedule,
 } from '@bounce/shared';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -54,6 +56,7 @@ import {
   type ScheduleMode,
   scheduleOf,
   type TrackerDraft,
+  wrongPart,
 } from './trackerDraft';
 
 const select =
@@ -88,6 +91,11 @@ const LAST_DONE = 2;
 const DETAILS = 3;
 /** The steps a tracker needs, which the progress counts. */
 const NEEDED = 3;
+/**
+ * How long Create waits on a step that was just moved to: it is where Next was, so a double tap
+ * on Next would otherwise make the tracker from a step that was never seen.
+ */
+const STEP_SETTLE_MS = 400;
 
 /**
  * A tracker's form, to make one or to change one. Only a name and a schedule are needed; the
@@ -131,30 +139,78 @@ export function TrackerForm({
   const [forward, setForward] = useState(true);
   // A step that was moved to takes focus; the first one leaves it to the page.
   const moved = useRef(false);
+  const [settled, setSettled] = useState(true);
   function goTo(next: number) {
+    if (next === step) return;
     haptics.selection();
     moved.current = true;
+    setSettled(false);
     setForward(next > step);
     setStep(next);
   }
+  useEffect(() => {
+    if (settled) return;
+    const timer = setTimeout(() => setSettled(true), STEP_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [settled]);
+  const creating = !tracker && step >= LAST_DONE;
   const back = () => goTo(step === DETAILS ? LAST_DONE : step - 1);
   useBackHandler(!tracker && step > NAME, back);
 
+  const [timingOpen, setTimingOpen] = useState(false);
+  // Something wrong that was out of sight is pointed out once it is shown.
+  const form = useRef<HTMLFormElement>(null);
+  const reporting = useRef(false);
+  const reportOnceShown = () => {
+    const shown = form.current;
+    if (!reporting.current || !shown || shown.checkValidity()) return;
+    reporting.current = false;
+    shown.reportValidity();
+  };
+  useEffect(reportOnceShown);
+
+  // The page stays a moment after saving, while it leaves; a second press must not save again.
+  const saving = useRef(false);
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving.current) return;
+    if (creating && !settled) return;
     if (!event.currentTarget.reportValidity()) return;
     if (!tracker && step < LAST_DONE) return goTo(step + 1);
     const fields = fieldsOf(draft);
     const schedule = scheduleOf(draft.schedule, today, tracker);
     if (!fields || !schedule) {
-      // A step left behind holds what is wrong; going back to it shows why.
-      if (!tracker) goTo(!draft.name.trim() ? NAME : !schedule ? SCHEDULE : DETAILS);
+      const wrong = wrongPart(draft, today, tracker);
+      if (wrong === 'timing') setTimingOpen(true);
+      if (!tracker) {
+        goTo(wrong === 'name' ? NAME : wrong === 'schedule' ? SCHEDULE : DETAILS);
+      }
+      reporting.current = true;
       return;
     }
+    saving.current = true;
     haptics.success();
     setSaved(true);
     if (tracker) {
-      editTracker(tracker.id, { changes: fields, schedule, tagIds: draft.tagIds });
+      // Only what this form changed, so a change another device made meanwhile stays.
+      const before = fieldsOf(initial) ?? {};
+      editTracker(tracker.id, {
+        changes: Object.fromEntries(
+          Object.entries(fields).filter(
+            ([field, value]) =>
+              JSON.stringify(before[field as keyof typeof before]) !== JSON.stringify(value),
+          ),
+        ),
+        schedule:
+          JSON.stringify(draft.schedule) !== JSON.stringify(initial.schedule)
+            ? schedule
+            : undefined,
+        tags: {
+          added: draft.tagIds.filter((id) => !initial.tagIds.includes(id)),
+          removed: initial.tagIds.filter((id) => !draft.tagIds.includes(id)),
+        },
+      });
       onDone(tracker.id);
       return;
     }
@@ -190,6 +246,8 @@ export function TrackerForm({
       </Card>
       <TimingPanel
         id={ids}
+        open={timingOpen}
+        onOpenChange={setTimingOpen}
         draft={draft}
         set={set}
         onScheduleChange={setSchedule}
@@ -201,13 +259,20 @@ export function TrackerForm({
   if (tracker) {
     return (
       <form
+        ref={form}
         aria-label={`Edit ${tracker.name}`}
         onSubmit={submit}
         className="flex flex-col gap-3 pb-1"
       >
         <Card title="Basics">
           {name}
-          <ScheduleFields id={ids} draft={draft.schedule} today={today} onChange={setSchedule} />
+          <ScheduleFields
+            id={ids}
+            draft={draft.schedule}
+            today={today}
+            editing={tracker}
+            onChange={setSchedule}
+          />
         </Card>
         {details}
         <div className="mt-2 flex gap-2">
@@ -226,9 +291,14 @@ export function TrackerForm({
 
   const { question, hint } = STEPS[step]!;
   return (
-    <form aria-label="New tracker" onSubmit={submit} className="flex flex-col gap-6 pb-1">
+    <form
+      ref={form}
+      aria-label="New tracker"
+      onSubmit={submit}
+      className="flex flex-col gap-6 pb-1"
+    >
       <StepProgress step={step} />
-      <StepSlide step={step} forward={forward}>
+      <StepSlide step={step} forward={forward} onShown={reportOnceShown}>
         <div className="flex flex-col gap-1">
           {step > NAME && (
             <p className="truncate text-muted-foreground text-sm">{draft.name.trim()}</p>
@@ -277,7 +347,7 @@ export function TrackerForm({
               Back
             </Button>
           )}
-          <Button type="submit" className="flex-1">
+          <Button type="submit" className="flex-1" disabled={creating && !settled}>
             {step < LAST_DONE ? (
               <>
                 Next
@@ -323,10 +393,13 @@ function StepProgress({ step }: { step: number }) {
 function StepSlide({
   step,
   forward,
+  onShown,
   children,
 }: {
   step: number;
   forward: boolean;
+  /** Once a step's fields are in the page, after the last one has gone. */
+  onShown: () => void;
   children: ReactNode;
 }) {
   const reduced = useReducedMotion();
@@ -342,9 +415,17 @@ function StepSlide({
         transition={{ duration: reduced ? 0.12 : 0.18, ease: 'easeOut' }}
       >
         {children}
+        <OnMount run={onShown} />
       </motion.div>
     </AnimatePresence>
   );
+}
+
+function OnMount({ run }: { run: () => void }) {
+  const ref = useRef(run);
+  ref.current = run;
+  useEffect(() => ref.current(), []);
+  return null;
 }
 
 /** The step's question, which takes focus when the form moves to it, so it is read out. */
@@ -385,18 +466,27 @@ function ScheduleFields({
   id,
   draft,
   today,
+  editing,
   onChange,
   hideLegend = false,
 }: {
   id: string;
   draft: ScheduleDraft;
   today: CalendarDate;
+  /** The schedule being edited, whose rule keeps its own anchor while it stays the same. */
+  editing?: TrackerSchedule;
   onChange: (changes: Partial<ScheduleDraft>) => void;
   /** Where a question above already asks for it. */
   hideLegend?: boolean;
 }) {
   const relative = draft.mode === 'relative';
-  const schedule = relative ? null : scheduleOf({ ...draft, startsOn: today }, today);
+  const kept = editing && !relative ? scheduleOf(draft, today, editing) : null;
+  // A new rule starts today, as saving it does.
+  const schedule = relative
+    ? null
+    : kept && editing && isSameRule(kept, editing)
+      ? kept
+      : scheduleOf({ ...draft, startsOn: today }, today);
   const next =
     schedule?.scheduleType === 'fixed_calendar'
       ? occurrenceAfter(schedule.schedule, addDays(today, -1))
@@ -730,18 +820,22 @@ const ESCALATION_TEXT = {
 
 function TimingPanel({
   id,
+  open,
+  onOpenChange: setOpen,
   draft,
   set,
   onScheduleChange,
   calendar,
 }: {
   id: string;
+  /** The form opens it to show a value of its own that is wrong. */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   draft: TrackerDraft;
   set: SetField;
   onScheduleChange: (changes: Partial<ScheduleDraft>) => void;
   calendar: boolean;
 }) {
-  const [open, setOpen] = useState(false);
   const reduced = useReducedMotion();
   const summary = [
     draft.leadDays && `Lead ${draft.leadDays}d`,

@@ -1,5 +1,5 @@
-import type { Tracker } from '@bounce/shared';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { type FixedCalendarSchedule, occurrenceAfter, type Tracker } from '@bounce/shared';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TrackerForm } from './TrackerForm';
@@ -45,6 +45,7 @@ const QUICK = { id: 'tag-1', name: 'Quick', createdAt: '', updatedAt: '' };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   mocks.categories = [KITCHEN];
   mocks.tags = [QUICK];
   vi.stubGlobal('matchMedia', () => ({
@@ -53,14 +54,22 @@ beforeEach(() => {
     removeEventListener: () => {},
   }));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 const onDone = vi.fn();
 const type = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const choose = (name: string) => fireEvent.click(screen.getByRole('radio', { name }));
 const toggle = (name: string) => fireEvent.click(screen.getByRole('checkbox', { name }));
-const tap = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+/** A press, and then a moment, after which Create on a new step can be pressed. */
+const tap = (name: string | RegExp) => {
+  press(name);
+  act(() => vi.runOnlyPendingTimers());
+};
 const create = () => tap('Create tracker');
 const next = () => tap('Next');
 /** Names the tracker and moves on to how often. */
@@ -161,15 +170,22 @@ describe('a new tracker', () => {
     toggle('1st');
     toggle('2nd');
     next();
+    // Back keeps what was chosen.
+    tap('Back');
+    expect(screen.getByRole('checkbox', { name: '1st' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '2nd' })).not.toBeChecked();
+    next();
     create();
     expect(mocks.createTracker).toHaveBeenLastCalledWith(
       expect.objectContaining({ schedule: expect.objectContaining({ monthDays: [1] }) }),
       TODAY,
       [],
     );
-    // Back keeps what was chosen.
-    tap('Back');
-    expect(screen.getByRole('checkbox', { name: '2nd' })).not.toBeChecked();
+    cleanup();
+    render(<TrackerForm today={TODAY} onDone={onDone} />);
+    named('Rent');
+    choose('Fixed calendar');
+    fireEvent.change(screen.getByLabelText('Period'), { target: { value: 'monthly' } });
     choose('A weekday');
     fireEvent.change(screen.getByLabelText('Which one'), { target: { value: '-1' } });
     fireEvent.change(screen.getByLabelText('Weekday'), { target: { value: '5' } });
@@ -299,7 +315,7 @@ describe('a new tracker', () => {
     choose('Fixed calendar');
     next();
     details();
-    fireEvent.click(screen.getByRole('button', { name: /Timing & Severity/ }));
+    // The panel is as it was left.
     choose('Custom late window');
     type('Late window in days', '0');
     create();
@@ -341,6 +357,20 @@ describe('the steps of a new tracker', () => {
     tap('Back');
     expect(screen.getByLabelText('Name')).toHaveValue('Bed sheets');
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+  });
+
+  it('creates once however often it is pressed, and not from a step it was never shown', () => {
+    render(<TrackerForm today={TODAY} onDone={onDone} />);
+    named('Bed sheets');
+    // A double tap on Next: the second lands on Create before Last Done was seen.
+    press('Next');
+    expect(screen.getByRole('button', { name: 'Create tracker' })).toBeDisabled();
+    press('Create tracker');
+    expect(mocks.createTracker).not.toHaveBeenCalled();
+    act(() => vi.runOnlyPendingTimers());
+    press('Create tracker');
+    press('Create tracker');
+    expect(mocks.createTracker).toHaveBeenCalledOnce();
   });
 
   it('goes back to the details when one there is wrong', () => {
@@ -404,13 +434,54 @@ describe('an edit', () => {
       'Steep · High priority · Windows set',
     );
     type('Name', 'Rent and bills');
+    toggle('Quick');
     tap('Save');
+    // Only what the form changed, so what another device changed meanwhile stays.
     expect(mocks.editTracker).toHaveBeenCalledWith('tracker-1', {
-      changes: expect.objectContaining({ name: 'Rent and bills', escalation: 'steep' }),
-      schedule: { scheduleType: 'fixed_calendar', schedule: rent.schedule },
-      tagIds: ['tag-1'],
+      changes: { name: 'Rent and bills' },
+      schedule: undefined,
+      tags: { added: [], removed: ['tag-1'] },
     });
     expect(onDone).toHaveBeenCalledWith('tracker-1');
+    // A second press while the page leaves saves nothing more.
+    tap('Save');
+    expect(mocks.editTracker).toHaveBeenCalledOnce();
+  });
+
+  it('opens Timing & Severity to show a wrong value there that kept it from saving', () => {
+    render(<TrackerForm tracker={rent} today={TODAY} onDone={onDone} onCancel={vi.fn()} />);
+    const panel = screen.getByRole('button', { name: /Timing & Severity/ });
+    fireEvent.click(panel);
+    type('Late window in days', '1000');
+    fireEvent.click(panel);
+    expect(screen.queryByLabelText('Late window in days')).not.toBeInTheDocument();
+    tap('Save');
+    expect(mocks.editTracker).not.toHaveBeenCalled();
+    expect(panel).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('Late window in days')).toBeInvalid();
+  });
+
+  it('shows the next date of the rule as it is anchored', () => {
+    const fortnightly = {
+      ...rent,
+      schedule: {
+        frequency: 'weekly',
+        interval: 2,
+        anchor: '2026-11-23',
+        startsOn: '2026-11-23',
+        earlyDays: null,
+        lateDays: null,
+        weekdays: [1],
+      },
+    } as Tracker;
+    const kept = occurrenceAfter(fortnightly.schedule as FixedCalendarSchedule, '2026-12-01');
+    const fromToday = occurrenceAfter(
+      { ...(fortnightly.schedule as FixedCalendarSchedule), anchor: TODAY, startsOn: TODAY },
+      '2026-12-01',
+    );
+    expect(kept).not.toBe(fromToday);
+    render(<TrackerForm tracker={fortnightly} today={TODAY} onDone={onDone} onCancel={vi.fn()} />);
+    expect(screen.getByText(/^Next on/).querySelector('time')).toHaveAttribute('dateTime', kept);
   });
 
   it('leaves on Cancel without saving', () => {

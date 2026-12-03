@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { closeDetail, showDetail } from '@/lib/splitView';
+import { closeDetail, paneReveal, showDetail } from '@/lib/splitView';
 import { DetailPane } from './DetailPane';
 
 const layout = { split: false, shown: false, listWidth: 0, detailWidth: 0 };
@@ -35,4 +35,21 @@ it('sits beside the page where the screen splits, and Escape closes it', () => {
   fireEvent.keyDown(screen.getByText('Every 14 days'), { key: 'Escape' });
   // Already out of sight here, as nothing slid it in: it goes at once.
   expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+});
+
+it('takes focus when it opens again while it is still sliding away', () => {
+  const split = { split: true, shown: true, listWidth: 500, detailWidth: 500 };
+  render(<DetailPane layout={split} />);
+  const sheets = { key: 'sheets', title: 'Bed sheets', content: <p>Every 14 days</p> };
+  act(() => showDetail(sheets));
+  act(() => paneReveal.set(1));
+  const pane = screen.getByRole('complementary', { name: 'Bed sheets' });
+  expect(pane.contains(document.activeElement)).toBe(true);
+  act(closeDetail);
+  act(() => paneReveal.set(0.5));
+  (document.activeElement as HTMLElement).blur();
+  act(() => showDetail(sheets));
+  expect(screen.getByRole('complementary', { name: 'Bed sheets' })).toBe(pane);
+  expect(pane.contains(document.activeElement)).toBe(true);
+  act(() => paneReveal.set(0));
 });

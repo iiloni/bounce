@@ -52,7 +52,7 @@ function SplitPane({ detail, width }: { detail: Detail | null; width: number }) 
       style={{ width, paddingLeft: GUTTER / 2, x }}
       inert={!detail}
     >
-      <Surface detail={current} />
+      <Surface detail={current} open={detail !== null} />
     </motion.aside>
   );
 }
@@ -72,11 +72,12 @@ function CoveringPane({ detail }: { detail: Detail | null }) {
   );
 }
 
-function Surface({ detail }: { detail: Detail }) {
+function Surface({ detail, open }: { detail: Detail; open: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  // On opening, also when it opens again before it had finished sliding away and is the same one.
   useEffect(() => {
-    ref.current?.focus({ preventScroll: true });
-  }, []);
+    if (open) ref.current?.focus({ preventScroll: true });
+  }, [open]);
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: Escape closes the pane from anywhere in it.
     <div

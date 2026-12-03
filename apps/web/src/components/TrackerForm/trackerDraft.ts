@@ -6,11 +6,13 @@ import {
   isSameRule,
   monthDayDate,
   type Priority,
+  partsOf,
   type RelativeSchedule,
   type Tracker,
   type TrackerSchedule,
   trackerScheduleSchema,
   weekdayOf,
+  weekdayOrdinalOf,
 } from '@bounce/shared';
 import type { TrackerChanges } from '@/lib/trackers';
 
@@ -63,7 +65,7 @@ export interface TrackerDraft {
 
 /** A form for a new tracker: every week, done today, and the spec's defaults for the rest. */
 export function newDraft(today: CalendarDate): TrackerDraft {
-  const [, month, day] = today.split('-').map(Number) as [number, number, number];
+  const { month, dayOfMonth: day } = partsOf(today);
   const weekday = weekdayOf(today);
   return {
     name: '',
@@ -76,7 +78,7 @@ export function newDraft(today: CalendarDate): TrackerDraft {
       weekdays: [weekday],
       monthlyBy: 'days',
       monthDays: [day],
-      ordinal: Math.min(Math.ceil(day / 7), 4) as Ordinal,
+      ordinal: weekdayOrdinalOf(today),
       ordinalWeekday: weekday,
       month,
       day,
@@ -127,9 +129,9 @@ export function draftOf(tracker: Tracker, tagIds: string[], today: CalendarDate)
       schedule.ordinalWeekday = rule.weekdayOfMonth.weekday;
     }
     if (rule.frequency === 'yearly') {
-      const [, month, day] = rule.anchor.split('-').map(Number) as [number, number, number];
+      const { month, dayOfMonth } = partsOf(rule.anchor);
       schedule.month = month;
-      schedule.day = day;
+      schedule.day = dayOfMonth;
     }
   }
   return {
@@ -234,4 +236,24 @@ export function fieldsOf(draft: TrackerDraft): TrackerChanges | null {
     durationMinutes,
     energy: draft.energy,
   };
+}
+
+/**
+ * Which part of the form holds what keeps a draft from being saved, so the form can show it:
+ * a step may be out of sight, or a closed panel.
+ */
+export function wrongPart(
+  draft: TrackerDraft,
+  today: CalendarDate,
+  editing?: TrackerSchedule,
+): 'name' | 'schedule' | 'effort' | 'timing' | null {
+  const name = draft.name.trim();
+  if (!name || name.length > 200) return 'name';
+  if (override(draft.leadDays, 1, 365) === undefined) return 'timing';
+  const { earlyDays, lateDays, mode } = draft.schedule;
+  const calendar = mode === 'fixed_calendar';
+  if (calendar && override(earlyDays, 0, 999) === undefined) return 'timing';
+  if (calendar && override(lateDays, 0, 999) === undefined) return 'timing';
+  if (override(draft.durationMinutes, 1, 1440) === undefined) return 'effort';
+  return scheduleOf(draft.schedule, today, editing) ? null : 'schedule';
 }

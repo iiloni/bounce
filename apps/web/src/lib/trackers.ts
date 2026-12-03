@@ -83,16 +83,20 @@ export interface TrackerEdit {
   changes?: TrackerChanges;
   /** The schedule as edited. A new rule is tracked from today, new windows from where it was. */
   schedule?: TrackerSchedule;
-  /** The tags it has now. */
-  tagIds?: readonly string[];
+  /**
+   * The tags the form added and took away. Only those change, so a tag another device added
+   * meanwhile stays.
+   */
+  tags?: { added: readonly string[]; removed: readonly string[] };
 }
 
 /**
  * Saves what an edit form changed, as one write: the fields that differ, the schedule if it
- * does, and the tags added and removed. Returns false when nothing differed and nothing was
- * written, or when the tracker is gone.
+ * does, and the tags added and removed. The form passes only what it changed, so what another
+ * device changed meanwhile stays. Returns false when nothing differed and nothing was written,
+ * or when the tracker is gone.
  */
-export function editTracker(id: string, { changes = {}, schedule, tagIds }: TrackerEdit) {
+export function editTracker(id: string, { changes = {}, schedule, tags }: TrackerEdit) {
   const tracker = trackersCollection.get(id);
   if (!tracker) return false;
   const changed = Object.fromEntries(
@@ -112,9 +116,8 @@ export function editTracker(id: string, { changes = {}, schedule, tagIds }: Trac
       .filter(({ trackerId }) => trackerId === id)
       .map(({ tagId }) => tagId),
   );
-  const wanted = new Set(tagIds ?? had);
-  const added = [...wanted].filter((tagId) => !had.has(tagId));
-  const removed = [...had].filter((tagId) => !wanted.has(tagId));
+  const added = [...new Set(tags?.added)].filter((tagId) => !had.has(tagId));
+  const removed = [...new Set(tags?.removed)].filter((tagId) => had.has(tagId));
   const updated = Object.keys(changed).length > 0 || rescheduled !== null;
   if (!updated && added.length === 0 && removed.length === 0) return false;
   write(() => {

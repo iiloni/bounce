@@ -1,5 +1,5 @@
 import type { Tracker } from '@bounce/shared';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { lastMainPage } from '@/lib/dockState';
@@ -87,7 +87,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it('makes a tracker on its own page, then goes back where it came from', () => {
+it('makes a tracker on its own page, then goes back where it came from', async () => {
   render(<NewTrackerPage />);
   expect(screen.getByRole('heading', { name: 'New tracker' })).toBeInTheDocument();
   expect(screen.getByLabelText('Name')).toHaveFocus();
@@ -95,6 +95,8 @@ it('makes a tracker on its own page, then goes back where it came from', () => {
   expect(isUpdateReloadBlocked()).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Next' }));
   fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  // Create waits a moment on the step it was moved to.
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Create tracker' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Create tracker' }));
   expect(mocks.createTracker).toHaveBeenCalledWith(
     expect.objectContaining({ name: 'Filter', scheduleType: 'relative' }),
