@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { HomeSummary } from '@/components/HomeSummary/HomeSummary';
 
+// MainPagePager draws the page, and keeps the incoming one mounted when a swipe commits the route.
 export const Route = createFileRoute('/_app/')({
+  component: () => null,
   staticData: { holdsLaunchScreen: true },
-  component: HomeSummary,
 });

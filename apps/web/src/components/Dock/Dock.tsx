@@ -1,0 +1,386 @@
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
+import { Activity, ChartColumn, ChevronLeft, ListChecks, Plus } from 'lucide-react';
+import {
+  AnimatePresence,
+  animate,
+  type MotionValue,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useTransform,
+} from 'motion/react';
+import { type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { dockScrollProgress, useDockScroll } from '@/lib/dockScroll';
+import {
+  isTabPath,
+  newTrackerOpen,
+  pageSwipePosition,
+  TAB_PATHS,
+  type TabPath,
+} from '@/lib/dockState';
+import { haptics } from '@/lib/haptics';
+import { springs } from '@/lib/motion';
+import { createStore } from '@/lib/store';
+import { cn } from '@/lib/utils';
+
+const TABS = [
+  { path: '/', label: 'Pulse', icon: Activity },
+  { path: '/trackers', label: 'Trackers', icon: ListChecks },
+  { path: '/insights', label: 'Insights', icon: ChartColumn },
+] as const satisfies ReadonlyArray<{ path: TabPath; label: string; icon: unknown }>;
+
+/** The main page to go back to from Settings. */
+const lastTab = createStore<TabPath>('/');
+
+/** The open tab, if a main page is open, and what the detached button does there. */
+function useDockState() {
+  const navigate = useNavigate();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const tab = isTabPath(pathname) ? pathname : null;
+  const creating = newTrackerOpen.use();
+  useEffect(() => {
+    if (tab) lastTab.set(tab);
+  }, [tab]);
+  return {
+    pathname,
+    tab,
+    creating,
+    back: () => {
+      haptics.selection();
+      void navigate({ to: lastTab.get() });
+    },
+  };
+}
+
+/**
+ * Catch's floating glass tab bar with a detached create button, for phones. Its tabs are the
+ * three main pages, and its indicator follows a swipe between them; the button opens the new
+ * tracker form. Pages other than the three (Settings) keep the tabs, with none chosen, and the
+ * button becomes Back to the page they came from. It slides away as the page scrolls down,
+ * and back as it scrolls up.
+ */
+export function Dock() {
+  const { pathname, tab, creating, back } = useDockState();
+  const swipePosition = pageSwipePosition.use();
+  const dockRef = useRef<HTMLDivElement>(null);
+  const scrollHidden = useDockScroll(pathname, !creating && !swipePosition, dockRef);
+  const dockY = useTransform(() => {
+    const progress = dockScrollProgress.get();
+    return progress === 0
+      ? 0
+      : `calc(${progress} * (var(--dock-height) + var(--dock-bottom) + 1.5rem))`;
+  });
+
+  return (
+    <motion.div
+      ref={dockRef}
+      data-dock=""
+      data-scroll-hidden={scrollHidden}
+      style={{ y: dockY }}
+      className="pointer-events-none fixed inset-x-0 bottom-[var(--dock-bottom)] z-40 flex justify-center overflow-x-clip pr-[calc(var(--detail-pane,0px)+max(0.75rem,var(--safe-right)))] pl-[max(0.75rem,var(--safe-left))]"
+    >
+      <motion.div
+        className="pointer-events-auto relative flex w-full max-w-md items-end"
+        initial={{ opacity: 0, y: 24 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ ...springs.smooth, bounce: 0 }}
+      >
+        <div className="relative isolate min-h-[var(--dock-height)] min-w-0 flex-1 rounded-[var(--dock-radius)] border border-transparent">
+          <span
+            aria-hidden
+            className="glass pointer-events-none absolute -inset-px rounded-[inherit]"
+          />
+          <Tabs active={tab} swipePosition={swipePosition} />
+        </div>
+        <DockActionButton back={tab === null} creating={creating} onBack={back} />
+      </motion.div>
+    </motion.div>
+  );
+}
+
+/**
+ * The same dock for a desktop, stood on its side at the left edge: the tabs one above another,
+ * each named under its icon, and the button below them. A desktop has width to spare and height
+ * to keep, so it stays where it is while the page scrolls.
+ */
+export function SideDock() {
+  const { tab, creating, back } = useDockState();
+  return (
+    <div
+      data-side-dock=""
+      className="pointer-events-none fixed inset-y-0 left-[var(--side-dock-left)] z-40 flex w-[var(--side-dock-width)] flex-col justify-center pt-[var(--safe-top)] pb-[var(--safe-bottom)]"
+    >
+      <motion.div
+        className="pointer-events-auto flex flex-col"
+        initial={{ opacity: 0, x: -24 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ ...springs.smooth, bounce: 0 }}
+      >
+        <div className="relative isolate h-[calc(3*var(--side-dock-tab)+0.5rem)] rounded-[var(--dock-radius)] border border-transparent">
+          <span
+            aria-hidden
+            className="glass pointer-events-none absolute -inset-px rounded-[inherit]"
+          />
+          <Tabs active={tab} swipePosition={null} vertical />
+        </div>
+        <DockActionButton back={tab === null} creating={creating} onBack={back} vertical />
+      </motion.div>
+    </div>
+  );
+}
+
+function Tabs({
+  active,
+  swipePosition,
+  vertical = false,
+}: {
+  active: TabPath | null;
+  swipePosition: MotionValue<number> | null;
+  vertical?: boolean;
+}) {
+  const navigate = useNavigate();
+  const ref = useRef<HTMLElement>(null);
+  // While a finger is down the indicator follows it (scrubbing).
+  const [pressed, setPressed] = useState<TabPath | null>(null);
+  const shown = pressed ?? active;
+  const slot = shown ? TAB_PATHS.indexOf(shown) : -1;
+  const position = useMotionValue(Math.max(slot, 0));
+  const indicatorOffset = useTransform(position, (value) => `${value * 100}%`);
+  const reducedMotion = useReducedMotion();
+  useLayoutEffect(() => {
+    if (swipePosition && !reducedMotion) {
+      const update = () => position.set(swipePosition.get());
+      update();
+      return swipePosition.on('change', update);
+    }
+    if (slot < 0) return;
+    if (reducedMotion) {
+      position.set(slot);
+      return;
+    }
+    if (position.get() === slot) return;
+    const animation = animate(position, slot, springs.snappy);
+    return () => animation.stop();
+  }, [slot, position, swipePosition, reducedMotion]);
+
+  function tabAt(event: PointerEvent<HTMLElement>): TabPath | null {
+    const box = ref.current?.getBoundingClientRect();
+    if (!box) return active;
+    const along = vertical
+      ? (event.clientY - box.top) / box.height
+      : (event.clientX - box.left) / box.width;
+    const index = Math.floor(along * TABS.length);
+    return TABS[Math.min(TABS.length - 1, Math.max(0, index))]?.path ?? active;
+  }
+
+  function go(path: TabPath) {
+    if (path !== active) haptics.selection();
+    // Tabs replace history, so the back gesture leaves the app instead of cycling tabs. From
+    // Settings a tab is a way back, which Back should undo.
+    if (path !== active) void navigate({ to: path, replace: active !== null });
+  }
+
+  function onPointerDown(event: PointerEvent<HTMLElement>) {
+    if (event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setPressed(tabAt(event));
+  }
+
+  function onPointerMove(event: PointerEvent<HTMLElement>) {
+    if (!pressed) return;
+    const next = tabAt(event);
+    if (next && next !== pressed) {
+      haptics.selection();
+      setPressed(next);
+    }
+  }
+
+  function onPointerUp() {
+    if (!pressed) return;
+    const target = pressed;
+    setPressed(null);
+    go(target);
+  }
+
+  return (
+    <nav
+      ref={ref}
+      aria-label="Main"
+      className={cn(
+        'absolute inset-0 grid touch-none select-none p-1 [-webkit-touch-callout:none]',
+        vertical ? 'grid-rows-3' : 'grid-cols-3',
+      )}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => setPressed(null)}
+      onContextMenu={(event) => event.preventDefault()}
+    >
+      {/* One indicator keeps its painted position when a swipe commits to a new route. */}
+      <AnimatePresence initial={false}>
+        {(shown !== null || swipePosition) && (
+          <motion.span
+            key="indicator"
+            data-dock-indicator=""
+            aria-hidden
+            className={cn(
+              'pointer-events-none absolute top-1 left-1 rounded-[calc(var(--dock-radius)-0.25rem)] bg-foreground/[0.08] shadow-[inset_0_1px_0_var(--glass-highlight)]',
+              vertical
+                ? 'right-1 h-[calc((100%_-_0.5rem)/3)]'
+                : 'bottom-1 w-[calc((100%_-_0.5rem)/3)]',
+            )}
+            style={vertical ? { y: indicatorOffset } : { x: indicatorOffset }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, scale: pressed ? 1.06 : 1 }}
+            exit={{ opacity: 0 }}
+            transition={springs.snappy}
+          />
+        )}
+      </AnimatePresence>
+      {TABS.map((tab, index) => (
+        <Link
+          key={tab.path}
+          to={tab.path}
+          aria-label={tab.label}
+          aria-current={active === tab.path ? 'page' : undefined}
+          draggable={false}
+          onDragStart={(event) => event.preventDefault()}
+          // The nav handles pointer taps so scrubbing works; the keyboard and other synthesized
+          // activations still work without a pointer.
+          onClick={(event) => {
+            event.preventDefault();
+            if (event.detail === 0) go(tab.path);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter') return;
+            // Firefox gives Enter's native click detail=1, like a pointer click.
+            event.preventDefault();
+            go(tab.path);
+          }}
+          className="relative z-0 flex items-center justify-center rounded-[calc(var(--dock-radius)-0.25rem)] text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+        >
+          <TabIcon
+            icon={tab.icon}
+            label={vertical ? tab.label : undefined}
+            index={index}
+            position={position}
+            chosen={shown !== null || swipePosition !== null}
+            pressed={pressed === tab.path}
+          />
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+function TabIcon({
+  icon: Icon,
+  label,
+  index,
+  position,
+  chosen,
+  pressed,
+}: {
+  icon: typeof Activity;
+  /** Shown under the icon where there is room for it: the desktop's dock. */
+  label?: string;
+  index: number;
+  position: MotionValue<number>;
+  /** Whether a tab is chosen at all: on Settings none is. */
+  chosen: boolean;
+  pressed: boolean;
+}) {
+  const color = useTransform(() => {
+    const weight = chosen ? Math.max(0, 1 - Math.abs(index - position.get())) * 100 : 0;
+    return `color-mix(in oklab, var(--foreground) ${weight}%, var(--muted-foreground))`;
+  });
+  return (
+    <motion.span
+      className="flex flex-col items-center gap-1"
+      style={{ color }}
+      animate={{ scale: pressed ? 1.12 : 1 }}
+      transition={springs.snappy}
+    >
+      <Icon className="size-6" aria-hidden />
+      {label && (
+        <span aria-hidden className="font-medium text-[0.6875rem] leading-none">
+          {label}
+        </span>
+      )}
+    </motion.span>
+  );
+}
+
+/** The detached button: New tracker on the main pages, Back elsewhere. One surface for both. */
+function DockActionButton({
+  back,
+  creating,
+  onBack,
+  vertical = false,
+}: {
+  back: boolean;
+  creating: boolean;
+  onBack: () => void;
+  vertical?: boolean;
+}) {
+  return (
+    <motion.div
+      className={cn('shrink-0', vertical ? 'mt-3' : 'ml-3')}
+      initial={{ opacity: 0, scale: 0.4 }}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={springs.smooth}
+    >
+      <motion.button
+        type="button"
+        aria-label={back ? 'Back' : 'New tracker'}
+        aria-haspopup={back ? undefined : 'dialog'}
+        aria-expanded={back ? undefined : creating}
+        onClick={() => {
+          if (back) return onBack();
+          haptics.toggle();
+          newTrackerOpen.set(true);
+        }}
+        whileTap={{ scale: 0.88 }}
+        transition={springs.snappy}
+        className={cn(
+          'relative flex items-center justify-center rounded-[var(--dock-radius)] outline-none focus-visible:ring-2 focus-visible:ring-ring/70',
+          vertical ? 'size-[var(--side-dock-width)]' : 'size-[var(--dock-height)]',
+        )}
+      >
+        <span aria-hidden className="glass absolute inset-0 rounded-[var(--dock-radius)]" />
+        <motion.span
+          aria-hidden
+          className="absolute inset-0 rounded-[var(--dock-radius)] bg-brand shadow-[0_8px_24px_-6px_var(--glass-shadow),inset_0_1px_0_rgb(255_255_255/0.25)]"
+          initial={false}
+          animate={{ opacity: back ? 0 : 1 }}
+          transition={springs.smooth}
+        />
+        <AnimatePresence initial={false} mode="popLayout">
+          {back ? (
+            <motion.span
+              key="back"
+              className="relative text-foreground"
+              initial={{ scale: 0.4, opacity: 0, x: 8 }}
+              animate={{ scale: 1, opacity: 1, x: 0 }}
+              exit={{ scale: 0.4, opacity: 0 }}
+              transition={springs.bouncy}
+            >
+              <ChevronLeft className="size-7" strokeWidth={2.25} aria-hidden />
+            </motion.span>
+          ) : (
+            <motion.span
+              key="plus"
+              className="relative text-brand-foreground"
+              initial={{ scale: 0.4, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.4, opacity: 0 }}
+              transition={springs.bouncy}
+            >
+              <Plus className="size-7" strokeWidth={2.25} aria-hidden />
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </motion.button>
+    </motion.div>
+  );
+}

@@ -1,4 +1,5 @@
 import { createFileRoute, Link, Outlet } from '@tanstack/react-router';
+import { Page } from '@/components/Page/Page';
 import { useAdminAccess } from '@/lib/settings';
 
 export const Route = createFileRoute('/_app/settings')({ component: SettingsPage });
@@ -9,8 +10,7 @@ const tab =
 function SettingsPage() {
   const admin = useAdminAccess();
   return (
-    <div className="flex flex-col gap-6">
-      <h1 className="px-1 font-bold font-display text-3xl tracking-tight">Settings</h1>
+    <Page title="Settings">
       {/* One page is not a choice: the tabs are for the account that has another. */}
       {admin && (
         <nav aria-label="Settings" className="flex gap-1">
@@ -23,6 +23,6 @@ function SettingsPage() {
         </nav>
       )}
       <Outlet />
-    </div>
+    </Page>
   );
 }

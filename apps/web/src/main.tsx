@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { onAccountNumberChange, pageAccountGone, routerRewrite } from './lib/auth';
 import { finishSignOuts } from './lib/localData';
 import { loadPage } from './lib/pageLoad';
+import { pageTransition } from './lib/pageTransition';
 import { initializeWebUpdates } from './lib/webUpdates';
 import { routeTree } from './routeTree.gen';
 import './styles.css';
@@ -18,6 +19,11 @@ const router = createRouter({
   // A page of one of several accounts is at `/u/<number>/…` (Throw's ADR 0016); routes never say
   // so. Not a `basepath`, which is fixed: reordering the accounts changes the number.
   rewrite: routerRewrite,
+  // An engine without transition types gets no page transitions at all, rather than the
+  // router's default cross-fade of every navigation (Throw's ADR 0013).
+  defaultViewTransition: CSS.supports('selector(:active-view-transition-type(a))')
+    ? { types: ({ fromLocation, toLocation }) => pageTransition(fromLocation, toLocation) }
+    : false,
 });
 
 // A rewrite the router has not seen makes it parse the address again and its links rebuild

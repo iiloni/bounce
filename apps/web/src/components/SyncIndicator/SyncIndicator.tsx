@@ -18,7 +18,7 @@ export function SyncIndicator() {
             : null;
   if (!label) return null;
   return (
-    <span className="rounded-full bg-secondary px-2.5 py-0.5 text-xs">
+    <span data-sync-indicator="" className="rounded-full bg-secondary px-2.5 py-0.5 text-xs">
       <span role="status">
         {label}
         {pending > 0 && (signedOut || offline || incompatibility) ? ` · ${pending} unsaved` : ''}

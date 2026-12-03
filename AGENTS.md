@@ -34,9 +34,14 @@ state, completion targets, Home Freshness % and when a reminder rings (ADRs 0003
 Completions are judged with it on both sides, by `lib/completions.ts` of the server and of the web
 app.
 
-The home page is a placeholder: the home's time zone, and the plainest lists that can add, complete,
-undo, delete and restore trackers and add, rename and delete categories. Editing a tracker, its
-category and its tags have operations (`lib/trackers.ts`, `lib/tags.ts`) and no screen.
+The app shell is Catch's (ADR 0008): a floating dock and a swipe pager (`MainPagePager`) between
+Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of a
+desktop (`SideDock`), and on a desktop a detail pane beside the page (`lib/splitView.ts`) that
+nothing opens yet. The dock has New tracker, which opens a stand-in form with a name, a schedule
+and Last Done. Pulse, the default page, is a placeholder: the home's time zone, and the plainest
+lists that can complete, undo, delete and restore trackers and add, rename and delete categories.
+Trackers and Insights are empty states. Editing a tracker, its category and its tags have
+operations (`lib/trackers.ts`, `lib/tags.ts`) and no screen.
 
 Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` keeps each user's
 browser subscriptions, and `lib/push.ts` subscribes the device for every account signed in on it and
