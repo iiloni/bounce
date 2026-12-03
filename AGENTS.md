@@ -60,6 +60,13 @@ synced, and recomputes it (`lib/reminders.ts`) in the transaction of every write
 under the tracker's lock. `apps/server/src/reminders` is the scheduler, which rings them through
 Web Push.
 
+Server backups (ADR 0009, `docs/backups.md`) are Throw's: `apps/server/src/backups` makes, checks,
+schedules and restores `bounce-backup` archives of the whole database but its sessions, under
+`/api/admin/backups`, and the admin's Settings page Backups (`ServerBackups`) drives them. The image
+ships the Postgres client tools and `dist/backups/cli.mjs`, which `scripts/backup.sh` runs on a
+deployment's host. Startup backs up before migrations. A restore pauses the reminder scheduler, drops
+the cached push keys and works out every reminder again.
+
 The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of the collections,
 `completion_tombstones`, `push_subscriptions` and `push_keys`. Nothing reads `sound`,
 `snoozeMinutes` or `reminderTimes` of the user settings yet, and there is no search. Update this section as those land, rather than describing what is planned.
@@ -74,7 +81,7 @@ The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of 
 | `packages/shared` | Zod schemas, types and pure helpers used by both apps. Exported as TypeScript source (no build step). |
 | `e2e` | Playwright tests that drive the real app against the dev stack. |
 | `scripts` | Development stacks, worktrees and the CI gate, with their tests. |
-| `docs` | The spec, decisions, data model, and the sync, Android, CI and review guides. |
+| `docs` | The spec, decisions, data model, and the sync, Android, backups, CI and review guides. |
 
 ## Names
 
@@ -104,6 +111,8 @@ checkout's stack. Never hard-code container or project names.
 - `./scripts/dev.sh e2e <file> [--grep <pattern>]`: targeted Playwright tests
   against this worktree's stack. Select the affected specs or cases; see the E2E policy below.
 - `./scripts/dev.sh android [--static] [--usb]`: install Bounce Dev on a phone or emulator.
+- `./scripts/dev.sh backup <command>`: the server backup CLI against this stack, keeping backups
+  in the checkout's ignored `.backups/`.
 - `./scripts/dev.sh generate`: create a migration after editing `apps/server/src/db/schema.ts`.
   Commit the generated SQL, snapshot and journal.
 - `./scripts/dev.sh production-smoke`: build and boot a disposable production image, and use it
@@ -322,7 +331,13 @@ a shared package: the apps release independently.
 - Development stacks run with `REGISTRATION: open`, because seeding and the E2E tests make
   accounts. Production is `closed`, which `production-smoke` covers.
 - Every route under `/api` except `/api/auth`, `/api/compatibility` and `/api/health` answers 426
-  without `X-Bounce-Protocol`, unknown routes included. Clients go through `compatibleFetch`.
+  without `X-Bounce-Protocol`, unknown routes included. Clients go through `compatibleFetch`. A
+  backup's download is the one other exception: a plain link, it carries a signed ticket instead.
+- While a backup restores, every `/api` route but `/api/health` answers 503 with `Retry-After`.
+  Server work that writes on its own, as the reminder scheduler does, must pause meanwhile.
+- A backup holds every table but `session`. A new table needs no change there, but one that holds
+  a credential belongs in `CREDENTIAL_TABLES` (`backups/postgres.ts`), and server state kept in
+  memory must be dropped after a restore, as `forgetVapidKeys` drops the push keys.
 - Completions change only through the two `lib/completions.ts`. The server's holds the tracker's row
   (`lockTracker`) for the whole write; a write that takes more locks goes category, trackers by id,
   then the rest, or it deadlocks.

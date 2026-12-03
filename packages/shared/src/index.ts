@@ -1,3 +1,4 @@
+export * from './backups';
 export * from './categories';
 export * from './colors';
 export * from './completions';

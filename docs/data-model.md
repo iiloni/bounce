@@ -272,6 +272,8 @@ computes `fireAt` in the same transaction. A field of the other kind answers 400
   as a completion's recompute, does not, since no device would see it. The scheduler touches it
   when it rings or spends a snooze.
 - Deleting the tracker for good, or the user, deletes the reminder.
+- A server restore works out every `fireAt` again, without keeping a time that has passed
+  ([ADR 0009](decisions/0009-server-backups.md)).
 
 ## User settings
 

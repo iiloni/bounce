@@ -1,0 +1,127 @@
+# Server backups
+
+Admins make, download, upload, restore and schedule whole-server backups in Settings > Admin >
+Backups. The first account is the server's admin. Every backup route checks the server role;
+downloads use short-lived signed tickets checked against the current admin role.
+
+The port follows Throw's, which follows Catch's: see [ADR 0009](decisions/0009-server-backups.md).
+The entire database is covered: accounts, invites, homes and their members, categories, tags,
+trackers, completions and their tombstones, reminders, user settings, and push keys and
+subscriptions. No list of tables needs updating for a new feature.
+
+## Format and storage
+
+`bounce-backup-<UTC date>_<time>-<kind>.zip` holds `database.dump` (Postgres custom format) and
+`manifest.json` (format and version, the release that made it, the newest migration, users and
+trackers counted, a fingerprint of `BETTER_AUTH_SECRET`, and the SHA-256 and size of every file).
+ZIP64 and streaming avoid memory and 4 GiB limits. Checking an archive refuses unexpected
+members, damaged checksums, and Throw's and Catch's archives. Any unzip tool can read it, and
+`pg_restore` can read the dump without Bounce.
+
+Sessions are left out, also when restoring a dump that has them: everyone signs in again after
+a restore, except the admin who started it in the app, if the backup has their account.
+
+Push keys and subscriptions are kept, as Catch keeps them: a restored server, also a new one,
+still reaches the browsers that subscribed to notifications. The VAPID private key is therefore
+in every backup.
+
+Invite hashes and their use are restored as of backup time. An unexpired link used or revoked
+since the backup may work again; revoke it after the restore if needed.
+
+Backups are **not encrypted**. They hold password hashes, the push private key and everyone's
+homes. Files are owner-only. Keep credentials and copies of backups securely off the server, and
+test restores. The `.env`, TLS and proxy configuration and `schedule.json` are not in the dump.
+
+| Kind | Trigger | Retention |
+| --- | --- | --- |
+| `manual` | App or host CLI | Until deleted |
+| `scheduled` | Daily at a local time in an IANA zone; catches up after downtime | 7 by default; 1 to 365 |
+| `update` | Before a new release or pending migrations | `BOUNCE_UPDATE_BACKUPS_KEPT`, default 10 |
+| `pre-restore` | Just before live data is replaced | 3 |
+| `upload` | An imported archive, once checked | Until deleted |
+
+Retention is per kind, so the daily schedule never removes a manual backup. The schedule lives
+beside the backups and survives a restore. A failed scheduled backup is reported and tried again
+the next day, not every minute. Only one app process may manage a backups directory, and host
+CLI operations must not overlap the app's own backups and restores.
+
+Compose mounts the `backup_data` volume at `/data/backups`. To survive losing the database's
+disk, set `BOUNCE_BACKUPS_MOUNT` to an existing directory on another disk, writable by the
+container's `node` user (UID 1000). The settings page asks you to check that the disks are
+separate: the app cannot see where a remote Postgres keeps its data. Without a mount, backups die
+with the container and the page warns; the CLI refuses to make one unless told
+`--allow-ephemeral`.
+
+```dotenv
+BOUNCE_BACKUPS_MOUNT=/mnt/backups/bounce
+```
+
+Copy finished archives elsewhere with rsync, restic or another tool you manage, leaving out
+`.tmp/`. Scheduled backups and downloaded copies are the way to keep backups off the server.
+
+## Reminders during a restore
+
+The server stops ringing reminders before it replaces the database, once a pass under way has
+finished, and starts again when the restore is done. Every reminder is then worked out again from
+the present: one whose time passed between the backup and the restore does not ring, because
+the live server may have rung it already. A restore loses a ring rather than repeating one.
+
+## Updating and recovery
+
+Before startup migrations, the server makes an `update` backup when migrations are pending or the
+release changed since it last ran. If that backup fails, it does not migrate or start.
+`BOUNCE_UPDATE_BACKUPS=false` turns this off. `POSTGRES_MAJOR=17` in the Dockerfile follows the
+Postgres in Compose: changing Postgres needs matching client tools. Going back to an older image
+does not undo its migrations.
+
+Copy `scripts/backup.sh` next to the deployment's Compose file; it also works from a checkout. Set
+`BOUNCE_COMPOSE_DIR` when the Compose file is elsewhere, and `BOUNCE_APP_SERVICE` when the app's
+service is not called `app`.
+
+```bash
+./backup.sh create
+./backup.sh list
+./backup.sh inspect <backup-name>
+./backup.sh export <backup-name> [destination.zip]
+./backup.sh import <file.zip>
+./backup.sh restore <backup-name-or-file.zip>   # asks first; -y for automation
+./backup.sh prune --kind manual --keep 5
+```
+
+A restore in the app checks the archive, refuses one made by a newer Bounce or a live database
+migrated by one, and first makes a `pre-restore` backup. It loads and migrates the dump in a
+scratch database, then empties and refills the live tables in one transaction. The tables keep
+their identity in Electric's publication, and emptying them makes every device fetch its data
+again. A failure before that transaction commits leaves the live data as it was. Meanwhile the
+API answers `503` with `Retry-After`, except the health check, and devices' queued writes wait
+and apply to the restored data afterwards. Everyone's data goes back to the backup.
+
+The database user needs `CREATEDB` and to own the tables. A superuser connection makes a
+restricted temporary role to load the dump, which may have come from anyone who could upload it.
+A user that is not a superuser but can make roles or reach the database host's files or programs
+is refused. With a plain owner there is no sandbox role, so an uploaded backup's SQL runs with the
+owner's rights over its own database, in one transaction. Restore only backups you trust, as you
+would any file that replaces a server's data.
+
+`backup.sh restore` stops only the app and runs the shipped CLI in a one-off container, so it
+also works when the server cannot start. Keep a copy of the `.env`, and keep `BETTER_AUTH_SECRET`
+when moving servers; each manifest records a fingerprint of the secret it was made under
+(`secretMatches` in the API's list). To move, start the same or a newer image on the new server, import and restore a
+backup, then sign in.
+
+### Going back after a bad update
+
+Prefer restoring a pre-update backup with the current image, letting its migrations run forward.
+To return to an older image, give it an empty database first, because an older image cannot
+restore into a newer schema: export the backups somewhere safe, stop the stack, and remove only
+its Postgres and Electric volumes, keeping the backup volume. Check the real names with
+`docker compose config --volumes` and `docker volume inspect`. Pin the older image, start it on
+the empty database, and restore the pre-update archive. Deleting a volume cannot be undone: check
+the exports and the targets first.
+
+## Development
+
+`./scripts/dev.sh backup <command>` runs the same CLI against the worktree's database, keeping
+backups in the checkout's ignored `.backups/`. Development stacks make no update backups. The
+Postgres tests (`./scripts/dev.sh test`) back up and restore real databases, and
+`./scripts/dev.sh production-smoke` backs up and restores a production image with the host CLI.
