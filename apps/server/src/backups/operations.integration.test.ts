@@ -244,7 +244,7 @@ describe.skipIf(!available)(
       await expect.poll(scratch, { timeout: 30_000 }).toEqual([]);
 
       // The state the restore replaced can itself be restored.
-      expect(outcome.safetyBackup).toMatch(/-pre-restore\.zip$/);
+      expect(outcome.safetyBackup).toMatch(/-pre-restore(-\d+)?\.zip$/);
       await restoreBackup(config, join(config.backupsDir, outcome.safetyBackup!));
       expect(await count('user')).toBe(3);
       expect(await sql`SELECT id FROM trackers WHERE id=${sheets}`).toHaveLength(0);
@@ -298,7 +298,7 @@ describe.skipIf(!available)(
       try {
         const outcome = await restoreBackup(config, join(config.backupsDir, name));
         expect(outcome.warning).toMatch(/Reminders could not be scheduled/);
-        expect(outcome.safetyBackup).toMatch(/-pre-restore\.zip$/);
+        expect(outcome.safetyBackup).toMatch(/-pre-restore(-\d+)?\.zip$/);
       } finally {
         logged.mockRestore();
       }

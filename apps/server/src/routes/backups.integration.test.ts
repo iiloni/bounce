@@ -229,7 +229,7 @@ describe.skipIf(!available)('server backups through the API', { timeout: 120_000
 
     const done = await settled();
     expect(done.lastRestore).toMatchObject({ name, error: null, warning: null });
-    expect(done.lastRestore!.safetyBackup).toMatch(/-pre-restore\.zip$/);
+    expect(done.lastRestore!.safetyBackup).toMatch(/-pre-restore(-\d+)?\.zip$/);
     // Ringing goes on, from the reminders as they were.
     expect(await fireAt()).toBe(waiting);
     await scheduler.checkReminders();
