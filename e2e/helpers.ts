@@ -254,8 +254,10 @@ export async function addTracker(page: Page, name: string, days: number, lastDon
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
   const form = page.getByRole('form', { name: 'New tracker' });
   await form.getByLabel('Name', { exact: true }).fill(name);
+  await form.getByRole('button', { name: 'Next' }).click();
   await form.getByLabel('Every', { exact: true }).fill(String(days));
   await form.getByLabel('Period', { exact: true }).selectOption('day');
+  await form.getByRole('button', { name: 'Next' }).click();
   if (lastDone) {
     await choose(form, 'Pick a past date');
     await pickDate(form, lastDone);

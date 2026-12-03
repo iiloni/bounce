@@ -18,6 +18,9 @@ test('a tracker is made with all it can have, then read, edited, bounced and del
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
   const form = page.getByRole('form', { name: 'New tracker' });
   await form.getByLabel('Name', { exact: true }).fill('Rent');
+  // Enter moves on, a step at a time.
+  await form.getByLabel('Name', { exact: true }).press('Enter');
+  await expect(form.getByRole('heading', { name: /How often\?/ })).toBeFocused();
   await expect(form.getByText('Resets from when you finish')).toBeVisible();
   await choose(form, 'Fixed calendar');
   await expect(form.getByText('Anchored to the calendar')).toBeVisible();
@@ -26,6 +29,9 @@ test('a tracker is made with all it can have, then read, edited, bounced and del
   await form.getByLabel('Which one').selectOption('1');
   await form.getByLabel('Weekday', { exact: true }).selectOption('1');
   await expect(form.getByText(/^Next on Monday/)).toBeVisible();
+  await form.getByRole('button', { name: 'Next' }).click();
+  await choose(form, 'Unknown / Never');
+  await form.getByRole('button', { name: /^Add details/ }).click();
 
   await form.getByRole('button', { name: 'New category' }).click();
   await form.getByLabel('Category name').fill('Home admin');
@@ -43,7 +49,6 @@ test('a tracker is made with all it can have, then read, edited, bounced and del
   await choose(form, 'Steep');
   await choose(form, 'Custom late window');
   await form.getByLabel('Late window in days').fill('3');
-  await choose(form, 'Unknown / Never');
   await form.getByRole('button', { name: 'Create tracker' }).click();
   await expect(form).toBeHidden();
 
@@ -90,6 +95,8 @@ test('Cancel leaves an edit for the detail, saving nothing, and Back from the pa
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
   const form = page.getByRole('form', { name: 'New tracker' });
   await form.getByLabel('Name', { exact: true }).fill('Bed sheets');
+  await form.getByRole('button', { name: 'Next' }).click();
+  await form.getByRole('button', { name: 'Next' }).click();
   await form.getByRole('button', { name: 'Create tracker' }).click();
   await expect(form).toBeHidden();
 

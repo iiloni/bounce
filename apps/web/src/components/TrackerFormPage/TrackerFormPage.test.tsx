@@ -6,6 +6,12 @@ import { lastMainPage } from '@/lib/dockState';
 import { isUpdateReloadBlocked } from '@/lib/useUpdateReloadBlocked';
 import { EditTrackerPage, NewTrackerPage } from './TrackerFormPage';
 
+// Steps change at once: jsdom runs no exit animation for AnimatePresence to wait on.
+vi.mock('motion/react', async (original) => ({
+  ...(await original<typeof import('motion/react')>()),
+  AnimatePresence: ({ children }: { children: ReactNode }) => children,
+}));
+
 const mocks = vi.hoisted(() => ({
   createTracker: vi.fn(() => 'new-id'),
   editTracker: vi.fn(),
@@ -87,6 +93,8 @@ it('makes a tracker on its own page, then goes back where it came from', () => {
   expect(screen.getByLabelText('Name')).toHaveFocus();
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Filter' } });
   expect(isUpdateReloadBlocked()).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
   fireEvent.click(screen.getByRole('button', { name: 'Create tracker' }));
   expect(mocks.createTracker).toHaveBeenCalledWith(
     expect.objectContaining({ name: 'Filter', scheduleType: 'relative' }),

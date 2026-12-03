@@ -38,10 +38,11 @@ The app shell is Catch's (ADR 0008): a floating dock and a swipe pager (`MainPag
 Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of a
 desktop (`SideDock`), and on a desktop a detail pane beside the page (`lib/splitView.ts`), which
 is a sheet on a phone. The dock has New tracker, which opens the tracker form (`TrackerForm`) on a
-page of its own, `/trackers/new`: a name, a schedule of either type, Last Done, a category and tags
-that can be made in place, Duration and Energy, and the Timing & Severity panel. Tracker detail
+page of its own, `/trackers/new`, one step at a time: a name, a schedule of either type and Last
+Done, then optional details, which are a category and tags that can be made in place, Duration and
+Energy, and the Timing & Severity panel. Tracker detail
 (`openTrackerDetail`) shows a tracker's status and dates, bounces it with Undo, edits it with the
-same form on `/trackers/<id>/edit`, and deletes or restores it; it
+same form, on cards, on `/trackers/<id>/edit`, and deletes or restores it; it
 has a slot for the due-line meter, and shows notes only as plain text. Pulse, the default page, is a
 placeholder: the home's time zone, and the plainest lists that can complete, undo, delete and
 restore trackers, open their detail, and add, rename and delete categories. Trackers and Insights

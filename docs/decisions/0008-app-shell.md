@@ -47,7 +47,10 @@ detail for `/trackers/<id>/edit`; both show the tracker form (`TrackerForm`,
 category and tag creation, effort and the Timing & Severity panel. A page gives it the screen,
 scrolls like any other, and is in the URL, so Back and the dock's Back leave it. Saving or
 cancelling goes back where the form was opened from, and an edit then shows the tracker's detail
-again.
+again. Making a tracker asks one thing a step: what it is, how often, and when it was last done,
+which is enough to make it; an optional last step holds the rest. Steps are not in the URL, so on
+Android the back gesture goes back a step (`useBackHandler`). An edit is usually for one field, so
+it shows everything at once, grouped on cards: Basics, Organize, Effort, and Timing & Severity.
 
 **Motion.** Other navigations use view transitions with `forward` and `back` types
 (`lib/pageTransition.ts`), clipped beside the desktop's dock; both docks stay live through them. A

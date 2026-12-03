@@ -6,15 +6,24 @@ import {
   occurrenceAfter,
   type Tracker,
 } from '@bounce/shared';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useState } from 'react';
+import {
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { CategoryPicker } from '@/components/CategoryPicker/CategoryPicker';
 import { type Choice, ChoiceGroup, ChoiceToggles } from '@/components/ChoiceGroup/ChoiceGroup';
 import { DatePicker } from '@/components/DatePicker/DatePicker';
 import { TagPicker } from '@/components/TagPicker/TagPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useBackHandler } from '@/lib/backButton';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { createTracker, editTracker } from '@/lib/trackers';
@@ -64,8 +73,26 @@ const CUSTOM = 'custom';
 const UNSET = '';
 
 /**
+ * Making a tracker asks one thing at a time: what, how often, and when it was last done, which
+ * is enough to make it. The details after that are all optional.
+ */
+const STEPS = [
+  { question: 'What needs doing?', hint: 'Something that comes round again, like the bed sheets.' },
+  { question: 'How often?', hint: null },
+  { question: 'When did you last do it?', hint: null },
+  { question: 'Details', hint: 'All optional, and you can change them later.' },
+] as const;
+const NAME = 0;
+const SCHEDULE = 1;
+const LAST_DONE = 2;
+const DETAILS = 3;
+/** The steps a tracker needs, which the progress counts. */
+const NEEDED = 3;
+
+/**
  * A tracker's form, to make one or to change one. Only a name and a schedule are needed; the
- * rest has the spec's defaults, and timing and severity wait in a panel that starts closed.
+ * rest has the spec's defaults. A new tracker's form goes one step at a time; an edit's shows
+ * the same groups together, each on its own card.
  */
 export function TrackerForm({
   tracker,
@@ -100,12 +127,30 @@ export function TrackerForm({
   const dirty = !saved && changed;
   useEffect(() => (dirty ? holdUpdateReload() : undefined), [dirty]);
 
+  const [step, setStep] = useState(NAME);
+  const [forward, setForward] = useState(true);
+  // A step that was moved to takes focus; the first one leaves it to the page.
+  const moved = useRef(false);
+  function goTo(next: number) {
+    haptics.selection();
+    moved.current = true;
+    setForward(next > step);
+    setStep(next);
+  }
+  const back = () => goTo(step === DETAILS ? LAST_DONE : step - 1);
+  useBackHandler(!tracker && step > NAME, back);
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!event.currentTarget.reportValidity()) return;
+    if (!tracker && step < LAST_DONE) return goTo(step + 1);
     const fields = fieldsOf(draft);
     const schedule = scheduleOf(draft.schedule, today, tracker);
-    if (!fields || !schedule) return;
+    if (!fields || !schedule) {
+      // A step left behind holds what is wrong; going back to it shows why.
+      if (!tracker) goTo(!draft.name.trim() ? NAME : !schedule ? SCHEDULE : DETAILS);
+      return;
+    }
     haptics.success();
     setSaved(true);
     if (tracker) {
@@ -118,44 +163,31 @@ export function TrackerForm({
     onDone(createTracker({ ...schedule, ...fields, name: fields.name! }, lastDone, draft.tagIds));
   }
 
-  return (
-    <form
-      aria-label={tracker ? `Edit ${tracker.name}` : 'New tracker'}
-      onSubmit={submit}
-      className="flex flex-col gap-5 pb-1"
-    >
-      {/* biome-ignore lint/a11y/noLabelWithoutControl: the control is its child. */}
-      <label className="flex flex-col gap-1 text-muted-foreground text-xs">
-        Name
-        <Input
-          ref={nameRef}
-          required
-          pattern=".*\S.*"
-          value={draft.name}
-          maxLength={200}
-          enterKeyHint="done"
-          onChange={(event) => set('name', event.target.value)}
-        />
-      </label>
-
-      <ScheduleFields id={ids} draft={draft.schedule} today={today} onChange={setSchedule} />
-
-      {!tracker && (
-        <LastDoneField
-          id={ids}
-          value={draft.lastDone}
-          date={draft.lastDoneOn}
-          today={today}
-          onChange={(lastDone) => set('lastDone', lastDone)}
-          onDateChange={(date) => set('lastDoneOn', date)}
-        />
-      )}
-
-      <CategoryPicker value={draft.categoryId} onChange={(id) => set('categoryId', id)} />
-      <TagPicker value={draft.tagIds} onChange={(tagIds) => set('tagIds', tagIds)} />
-
-      <EffortFields id={ids} draft={draft} set={set} />
-
+  const name = (
+    // biome-ignore lint/a11y/noLabelWithoutControl: the control is its child.
+    <label className="flex flex-col gap-1 text-muted-foreground text-xs">
+      <span className={cn(!tracker && 'sr-only')}>Name</span>
+      <Input
+        ref={nameRef}
+        required
+        pattern=".*\S.*"
+        value={draft.name}
+        maxLength={200}
+        enterKeyHint={tracker ? 'done' : 'next'}
+        className={cn('text-foreground', !tracker && 'h-12 text-lg md:text-lg')}
+        onChange={(event) => set('name', event.target.value)}
+      />
+    </label>
+  );
+  const details = (
+    <>
+      <Card title="Organize">
+        <CategoryPicker value={draft.categoryId} onChange={(id) => set('categoryId', id)} />
+        <TagPicker value={draft.tagIds} onChange={(tagIds) => set('tagIds', tagIds)} />
+      </Card>
+      <Card title="Effort">
+        <EffortFields id={ids} draft={draft} set={set} />
+      </Card>
       <TimingPanel
         id={ids}
         draft={draft}
@@ -163,18 +195,189 @@ export function TrackerForm({
         onScheduleChange={setSchedule}
         calendar={draft.schedule.mode === 'fixed_calendar'}
       />
+    </>
+  );
 
-      <div className="flex gap-2">
-        {onCancel && (
-          <Button type="button" variant="ghost" className="flex-1" onClick={onCancel}>
-            Cancel
+  if (tracker) {
+    return (
+      <form
+        aria-label={`Edit ${tracker.name}`}
+        onSubmit={submit}
+        className="flex flex-col gap-3 pb-1"
+      >
+        <Card title="Basics">
+          {name}
+          <ScheduleFields id={ids} draft={draft.schedule} today={today} onChange={setSchedule} />
+        </Card>
+        {details}
+        <div className="mt-2 flex gap-2">
+          {onCancel && (
+            <Button type="button" variant="ghost" className="flex-1" onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
+          <Button type="submit" className="flex-1">
+            Save
+          </Button>
+        </div>
+      </form>
+    );
+  }
+
+  const { question, hint } = STEPS[step]!;
+  return (
+    <form aria-label="New tracker" onSubmit={submit} className="flex flex-col gap-6 pb-1">
+      <StepProgress step={step} />
+      <StepSlide step={step} forward={forward}>
+        <div className="flex flex-col gap-1">
+          {step > NAME && (
+            <p className="truncate text-muted-foreground text-sm">{draft.name.trim()}</p>
+          )}
+          <StepHeading focus={moved}>
+            <span className="sr-only">
+              {step < NEEDED ? `Step ${step + 1} of ${NEEDED}:` : 'Optional:'}
+            </span>{' '}
+            {question}
+          </StepHeading>
+          {hint && <p className="text-muted-foreground text-sm">{hint}</p>}
+        </div>
+        {step === NAME && name}
+        {step === SCHEDULE && (
+          <ScheduleFields
+            id={ids}
+            draft={draft.schedule}
+            today={today}
+            onChange={setSchedule}
+            hideLegend
+          />
+        )}
+        {step === LAST_DONE && (
+          <LastDoneField
+            id={ids}
+            value={draft.lastDone}
+            date={draft.lastDoneOn}
+            today={today}
+            onChange={(lastDone) => set('lastDone', lastDone)}
+            onDateChange={(date) => set('lastDoneOn', date)}
+          />
+        )}
+        {step === DETAILS && <div className="flex flex-col gap-3">{details}</div>}
+      </StepSlide>
+      <div className="flex flex-col gap-2">
+        <div className="flex gap-2">
+          {step === NAME ? (
+            onCancel && (
+              <Button type="button" variant="ghost" className="flex-1" onClick={onCancel}>
+                Cancel
+              </Button>
+            )
+          ) : (
+            <Button type="button" variant="ghost" className="flex-1" onClick={back}>
+              <ChevronLeft aria-hidden />
+              Back
+            </Button>
+          )}
+          <Button type="submit" className="flex-1">
+            {step < LAST_DONE ? (
+              <>
+                Next
+                <ChevronRight aria-hidden />
+              </>
+            ) : (
+              'Create tracker'
+            )}
+          </Button>
+        </div>
+        {step === LAST_DONE && (
+          <Button type="button" variant="outline" onClick={() => goTo(DETAILS)}>
+            Add details
+            <span className="font-normal text-muted-foreground">
+              category, tags, effort, timing
+            </span>
           </Button>
         )}
-        <Button type="submit" className="flex-1">
-          {tracker ? 'Save' : 'Create tracker'}
-        </Button>
       </div>
     </form>
+  );
+}
+
+/** How far through the steps a tracker needs the form is. Its details are past the end. */
+function StepProgress({ step }: { step: number }) {
+  return (
+    <div aria-hidden className="flex gap-1.5">
+      {Array.from({ length: NEEDED }, (_, index) => (
+        <motion.span
+          // biome-ignore lint/suspicious/noArrayIndexKey: the steps are fixed.
+          key={index}
+          className="h-1 flex-1 rounded-full bg-foreground"
+          initial={false}
+          animate={{ opacity: index <= step ? 0.7 : 0.1 }}
+          transition={springs.smooth}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** A step slides in the way the form is going, and fades alone with reduced motion. */
+function StepSlide({
+  step,
+  forward,
+  children,
+}: {
+  step: number;
+  forward: boolean;
+  children: ReactNode;
+}) {
+  const reduced = useReducedMotion();
+  const offset = reduced ? 0 : forward ? 24 : -24;
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={step}
+        className="flex flex-col gap-5"
+        initial={{ opacity: 0, x: offset }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={{ opacity: 0, x: -offset }}
+        transition={{ duration: reduced ? 0.12 : 0.18, ease: 'easeOut' }}
+      >
+        {children}
+      </motion.div>
+    </AnimatePresence>
+  );
+}
+
+/** The step's question, which takes focus when the form moves to it, so it is read out. */
+function StepHeading({ focus, children }: { focus: RefObject<boolean>; children: ReactNode }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const heading = ref.current;
+    if (focus.current) heading?.focus({ preventScroll: true });
+  }, [focus]);
+  return (
+    <h2
+      ref={ref}
+      tabIndex={-1}
+      className="font-display font-semibold text-2xl tracking-[-0.01em] outline-none"
+    >
+      {children}
+    </h2>
+  );
+}
+
+/** A group of the form's fields under its name. */
+function Card({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section
+      aria-labelledby={id}
+      className="flex flex-col gap-5 rounded-2xl border border-border/70 p-4"
+    >
+      <h2 id={id} className="font-medium text-sm">
+        {title}
+      </h2>
+      {children}
+    </section>
   );
 }
 
@@ -183,11 +386,14 @@ function ScheduleFields({
   draft,
   today,
   onChange,
+  hideLegend = false,
 }: {
   id: string;
   draft: ScheduleDraft;
   today: CalendarDate;
   onChange: (changes: Partial<ScheduleDraft>) => void;
+  /** Where a question above already asks for it. */
+  hideLegend?: boolean;
 }) {
   const relative = draft.mode === 'relative';
   const schedule = relative ? null : scheduleOf({ ...draft, startsOn: today }, today);
@@ -199,6 +405,7 @@ function ScheduleFields({
     <div className="flex flex-col gap-3">
       <ChoiceGroup<ScheduleMode>
         legend="Schedule"
+        hideLegend={hideLegend}
         name={`${id}-mode`}
         value={draft.mode}
         onChange={(mode) => onChange({ mode })}
@@ -420,6 +627,7 @@ function LastDoneField({
   return (
     <ChoiceGroup<LastDone>
       legend="Last done"
+      hideLegend
       name={`${id}-last-done`}
       value={value}
       onChange={onChange}
@@ -459,7 +667,7 @@ function EffortFields({ id, draft, set }: { id: string; draft: TrackerDraft; set
   return (
     <div className="flex flex-col gap-3">
       <ChoiceGroup
-        legend="Duration (optional)"
+        legend="Duration"
         name={`${id}-duration`}
         stretch={false}
         value={custom ? CUSTOM : draft.durationMinutes}
@@ -496,7 +704,7 @@ function EffortFields({ id, draft, set }: { id: string; draft: TrackerDraft; set
         }
       />
       <ChoiceGroup
-        legend="Energy (optional)"
+        legend="Energy"
         name={`${id}-energy`}
         value={draft.energy ?? UNSET}
         onChange={(value) =>
