@@ -32,8 +32,8 @@ happened ("3 days after due") and never scolds.
 Feedback is tactile polish only:
 
 - a crisp, spring-physics reset of the card's indicator;
-- subtle haptics and sound, which can be turned off. Nothing plays for a synced change or
-  another device's completion;
+- subtle haptics, and a short, bright sound that marks each Bounce as a small win, both of which
+  can be turned off. Nothing plays for a synced change or another device's completion;
 - the card leaving the queue at once;
 - Home Freshness % rising with the freshness gained.
 

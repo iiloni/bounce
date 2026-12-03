@@ -33,7 +33,11 @@ export function AppearanceSettings() {
             }}
           />
         </SettingsRow>
-        <SettingsRow icon={Volume2} label="Sound" description="A quiet tap when you bounce or undo">
+        <SettingsRow
+          icon={Volume2}
+          label="Sound"
+          description="A short chime when you bounce or undo"
+        >
           <Switch
             aria-label="Sound"
             checked={sound}

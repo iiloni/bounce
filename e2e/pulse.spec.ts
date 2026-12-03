@@ -175,11 +175,12 @@ test('a Bounce and its Undo are heard on this device, never a completion that sy
 
   await bounceTracker(page, 'Bed sheets');
   await expect(toast(page, 'Bounced Bed sheets')).toBeVisible();
-  // A soft knock and its overtone.
-  await expect.poll(strikes).toBe(2);
+  // Two notes, each with its overtone.
+  await expect.poll(strikes).toBe(4);
   await toast(page, 'Bounced Bed sheets').getByRole('button', { name: 'Undo' }).click();
   await expect(section(page, 'Needs Bounce').getByRole('article')).toHaveCount(2);
-  await expect.poll(strikes).toBe(3);
+  // Two more, falling, without overtones.
+  await expect.poll(strikes).toBe(6);
 
   // Another device bounces Gutters: it leaves the queue here without a sound.
   const gutters = (await shownRows(page, 'trackers')).find(({ name }) => name === 'Gutters');

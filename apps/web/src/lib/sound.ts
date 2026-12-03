@@ -3,31 +3,43 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 /** What the user just did, each with its own sound. They match the haptics of the same names. */
 export type Cue = 'bounce' | 'logged' | 'undo';
 
-/** A struck tone: a mallet on wood, whose pitch may slide a little as it rings. */
-interface Strike {
-  /** Hz at the strike, and where it slides to over `glide` seconds. */
-  from: number;
-  to: number;
-  glide: number;
+/** One struck note: a mallet on a marimba's bar. */
+interface Note {
+  /** Seconds after the cue starts. */
+  at: number;
+  /** Hz once it settles. It is struck a touch flat and springs up to it, as a bounce. */
+  pitch: number;
   /** Seconds until it has died away. */
   decay: number;
   /** Peak gain: quiet, under a tenth of full scale. */
   gain: number;
-  /** A marimba's bar also rings two octaves up, briefly: its share of the peak, or 0 for none. */
+  /** The bar also rings two octaves up, briefly: its share of the peak, or 0 for none. */
   overtone: number;
 }
 
-const CUES: Record<Cue, Strike> = {
-  // A soft knock that lifts as it rings: the tracker bouncing back.
-  bounce: { from: 523, to: 659, glide: 0.05, decay: 0.24, gain: 0.07, overtone: 0.22 },
-  // Plainer and shorter, for a tap that was logged and satisfies nothing.
-  logged: { from: 440, to: 440, glide: 0, decay: 0.12, gain: 0.045, overtone: 0.12 },
-  // The bounce in reverse and muted: a step down, without the bright overtone.
-  undo: { from: 587, to: 440, glide: 0.08, decay: 0.16, gain: 0.045, overtone: 0 },
+const G5 = 784;
+const C6 = 1047;
+
+/** A cue is a few notes. G5 to C6 rises a fourth and lands on the tonic: a small win, resolved. */
+const CUES: Record<Cue, Note[]> = {
+  bounce: [
+    { at: 0, pitch: G5, decay: 0.12, gain: 0.05, overtone: 0.2 },
+    { at: 0.075, pitch: C6, decay: 0.4, gain: 0.07, overtone: 0.3 },
+  ],
+  // The win's first note alone: logged, though nothing was due yet.
+  logged: [{ at: 0, pitch: G5, decay: 0.16, gain: 0.05, overtone: 0.15 }],
+  // The win in reverse, quieter and without the bright overtone.
+  undo: [
+    { at: 0, pitch: C6, decay: 0.1, gain: 0.035, overtone: 0 },
+    { at: 0.07, pitch: G5, decay: 0.2, gain: 0.04, overtone: 0 },
+  ],
 };
 
-/** Anything brighter than this is taken off, so no cue sounds like an alert. */
-const CUTOFF_HZ = 2400;
+/** How far below its pitch a note is struck, and how long it takes to spring up. */
+const FLICK = 0.96;
+const FLICK_S = 0.02;
+/** Brightness above this is taken off, so no cue rings harsh at any volume. */
+const CUTOFF_HZ = 6000;
 /** A sound that could not start this soon after its tap would land on something else. */
 const LATE_MS = 250;
 /** The device's audio output is let go this long after the last sound. */
@@ -64,26 +76,29 @@ async function silenced() {
   );
 }
 
-function strike(audio: AudioContext, { from, to, glide, decay, gain, overtone }: Strike) {
+function strike(audio: AudioContext, notes: Note[]) {
   const start = audio.currentTime + 0.005;
   const filter = audio.createBiquadFilter();
   filter.type = 'lowpass';
   filter.frequency.value = CUTOFF_HZ;
   filter.connect(audio.destination);
-  const voices = [{ ratio: 1, peak: gain, decay }];
-  if (overtone > 0) voices.push({ ratio: 4, peak: gain * overtone, decay: decay * 0.35 });
+  const voices = notes.flatMap(({ at, pitch, decay, gain, overtone }) => [
+    { at: start + at, pitch, peak: gain, decay },
+    ...(overtone > 0
+      ? [{ at: start + at, pitch: pitch * 4, peak: gain * overtone, decay: decay * 0.35 }]
+      : []),
+  ]);
   let ringing = voices.length;
-  for (const voice of voices) {
+  for (const { at, pitch, peak, decay } of voices) {
     const oscillator = audio.createOscillator();
     oscillator.type = 'sine';
-    oscillator.frequency.setValueAtTime(from * voice.ratio, start);
-    if (glide > 0)
-      oscillator.frequency.exponentialRampToValueAtTime(to * voice.ratio, start + glide);
+    oscillator.frequency.setValueAtTime(pitch * FLICK, at);
+    oscillator.frequency.exponentialRampToValueAtTime(pitch, at + FLICK_S);
     const envelope = audio.createGain();
     // A few milliseconds of attack, so the strike has no click.
-    envelope.gain.setValueAtTime(0.0001, start);
-    envelope.gain.linearRampToValueAtTime(voice.peak, start + 0.004);
-    envelope.gain.exponentialRampToValueAtTime(0.0001, start + voice.decay);
+    envelope.gain.setValueAtTime(0.0001, at);
+    envelope.gain.linearRampToValueAtTime(peak, at + 0.004);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, at + decay);
     oscillator.connect(envelope).connect(filter);
     oscillator.onended = () => {
       oscillator.disconnect();
@@ -91,8 +106,8 @@ function strike(audio: AudioContext, { from, to, glide, decay, gain, overtone }:
       ringing -= 1;
       if (ringing === 0) filter.disconnect();
     };
-    oscillator.start(start);
-    oscillator.stop(start + voice.decay + 0.02);
+    oscillator.start(at);
+    oscillator.stop(at + decay + 0.02);
   }
 }
 
@@ -104,7 +119,7 @@ function letGoSoon(audio: AudioContext) {
 }
 
 /**
- * Plays a cue's quiet, synthesized sound, unless `enabled` is false: the user's Sound setting.
+ * Plays a cue's short, synthesized sound, unless `enabled` is false: the user's Sound setting.
  * Call it only from the tap that did the thing, never for a change that synced in. The first
  * call makes the audio context, inside that tap, as browsers require. Nothing here throws or
  * waits: a browser without audio, or one that refuses it, is simply quiet.

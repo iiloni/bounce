@@ -128,46 +128,58 @@ it('makes no audio at all while the user has sound off', async () => {
   expect(contexts).toEqual([]);
 });
 
-it('strikes a quiet, soft tone that lifts as it rings for a Bounce', async () => {
+/** A note's settled pitch, after the flick up from where it was struck. */
+const settled = (oscillator: Oscillator | undefined) => pitch(oscillator).at(-1) ?? 0;
+
+it('rises a fourth to land on the tonic for a Bounce: a small win, kept quiet', async () => {
   const playSound = await load();
   playSound('bounce', true);
   await settle();
   const [context] = contexts;
   expect(context?.resume).toHaveBeenCalled();
-  const [fundamental, overtone] = context!.oscillators;
-  expect(context!.oscillators).toHaveLength(2);
-  expect(fundamental!.type).toBe('sine');
-  // It slides up, from where it was struck.
-  const [from = 0, to = 0] = pitch(fundamental);
-  expect(to).toBeGreaterThan(from);
-  // Two octaves up, the bar's overtone rings quieter and dies sooner.
-  expect(pitch(overtone)[0]).toBe(from * 4);
-  const peak = (gain: Gain) => gain.gain.events[1]![1];
-  expect(peak(context!.gains[0]!)).toBeLessThan(0.1);
-  expect(peak(context!.gains[1]!)).toBeLessThan(peak(context!.gains[0]!));
-  expect(overtone!.stopped!).toBeLessThan(fundamental!.stopped!);
-  // Through a low-pass, so nothing is bright enough to read as an alert.
+  // Two notes, each with the bar's overtone two octaves up.
+  const [first, firstOvertone, second, secondOvertone] = context!.oscillators;
+  expect(context!.oscillators).toHaveLength(4);
+  expect(first!.type).toBe('sine');
+  expect(settled(second)! / settled(first)!).toBeCloseTo(4 / 3, 2);
+  expect(second!.started!).toBeGreaterThan(first!.started!);
+  expect(settled(firstOvertone)).toBe(settled(first) * 4);
+  expect(settled(secondOvertone)).toBe(settled(second) * 4);
+  // Each is struck a touch flat and springs up, as a bounce.
+  const [struck = 0, landed = 0] = pitch(first);
+  expect(struck).toBeLessThan(landed);
+  // The second note rings longest and loudest, and still quiet.
+  const peak = (gain: Gain | undefined) => gain?.gain.events[1]?.[1] ?? 0;
+  const peaks = context!.gains.map(peak);
+  expect(Math.max(...peaks)).toBe(peak(context!.gains[2]));
+  expect(Math.max(...peaks)).toBeLessThan(0.1);
+  expect(second!.stopped!).toBe(Math.max(...context!.oscillators.map((o) => o.stopped!)));
+  // Through a low-pass, so no overtone rings harsh.
   const [filter] = context!.filters;
   expect(filter!.type).toBe('lowpass');
   expect(filter!.connected).toEqual([context!.destination]);
 });
 
-it('steps down without the overtone for Undo, and plays plainer for a tap that satisfies nothing', async () => {
+it('falls back down, muted, for Undo, and plays the first note alone for a tap that satisfies nothing', async () => {
   const playSound = await load();
   playSound('undo', true);
   await settle();
-  const [undo] = contexts[0]!.oscillators;
-  expect(contexts[0]!.oscillators).toHaveLength(1);
-  const [from = 0, to = 0] = pitch(undo);
-  expect(to).toBeLessThan(from);
+  const [high, low] = contexts[0]!.oscillators;
+  // No overtone: two notes, falling.
+  expect(contexts[0]!.oscillators).toHaveLength(2);
+  expect(settled(low)).toBeLessThan(settled(high));
+  expect(low!.started!).toBeGreaterThan(high!.started!);
 
+  playSound('bounce', true);
+  await settle();
   playSound('logged', true);
   await settle();
   // One context for the page.
   expect(contexts).toHaveLength(1);
-  const logged = contexts[0]!.oscillators[1]!;
-  expect(logged.frequency.events).toHaveLength(1);
-  expect(logged.stopped! - logged.started!).toBeLessThan(undo!.stopped! - undo!.started!);
+  const [, , win, , , , logged, overtone] = contexts[0]!.oscillators;
+  expect(contexts[0]!.oscillators).toHaveLength(8);
+  expect(settled(logged)).toBe(settled(win));
+  expect(settled(overtone)).toBe(settled(logged) * 4);
 });
 
 it('lets go of each tone once it has rung, and of the device’s audio once idle', async () => {
@@ -185,7 +197,7 @@ it('lets go of each tone once it has rung, and of the device’s audio once idle
   playSound('undo', true);
   await settle();
   expect(context.resume).toHaveBeenCalledTimes(2);
-  expect(context.oscillators).toHaveLength(3);
+  expect(context.oscillators).toHaveLength(6);
 });
 
 it('stays quiet, and never throws, where audio is missing or refused', async () => {
@@ -227,5 +239,5 @@ it('asks the Android app, and stays quiet on silent or vibrate', async () => {
 
   playSound('bounce', true);
   await settle();
-  expect(contexts[0]!.oscillators).toHaveLength(2);
+  expect(contexts[0]!.oscillators).toHaveLength(4);
 });
