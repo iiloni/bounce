@@ -26,7 +26,7 @@ async function openSettingsPage(page: Page, isMobile: boolean, name: string) {
       .getByRole('navigation', { name: 'Settings pages' })
       .getByRole('link', { name, exact: true })
       .click();
-    await expect(page.getByRole('heading', { level: 2, name })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name, exact: true })).toBeVisible();
   }
 }
 
@@ -36,16 +36,18 @@ test('Settings lists its pages, moves between them in place and leaves in one st
 }) => {
   await signUp(page);
   await page.getByRole('link', { name: 'Settings' }).click();
-  await expect(page).toHaveURL(/\/settings\/account$/);
-  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  // Appearance is the first page, and where Settings opens.
+  await expect(page).toHaveURL(/\/settings\/appearance$/);
+  await expect(page.getByRole('switch', { name: 'Show Home Freshness %' })).toBeVisible();
   // Only the admin is offered the admin's pages.
-  if (isMobile) await page.getByRole('button', { name: 'Settings page: Account' }).click();
+  if (isMobile) await page.getByRole('button', { name: 'Settings page: Appearance' }).click();
   const pages = page.getByRole('navigation', { name: 'Settings pages' });
   await expect(pages.getByRole(isMobile ? 'button' : 'link', { name: 'Users' })).toHaveCount(0);
   if (isMobile) await page.keyboard.press('Escape');
 
-  await openSettingsPage(page, isMobile, 'Appearance');
-  await expect(page).toHaveURL(/\/settings\/appearance$/);
+  await openSettingsPage(page, isMobile, 'Account');
+  await expect(page).toHaveURL(/\/settings\/account$/);
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   await openSettingsPage(page, isMobile, 'Home');
   await expect(page).toHaveURL(/\/settings\/home$/);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
@@ -58,32 +60,35 @@ test('Settings lists its pages, moves between them in place and leaves in one st
 
 test('the keyboard moves between the pages of Settings', async ({ page, isMobile }) => {
   await signUp(page);
-  await page.goto('/settings/account');
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await expect(page).toHaveURL(/\/settings\/appearance$/);
   if (isMobile) {
-    const selector = page.getByRole('button', { name: 'Settings page: Account' });
+    const selector = page.getByRole('button', { name: 'Settings page: Appearance' });
     await selector.focus();
     await page.keyboard.press('Enter');
     const pages = page.getByRole('navigation', { name: 'Settings pages' });
-    await expect(pages.getByRole('button', { name: 'Account' })).toBeFocused();
-    await page.keyboard.press('Tab');
     await expect(pages.getByRole('button', { name: 'Appearance' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(pages.getByRole('button', { name: 'Account' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(pages).toHaveCount(0);
     await expect(selector).toBeFocused();
     await page.keyboard.press('Enter');
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(/\/settings\/appearance$/);
-    await expect(heading(page, 'Appearance')).toBeVisible();
+    await expect(page).toHaveURL(/\/settings\/account$/);
+    await expect(heading(page, 'Account')).toBeVisible();
   } else {
-    const account = page
+    const appearance = page
       .getByRole('navigation', { name: 'Settings pages' })
-      .getByRole('link', { name: 'Account' });
-    await account.focus();
+      .getByRole('link', { name: 'Appearance' });
+    await appearance.focus();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(/\/settings\/appearance$/);
-    await expect(page.getByRole('heading', { level: 2, name: 'Appearance' })).toBeVisible();
+    await expect(page).toHaveURL(/\/settings\/account$/);
+    await expect(
+      page.getByRole('heading', { level: 2, name: 'Account', exact: true }),
+    ).toBeVisible();
   }
 });
 

@@ -217,12 +217,12 @@ test('putting the accounts in order renumbers their addresses, in every open tab
   await expectHomeOf(tab, first);
   await expect(tab.getByRole('link', { name: 'Settings' })).toHaveAttribute(
     'href',
-    '/u/2/settings/account',
+    '/u/2/settings/appearance',
   );
   await page.keyboard.press('Escape');
   await expect(page.getByRole('link', { name: 'Settings' })).toHaveAttribute(
     'href',
-    '/u/1/settings/account',
+    '/u/1/settings/appearance',
   );
   // The new numbers hold across loads.
   await page.goto('/u/1/');

@@ -22,8 +22,8 @@ export function useAdminAccess() {
  * `routes/_app/settings/`.
  */
 export const SETTINGS_PAGES = [
-  { path: '/settings/account', label: 'Account', icon: CircleUser, section: 'You' },
   { path: '/settings/appearance', label: 'Appearance', icon: Palette, section: 'You' },
+  { path: '/settings/account', label: 'Account', icon: CircleUser, section: 'You' },
   { path: '/settings/home', label: 'Home', icon: House, section: 'Home' },
   { path: '/settings/admin/users', label: 'Users', icon: Users, section: 'Admin' },
 ] as const satisfies ReadonlyArray<{
@@ -34,6 +34,9 @@ export const SETTINGS_PAGES = [
 }>;
 
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
+
+/** Where Settings opens, and where a page this account cannot open sends it. */
+export const DEFAULT_SETTINGS_PATH = SETTINGS_PAGES[0].path;
 export type SettingsPath = SettingsPage['path'];
 
 /** The pages under their section names; the admin's only for the admin. */

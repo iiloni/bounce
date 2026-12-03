@@ -188,7 +188,7 @@ test('a pasted invite link signs up, and a broken or revoked one is refused', as
 test('regular accounts cannot open the user directory', async ({ page }) => {
   const { headers } = await signUp(page);
   await page.goto('/settings/admin/users');
-  await expect(page).toHaveURL(/\/settings\/account$/);
+  await expect(page).toHaveURL(/\/settings\/appearance$/);
   await expect(page.getByRole('link', { name: 'Users', exact: true })).toHaveCount(0);
   await expect(page.getByRole('list', { name: 'Users' })).toHaveCount(0);
   for (const path of ['users', 'invites']) {

@@ -92,7 +92,7 @@ test('Settings has a way back to the page it was opened from', async ({ page, is
   await expect(heading(page, 'Insights')).toBeVisible();
   await page.getByRole('link', { name: 'Settings' }).click();
   // A phone names the open page of Settings, which a desktop lists beside it.
-  await expect(heading(page, isMobile ? 'Account' : 'Settings')).toBeVisible();
+  await expect(heading(page, isMobile ? 'Appearance' : 'Settings')).toBeVisible();
   await expect(page.getByRole('button', { name: 'New tracker', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(heading(page, 'Insights')).toBeVisible();

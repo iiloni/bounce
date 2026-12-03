@@ -16,8 +16,8 @@ const PAGE_ORDER: Record<string, number> = {
   '/trackers': 1,
   '/insights': 2,
   // Settings' pages in the order they are listed (`SETTINGS_PAGES`).
-  '/settings/account': 3,
-  '/settings/appearance': 3.1,
+  '/settings/appearance': 3,
+  '/settings/account': 3.1,
   '/settings/home': 3.2,
   '/settings/admin/users': 3.3,
 };
