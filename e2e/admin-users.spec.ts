@@ -42,14 +42,19 @@ const signUpWith = (request: APIRequestContext, email: string, invite: string) =
 
 test('admins change roles, reset passwords, delete accounts and make invite links', async ({
   page,
+  isMobile,
 }) => {
   const target = await createAccount(page.request);
   await signInAsAdmin(page);
   await page.goto('/settings/admin');
   await expect(page).toHaveURL(/\/settings\/admin\/users$/);
-  await expect(
-    page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Users' }),
-  ).toHaveAttribute('aria-current', 'page');
+  if (isMobile) {
+    await expect(page.getByRole('button', { name: 'Settings page: Users' })).toBeVisible();
+  } else {
+    await expect(
+      page.getByRole('navigation', { name: 'Settings pages' }).getByRole('link', { name: 'Users' }),
+    ).toHaveAttribute('aria-current', 'page');
+  }
 
   const users = page.getByRole('list', { name: 'Users' });
   await expect(users.getByRole('listitem', { name: 'admin@example.com' })).toContainText('You');
@@ -142,7 +147,7 @@ test('an invite link opens sign-up and makes the account', async ({ page }) => {
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill('password123');
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
-  await expect(page.getByText('Signed in as Invited Person')).toBeVisible({
+  await expect(page.getByRole('button', { name: 'Account: Invited Person' })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
   // The spent invite does not follow the person into the app.
@@ -175,7 +180,7 @@ test('a pasted invite link signs up, and a broken or revoked one is refused', as
 
   await field.fill(`${origin()}/login#invite=${token}`);
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
-  await expect(page.getByText(`Signed in as ${email}`)).toBeVisible({
+  await expect(page.getByRole('button', { name: `Account: ${email}` })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
 });
@@ -183,7 +188,7 @@ test('a pasted invite link signs up, and a broken or revoked one is refused', as
 test('regular accounts cannot open the user directory', async ({ page }) => {
   const { headers } = await signUp(page);
   await page.goto('/settings/admin/users');
-  await expect(page).toHaveURL(/\/settings\/account$/);
+  await expect(page).toHaveURL(/\/settings\/appearance$/);
   await expect(page.getByRole('link', { name: 'Users', exact: true })).toHaveCount(0);
   await expect(page.getByRole('list', { name: 'Users' })).toHaveCount(0);
   for (const path of ['users', 'invites']) {

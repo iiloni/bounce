@@ -5,8 +5,8 @@ import {
   category,
   disconnect,
   expectCategories,
-  expectHomeOf,
   expectStored,
+  openHomeOf,
   signUp,
   syncStatus,
 } from './helpers';
@@ -34,7 +34,7 @@ test('a collection whose columns changed syncs again, and keeps its queued write
     await route.fulfill({ response, body: next });
   });
   await page.reload();
-  await expectHomeOf(page, account);
+  await openHomeOf(page, account);
   expect(bumped).toBe(true);
   await expect(category(page, 'Garden')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   // Rows of the old columns are gone; the other collection's are not.

@@ -116,7 +116,7 @@ export function PageHeader({ title }: { title: string }) {
           transition={collapsed ? { duration: 0.16 } : slide}
           aria-hidden={collapsed}
         >
-          <BrandLockup size="small" />
+          <BrandLockup orientation="horizontal" iconSize={28} />
         </motion.div>
         <motion.div
           className="pointer-events-none absolute inset-x-0 top-1 h-[50px]"
@@ -186,7 +186,7 @@ function HeaderToolbar({ glass }: { glass: boolean }) {
       </span>
       <Hint label="Settings" side="bottom">
         <Link
-          to="/settings/account"
+          to="/settings/appearance"
           aria-label="Settings"
           className={cn(
             'relative flex size-11 items-center justify-center rounded-full outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',

@@ -103,8 +103,13 @@ it.each([
   desktop = wide;
   const router = await open('/');
   await act(() => router.navigate({ to: '/settings/account' }));
-  const dock = within(screen.getByRole('navigation', { name: 'Main' }));
-  for (const link of dock.getAllByRole('link')) expect(link).not.toHaveAttribute('aria-current');
+  if (wide) {
+    const dock = within(screen.getByRole('navigation', { name: 'Main' }));
+    for (const link of dock.getAllByRole('link')) expect(link).not.toHaveAttribute('aria-current');
+  } else {
+    // A phone's tabs pick between Settings' pages there.
+    expect(screen.getByRole('button', { name: 'Settings page: Account' })).toBeInTheDocument();
+  }
   expect(screen.queryByRole('button', { name: 'New tracker' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Back' }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe('/'));

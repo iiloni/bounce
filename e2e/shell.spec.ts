@@ -36,6 +36,7 @@ async function swipe(page: Page, dx: number) {
 test('Pulse opens first, and the dock moves between the three pages', async ({ page }) => {
   await signUp(page);
   await expect(heading(page, 'Pulse')).toBeVisible();
+  await expect(page.getByText('Nothing to bounce yet')).toBeVisible();
   await expect(pages(page).getByRole('link', { name: 'Pulse' })).toHaveAttribute(
     'aria-current',
     'page',
@@ -94,12 +95,13 @@ test('a swipe moves to the page beside, and the dock follows', async ({ page, is
   await expect(page).toHaveURL(/\/$/);
 });
 
-test('Settings has a way back to the page it was opened from', async ({ page }) => {
+test('Settings has a way back to the page it was opened from', async ({ page, isMobile }) => {
   await signUp(page);
   await pages(page).getByRole('link', { name: 'Insights' }).click();
   await expect(heading(page, 'Insights')).toBeVisible();
   await page.getByRole('link', { name: 'Settings' }).click();
-  await expect(heading(page, 'Settings')).toBeVisible();
+  // A phone names the open page of Settings, which a desktop lists beside it.
+  await expect(heading(page, isMobile ? 'Appearance' : 'Settings')).toBeVisible();
   await expect(page.getByRole('button', { name: 'New tracker', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(heading(page, 'Insights')).toBeVisible();

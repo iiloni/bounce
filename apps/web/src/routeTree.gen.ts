@@ -19,8 +19,11 @@ import { Route as AppTrackersRouteImport } from './routes/_app/trackers'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsAccountRouteImport } from './routes/_app/settings/account'
 import { Route as AppSettingsAdminRouteImport } from './routes/_app/settings/admin'
+import { Route as AppSettingsAppearanceRouteImport } from './routes/_app/settings/appearance'
+import { Route as AppSettingsHomeRouteImport } from './routes/_app/settings/home'
 import { Route as AppTrackersNewRouteImport } from './routes/_app/trackers_.new'
 import { Route as AppSettingsAdminIndexRouteImport } from './routes/_app/settings/admin/index'
+import { Route as AppSettingsAdminBackupsRouteImport } from './routes/_app/settings/admin/backups'
 import { Route as AppSettingsAdminUsersRouteImport } from './routes/_app/settings/admin/users'
 import { Route as AppTrackersTrackerIdEditRouteImport } from './routes/_app/trackers_.$trackerId.edit'
 
@@ -73,6 +76,16 @@ const AppSettingsAdminRoute = AppSettingsAdminRouteImport.update({
   path: '/admin',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsAppearanceRoute = AppSettingsAppearanceRouteImport.update({
+  id: '/appearance',
+  path: '/appearance',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsHomeRoute = AppSettingsHomeRouteImport.update({
+  id: '/home',
+  path: '/home',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppTrackersNewRoute = AppTrackersNewRouteImport.update({
   id: '/trackers_/new',
   path: '/trackers/new',
@@ -81,6 +94,11 @@ const AppTrackersNewRoute = AppTrackersNewRouteImport.update({
 const AppSettingsAdminIndexRoute = AppSettingsAdminIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AppSettingsAdminRoute,
+} as any)
+const AppSettingsAdminBackupsRoute = AppSettingsAdminBackupsRouteImport.update({
+  id: '/backups',
+  path: '/backups',
   getParentRoute: () => AppSettingsAdminRoute,
 } as any)
 const AppSettingsAdminUsersRoute = AppSettingsAdminUsersRouteImport.update({
@@ -104,8 +122,11 @@ export interface FileRoutesByFullPath {
   '/trackers': typeof AppTrackersRoute
   '/settings/account': typeof AppSettingsAccountRoute
   '/settings/admin': typeof AppSettingsAdminRouteWithChildren
+  '/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/settings/home': typeof AppSettingsHomeRoute
   '/trackers/new': typeof AppTrackersNewRoute
   '/settings/': typeof AppSettingsIndexRoute
+  '/settings/admin/backups': typeof AppSettingsAdminBackupsRoute
   '/settings/admin/users': typeof AppSettingsAdminUsersRoute
   '/trackers/$trackerId/edit': typeof AppTrackersTrackerIdEditRoute
   '/settings/admin/': typeof AppSettingsAdminIndexRoute
@@ -117,8 +138,11 @@ export interface FileRoutesByTo {
   '/trackers': typeof AppTrackersRoute
   '/': typeof AppIndexRoute
   '/settings/account': typeof AppSettingsAccountRoute
+  '/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/settings/home': typeof AppSettingsHomeRoute
   '/trackers/new': typeof AppTrackersNewRoute
   '/settings': typeof AppSettingsIndexRoute
+  '/settings/admin/backups': typeof AppSettingsAdminBackupsRoute
   '/settings/admin/users': typeof AppSettingsAdminUsersRoute
   '/trackers/$trackerId/edit': typeof AppTrackersTrackerIdEditRoute
   '/settings/admin': typeof AppSettingsAdminIndexRoute
@@ -134,8 +158,11 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/_app/settings/account': typeof AppSettingsAccountRoute
   '/_app/settings/admin': typeof AppSettingsAdminRouteWithChildren
+  '/_app/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/_app/settings/home': typeof AppSettingsHomeRoute
   '/_app/trackers_/new': typeof AppTrackersNewRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
+  '/_app/settings/admin/backups': typeof AppSettingsAdminBackupsRoute
   '/_app/settings/admin/users': typeof AppSettingsAdminUsersRoute
   '/_app/trackers_/$trackerId/edit': typeof AppTrackersTrackerIdEditRoute
   '/_app/settings/admin/': typeof AppSettingsAdminIndexRoute
@@ -151,8 +178,11 @@ export interface FileRouteTypes {
     | '/trackers'
     | '/settings/account'
     | '/settings/admin'
+    | '/settings/appearance'
+    | '/settings/home'
     | '/trackers/new'
     | '/settings/'
+    | '/settings/admin/backups'
     | '/settings/admin/users'
     | '/trackers/$trackerId/edit'
     | '/settings/admin/'
@@ -164,8 +194,11 @@ export interface FileRouteTypes {
     | '/trackers'
     | '/'
     | '/settings/account'
+    | '/settings/appearance'
+    | '/settings/home'
     | '/trackers/new'
     | '/settings'
+    | '/settings/admin/backups'
     | '/settings/admin/users'
     | '/trackers/$trackerId/edit'
     | '/settings/admin'
@@ -180,8 +213,11 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/_app/settings/account'
     | '/_app/settings/admin'
+    | '/_app/settings/appearance'
+    | '/_app/settings/home'
     | '/_app/trackers_/new'
     | '/_app/settings/'
+    | '/_app/settings/admin/backups'
     | '/_app/settings/admin/users'
     | '/_app/trackers_/$trackerId/edit'
     | '/_app/settings/admin/'
@@ -265,6 +301,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsAdminRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/appearance': {
+      id: '/_app/settings/appearance'
+      path: '/appearance'
+      fullPath: '/settings/appearance'
+      preLoaderRoute: typeof AppSettingsAppearanceRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/home': {
+      id: '/_app/settings/home'
+      path: '/home'
+      fullPath: '/settings/home'
+      preLoaderRoute: typeof AppSettingsHomeRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/trackers_/new': {
       id: '/_app/trackers_/new'
       path: '/trackers/new'
@@ -277,6 +327,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/settings/admin/'
       preLoaderRoute: typeof AppSettingsAdminIndexRouteImport
+      parentRoute: typeof AppSettingsAdminRoute
+    }
+    '/_app/settings/admin/backups': {
+      id: '/_app/settings/admin/backups'
+      path: '/backups'
+      fullPath: '/settings/admin/backups'
+      preLoaderRoute: typeof AppSettingsAdminBackupsRouteImport
       parentRoute: typeof AppSettingsAdminRoute
     }
     '/_app/settings/admin/users': {
@@ -297,11 +354,13 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppSettingsAdminRouteChildren {
+  AppSettingsAdminBackupsRoute: typeof AppSettingsAdminBackupsRoute
   AppSettingsAdminUsersRoute: typeof AppSettingsAdminUsersRoute
   AppSettingsAdminIndexRoute: typeof AppSettingsAdminIndexRoute
 }
 
 const AppSettingsAdminRouteChildren: AppSettingsAdminRouteChildren = {
+  AppSettingsAdminBackupsRoute: AppSettingsAdminBackupsRoute,
   AppSettingsAdminUsersRoute: AppSettingsAdminUsersRoute,
   AppSettingsAdminIndexRoute: AppSettingsAdminIndexRoute,
 }
@@ -312,12 +371,16 @@ const AppSettingsAdminRouteWithChildren =
 interface AppSettingsRouteChildren {
   AppSettingsAccountRoute: typeof AppSettingsAccountRoute
   AppSettingsAdminRoute: typeof AppSettingsAdminRouteWithChildren
+  AppSettingsAppearanceRoute: typeof AppSettingsAppearanceRoute
+  AppSettingsHomeRoute: typeof AppSettingsHomeRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
 }
 
 const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsAccountRoute: AppSettingsAccountRoute,
   AppSettingsAdminRoute: AppSettingsAdminRouteWithChildren,
+  AppSettingsAppearanceRoute: AppSettingsAppearanceRoute,
+  AppSettingsHomeRoute: AppSettingsHomeRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
 }
 

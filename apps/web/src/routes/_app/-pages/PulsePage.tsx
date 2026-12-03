@@ -1,11 +1,14 @@
-import { HomeSummary } from '@/components/HomeSummary/HomeSummary';
 import { Page } from '@/components/Page/Page';
+import { Pulse } from '@/components/Pulse/Pulse';
+import { openTrackerDetail } from '@/components/TrackerDetail/TrackerDetail';
+import { useShowHomeFreshness } from '@/lib/userSettings';
 
-/** Pulse, the default page. Until it is built, the placeholder lists trackers and categories. */
+/** Pulse, the default page: the radar of what needs attention. */
 export default function PulsePage() {
+  const showHomeFreshness = useShowHomeFreshness();
   return (
     <Page title="Pulse">
-      <HomeSummary />
+      <Pulse showHomeFreshness={showHomeFreshness} onSelectTracker={openTrackerDetail} />
     </Page>
   );
 }

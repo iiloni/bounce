@@ -16,6 +16,9 @@ services:
       NODE_ENV: development
       # The container runs as the host UID, which may have no home directory in the image.
       HOME: /tmp
+      # Kept in the checkout, ignored by Git, for ./scripts/dev.sh backup.
+      BOUNCE_BACKUPS_DIR: /workspace/.backups
+      BOUNCE_UPDATE_BACKUPS: false
       BETTER_AUTH_URL: http://${BOUNCE_PUBLIC_HOST:-localhost}:${BOUNCE_PORT:-5173}
       TRUSTED_ORIGINS: http://${BOUNCE_PUBLIC_HOST:-localhost}:${BOUNCE_PORT:-5173},http://localhost:${BOUNCE_PORT:-5173},http://127.0.0.1:${BOUNCE_PORT:-5173}
       # Seeding and the E2E tests make accounts of their own.

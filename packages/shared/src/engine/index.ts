@@ -28,6 +28,7 @@ export {
   monthDayDate,
   partsOf,
   timeOfDaySchema,
+  timeZoneOffset,
   type Weekday,
   weekdayOf,
   weekdayOrdinalOf,

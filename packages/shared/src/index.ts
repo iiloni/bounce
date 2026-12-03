@@ -1,3 +1,4 @@
+export * from './backups';
 export * from './categories';
 export * from './colors';
 export * from './completions';
@@ -14,4 +15,5 @@ export * from './sync';
 export * from './tags';
 export * from './text';
 export * from './trackers';
+export * from './userSettings';
 export * from './users';

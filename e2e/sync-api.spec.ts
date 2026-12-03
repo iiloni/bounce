@@ -61,6 +61,11 @@ async function fill(request: APIRequestContext, account: TestAccount, name: stri
     timeZone: 'UTC',
     setOn: '2026-11-01',
   });
+  const settings = await request.patch('/api/user-settings', {
+    headers: account.headers,
+    data: { showHomeFreshness: false },
+  });
+  expect(settings.ok()).toBeTruthy();
 }
 
 const messages = z.array(
@@ -222,6 +227,16 @@ const COLUMNS = {
     'snoozed_until',
     'snoozed_for',
     'fired_at',
+    'created_at',
+    'updated_at',
+  ],
+  // The user's own, in no home.
+  userSettings: [
+    'user_id',
+    'show_home_freshness',
+    'sound',
+    'snooze_minutes',
+    'reminder_times',
     'created_at',
     'updated_at',
   ],

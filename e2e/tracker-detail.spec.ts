@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { choose, signUp, tracker } from './helpers';
+import { choose, openTrackers, signUp, tracker } from './helpers';
 
 /** A tracker's detail: beside the page where the screen splits, in a sheet on a phone. */
 const detail = (page: Page, name: string, isMobile: boolean) =>
@@ -99,6 +99,8 @@ test('Cancel leaves an edit for the detail, saving nothing, and Back from the pa
   await form.getByRole('button', { name: 'Next' }).click();
   await form.getByRole('button', { name: 'Create tracker' }).click();
   await expect(form).toBeHidden();
+  // Done today, it is Fresh, which Pulse keeps collapsed: Trackers lists it.
+  await openTrackers(page);
 
   const name = tracker(page, 'Bed sheets').getByRole('button', {
     name: 'Bed sheets',

@@ -9,8 +9,8 @@ Capacitor Android app from the same code.
 Read `docs/spec.md` before building a feature: it says what the product is and what is out
 of scope. Read `docs/decisions/` and `docs/data-model.md` before changing architecture. If a
 decision or the spec no longer holds, update it in the same change rather than working around
-it. Read `docs/sync.md` before adding or changing a synced collection, and `docs/android.md` before
-changing the Android app.
+it. Read `docs/sync.md` before adding or changing a synced collection, `docs/android.md` before
+changing the Android app, and `docs/branding.md` before changing artwork or accent colors.
 
 ## What exists
 
@@ -18,16 +18,27 @@ The stack, CI, accounts and offline sync, ported from Throw. The server has Bett
 bearer tokens, registration (`open` or `closed`), invite links, user administration, the protocol
 gate and the hidden home: signup makes the account, its `homes` row and its membership in one
 transaction (`auth.ts`). The web app has sign-in and sign-up, several accounts per device at
-`/u/<n>` with the switcher, and settings with an account page and an admin's users page.
+`/u/<n>` with the switcher, and Settings (`SettingsLayout`): Account, Appearance (the device's
+theme, `lib/theme.ts`, and Show Home Freshness %), Home (its time zone, `TimeZonePicker`) and the
+admin's Users. A desktop lists the pages beside the open one; a phone's dock picks between them
+(`SettingsTabPicker`).
 
-Seven collections sync: `homes`, whose time zone can be edited, `categories`, `tags`, `trackers`,
-`trackerTags`, `completions` and each user's own `reminders`. The server has the shape proxy and
+Eight collections sync: `homes`, whose time zone can be edited, `categories`, `tags`, `trackers`,
+`trackerTags`, `completions`, and each user's own `reminders` and `userSettings`. A user has no
+settings row until their first change, which `PATCH /api/user-settings` makes; until then
+`useUserSettings()` (`lib/userSettings.ts`) reads the defaults. The server has the shape proxy and
 their write routes; the device has a SQLite database and an outbox per account, and the sync
 indicator (`docs/sync.md`). The app is a PWA that opens offline and offers updates.
 
 The Android app is the same web app in a Capacitor shell (`docs/android.md`), with a native SQLite
-database, `/setup` for the server's address, and placeholder icons. It has no notifications, app
-updates or release builds.
+database and `/setup` for the server's address. It has no notifications, app updates or release
+builds.
+
+The brand is the owner's source package in `bounce-brand/` (`docs/branding.md`).
+`scripts/generate-brand-assets.mjs` makes every favicon, PWA icon, lockup and Android launcher and
+splash icon from it, for each channel, and `pnpm check` verifies them. `BrandLockup` shows the
+stable lockup in the app, and Appearance has dev and preview builds' app icon switcher
+(`AppIconPicker`, Android's `AppIconsPlugin`).
 
 The time engine is in `packages/shared/src/engine`: schedules, occurrences, windows, tracker
 state, completion targets, Home Freshness % and when a reminder rings (ADRs 0003 to 0007).
@@ -35,18 +46,24 @@ Completions are judged with it on both sides, by `lib/completions.ts` of the ser
 app.
 
 The app shell is Catch's (ADR 0008): a floating dock and a swipe pager (`MainPagePager`) between
-Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of a
-desktop (`SideDock`), and on a desktop a detail pane beside the page (`lib/splitView.ts`), which
+Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of
+a desktop (`SideDock`), and on a desktop a detail pane beside the page (`lib/splitView.ts`), which
 is a sheet on a phone. The dock has New tracker, which opens the tracker form (`TrackerForm`) on a
 page of its own, `/trackers/new`, one step at a time: a name, a schedule of either type and Last
 Done, then optional details, which are a category and tags that can be made in place, Duration and
-Energy, and the Timing & Severity panel. Tracker detail
-(`openTrackerDetail`) shows a tracker's status and dates, bounces it with Undo, edits it with the
-same form, on cards, on `/trackers/<id>/edit`, and deletes or restores it; it
-has a slot for the due-line meter, and shows notes only as plain text. Pulse, the default page, is a
-placeholder: the home's time zone, and the plainest lists that can complete, undo, delete and
-restore trackers, open their detail, and add, rename and delete categories. Trackers and Insights
-are empty states. Renaming and deleting tags have operations (`lib/tags.ts`) and no screen.
+Energy, and the Timing & Severity panel. Tracker detail (`openTrackerDetail`), opened from a
+tracker's name, shows its status and dates, bounces it with Undo, edits it with the same form, on
+cards, on `/trackers/<id>/edit`, and deletes or restores it; it has a slot for the due-line meter,
+and shows notes only as plain text. Pulse, the default page (`components/Pulse`), is the radar:
+Home Freshness %, Needs Bounce ranked by `compareNeedsBounce`, Coming Up and a collapsed Fresh, as
+cards with one-tap Bounce, an Undo toast and Add note (`lib/bounce.ts`; its words are in
+`lib/pulse.ts`). Home Freshness % is hidden when the user turns off Show Home Freshness %.
+`lib/clock.ts` gives Pulse the home's date, read on a tick, when the app comes back and at the
+home's midnight. Each card keeps the meter's slot, with a placeholder in it: the due-line meter is
+not built. Trackers holds a stand-in for the catalog: who is signed in, the home's time zone, and
+the plainest lists that complete, undo, delete and restore trackers, open their detail, and add,
+rename and delete categories. Insights is an empty state. Renaming and deleting tags have
+operations (`lib/tags.ts`) and no screen.
 
 Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` keeps each user's
 browser subscriptions, and `lib/push.ts` subscribes the device for every account signed in on it and
@@ -60,9 +77,16 @@ synced, and recomputes it (`lib/reminders.ts`) in the transaction of every write
 under the tracker's lock. `apps/server/src/reminders` is the scheduler, which rings them through
 Web Push.
 
+Server backups (ADR 0009, `docs/backups.md`) are Throw's: `apps/server/src/backups` makes, checks,
+schedules and restores `bounce-backup` archives of the whole database but its sessions, under
+`/api/admin/backups`, and the admin's Settings page Backups (`ServerBackups`) drives them. The image
+ships the Postgres client tools and `dist/backups/cli.mjs`, which `scripts/backup.sh` runs on a
+deployment's host. Startup backs up before migrations. A restore pauses the reminder scheduler, drops
+the cached push keys and works out every reminder again.
+
 The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of the collections,
-`completion_tombstones`, `push_subscriptions` and `push_keys`. There are no user settings and no
-search. Update this section as those land, rather than describing what is planned.
+`completion_tombstones`, `push_subscriptions` and `push_keys`. Nothing reads `sound`,
+`snoozeMinutes` or `reminderTimes` of the user settings yet, and there is no search. Update this section as those land, rather than describing what is planned.
 
 ## Layout
 
@@ -74,7 +98,8 @@ search. Update this section as those land, rather than describing what is planne
 | `packages/shared` | Zod schemas, types and pure helpers used by both apps. Exported as TypeScript source (no build step). |
 | `e2e` | Playwright tests that drive the real app against the dev stack. |
 | `scripts` | Development stacks, worktrees and the CI gate, with their tests. |
-| `docs` | The spec, decisions, data model, and the sync, Android, CI and review guides. |
+| `bounce-brand` | The brand source package: geometry, tokens, lettering and its own tools. Never edited by hand. |
+| `docs` | The spec, decisions, data model, and the sync, Android, backups, branding, CI and review guides. |
 
 ## Names
 
@@ -104,6 +129,8 @@ checkout's stack. Never hard-code container or project names.
 - `./scripts/dev.sh e2e <file> [--grep <pattern>]`: targeted Playwright tests
   against this worktree's stack. Select the affected specs or cases; see the E2E policy below.
 - `./scripts/dev.sh android [--static] [--usb]`: install Bounce Dev on a phone or emulator.
+- `./scripts/dev.sh backup <command>`: the server backup CLI against this stack, keeping backups
+  in the checkout's ignored `.backups/`.
 - `./scripts/dev.sh generate`: create a migration after editing `apps/server/src/db/schema.ts`.
   Commit the generated SQL, snapshot and journal.
 - `./scripts/dev.sh production-smoke`: build and boot a disposable production image, and use it
@@ -294,7 +321,8 @@ checkout's stack. Never hard-code container or project names.
   lists what is stored).
 - Style with Tailwind utilities and the tokens in `apps/web/src/styles.css`. Tokens already
   handle dark mode via `light-dark()`, so avoid `dark:` variants. The neutrals are Catch's and
-  Throw's; `--brand` is a neutral placeholder until Bounce has a brand.
+  Throw's; `--brand` is Bounce's cobalt (`docs/branding.md`), which a new accent must match in
+  contrast.
 - Design for touch first: no hover-only controls on mobile widths, and targets at least 44 px
   tall. The app draws edge to edge, so pad fixed UI with the `--safe-*` tokens.
 - Controls appear only when they are usable. Do not add UI that advertises capability.
@@ -322,7 +350,13 @@ a shared package: the apps release independently.
 - Development stacks run with `REGISTRATION: open`, because seeding and the E2E tests make
   accounts. Production is `closed`, which `production-smoke` covers.
 - Every route under `/api` except `/api/auth`, `/api/compatibility` and `/api/health` answers 426
-  without `X-Bounce-Protocol`, unknown routes included. Clients go through `compatibleFetch`.
+  without `X-Bounce-Protocol`, unknown routes included. Clients go through `compatibleFetch`. A
+  backup's download is the one other exception: a plain link, it carries a signed ticket instead.
+- While a backup restores, every `/api` route but `/api/health` answers 503 with `Retry-After`.
+  Server work that writes on its own, as the reminder scheduler does, must pause meanwhile.
+- A backup holds every table but `session`. A new table needs no change there, but one that holds
+  a credential belongs in `CREDENTIAL_TABLES` (`backups/postgres.ts`), and server state kept in
+  memory must be dropped after a restore, as `forgetVapidKeys` drops the push keys.
 - Completions change only through the two `lib/completions.ts`. The server's holds the tracker's row
   (`lockTracker`) for the whole write; a write that takes more locks goes category, trackers by id,
   then the rest, or it deadlocks.
@@ -367,6 +401,9 @@ a shared package: the apps release independently.
 - On Android a route that reads rows holds the launch screen (`holdsLaunchScreen`), and an overlay
   that is not in the URL closes on Back through `useBackHandler`.
 - `ResumeRepaint.java` is Throw's. Keep it a copy, so that its fixes carry over.
+- Favicons, PWA icons, lockups and Android launcher and splash PNGs are generated. Change
+  `bounce-brand/` and run `pnpm brand:generate` in the stack; `pnpm check` refuses hand edits and
+  any brand source whose hash is not in its manifest.
 
 ## Shipping and operating
 

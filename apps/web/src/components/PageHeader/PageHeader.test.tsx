@@ -10,6 +10,10 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { PageHeader } from './PageHeader';
 
+// The lockup measures its width and reads the theme, which jsdom does not provide.
+vi.mock('@/components/BrandLockup/BrandLockup', () => ({
+  BrandLockup: () => <img alt="Bounce" />,
+}));
 vi.mock('@/components/AccountSwitcher/AccountSwitcher', () => ({
   AccountSwitcher: () => <button type="button">Switch account</button>,
 }));
@@ -41,7 +45,7 @@ it('gives the title, sync status, Settings and the account', async () => {
   expect(screen.getByRole('status')).toHaveTextContent('Offline');
   expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
     'href',
-    '/settings/account',
+    '/settings/appearance',
   );
   expect(screen.getByRole('button', { name: 'Switch account' })).toBeInTheDocument();
   // Scrolling to the top is offered once the title has left for its corner.

@@ -184,6 +184,9 @@ case "$command" in
     seed)
         "${compose[@]}" exec -T -e "BOUNCE_SEED_PROFILE=${1:-demo}" app pnpm db:seed
         ;;
+    backup)
+        "${compose[@]}" exec -T app pnpm --silent --filter @bounce/server backup "$@"
+        ;;
     check)
         wait_for_turn check
         "${compose[@]}" exec -T app pnpm check
@@ -314,6 +317,7 @@ Usage: ./scripts/dev.sh <command>
   generate            Generate a migration from the Drizzle schema
   seed [demo|basic|none]
                       Re-run idempotent seeding
+  backup [args]       Server backup CLI against this worktree's database and .backups/
   check               Lint, typecheck, unit tests and build (in the container)
   production-smoke    Disposable production build and boot check
   test [args]         Unit tests (in the container)

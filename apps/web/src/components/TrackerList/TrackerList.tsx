@@ -18,7 +18,7 @@ import { deleteTracker, restoreTracker } from '@/lib/trackers';
 
 const none: Completion[] = [];
 
-/** A stand-in that shows trackers and completions syncing, until Pulse replaces it. */
+/** A stand-in that shows trackers and completions syncing, until the catalog replaces it. */
 export function TrackerList({ zone }: { zone: string }) {
   const { trackers, isLoading } = useTrackers();
   const { byTracker } = useCompletions();

@@ -8,9 +8,10 @@ import {
   disconnect,
   endSession,
   expectCategories,
-  expectHomeOf,
   expectStored,
   newSession,
+  openHomeOf,
+  openTrackers,
   renameCategory,
   SYNC_TIMEOUT,
   shapeRows,
@@ -33,7 +34,7 @@ test('what was synced is read offline, and what is written there arrives once', 
 
   const reconnect = await disconnect(context);
   await page.reload();
-  await expectHomeOf(page, account);
+  await openHomeOf(page, account);
   await expect(category(page, 'Kitchen')).toBeVisible();
 
   await addCategory(page, 'Garden');
@@ -72,7 +73,7 @@ test('a change is the device’s to keep before it is on screen', async ({ page,
   await page.close();
 
   const next = await context.newPage();
-  await next.goto('/');
+  await next.goto('/trackers');
   await expect(category(next, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await reconnect();
   await expectCategories(next, account, ['Kitchen']);
@@ -189,6 +190,7 @@ test('a connection that drops under an open page resumes without a reload', asyn
 
 test('rows keep arriving after something else answered for the server', async ({ page }) => {
   const account = await signUp(page);
+  await openTrackers(page);
   let answered = 0;
   // What a proxy in front of it says during a deploy, and then a captive portal.
   await page.route('**/api/shapes/**', async (route) => {
@@ -261,7 +263,7 @@ test('a tab carries on once another has signed the account in again', async ({ p
   const account = await signUp(page);
   const second = await context.newPage();
   await second.goto('/');
-  await expectHomeOf(second, account);
+  await openHomeOf(second, account);
   await endSession(page.request, account);
   const notice = (tab: Page) =>
     tab.getByRole('alert').filter({ hasText: 'Your session has ended.' });
@@ -298,7 +300,7 @@ test('an ended session keeps the queue until the same account signs in again', a
   await notice.getByRole('button', { name: 'Sign in again' }).click();
   await expect(page).toHaveURL(/\/login\?redirect=/, { timeout: APP_LOAD_TIMEOUT });
   await signIn(page, account);
-  await expectHomeOf(page, account);
+  await openHomeOf(page, account);
   await expect(category(page, 'Garden')).toBeVisible();
   // By itself, with the new session.
   await expect
@@ -322,7 +324,7 @@ test('two devices editing one category keep both fields, and the last edit of th
 
   const other = await browser.newContext({ storageState: await page.context().storageState() });
   const tablet = await other.newPage();
-  await tablet.goto('/');
+  await tablet.goto('/trackers');
   await expect(category(tablet, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
 
   // The first device renames it offline. Meanwhile the other gives it a color and a name.

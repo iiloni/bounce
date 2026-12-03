@@ -32,6 +32,16 @@ describe('pageTransition', () => {
     expect(pageTransition(at('/settings/account'), at('/settings/admin/users'))).toEqual([
       'forward',
     ]);
+    expect(pageTransition(at('/settings/home'), at('/settings/appearance'))).toEqual(['back']);
+  });
+
+  it('keeps a desktop’s list of settings pages still, changing only the page beside it', () => {
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query.includes('48rem'),
+    })) as unknown as typeof window.matchMedia;
+    expect(pageTransition(at('/settings/account'), at('/settings/home'))).toBe(false);
+    expect(pageTransition(at('/'), at('/settings/home'))).toEqual(['forward']);
+    expect(pageTransition(at('/settings/home'), at('/trackers'))).toEqual(['back']);
   });
 
   it('slides a tracker’s form in from any main page, and back out', () => {

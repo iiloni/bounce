@@ -5,9 +5,9 @@ import {
   trackerScheduleSchema,
 } from '@bounce/shared';
 import { and, asc, eq, sql } from 'drizzle-orm';
-import type { Transaction } from '../db/client';
+import type { Db, Transaction } from '../db/client';
 import { completions, homes, reminders, trackers } from '../db/schema';
-import { trackerIn } from './trackers';
+import { lockTracker, trackerIn } from './trackers';
 
 /**
  * When reminders ring (ADR 0007). `fire_at` is worked out again in the transaction of every write
@@ -85,10 +85,18 @@ export async function reminderContext(
   };
 }
 
-/** The ring a stored reminder waits for, keeping the one the scheduler already waits for. */
-export function ringOf(row: ReminderRow, context: ReminderContext | null, now: Date) {
+/**
+ * The ring a stored reminder waits for, keeping the one the scheduler already waits for unless
+ * told not to.
+ */
+export function ringOf(
+  row: ReminderRow,
+  context: ReminderContext | null,
+  now: Date,
+  { keepWaiting = true } = {},
+) {
   if (!context) return null;
-  return nextReminderRing(engineReminder(row), context, now, row.fireAt);
+  return nextReminderRing(engineReminder(row), context, now, keepWaiting ? row.fireAt : null);
 }
 
 const sameInstant = (a: Date | null, b: Date | null) =>
@@ -104,6 +112,7 @@ export async function rescheduleReminders(
   homeId: string,
   trackerId: string,
   now: Date,
+  { keepWaiting = true } = {},
 ) {
   const rows = await tx
     .select()
@@ -113,7 +122,7 @@ export async function rescheduleReminders(
   if (rows.length === 0) return;
   const context = await reminderContext(tx, homeId, trackerId);
   for (const row of rows) {
-    const fireAt = ringOf(row, context, now)?.at ?? null;
+    const fireAt = ringOf(row, context, now, { keepWaiting })?.at ?? null;
     if (sameInstant(fireAt, row.fireAt)) continue;
     await tx
       .update(reminders)
@@ -144,4 +153,24 @@ export async function rescheduleHome(tx: Transaction, homeId: string, now: Date)
     .where(eq(reminders.homeId, homeId))
     .orderBy(asc(reminders.trackerId));
   for (const { trackerId } of under) await rescheduleReminders(tx, homeId, trackerId, now);
+}
+
+/**
+ * Works out every reminder on the server again, after a restore. Its rows are as they were when
+ * the backup was made, and a ring they waited for then may have rung since, so a time that has
+ * passed is not kept: a restore loses a ring rather than repeating one, as the scheduler does
+ * (ADR 0007). Each tracker is held in its own transaction, as any write to it is. Ringing must be
+ * paused meanwhile (`pauseReminders`), and the server's routes are closed.
+ */
+export async function rescheduleEverything(database: Db, now: Date) {
+  const under = await database
+    .selectDistinct({ homeId: reminders.homeId, trackerId: reminders.trackerId })
+    .from(reminders)
+    .orderBy(asc(reminders.homeId), asc(reminders.trackerId));
+  for (const { homeId, trackerId } of under) {
+    await database.transaction(async (tx) => {
+      if (!(await lockTracker(tx, homeId, trackerId))) return;
+      await rescheduleReminders(tx, homeId, trackerId, now, { keepWaiting: false });
+    });
+  }
 }
