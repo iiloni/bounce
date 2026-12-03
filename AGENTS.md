@@ -54,10 +54,15 @@ Done, then optional details, which are a category and tags that can be made in p
 Energy, and the Timing & Severity panel. Tracker detail (`openTrackerDetail`), opened from a
 tracker's name, shows its status and dates, bounces it with Undo, edits it with the same form, on
 cards, on `/trackers/<id>/edit`, and deletes or restores it; it has a slot for the due-line meter,
-and shows notes only as plain text. Pulse, the default page (`components/Pulse`), is the radar:
+and shows notes only as plain text. Its history (`CompletionHistory`) is a month calendar of the
+days done and a log of each entry with its target, drift in words and note. Log past date and an
+entry's correction share one sheet (`CompletionSheet`): a date, an optional time of day and a note,
+and the entry's removal, whose Undo restores it (`restoreCompletion`). Undo in the detail is a line
+beside what made it, since the sheet is modal on a phone. Pulse, the default page (`components/Pulse`), is the radar:
 Home Freshness %, Needs Bounce ranked by `compareNeedsBounce`, Coming Up and a collapsed Fresh, as
 cards with one-tap Bounce, an Undo toast and Add note (`lib/bounce.ts`; its words are in
-`lib/pulse.ts`). Home Freshness % is hidden when the user turns off Show Home Freshness %.
+`lib/pulse.ts`), and Log past date from a card's menu or a long-press (`useLongPress`,
+`lib/longPress.ts`), also with an Undo toast. Home Freshness % is hidden when the user turns off Show Home Freshness %.
 `lib/clock.ts` gives Pulse the home's date, read on a tick, when the app comes back and at the
 home's midnight. Each card shows the due-line meter (`components/DueLineMeter`, its geometry,
 motion and words in `lib/meter.ts`), which the catalog and tracker detail can use as it is. After a

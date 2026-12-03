@@ -4,6 +4,11 @@ import { CalendarDays, RotateCcw, Trash2, Undo2 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { CategoryMark } from '@/components/CategoryPicker/CategoryPicker';
+import { CompletionHistory } from '@/components/CompletionHistory/CompletionHistory';
+import {
+  type CompletionRequest,
+  CompletionSheet,
+} from '@/components/CompletionSheet/CompletionSheet';
 import { Button } from '@/components/ui/button';
 import {
   completionsCollection,
@@ -12,7 +17,7 @@ import {
   useCompletions,
   useTrackers,
 } from '@/lib/collections';
-import { complete, removeCompletion } from '@/lib/completions';
+import { complete, type Removal, removeCompletion, restoreCompletion } from '@/lib/completions';
 import { feel } from '@/lib/feedback';
 import { haptics } from '@/lib/haptics';
 import { closeDetail, detailPane, showDetail } from '@/lib/splitView';
@@ -93,9 +98,16 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
     tracker.priority !== 'normal' && `${PRIORITY_NAMES[tracker.priority]} priority`,
   ].filter(Boolean);
 
-  // The last tap's outcome, with Undo, in the detail rather than a toast: a sheet on a phone is
+  // The last change's outcome, with Undo, in the detail rather than a toast: a sheet on a phone is
   // modal, and a toast outside it could be neither read nor reached.
-  const [last, setLast] = useState<{ id: string; message: string } | null>(null);
+  const [last, setLast] = useState<{
+    message: string;
+    undo: () => void;
+    /** Beside what made it: Bounce at the top, or the history. */
+    where: 'top' | 'history';
+  } | null>(null);
+  const [sheet, setSheet] = useState<CompletionRequest | null>(null);
+  const undoRemoval = (id: string) => () => removeCompletion(id);
 
   function bounce() {
     const id = complete(tracker.id);
@@ -109,13 +121,35 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
       outcome.kind === 'satisfiesNothing' && outcome.nextDueOn
         ? `Logged. ${shortDate(outcome.nextDueOn, today)} is still due.`
         : `${tracker.name} bounced.`;
-    setLast({ id, message });
+    setLast({
+      message,
+      // Quiet when there was nothing left to undo, such as a completion another device removed.
+      undo: () => {
+        if (removeCompletion(id)) feel('undo');
+      },
+      where: 'top',
+    });
   }
 
   function undo() {
-    // Quiet when there was nothing left to undo, such as a completion another device removed.
-    if (last && removeCompletion(last.id)) feel('undo');
+    last?.undo();
     setLast(null);
+  }
+
+  function logged(id: string, on: string) {
+    setLast({
+      message: `Logged ${shortDate(on, today)}.`,
+      undo: undoRemoval(id),
+      where: 'history',
+    });
+  }
+
+  function removed(removal: Removal) {
+    setLast({
+      message: `Removed the entry for ${shortDate(removal.completion.completedOn, today)}.`,
+      undo: () => restoreCompletion(removal),
+      where: 'history',
+    });
   }
 
   function edit() {
@@ -177,14 +211,7 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
         )}
       </div>
       <div aria-live="polite" className="-mt-3 empty:hidden">
-        {last && !deleted && (
-          <div className="flex min-h-11 items-center gap-2 rounded-xl bg-foreground/[0.05] pl-3 text-sm">
-            <p className="min-w-0 flex-1">{last.message}</p>
-            <Button variant="ghost" onClick={undo}>
-              Undo
-            </Button>
-          </div>
-        )}
+        {last?.where === 'top' && <UndoNotice message={last.message} onUndo={undo} />}
       </div>
 
       <dl className="flex flex-col divide-y divide-border/70 text-sm">
@@ -249,12 +276,41 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
         </section>
       )}
 
+      <CompletionHistory
+        completions={completions}
+        today={today}
+        dueOn={deleted ? null : state.dueOn}
+        onLogPast={() => {
+          haptics.selection();
+          setSheet({ kind: 'log', trackerId: tracker.id, trackerName: tracker.name });
+        }}
+        onEdit={(completionId) => setSheet({ kind: 'edit', completionId })}
+        notice={last?.where === 'history' && <UndoNotice message={last.message} onUndo={undo} />}
+      />
+      <CompletionSheet
+        request={sheet}
+        onClose={() => setSheet(null)}
+        onLogged={logged}
+        onRemoved={removed}
+      />
+
       {!deleted && (
         <Button variant="ghost" className="self-start text-destructive" onClick={remove}>
           <Trash2 aria-hidden />
           Delete tracker
         </Button>
       )}
+    </div>
+  );
+}
+
+function UndoNotice({ message, onUndo }: { message: string; onUndo: () => void }) {
+  return (
+    <div className="flex min-h-11 items-center gap-2 rounded-xl bg-foreground/[0.05] pl-3 text-sm">
+      <p className="min-w-0 flex-1">{message}</p>
+      <Button variant="ghost" onClick={onUndo}>
+        Undo
+      </Button>
     </div>
   );
 }

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   completions: [] as object[],
   complete: vi.fn(),
   removeCompletion: vi.fn(),
+  restoreCompletion: vi.fn(),
   deleteTracker: vi.fn(),
   restoreTracker: vi.fn(),
   toast: vi.fn(),
@@ -47,6 +48,32 @@ vi.mock('@/lib/collections', () => ({
 vi.mock('@/lib/completions', () => ({
   complete: mocks.complete,
   removeCompletion: mocks.removeCompletion,
+  restoreCompletion: mocks.restoreCompletion,
+}));
+vi.mock('@/components/CompletionSheet/CompletionSheet', () => ({
+  CompletionSheet: ({
+    request,
+    onLogged,
+    onRemoved,
+  }: {
+    request: { kind: string; completionId?: string } | null;
+    onLogged: (id: string, on: string) => void;
+    onRemoved: (removal: object) => void;
+  }) =>
+    request && (
+      <div role="dialog" aria-label={request.kind}>
+        {request.completionId}
+        <button type="button" onClick={() => onLogged('completion-past', '2026-11-30')}>
+          Log it
+        </button>
+        <button
+          type="button"
+          onClick={() => onRemoved({ completion: { completedOn: '2026-11-14' }, removed: {} })}
+        >
+          Remove entry
+        </button>
+      </div>
+    ),
 }));
 vi.mock('@/lib/trackers', () => ({
   deleteTracker: mocks.deleteTracker,
@@ -210,4 +237,32 @@ it('opens as the detail, named after the tracker as it is renamed, and closes on
   mocks.trackers = [];
   rerender(<TrackerDetail trackerId="tracker-1" />);
   expect(detailPane.get()).toBeNull();
+});
+
+it('shows its history, logs a past date and corrects an entry, each with Undo', () => {
+  mocks.completions = [
+    done('2026-11-14', { initial: true }),
+    done('2026-11-30', { dueOn: '2026-11-28', note: 'Spare set' }),
+  ];
+  render(<TrackerDetail trackerId="tracker-1" />);
+  const history = screen.getByRole('region', { name: 'History' });
+  expect(history).toHaveTextContent('Due Nov 28 · 2 days after due');
+  expect(history).toHaveTextContent('Spare set');
+  expect(history).toHaveTextContent('Last done, entered with the tracker');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Log past date' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Log it' }));
+  expect(screen.getByText('Logged Nov 30.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+  expect(mocks.removeCompletion).toHaveBeenCalledWith('completion-past');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Entry for Saturday, November 14, 2026' }));
+  expect(screen.getByRole('dialog', { name: 'edit' })).toHaveTextContent('completion-2026-11-14');
+  fireEvent.click(screen.getByRole('button', { name: 'Remove entry' }));
+  expect(screen.getByText('Removed the entry for Nov 14.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+  expect(mocks.restoreCompletion).toHaveBeenCalledWith({
+    completion: { completedOn: '2026-11-14' },
+    removed: {},
+  });
 });
