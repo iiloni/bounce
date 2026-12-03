@@ -4,8 +4,10 @@ import type {
   Notes,
   Priority,
   ReminderKind,
+  ReminderTimes,
   RemovedCompletion,
   ScheduleType,
+  SnoozeMinutes,
   TrackerSchedule,
 } from '@bounce/shared';
 import { sql } from 'drizzle-orm';
@@ -346,6 +348,27 @@ export const reminders = pgTable(
       END`,
     ),
   ],
+);
+
+/**
+ * A user's own settings, one row each, with the last write winning per field. Made by their first
+ * write, so a user without one has the defaults, which the columns start as.
+ */
+export const userSettings = pgTable(
+  'user_settings',
+  {
+    userId: text()
+      .primaryKey()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    showHomeFreshness: boolean().notNull().default(true),
+    sound: boolean().notNull().default(true),
+    snoozeMinutes: integer().$type<SnoozeMinutes>().notNull().default(30),
+    /** Null uses the app's defaults. */
+    reminderTimes: jsonb().$type<ReminderTimes>(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [check('user_settings_snooze_minutes', sql`${table.snoozeMinutes} IN (15, 30, 60)`)],
 );
 
 // Push (ADR 0007). Server state of each user's own, never synced.

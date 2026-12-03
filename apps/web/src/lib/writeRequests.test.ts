@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   categoryCreateRequest,
   categoryUpdateRequest,
@@ -12,6 +12,8 @@ import {
   trackerCreateRequest,
   trackerTagAddRequest,
   trackerUpdateRequest,
+  userSettingsCreateRequest,
+  userSettingsUpdateRequest,
 } from './writeRequests';
 
 const category = {
@@ -220,5 +222,34 @@ it('sends a snooze as one, with the due date it is for', () => {
   expect(reminderUpdateRequest(update(once, { snoozedUntil }))).toEqual({
     snoozedUntil,
     snoozedFor: null,
+  });
+});
+
+describe('user settings', () => {
+  const settings = {
+    userId: 'user-1',
+    showHomeFreshness: true,
+    sound: true,
+    snoozeMinutes: 30,
+    reminderTimes: null,
+    ...times,
+  };
+
+  it('are made with only the fields set otherwise than the defaults', () => {
+    expect(userSettingsCreateRequest({ ...settings, sound: false })).toEqual({ sound: false });
+    const reminderTimes = { morning: '07:00', afternoon: '13:00', evening: '18:00' };
+    expect(userSettingsCreateRequest({ ...settings, snoozeMinutes: 15, reminderTimes })).toEqual({
+      snoozeMinutes: 15,
+      reminderTimes,
+    });
+    // Another device's choices for the rest stand.
+    expect(userSettingsCreateRequest(settings)).toBeNull();
+  });
+
+  it('update only the fields that changed, and never whose they are', () => {
+    expect(userSettingsUpdateRequest({ showHomeFreshness: false })).toEqual({
+      showHomeFreshness: false,
+    });
+    expect(userSettingsUpdateRequest({ userId: 'user-2', updatedAt: times.updatedAt })).toBeNull();
   });
 });

@@ -157,7 +157,8 @@ export type Collection =
   | 'trackers'
   | 'trackerTags'
   | 'completions'
-  | 'reminders';
+  | 'reminders'
+  | 'userSettings';
 
 /** A collection's rows as a page shows them, unsent changes included. */
 export const shownRows = (page: Page, collection: Collection) =>
@@ -182,6 +183,10 @@ const parsers: Record<string, (value: string) => unknown> = {
   outsideWindow: (value) => value === 't',
   initial: (value) => value === 't',
   repeatDaily: (value) => value === 't' || value === 'true',
+  showHomeFreshness: (value) => value === 't' || value === 'true',
+  sound: (value) => value === 't' || value === 'true',
+  snoozeMinutes: Number,
+  reminderTimes: (value) => JSON.parse(value),
   leadDays: Number,
   daysBefore: Number,
   durationMinutes: Number,

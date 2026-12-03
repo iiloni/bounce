@@ -12,6 +12,7 @@ import {
   createReminderSchema,
   createTagSchema,
   createTrackerSchema,
+  DEFAULT_USER_SETTINGS,
   REMINDER_ONCE_FIELDS,
   REMINDER_SNOOZE_FIELDS,
   type UpdateCategory,
@@ -20,12 +21,15 @@ import {
   type UpdateReminder,
   type UpdateTag,
   type UpdateTracker,
+  type UpdateUserSettings,
   updateCategorySchema,
   updateCompletionSchema,
   updateHomeSchema,
   updateReminderSchema,
   updateTagSchema,
   updateTrackerSchema,
+  updateUserSettingsSchema,
+  userSettingsSchema,
 } from '@bounce/shared';
 import type { z } from 'zod';
 
@@ -103,3 +107,26 @@ export const reminderUpdateRequest = (update: Update): UpdateReminder | null =>
     ...asOne(REMINDER_ONCE_FIELDS, update),
     ...asOne(REMINDER_SNOOZE_FIELDS, update),
   });
+
+export const userSettingsUpdateRequest = (changes: object): UpdateUserSettings | null =>
+  changedFields(updateUserSettingsSchema, changes);
+
+/**
+ * A device makes the row only when it has none, so it believes every field is at its default:
+ * what it sends are the fields it set otherwise. The rest are left as the server has them, which
+ * another device may have changed.
+ */
+export const userSettingsCreateRequest = (settings: object): UpdateUserSettings | null => {
+  const row = userSettingsSchema.parse(settings);
+  return changedFields(
+    updateUserSettingsSchema,
+    Object.fromEntries(
+      Object.entries(row).filter(
+        ([field, value]) =>
+          field in DEFAULT_USER_SETTINGS &&
+          JSON.stringify(value) !==
+            JSON.stringify(DEFAULT_USER_SETTINGS[field as keyof typeof DEFAULT_USER_SETTINGS]),
+      ),
+    ),
+  );
+};

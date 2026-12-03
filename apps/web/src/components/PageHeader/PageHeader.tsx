@@ -186,7 +186,7 @@ function HeaderToolbar({ glass }: { glass: boolean }) {
       </span>
       <Hint label="Settings" side="bottom">
         <Link
-          to="/settings/account"
+          to="/settings/appearance"
           aria-label="Settings"
           className={cn(
             'relative flex size-11 items-center justify-center rounded-full outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',

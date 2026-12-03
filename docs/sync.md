@@ -121,4 +121,4 @@ Import `lib/collections` only from components the router loads lazily, never fro
   outbox, and the app does not open offline. Use `http://localhost:<port>` to try those.
 - Over HTTP, development polls shapes once a second, because long polls would use up the
   browser's six connections to the server. Production holds them open, so serve it over HTTP/2:
-  over HTTP/1.1 the seven shapes leave no connection, and a write waits up to 20 seconds for one.
+  over HTTP/1.1 the eight shapes leave no connection, and a write waits up to 20 seconds for one.

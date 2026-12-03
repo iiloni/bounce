@@ -35,7 +35,7 @@ test('signing in again returns to the page that was asked for', async ({ page })
   await page.getByLabel('Password').fill('password123');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/account$/);
-  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible({
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
 });

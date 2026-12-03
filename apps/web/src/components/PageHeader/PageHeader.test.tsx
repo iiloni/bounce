@@ -41,7 +41,7 @@ it('gives the title, sync status, Settings and the account', async () => {
   expect(screen.getByRole('status')).toHaveTextContent('Offline');
   expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
     'href',
-    '/settings/account',
+    '/settings/appearance',
   );
   expect(screen.getByRole('button', { name: 'Switch account' })).toBeInTheDocument();
   // Scrolling to the top is offered once the title has left for its corner.

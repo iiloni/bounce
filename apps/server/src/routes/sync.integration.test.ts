@@ -49,6 +49,7 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
       repeatDaily: false,
     };
     await expectTxid(request('reminders', { body: reminder, as }), 201);
+    await expectTxid(request('user-settings', { method: 'PATCH', body: { sound: false }, as }));
     return { ...own, tracker, reminder };
   }
 
@@ -251,6 +252,7 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
         ['POST', 'reminders', { ...adas.reminder, id: uuidv7() }],
         ['PATCH', `reminders/${adas.reminder.id}`, { time: '10:00' }],
         ['DELETE', `reminders/${adas.reminder.id}`, undefined],
+        ['PATCH', 'user-settings', { sound: true }],
       ];
       const everything = async () =>
         Promise.all(
@@ -266,7 +268,8 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
           request(path, { method, body: changes, ...options });
         expect((await write({})).status, path).toBe(401);
         expect((await write({ headers: { Authorization: 'Bearer nothing' } })).status).toBe(401);
-        expect((await write({ as: homeless })).status).toBe(404);
+        // A user's own settings need no home.
+        if (path !== 'user-settings') expect((await write({ as: homeless })).status).toBe(404);
         const outdated = { [API_PROTOCOL_HEADER]: '2' };
         expect((await write({ as: ada, headers: outdated })).status).toBe(426);
       }
@@ -275,7 +278,13 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
 
     it('deletes an account’s rows with its home, and nobody else’s', async () => {
       const leaving = await account('UTC');
-      const tables = [...Object.values(shapes).map(({ table }) => table), 'completion_tombstones'];
+      // A user's settings belong to no home, and go with the user (userSettings.integration).
+      const tables = [
+        ...Object.values(shapes)
+          .map(({ table }) => table)
+          .filter((table) => table !== 'user_settings'),
+        'completion_tombstones',
+      ];
       const count = async (as: TestAccount, table: string) => {
         const key = table === 'homes' ? 'id' : 'home_id';
         return (await sql`SELECT * FROM ${sql(table)} WHERE ${sql(key)}=${as.homeId}`).length;
@@ -316,14 +325,18 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
       await fill(ada);
       await fill(bob);
       for (const [name, shape] of Object.entries(shapes)) {
-        const key = shape.columns.includes('home_id') ? 'home_id' : 'id';
+        // A user's settings are their own, and in no home.
+        const own = shape.table === 'user_settings';
+        const key = own ? 'user_id' : shape.columns.includes('home_id') ? 'home_id' : 'id';
         for (const user of [ada, bob]) {
           const read = await sql.unsafe(
             `SELECT ${shape.columns.join(', ')} FROM ${shape.table} WHERE ${shape.where}`,
             [user.id],
           );
           expect(read.length, name).toBeGreaterThan(0);
-          expect(new Set(read.map((found) => found[key])), name).toEqual(new Set([user.homeId]));
+          expect(new Set(read.map((found) => found[key])), name).toEqual(
+            new Set([own ? user.id : user.homeId]),
+          );
         }
         const none = await sql.unsafe(`SELECT * FROM ${shape.table} WHERE ${shape.where}`, [
           'nobody',

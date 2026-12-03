@@ -21,8 +21,10 @@ slides away after 48 px of scrolling down and back after 48 px up (`lib/dockScro
 replace history, so Back leaves the app rather than cycling tabs. A horizontal swipe moves between
 the three pages with the finger (`MainPagePager`, `lib/pageSwipe.ts`), and so does a tab, on the
 same spring; the dock's indicator follows the pager's position. The page views live in
-`routes/_app/-pages`; the three file routes only choose the URL. On other pages (Settings) no tab
-is chosen and the button becomes Back to the last main page. The header is Catch's: a large
+`routes/_app/-pages`; the three file routes only choose the URL. On other pages no tab is chosen
+and the button becomes Back to the last main page. In Settings the tabs become Catch's picker of
+its pages (`SettingsTabPicker`), which a desktop lists beside the open page instead
+(`SettingsLayout`); moving between them replaces history, so Back leaves Settings in one step. The header is Catch's: a large
 centred title that becomes a glass pill in the top left once the page scrolls 20 px, with the sync
 indicator, Settings and the account at the top right, and the edge blurs (`PageBottomBlur`).
 

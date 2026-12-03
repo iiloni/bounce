@@ -1,4 +1,5 @@
 import { isTabPath } from './dockState';
+import { DESKTOP_QUERY } from './media';
 
 /**
  * The view transition types a navigation can take (styles.css draws them): `forward` and
@@ -14,32 +15,39 @@ const PAGE_ORDER: Record<string, number> = {
   '/': 0,
   '/trackers': 1,
   '/insights': 2,
-  '/settings/account': 3,
-  '/settings/admin/users': 3.1,
+  // Settings' pages in the order they are listed (`SETTINGS_PAGES`).
+  '/settings/appearance': 3,
+  '/settings/account': 3.1,
+  '/settings/home': 3.2,
+  '/settings/admin/users': 3.3,
 };
+
+const inSettings = (pathname: string) => pathname.startsWith('/settings/');
 
 function orderOf(pathname: string) {
   const path = pathname.length > 1 ? pathname.replace(/\/$/, '') : pathname;
   return PAGE_ORDER[path];
 }
 
-function reducedMotion() {
-  return (
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
+function matches(query: string) {
+  return typeof window.matchMedia === 'function' && window.matchMedia(query).matches;
 }
+
+const reducedMotion = () => matches('(prefers-reduced-motion: reduce)');
 
 /**
  * The view transition for a navigation, or false for none. The three main pages slide side
  * by side on the pager's own spring (`MainPagePager`), as a swipe moves them, except with
- * reduced motion, where the pager jumps and the transition's short cross-fade stands in. A
- * redirect (`/settings`) or a page with no place in the order changes in place.
+ * reduced motion, where the pager jumps and the transition's short cross-fade stands in. On a
+ * desktop, Settings' list of pages stays put while the page beside it changes in place, as do a
+ * redirect (`/settings`) and a page with no place in the order.
  */
 export function pageTransition(from: Location | undefined, to: Location): [PageTransition] | false {
   const before = from && orderOf(from.pathname);
   const after = orderOf(to.pathname);
   if (before === undefined || after === undefined || before === after) return false;
   if (from && isTabPath(from.pathname) && isTabPath(to.pathname) && !reducedMotion()) return false;
+  if (from && inSettings(from.pathname) && inSettings(to.pathname) && matches(DESKTOP_QUERY))
+    return false;
   return [after > before ? 'forward' : 'back'];
 }
