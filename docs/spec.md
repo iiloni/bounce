@@ -232,16 +232,16 @@ Pulse, the catalog and tracker detail share one due-line meter. It reads only `l
 
 | State | Meter |
 | --- | --- |
-| All but never logged | A rounded track that contains both fills, with a due line at the same x on every card, starting at 40%. |
-| Before due | A thin (4 px) lead-color fill ending at the due line. Its left edge moves right as `lead` falls. Full and faint when fresh. |
-| Due today | A diamond on the due line. |
-| Overdue | A thicker (8 px) severity fill growing right from the due line by `severity`. |
+| All but never logged | A rounded track that contains both fills, crossed by a thick due line at the same x on every card, 40% along. |
+| Before due | A thin (6 px) lead-color fill ending at the due line. Its left edge moves right as `lead` falls. Full and faint when fresh. |
+| Due today | Neither fill: the track is empty on both sides of the due line. |
+| Overdue | A thicker (12 px) severity fill, filling the track, growing right from the due line by `severity`. |
 | Missed | The severity fill, plus a crossed circle on the due line. Never grayed out. |
 | Never logged | A dashed, rounded track with no due line or fill. |
 
-**Reset.** On completion the severity retracts to the due line, then the lead side springs
-back to full and settles to faint. An on-time completion gets the same refill; a tap that
-satisfies nothing plays none. With reduced motion this is a short crossfade. The card holds its
+**Reset.** On completion the severity retracts to the due line, then the lead side fills back
+to full and settles to faint. Neither fill overshoots: a fill is a measure. An on-time completion
+gets the same refill; a tap that satisfies nothing plays none. With reduced motion this is a short crossfade. The card holds its
 place, already showing its new state, until the refill lands (or the crossfade ends), then moves to
 its new section. Home Freshness % rises at once.
 

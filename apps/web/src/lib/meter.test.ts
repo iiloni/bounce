@@ -6,6 +6,7 @@ import {
   LEAD_THICKNESS_PX,
   leadStrength,
   markerOf,
+  meterFollow,
   meterPhrase,
   resetHoldMs,
   resetMotion,
@@ -19,11 +20,11 @@ const TODAY = '2026-12-03';
 
 it('keeps its geometry in named constants: the due line at 40%, a thin and a thick fill', () => {
   expect(DUE_LINE).toBe(0.4);
-  expect(LEAD_THICKNESS_PX).toBe(4);
-  expect(SEVERITY_THICKNESS_PX).toBe(8);
+  expect(LEAD_THICKNESS_PX).toBe(6);
+  expect(SEVERITY_THICKNESS_PX).toBe(12);
 });
 
-it('marks due today with a diamond and a miss with a crossed circle, and nothing else', () => {
+it('marks a miss with a crossed circle, and nothing else', () => {
   const statuses: TrackerStatus[] = [
     'fresh',
     'comingUp',
@@ -32,7 +33,7 @@ it('marks due today with a diamond and a miss with a crossed circle, and nothing
     'missed',
     'neverLogged',
   ];
-  expect(statuses.map(markerOf)).toEqual([null, null, 'diamond', null, 'crossedCircle', null]);
+  expect(statuses.map(markerOf)).toEqual([null, null, null, null, 'crossedCircle', null]);
 });
 
 it('draws the lead side faint while fresh and full cobalt as it nears due', () => {
@@ -96,18 +97,23 @@ describe('the meter in words', () => {
 });
 
 describe('the reset', () => {
-  it('uses the shared springs, with no bounce while retracting to the due line', () => {
+  it('uses the shared springs with no bounce, so a fill never overshoots what it measures', () => {
     expect(resetMotion.retract).toMatchObject({
       type: 'spring',
       visualDuration: springs.snappy.visualDuration,
       bounce: 0,
     });
-    expect(resetMotion.refill).toBe(springs.bouncy);
+    expect(resetMotion.refill).toMatchObject({
+      type: 'spring',
+      visualDuration: springs.smooth.visualDuration,
+      bounce: 0,
+    });
+    expect(meterFollow).toBe(resetMotion.refill);
   });
 
   it('holds a card until the refill lands, or for the crossfade with reduced motion', () => {
     expect(resetHoldMs(false)).toBeCloseTo(
-      (springs.snappy.visualDuration + springs.bouncy.visualDuration) * 1000,
+      (springs.snappy.visualDuration + springs.smooth.visualDuration) * 1000,
     );
     expect(resetHoldMs(true)).toBe(resetMotion.crossfade.duration * 1000);
     expect(resetHoldMs(true)).toBeLessThan(resetHoldMs(false));

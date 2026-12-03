@@ -55,7 +55,7 @@ card's tint) and against the track on each, the lowest of each is:
 | `--severity-raised` | 3.69:1 | 5.12:1 |
 | `--severity-severe` (`--attention`) | 4.53:1 | 6.82:1 |
 
-The due line, markers and dashed track use `--muted-foreground` and `--foreground`. The track's
+The due line and the missed marker use `--foreground`, and the dashed track `--muted-foreground`. The track's
 own tint is only a guide. `e2e/pulse.spec.ts` measures every part as painted, in both schemes.
 
 The neutrals, glass, typography and motion stay

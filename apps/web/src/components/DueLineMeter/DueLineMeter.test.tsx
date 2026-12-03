@@ -53,14 +53,14 @@ describe('each state', () => {
   it('fills the lead side faint while fresh, ending at the due line at 40%', () => {
     const { meter, part } = show({ status: 'fresh', lead: 0.9 });
     expect(meter).toHaveAccessibleName('Meter: well before the due line');
-    expect(part('data-due-line')).toHaveStyle({ left: '40%' });
+    expect(part('data-due-line')).toHaveStyle({ left: '40%', width: '4px' });
     expect(part('data-meter-track')).toHaveAttribute('data-meter-track', 'contained');
-    expect(part('data-meter-track')).toHaveStyle({ height: '8px' });
+    expect(part('data-meter-track')).toHaveStyle({ height: '12px' });
     expect(part('data-meter-track')).toHaveClass('rounded-full', 'overflow-hidden');
     const lead = part('data-meter-lead');
-    expect(lead).toHaveStyle({ height: '4px' });
+    expect(lead).toHaveStyle({ height: '6px' });
     expect(lead).toHaveClass('rounded-full');
-    expect(lead?.parentElement).toHaveStyle({ width: 'calc(40% - 2px)' });
+    expect(lead?.parentElement).toHaveStyle({ width: 'calc(40% - 3px)' });
     expect(leadOf(lead)).toBeCloseTo(0.9);
     expect(part('data-meter-lead-full')).toHaveStyle({ opacity: '0' });
     expect(severityOf(part('data-meter-severity'))).toBe(0);
@@ -74,11 +74,11 @@ describe('each state', () => {
     expect(part('data-meter-lead-full')).toHaveStyle({ opacity: '1' });
   });
 
-  it('puts a diamond on the due line on the due date', () => {
+  it('leaves both sides of the due line empty on the due date', () => {
     const { meter, part } = show({ status: 'dueToday' });
     expect(meter).toHaveAccessibleName('Meter: at the due line');
-    expect(part('data-marker')).toHaveAttribute('data-marker', 'diamond');
-    expect(part('data-marker')).toHaveStyle({ left: '40%' });
+    expect(part('data-marker')).toBeNull();
+    expect(severityOf(part('data-meter-severity'))).toBe(0);
     expect(leadOf(part('data-meter-lead'))).toBe(0);
   });
 

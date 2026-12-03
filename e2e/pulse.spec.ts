@@ -309,7 +309,9 @@ for (const theme of ['light', 'dark'] as const) {
     // Shape, side and thickness tell the states apart, not color alone.
     const part = (name: string, selector: string) => meterOf(page, name).locator(selector);
     const height = async (locator: Locator) => (await locator.boundingBox())?.height;
-    await expect(part('Bins', '[data-marker="diamond"]')).toBeVisible();
+    await expect(part('Bins', '[data-marker]')).toHaveCount(0);
+    const width = async (locator: Locator) => (await locator.boundingBox())?.width;
+    expect(await width(part('Trash', '[data-due-line]'))).toBeCloseTo(4, 0);
     await expect(part('Bin day', '[data-marker="crossedCircle"]')).toBeVisible();
     await expect(part('Gutters', '[data-meter-track="dashed"]')).toBeVisible();
     await expect(part('Gutters', '[data-due-line]')).toHaveCount(0);
@@ -320,9 +322,9 @@ for (const theme of ['light', 'dark'] as const) {
       4,
     );
     expect(await rounded(part('Gutters', '[data-meter-track="dashed"]'))).toBeGreaterThanOrEqual(4);
-    expect(await height(part('Fridge', '[data-meter-track="contained"]'))).toBeCloseTo(8, 0);
-    expect(await height(part('Fridge', '[data-meter-lead]'))).toBeCloseTo(4, 0);
-    expect(await height(part('Bed sheets', '[data-meter-severity]'))).toBeCloseTo(8, 0);
+    expect(await height(part('Fridge', '[data-meter-track="contained"]'))).toBeCloseTo(12, 0);
+    expect(await height(part('Fridge', '[data-meter-lead]'))).toBeCloseTo(6, 0);
+    expect(await height(part('Bed sheets', '[data-meter-severity]'))).toBeCloseTo(12, 0);
     await expect(part('Trash', '[data-meter-severity]')).toHaveAttribute('data-tone', 'severe');
     await expect(part('Windows', '[data-meter-severity]')).toHaveAttribute('data-tone', 'calm');
     await expect(meterOf(page, 'Trash')).toHaveAccessibleName(/^Meter: .*past the due line$/);
@@ -344,7 +346,6 @@ for (const theme of ['light', 'dark'] as const) {
       ['Windows', '[data-meter-severity]', 'backgroundColor'],
       ['Bin day', '[data-meter-severity]', 'backgroundColor'],
       ['Bin day', '[data-marker]', 'color'],
-      ['Bins', '[data-marker]', 'color'],
       ['Bins', '[data-due-line]', 'backgroundColor'],
       ['Vacuum', '[data-due-line]', 'backgroundColor'],
       ['Gutters', '[data-meter-track="dashed"]', 'borderTopColor'],

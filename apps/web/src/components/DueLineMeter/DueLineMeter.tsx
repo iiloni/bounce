@@ -11,6 +11,7 @@ import {
 import { memo, useEffect, useRef, useState } from 'react';
 import {
   DUE_LINE,
+  DUE_LINE_WIDTH_PX,
   LEAD_THICKNESS_PX,
   leadStrength,
   METER_HEIGHT_PX,
@@ -118,8 +119,8 @@ function MeterBody({
       <Track tone={tone} lead={lead} strong={strong} severity={severity} dueLine={dueLine} />
       <span
         data-due-line
-        className="absolute inset-y-0 w-px -translate-x-1/2 bg-muted-foreground"
-        style={{ left: dueLine }}
+        className="absolute inset-y-0 -translate-x-1/2 rounded-full bg-foreground"
+        style={{ left: dueLine, width: DUE_LINE_WIDTH_PX }}
       />
       {marker && <Marker kind={marker} left={dueLine} />}
     </>
@@ -148,7 +149,7 @@ function Track({
       className="absolute inset-x-0 top-1/2 -translate-y-1/2 overflow-hidden rounded-full bg-meter-track"
       style={{ height: TRACK_HEIGHT_PX }}
     >
-      {/* Each side clips its fill at the due line, and a refill's overshoot at the track's start. */}
+      {/* Each side clips its fill at the due line. */}
       <div
         className="absolute inset-y-0 overflow-hidden"
         style={{ left: LEAD_INSET_PX, width: `calc(${dueLine} - ${LEAD_INSET_PX}px)` }}
@@ -182,34 +183,30 @@ function Track({
   );
 }
 
-/** Due today's diamond and a miss's crossed circle, centred on the due line. */
-function Marker({ kind, left }: { kind: 'diamond' | 'crossedCircle'; left: string }) {
-  const size = METER_HEIGHT_PX;
+/** The size of a miss's crossed circle, a little inside the meter's height. */
+const CROSSED_CIRCLE_PX = 16;
+
+/** A miss's crossed circle, centred on the due line. */
+function Marker({ kind, left }: { kind: 'crossedCircle'; left: string }) {
   return (
     <svg
       data-marker={kind}
       aria-hidden
       viewBox="0 0 12 12"
-      width={size}
-      height={size}
-      className="absolute top-0 -translate-x-1/2 overflow-visible text-foreground"
+      width={CROSSED_CIRCLE_PX}
+      height={CROSSED_CIRCLE_PX}
+      className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 overflow-visible text-foreground"
       style={{ left }}
     >
-      {kind === 'diamond' ? (
-        <path d="M6 0.5 11.5 6 6 11.5 0.5 6Z" fill="currentColor" />
-      ) : (
-        <>
-          <circle
-            cx="6"
-            cy="6"
-            r="5.25"
-            fill="var(--meter-surface, var(--card))"
-            stroke="currentColor"
-            strokeWidth="1.5"
-          />
-          <path d="M2.3 9.7 9.7 2.3" stroke="currentColor" strokeWidth="1.5" />
-        </>
-      )}
+      <circle
+        cx="6"
+        cy="6"
+        r="5.25"
+        fill="var(--meter-surface, var(--card))"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+      <path d="M2.3 9.7 9.7 2.3" stroke="currentColor" strokeWidth="1.5" />
     </svg>
   );
 }
