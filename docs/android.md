@@ -65,6 +65,8 @@ opens the project in Android Studio. CI compiles and unit-tests all three debug 
   `lib/localRows.ts`). Other pages let go at once.
 - **Keyboard and bars.** The WebView draws edge to edge and never resizes. `KeyboardInsets` reports
   the insets, as `--keyboard` and the `--safe-*` tokens.
+- **Feedback.** `HapticFeedback` plays the device's tuned haptics. The WebView's sounds play at
+  media volume, which silent and vibrate leave on, so `lib/sound.ts` asks `RingerMode` first.
 - **Back.** Closes the newest overlay, then goes back, then leaves the app open in the background.
   An overlay registers with `useBackHandler` (`lib/backButton.ts`).
 - **Resume.** `ResumeRepaint` makes the WebView draw again after the app returns from the

@@ -9,12 +9,16 @@ const HapticFeedback = registerPlugin<{ perform(options: { effect: Effect }): Pr
 
 const native = Capacitor.isNativePlatform();
 
-function perform(effect: Effect) {
-  if (native) void HapticFeedback.perform({ effect }).catch(() => {});
-  // A browser has only raw vibration, which Android Chrome honours only once the page has been
-  // tapped; before that it blocks each call with a console warning.
-  else if (navigator.userActivation?.hasBeenActive ?? true)
-    navigator.vibrate?.(effect === 'medium' ? 12 : effect === 'success' ? 14 : 8);
+function perform(effect: Effect, vibration?: number | number[]) {
+  try {
+    if (native) void HapticFeedback.perform({ effect }).catch(() => {});
+    // A browser has only raw vibration, which Android Chrome honours only once the page has been
+    // tapped; before that it blocks each call with a console warning.
+    else if (navigator.userActivation?.hasBeenActive ?? true)
+      navigator.vibrate?.(vibration ?? (effect === 'medium' ? 12 : effect === 'success' ? 14 : 8));
+  } catch {
+    // Feedback is polish: a browser that refuses it must not stop what the tap did.
+  }
 }
 
 /**
@@ -34,4 +38,10 @@ export const haptics = {
   threshold: () => perform('threshold'),
   /** Something destructive, such as removing for good. */
   warning: () => perform('warning'),
+  /** A Bounce that satisfies an occurrence: the device's confirmation. */
+  bounce: () => perform('success'),
+  /** A tap that is logged but satisfies nothing, such as one before a calendar window. */
+  logged: () => perform('light'),
+  /** An Undo takes a Bounce back: the lightest tick, twice on the web to tell it apart. */
+  undo: () => perform('tick', [4, 50, 4]),
 };
