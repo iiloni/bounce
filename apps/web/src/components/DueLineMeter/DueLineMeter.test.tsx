@@ -38,31 +38,39 @@ function show(props: Shown) {
   return { ...view, meter, part };
 }
 
-/** The scale motion has put on an element, from its transform. */
-function scaleOf(element: HTMLElement | null) {
-  const transform = element?.style.transform ?? '';
-  if (transform === '' || transform === 'none') return 1;
-  const match = /scaleX\(([-\d.e]+)\)/.exec(transform);
-  return match ? Number(match[1]) : 1;
+/** How far motion has slid an element across, as a fraction of its width, from its transform. */
+function slideOf(element: Element | null) {
+  const transform = element instanceof HTMLElement ? element.style.transform : '';
+  const match = /translateX\(([-\d.e]+)%\)/.exec(transform);
+  return match ? Number(match[1]) / 100 : 0;
 }
+
+/** How much of a fill shows: the lead slides out to the left, the severity to the right. */
+const leadOf = (element: Element | null) => 1 - slideOf(element);
+const severityOf = (element: Element | null) => 1 + slideOf(element);
 
 describe('each state', () => {
   it('fills the lead side faint while fresh, ending at the due line at 40%', () => {
     const { meter, part } = show({ status: 'fresh', lead: 0.9 });
     expect(meter).toHaveAccessibleName('Meter: well before the due line');
     expect(part('data-due-line')).toHaveStyle({ left: '40%' });
+    expect(part('data-meter-track')).toHaveAttribute('data-meter-track', 'contained');
+    expect(part('data-meter-track')).toHaveStyle({ height: '8px' });
+    expect(part('data-meter-track')).toHaveClass('rounded-full', 'overflow-hidden');
     const lead = part('data-meter-lead');
-    expect(lead).toHaveStyle({ width: '40%', height: '4px' });
-    expect(scaleOf(lead)).toBeCloseTo(0.9);
+    expect(lead).toHaveStyle({ height: '4px' });
+    expect(lead).toHaveClass('rounded-full');
+    expect(lead?.parentElement).toHaveStyle({ width: 'calc(40% - 2px)' });
+    expect(leadOf(lead)).toBeCloseTo(0.9);
     expect(part('data-meter-lead-full')).toHaveStyle({ opacity: '0' });
-    expect(scaleOf(part('data-meter-severity'))).toBe(0);
+    expect(severityOf(part('data-meter-severity'))).toBe(0);
     expect(part('data-marker')).toBeNull();
   });
 
   it('draws the lead side in full cobalt as it falls toward due', () => {
     const { meter, part } = show({ status: 'comingUp', lead: 0.3 });
     expect(meter).toHaveAccessibleName('Meter: nearing the due line');
-    expect(scaleOf(part('data-meter-lead'))).toBeCloseTo(0.3);
+    expect(leadOf(part('data-meter-lead'))).toBeCloseTo(0.3);
     expect(part('data-meter-lead-full')).toHaveStyle({ opacity: '1' });
   });
 
@@ -71,15 +79,16 @@ describe('each state', () => {
     expect(meter).toHaveAccessibleName('Meter: at the due line');
     expect(part('data-marker')).toHaveAttribute('data-marker', 'diamond');
     expect(part('data-marker')).toHaveStyle({ left: '40%' });
-    expect(scaleOf(part('data-meter-lead'))).toBe(0);
+    expect(leadOf(part('data-meter-lead'))).toBe(0);
   });
 
   it('grows a thick severity fill right from the due line when overdue', () => {
     const { meter, part } = show({ status: 'overdue', severity: 0.5 });
     expect(meter).toHaveAccessibleName('Meter: past the due line');
     const fill = part('data-meter-severity');
-    expect(fill).toHaveStyle({ left: '40%', width: '60%', height: '8px' });
-    expect(scaleOf(fill)).toBeCloseTo(0.5);
+    expect(fill).toHaveClass('rounded-full', 'inset-0');
+    expect(part('data-meter-severity-side')).toHaveStyle({ left: '40%' });
+    expect(severityOf(fill)).toBeCloseTo(0.5);
     expect(fill).toHaveAttribute('data-tone', 'raised');
     expect(part('data-marker')).toBeNull();
   });
@@ -88,7 +97,7 @@ describe('each state', () => {
     const { meter, part } = show({ status: 'missed', severity: 0.9 });
     expect(meter).toHaveAccessibleName('Meter: occurrence missed, well past the due line');
     expect(part('data-marker')).toHaveAttribute('data-marker', 'crossedCircle');
-    expect(scaleOf(part('data-meter-severity'))).toBeCloseTo(0.9);
+    expect(severityOf(part('data-meter-severity'))).toBeCloseTo(0.9);
     expect(part('data-meter-severity')).toHaveAttribute('data-tone', 'severe');
   });
 
@@ -129,13 +138,13 @@ describe('the reset', () => {
     // The lead side waits for the retract, though the new state came with the reset's start.
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(meter.dataset.reset).toBe('retract');
-    expect(scaleOf(part('data-meter-lead'))).toBeLessThan(0.01);
+    expect(leadOf(part('data-meter-lead'))).toBeLessThan(0.01);
     await waitFor(() => expect(meter.dataset.reset).toBeUndefined(), { timeout: 4000 });
     observer.disconnect();
 
     expect(steps).toEqual(['retract', 'refill', 'settle']);
-    expect(scaleOf(part('data-meter-severity'))).toBe(0);
-    expect(scaleOf(part('data-meter-lead'))).toBeCloseTo(1);
+    expect(severityOf(part('data-meter-severity'))).toBe(0);
+    expect(leadOf(part('data-meter-lead'))).toBeCloseTo(1);
     expect(part('data-meter-lead-full')).toHaveStyle({ opacity: '0' });
   });
 
@@ -171,7 +180,7 @@ describe('the reset', () => {
     await waitFor(() => expect(meter.querySelector('[data-meter-fading]')).toBeNull());
     expect(meter.dataset.reset).toBeUndefined();
     // The new state is drawn at once, with no spring.
-    expect(scaleOf(meter.querySelector('[data-meter-lead]'))).toBe(1);
+    expect(leadOf(meter.querySelector('[data-meter-lead]'))).toBe(1);
   });
 
   it('jumps without a crossfade under reduced motion when it is not a reset', async () => {
@@ -182,7 +191,7 @@ describe('the reset', () => {
     expect(meter.dataset.reset).toBeUndefined();
     // Motion draws a changed style on its next frame.
     await waitFor(() =>
-      expect(scaleOf(meter.querySelector('[data-meter-severity]'))).toBeCloseTo(0.6),
+      expect(severityOf(meter.querySelector('[data-meter-severity]'))).toBeCloseTo(0.6),
     );
   });
 });

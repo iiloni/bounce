@@ -43,19 +43,20 @@ the page background, and 5.10:1 and 6.82:1 on a severe card's tint.
 The due-line meter's colors are tokens in the same file. The lead fill is `--brand`; fresh's faint
 fill is a lighter cobalt rather than a lower opacity, so it still clears 3:1. The severity ramp
 gains contrast against the surface as it rises, darker on light and lighter on dark, and its
-strongest step is `--attention`, kept for severe cards. On the surfaces a meter is drawn on (a card,
-Coming Up's translucent card, Fresh's cards on the page background, a severe card's tint), the
-lowest of each is:
+strongest step is `--attention`, kept for severe cards. The fills sit in a rounded track,
+`--meter-track`: a light tint on light and a darker well on dark. Against the surfaces a meter is
+drawn on (a card, Coming Up's translucent card, Fresh's cards on the page background, a severe
+card's tint) and against the track on each, the lowest of each is:
 
 | Meter color | Light | Dark |
 | --- | --- | --- |
-| `--meter-lead-faint` | 3.30:1 | 3.30:1 |
-| `--severity-calm` | 3.37:1 | 3.80:1 |
-| `--severity-raised` | 4.14:1 | 5.12:1 |
-| `--severity-severe` (`--attention`) | 5.08:1 | 6.82:1 |
+| `--meter-lead-faint` | 3.19:1 | 3.30:1 |
+| `--severity-calm` | 3.25:1 | 3.80:1 |
+| `--severity-raised` | 3.69:1 | 5.12:1 |
+| `--severity-severe` (`--attention`) | 4.53:1 | 6.82:1 |
 
-The due line, markers and dashed track use `--muted-foreground` and `--foreground`. The hairline
-track is only a guide. `e2e/pulse.spec.ts` measures every part as painted, in both schemes.
+The due line, markers and dashed track use `--muted-foreground` and `--foreground`. The track's
+own tint is only a guide. `e2e/pulse.spec.ts` measures every part as painted, in both schemes.
 
 The neutrals, glass, typography and motion stay
 Catch's and Throw's. The install manifest's theme color is the light `--brand`; the browser's

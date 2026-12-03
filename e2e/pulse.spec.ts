@@ -86,7 +86,7 @@ const meterOf = (page: Page, name: string) => tracker(page, name).locator('[data
 
 /**
  * The contrast of a meter part's color against the card it is drawn on, as painted: the page,
- * then the card's own fill over it, then the part over both.
+ * then the card's own fill over it, then the meter's track, then the part over them.
  */
 function paintedContrast(part: Locator, property: 'backgroundColor' | 'borderTopColor' | 'color') {
   return part.evaluate((element, property) => {
@@ -108,9 +108,17 @@ function paintedContrast(part: Locator, property: 'backgroundColor' | 'borderTop
     const page = getComputedStyle(document.body).backgroundColor;
     const surface = getComputedStyle(card).backgroundColor;
     const ink = getComputedStyle(element)[property];
-    const back = paint(page, surface);
-    const front = paint(page, surface, ink);
-    return (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05);
+    // A part on the meter's track is measured against the track's tint too, and the lower counts.
+    const track = element.closest('[data-meter]')?.querySelector('[data-meter-track="contained"]');
+    const backs = [[page, surface]];
+    if (track) backs.push([page, surface, getComputedStyle(track).backgroundColor]);
+    return Math.min(
+      ...backs.map((colors) => {
+        const back = paint(...colors);
+        const front = paint(...colors, ink);
+        return (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05);
+      }),
+    );
   }, property);
 }
 
@@ -300,11 +308,19 @@ for (const theme of ['light', 'dark'] as const) {
 
     // Shape, side and thickness tell the states apart, not color alone.
     const part = (name: string, selector: string) => meterOf(page, name).locator(selector);
+    const height = async (locator: Locator) => (await locator.boundingBox())?.height;
     await expect(part('Bins', '[data-marker="diamond"]')).toBeVisible();
     await expect(part('Bin day', '[data-marker="crossedCircle"]')).toBeVisible();
     await expect(part('Gutters', '[data-meter-track="dashed"]')).toBeVisible();
     await expect(part('Gutters', '[data-due-line]')).toHaveCount(0);
-    const height = async (locator: Locator) => (await locator.boundingBox())?.height;
+    // A rounded track contains both fills, and the dashed one keeps its shape.
+    const rounded = (locator: Locator) =>
+      locator.evaluate((element) => Number.parseFloat(getComputedStyle(element).borderRadius));
+    expect(await rounded(part('Fridge', '[data-meter-track="contained"]'))).toBeGreaterThanOrEqual(
+      4,
+    );
+    expect(await rounded(part('Gutters', '[data-meter-track="dashed"]'))).toBeGreaterThanOrEqual(4);
+    expect(await height(part('Fridge', '[data-meter-track="contained"]'))).toBeCloseTo(8, 0);
     expect(await height(part('Fridge', '[data-meter-lead]'))).toBeCloseTo(4, 0);
     expect(await height(part('Bed sheets', '[data-meter-severity]'))).toBeCloseTo(8, 0);
     await expect(part('Trash', '[data-meter-severity]')).toHaveAttribute('data-tone', 'severe');

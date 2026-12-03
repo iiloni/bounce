@@ -6,6 +6,7 @@ import {
   type Transition,
   useMotionValue,
   useReducedMotion,
+  useTransform,
 } from 'motion/react';
 import { memo, useEffect, useRef, useState } from 'react';
 import {
@@ -18,8 +19,8 @@ import {
   meterFollow,
   meterPhrase,
   resetMotion,
-  SEVERITY_THICKNESS_PX,
   severityTone,
+  TRACK_HEIGHT_PX,
 } from '@/lib/meter';
 import type { Emphasis } from '@/lib/pulse';
 import { cn } from '@/lib/utils';
@@ -40,8 +41,8 @@ type ResetStep = 'retract' | 'refill' | 'settle' | 'crossfade';
 
 /**
  * The due-line meter that Pulse, the catalog and tracker detail share (docs/spec.md, The
- * indicator): a hairline track with the due line at the same x on every card, the lead side
- * before it and the severity side after it. It reads only the engine's `lead`, `severity` and
+ * indicator): a rounded track with the due line at the same x on every card, the lead fill
+ * before it and the severity fill after it. It reads only the engine's `lead`, `severity` and
  * `status`, and the tracker's priority for how loud the severity side is.
  */
 export const DueLineMeter = memo(function DueLineMeter({ className, ...props }: DueLineMeterProps) {
@@ -68,6 +69,25 @@ const tones: Record<Emphasis, string> = {
   severe: 'bg-severity-severe',
 };
 
+type Amount = number | MotionValue<number>;
+
+/** The lead's inset at the track's start, so its rounded end sits concentric in the track's. */
+const LEAD_INSET_PX = (TRACK_HEIGHT_PX - LEAD_THICKNESS_PX) / 2;
+
+/** How far each fill is slid out of its side of the track, from how much of it shows. */
+const leadOffset = (lead: number) => `${(1 - lead) * 100}%`;
+const severityOffset = (severity: number) => `${(severity - 1) * 100}%`;
+
+/**
+ * A fill's offset. Fills slide in and out of their side of the track rather than scale, so their
+ * rounded ends keep their shape at every length, and the movement stays a transform.
+ */
+function useSlide(amount: Amount, offset: (value: number) => string) {
+  const idle = useMotionValue(0);
+  const slid = useTransform(typeof amount === 'number' ? idle : amount, offset);
+  return typeof amount === 'number' ? offset(amount) : slid;
+}
+
 /** The meter as drawn, from numbers or from the motion values that animate them. */
 function MeterBody({
   status,
@@ -78,15 +98,16 @@ function MeterBody({
 }: {
   status: DueLineMeterProps['status'];
   tone: Emphasis;
-  lead: number | MotionValue<number>;
-  strong: number | MotionValue<number>;
-  severity: number | MotionValue<number>;
+  lead: Amount;
+  strong: Amount;
+  severity: Amount;
 }) {
   if (status === 'neverLogged') {
     return (
       <span
         data-meter-track="dashed"
-        className="absolute inset-x-0 top-1/2 -translate-y-1/2 border-muted-foreground border-t border-dashed"
+        className="absolute inset-x-0 top-1/2 -translate-y-1/2 rounded-full border border-muted-foreground border-dashed"
+        style={{ height: TRACK_HEIGHT_PX }}
       />
     );
   }
@@ -94,22 +115,48 @@ function MeterBody({
   const dueLine = `${DUE_LINE * 100}%`;
   return (
     <>
+      <Track tone={tone} lead={lead} strong={strong} severity={severity} dueLine={dueLine} />
       <span
-        data-meter-track="hairline"
-        className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-meter-track"
+        data-due-line
+        className="absolute inset-y-0 w-px -translate-x-1/2 bg-muted-foreground"
+        style={{ left: dueLine }}
       />
-      {/* A refill's overshoot is clipped at the track's end, so it lands and rebounds. */}
-      <div className="absolute inset-0 overflow-hidden">
+      {marker && <Marker kind={marker} left={dueLine} />}
+    </>
+  );
+}
+
+/** The rounded track, with the lead fill on its side of the due line and the severity on the other. */
+function Track({
+  tone,
+  lead,
+  strong,
+  severity,
+  dueLine,
+}: {
+  tone: Emphasis;
+  lead: Amount;
+  strong: Amount;
+  severity: Amount;
+  dueLine: string;
+}) {
+  const leadX = useSlide(lead, leadOffset);
+  const severityX = useSlide(severity, severityOffset);
+  return (
+    <div
+      data-meter-track="contained"
+      className="absolute inset-x-0 top-1/2 -translate-y-1/2 overflow-hidden rounded-full bg-meter-track"
+      style={{ height: TRACK_HEIGHT_PX }}
+    >
+      {/* Each side clips its fill at the due line, and a refill's overshoot at the track's start. */}
+      <div
+        className="absolute inset-y-0 overflow-hidden"
+        style={{ left: LEAD_INSET_PX, width: `calc(${dueLine} - ${LEAD_INSET_PX}px)` }}
+      >
         <motion.div
           data-meter-lead
-          className="absolute top-1/2 left-0"
-          style={{
-            width: dueLine,
-            height: LEAD_THICKNESS_PX,
-            marginTop: -LEAD_THICKNESS_PX / 2,
-            originX: 1,
-            scaleX: lead,
-          }}
+          className="absolute inset-x-0 top-1/2 overflow-hidden rounded-full"
+          style={{ height: LEAD_THICKNESS_PX, marginTop: -LEAD_THICKNESS_PX / 2, x: leadX }}
         >
           <span data-meter-lead-faint className="absolute inset-0 bg-meter-lead-faint" />
           <motion.span
@@ -118,27 +165,20 @@ function MeterBody({
             style={{ opacity: strong }}
           />
         </motion.div>
+      </div>
+      <div
+        data-meter-severity-side
+        className="absolute inset-y-0 right-0 overflow-hidden"
+        style={{ left: dueLine }}
+      >
         <motion.div
           data-meter-severity
           data-tone={tone}
-          className={cn('absolute top-1/2', tones[tone])}
-          style={{
-            left: dueLine,
-            width: `${(1 - DUE_LINE) * 100}%`,
-            height: SEVERITY_THICKNESS_PX,
-            marginTop: -SEVERITY_THICKNESS_PX / 2,
-            originX: 0,
-            scaleX: severity,
-          }}
+          className={cn('absolute inset-0 rounded-full', tones[tone])}
+          style={{ x: severityX }}
         />
       </div>
-      <span
-        data-due-line
-        className="absolute inset-y-0 w-px -translate-x-1/2 bg-muted-foreground"
-        style={{ left: dueLine }}
-      />
-      {marker && <Marker kind={marker} left={dueLine} />}
-    </>
+    </div>
   );
 }
 

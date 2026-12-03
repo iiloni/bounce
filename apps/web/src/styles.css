@@ -47,14 +47,15 @@
    * The due-line meter (`lib/meter.ts`). The lead side is the cobalt, and faint is its fresh
    * fill: nearer the surface in either scheme, yet 3:1 on every card and on the page. The severity
    * ramp gains contrast against the surface as it rises, darker on light and lighter on dark, and
-   * its strongest step, `--attention`, is kept for severe cards. The hairline is only a guide.
+   * its strongest step, `--attention`, is kept for severe cards. The track that contains them is a
+   * light tint on light and a darker well on dark, and every fill keeps 3:1 against it too.
    */
   --meter-lead: var(--brand);
-  --meter-lead-faint: light-dark(oklch(0.62 0.1 258), oklch(0.58 0.08 252));
-  --severity-calm: light-dark(oklch(0.62 0.1 65), oklch(0.62 0.08 65));
+  --meter-lead-faint: light-dark(oklch(0.6 0.1 258), oklch(0.58 0.08 252));
+  --severity-calm: light-dark(oklch(0.6 0.1 65), oklch(0.62 0.08 65));
   --severity-raised: light-dark(oklch(0.575 0.13 52), oklch(0.7 0.11 60));
   --severity-severe: var(--attention);
-  --meter-track: light-dark(oklch(0.24 0.016 70 / 0.14), oklch(0.95 0.007 85 / 0.16));
+  --meter-track: light-dark(oklch(0.24 0.016 70 / 0.06), oklch(0.12 0.01 70 / 0.45));
 
   /* Frosted material for floating surfaces. */
   --glass: light-dark(oklch(0.99 0.005 85 / 0.66), oklch(0.29 0.012 70 / 0.6));

@@ -13,7 +13,9 @@ export const DUE_LINE = 0.4;
 export const LEAD_THICKNESS_PX = 4;
 /** The severity side's fill, past due: twice the lead's, so phase never rests on color. */
 export const SEVERITY_THICKNESS_PX = 8;
-/** The meter's own height, which its markers fit inside. */
+/** The rounded track that contains both fills: as thick as the severity fill, which fills it. */
+export const TRACK_HEIGHT_PX = SEVERITY_THICKNESS_PX;
+/** The meter's own height, which its markers and the due line's ends fit inside. */
 export const METER_HEIGHT_PX = 12;
 
 /** What the meter draws: only the engine's `lead`, `severity` and `status`, never stored. */
