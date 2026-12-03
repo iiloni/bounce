@@ -1,8 +1,8 @@
 import { type CalendarDate, dateInZone, type Reminder, type Tracker } from '@bounce/shared';
 import { useLiveQuery } from '@tanstack/react-db';
 import { Activity, ChevronDown } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
-import { type ReactNode, useCallback, useId, useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { CompletionNote } from '@/components/CompletionNote/CompletionNote';
 import {
@@ -15,13 +15,18 @@ import { PulseCard, type PulseSection } from '@/components/PulseCard/PulseCard';
 import { BOUNCE_TOAST_MS, bounce } from '@/lib/bounce';
 import { formatTime, useMinute, useToday } from '@/lib/clock';
 import { remindersCollection, useCompletions, useHome, useTrackers } from '@/lib/collections';
-import { removeCompletion } from '@/lib/completions';
+import { outcomeOf, removeCompletion } from '@/lib/completions';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
 import { useLocalRowsReady } from '@/lib/localRows';
+import { resetHoldMs } from '@/lib/meter';
 import { springs } from '@/lib/motion';
 import {
   type PulseCard as Card,
+  type HeldPlace,
+  type PulseSections,
   pendingOnceReminders,
+  placeHeld,
+  placeOf,
   pulseSections,
   reminderText,
   shortDate,
@@ -100,10 +105,8 @@ function PulseContent({
     return lines;
   }, [reminders, trackers, byTracker, zone, minute, today]);
 
-  const onBounce = useCallback(
-    (tracker: Tracker) => bounce(tracker, { onAddNote: setNoteFor }),
-    [],
-  );
+  const { held, onBounce } = useResetHolds(sections, setNoteFor);
+  const shown = useMemo(() => placeHeld(sections, held), [sections, held]);
   const closeNote = useCallback(() => setNoteFor(null), []);
   const [logging, setLogging] = useState<CompletionRequest | null>(null);
   const onLogPast = useCallback(
@@ -124,7 +127,8 @@ function PulseContent({
     [logging, today],
   );
 
-  const { needsBounce, comingUp, fresh, freshness } = sections;
+  const { needsBounce, comingUp, fresh } = shown;
+  const { freshness } = sections;
   const count = needsBounce.length + comingUp.length + fresh.length;
   const list = (cards: Card[], section: PulseSection) => (
     <CardList
@@ -132,6 +136,7 @@ function PulseContent({
       section={section}
       today={today}
       reminders={reminderLines}
+      held={held}
       onBounce={onBounce}
       onSelectTracker={onSelectTracker}
       onLogPast={onLogPast}
@@ -172,6 +177,52 @@ function PulseContent({
       <CompletionSheet request={logging} onClose={closeLog} onLogged={logged} />
     </div>
   );
+}
+
+const noHolds: ReadonlyMap<string, HeldPlace> = new Map();
+
+/**
+ * One-tap Bounce. After a completion that satisfies an occurrence, the card holds its place, with
+ * its new state, while its meter resets, so the reset is seen before the card moves on to its new
+ * section. A tap that satisfies nothing changes nothing, and plays nothing.
+ */
+function useResetHolds(sections: PulseSections, onAddNote: (completionId: string) => void) {
+  const reduced = useReducedMotion() ?? false;
+  const [held, setHeld] = useState(noHolds);
+  const latest = useRef({ sections, held, reduced });
+  latest.current = { sections, held, reduced };
+  const timers = useRef(new Map<string, number>());
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      for (const timer of pending.values()) window.clearTimeout(timer);
+    };
+  }, []);
+
+  const onBounce = useCallback(
+    (tracker: Tracker) => {
+      const id = bounce(tracker, { onAddNote });
+      if (id === null || outcomeOf(id)?.kind !== 'satisfies') return;
+      const { sections, held, reduced } = latest.current;
+      const place = held.get(tracker.id) ?? placeOf(placeHeld(sections, held), tracker.id);
+      if (!place) return;
+      setHeld((current) => new Map(current).set(tracker.id, place));
+      window.clearTimeout(timers.current.get(tracker.id));
+      timers.current.set(
+        tracker.id,
+        window.setTimeout(() => {
+          timers.current.delete(tracker.id);
+          setHeld((current) => {
+            const next = new Map(current);
+            next.delete(tracker.id);
+            return next;
+          });
+        }, resetHoldMs(reduced)),
+      );
+    },
+    [onAddNote],
+  );
+  return { held, onBounce };
 }
 
 function Count({ value }: { value: number }) {
@@ -249,6 +300,7 @@ function CardList({
   section,
   today,
   reminders,
+  held,
   onBounce,
   onSelectTracker,
   onLogPast,
@@ -257,6 +309,8 @@ function CardList({
   section: PulseSection;
   today: CalendarDate;
   reminders: ReadonlyMap<string, string>;
+  /** Cards holding their place while their meters reset. */
+  held: ReadonlyMap<string, HeldPlace>;
   onBounce: (tracker: Tracker) => void;
   onSelectTracker?: (trackerId: string) => void;
   onLogPast: (tracker: Tracker) => void;
@@ -279,6 +333,7 @@ function CardList({
               section={section}
               today={today}
               reminder={reminders.get(card.tracker.id) ?? null}
+              resetting={held.has(card.tracker.id)}
               onBounce={onBounce}
               onSelectTracker={onSelectTracker}
               onLogPast={onLogPast}

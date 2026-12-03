@@ -1,5 +1,5 @@
 import type { Completion, Home, Reminder, Tracker } from '@bounce/shared';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { byTracker, completion, onceReminder, relativeTracker } from '@/test/trackers';
@@ -17,6 +17,7 @@ const data = vi.hoisted(() => ({
 }));
 const launch = vi.hoisted(() => ({ localRows: true, ready: vi.fn() }));
 const bounce = vi.hoisted(() => vi.fn());
+const outcome = vi.hoisted(() => ({ kind: 'satisfies' as string }));
 
 vi.mock('@/lib/collections', () => ({
   remindersCollection: {},
@@ -31,12 +32,15 @@ vi.mock('@/lib/clock', () => ({
   formatTime: () => '5:00 PM',
 }));
 vi.mock('@/lib/bounce', () => ({ bounce, BOUNCE_TOAST_MS: 6000 }));
+vi.mock('@/lib/completions', () => ({
+  outcomeOf: () => ({ kind: outcome.kind }),
+  removeCompletion,
+}));
 vi.mock('@/lib/launchScreen', () => ({ useLaunchScreenReady: launch.ready }));
 vi.mock('@/lib/localRows', () => ({ useLocalRowsReady: () => launch.localRows }));
 const toast = vi.hoisted(() => vi.fn());
 const removeCompletion = vi.hoisted(() => vi.fn());
 vi.mock('sonner', () => ({ toast }));
-vi.mock('@/lib/completions', () => ({ removeCompletion }));
 vi.mock('@/components/CompletionSheet/CompletionSheet', () => ({
   CompletionSheet: ({
     request,
@@ -84,6 +88,7 @@ beforeEach(() => {
   launch.localRows = true;
   launch.ready.mockClear();
   bounce.mockReset();
+  outcome.kind = 'satisfies';
   updateSyncStatus({ offline: false, signedOut: false, incompatibility: null });
 });
 
@@ -135,6 +140,44 @@ it('bounces from a card and offers a note after it', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Bounce Bed sheets' }));
   expect(bounce).toHaveBeenCalledWith(sheets, expect.anything());
   expect(await screen.findByText('Note for completion-1')).toBeInTheDocument();
+});
+
+/** Bounces Bed sheets today, as the device's collection would take it. */
+function bounceSheetsToday() {
+  bounce.mockImplementation(() => {
+    data.completions = byTracker(
+      ...[...data.completions.values()].flat(),
+      completion(sheets.id, TODAY),
+    );
+    return 'completion-1';
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Bounce Bed sheets' }));
+}
+
+it('holds a bounced card in place while its meter resets, then moves it on', async () => {
+  render(<Pulse />);
+  bounceSheetsToday();
+  const needs = region(/^Needs Bounce/);
+  // It shows its new state where it was, and its meter plays the reset.
+  expect(names(needs)).toEqual(['Bed sheets', 'Water filter']);
+  const card = within(needs).getByRole('article', { name: 'Bed sheets' });
+  expect(card).toHaveTextContent('In 14d');
+  expect(within(card).getByRole('img')).toHaveAccessibleName('Meter: well before the due line');
+  // Home Freshness % rises at once.
+  await waitFor(() => expect(names(region(/^Needs Bounce/))).toEqual(['Water filter']), {
+    timeout: 3000,
+  });
+  expect(screen.getByRole('button', { name: /^Fresh/ })).toHaveTextContent('2');
+});
+
+it('moves nothing and holds nothing for a tap that satisfies nothing', () => {
+  outcome.kind = 'satisfiesNothing';
+  bounce.mockReturnValue('completion-1');
+  render(<Pulse />);
+  fireEvent.click(screen.getByRole('button', { name: 'Bounce Bed sheets' }));
+  const card = screen.getByRole('article', { name: 'Bed sheets' });
+  expect(card).toHaveTextContent('3d overdue');
+  expect(card.querySelector('[data-meter]')).not.toHaveAttribute('data-reset');
 });
 
 it('shows a pending one-off reminder on its card', () => {

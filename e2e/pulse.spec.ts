@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import {
   addDays,
   dateInZone,
@@ -37,6 +37,108 @@ async function percent(page: Page) {
   const text = await freshness(page).locator('.sr-only').textContent();
   return Number(text?.replace('%', ''));
 }
+
+interface Seed {
+  name: string;
+  every?: number;
+  lastDone?: string | null;
+  priority?: 'low' | 'normal' | 'high';
+  escalation?: 'gentle' | 'standard' | 'steep';
+  /** A weekly calendar tracker on this date's weekday, with a one-day late window. */
+  weeklyOn?: string;
+}
+
+/** Adds trackers through the app's own operation, faster than the form. */
+async function seed(page: Page, trackers: Seed[]) {
+  await page.evaluate(async (trackers) => {
+    const { createTracker } = await import(/* @vite-ignore */ '/src/lib/trackers.ts');
+    for (const { name, every, lastDone, priority, escalation, weeklyOn } of trackers) {
+      const fields = { name, priority: priority ?? 'normal', escalation: escalation ?? 'standard' };
+      if (weeklyOn) {
+        const weekday = new Date(`${weeklyOn}T12:00:00Z`).getUTCDay();
+        createTracker(
+          {
+            ...fields,
+            scheduleType: 'fixed_calendar',
+            schedule: {
+              frequency: 'weekly',
+              interval: 1,
+              anchor: weeklyOn,
+              startsOn: weeklyOn,
+              earlyDays: null,
+              lateDays: 1,
+              weekdays: [weekday],
+            },
+          },
+          lastDone ?? null,
+        );
+      } else {
+        createTracker(
+          { ...fields, scheduleType: 'relative', schedule: { every: every ?? 7, unit: 'day' } },
+          lastDone ?? null,
+        );
+      }
+    }
+  }, trackers);
+}
+
+const meterOf = (page: Page, name: string) => tracker(page, name).locator('[data-meter]');
+
+/**
+ * The contrast of a meter part's color against the card it is drawn on, as painted: the page,
+ * then the card's own fill over it, then the meter's track, then the part over them.
+ */
+function paintedContrast(part: Locator, property: 'backgroundColor' | 'borderTopColor' | 'color') {
+  return part.evaluate((element, property) => {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', { willReadFrequently: true })!;
+    const card = element.closest('article')!;
+    const paint = (...colors: string[]) => {
+      context.clearRect(0, 0, 1, 1);
+      for (const color of colors) {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+      }
+      const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((channel) => {
+        const value = channel / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return r! * 0.2126 + g! * 0.7152 + b! * 0.0722;
+    };
+    const page = getComputedStyle(document.body).backgroundColor;
+    const surface = getComputedStyle(card).backgroundColor;
+    const ink = getComputedStyle(element)[property];
+    // A part on the meter's track is measured against the track's tint too, and the lower counts.
+    const track = element.closest('[data-meter]')?.querySelector('[data-meter-track="contained"]');
+    const backs = [[page, surface]];
+    if (track) backs.push([page, surface, getComputedStyle(track).backgroundColor]);
+    return Math.min(
+      ...backs.map((colors) => {
+        const back = paint(...colors);
+        const front = paint(...colors, ink);
+        return (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05);
+      }),
+    );
+  }, property);
+}
+
+/** Records each reset step the meters play, by card, from here on. */
+async function recordResets(page: Page) {
+  await page.evaluate(() => {
+    const steps: string[] = [];
+    (window as unknown as { resetSteps: string[] }).resetSteps = steps;
+    new MutationObserver((records) => {
+      for (const { target } of records) {
+        const step = (target as HTMLElement).dataset.reset;
+        const name = (target as HTMLElement).closest('article')?.getAttribute('aria-label');
+        if (step && steps.at(-1) !== `${name}:${step}`) steps.push(`${name}:${step}`);
+      }
+    }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-reset'] });
+  });
+}
+
+const resets = (page: Page) =>
+  page.evaluate(() => (window as unknown as { resetSteps: string[] }).resetSteps);
 
 test('one tap bounces a tracker offline, raises Home Freshness, and Undo restores it', async ({
   page,
@@ -133,13 +235,16 @@ test('a tap before a calendar tracker’s window is logged, and says which date 
   const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   await expect(card).toContainText(`Every ${names[weekday]} · Due ${written(addDays(today(), 6))}`);
 
+  await recordResets(page);
   await bounceTracker(page, 'Recycling');
   await expect(
     toast(page, `Logged Recycling. ${written(addDays(today(), 6))} is still due.`),
   ).toBeVisible();
-  // It stays where it was, as it was.
+  // It stays where it was, as it was, and its meter plays no reset.
   await expect(card).toContainText('In 6d');
   await expect(section(page, 'Fresh').getByRole('article')).toHaveCount(1);
+  await expect(meterOf(page, 'Recycling')).toHaveAttribute('data-status', 'fresh');
+  expect(await resets(page)).toEqual([]);
 });
 
 test('Pulse moves on at the home’s midnight, with the page left open', async ({ page }) => {
@@ -164,4 +269,139 @@ test('Pulse reads well with Home Freshness % turned off in Settings', async ({ p
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(tracker(page, 'Bed sheets')).toContainText('6d overdue');
   await expect(freshness(page)).toHaveCount(0);
+});
+
+const meterCases: [name: string, status: string][] = [
+  ['Trash', 'overdue'],
+  ['Bed sheets', 'overdue'],
+  ['Windows', 'overdue'],
+  ['Bin day', 'missed'],
+  ['Bins', 'dueToday'],
+  ['Gutters', 'neverLogged'],
+  ['Fridge', 'comingUp'],
+  ['Vacuum', 'fresh'],
+];
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`the due-line meter tells each state apart, at 3:1 or more, in the ${theme} theme`, async ({
+    page,
+  }, info) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await signUp(page, ZONE);
+    await seed(page, [
+      { name: 'Trash', every: 3, lastDone: daysAgo(12), priority: 'high', escalation: 'steep' },
+      { name: 'Bed sheets', every: 14, lastDone: daysAgo(20) },
+      { name: 'Windows', every: 30, lastDone: daysAgo(32), priority: 'low', escalation: 'gentle' },
+      // Done the day before its first tracked date, and not since: its last date is missed.
+      { name: 'Bin day', weeklyOn: daysAgo(3), lastDone: daysAgo(11) },
+      { name: 'Bins', every: 2, lastDone: daysAgo(2) },
+      { name: 'Gutters', every: 30 },
+      { name: 'Fridge', every: 30, lastDone: daysAgo(27) },
+      { name: 'Vacuum', every: 7, lastDone: daysAgo(1) },
+    ]);
+    await section(page, 'Fresh')
+      .getByRole('button', { name: /^Fresh/ })
+      .click();
+    for (const [name, status] of meterCases) {
+      await expect(meterOf(page, name)).toHaveAttribute('data-status', status);
+    }
+
+    // Shape, side and thickness tell the states apart, not color alone.
+    const part = (name: string, selector: string) => meterOf(page, name).locator(selector);
+    const height = async (locator: Locator) => (await locator.boundingBox())?.height;
+    const width = async (locator: Locator) => (await locator.boundingBox())?.width;
+    expect(await width(part('Trash', '[data-due-line]'))).toBeCloseTo(4, 0);
+    await expect(part('Gutters', '[data-meter-track="dashed"]')).toBeVisible();
+    await expect(part('Gutters', '[data-due-line]')).toHaveCount(0);
+    // A rounded track contains both fills, and the dashed one keeps its shape.
+    const rounded = (locator: Locator) =>
+      locator.evaluate((element) => Number.parseFloat(getComputedStyle(element).borderRadius));
+    expect(await rounded(part('Fridge', '[data-meter-track="contained"]'))).toBeGreaterThanOrEqual(
+      4,
+    );
+    expect(await rounded(part('Gutters', '[data-meter-track="dashed"]'))).toBeGreaterThanOrEqual(4);
+    expect(await height(part('Fridge', '[data-meter-track="contained"]'))).toBeCloseTo(12, 0);
+    expect(await height(part('Fridge', '[data-meter-lead]'))).toBeCloseTo(6, 0);
+    expect(await height(part('Bed sheets', '[data-meter-severity]'))).toBeCloseTo(12, 0);
+    await expect(part('Trash', '[data-meter-severity]')).toHaveAttribute('data-tone', 'severe');
+    await expect(part('Windows', '[data-meter-severity]')).toHaveAttribute('data-tone', 'calm');
+    await expect(meterOf(page, 'Trash')).toHaveAccessibleName(/^Meter: .*past the due line$/);
+
+    // One due line, at the same x down the column.
+    const lines = await page
+      .locator('[data-due-line]')
+      .evaluateAll((elements) =>
+        elements.map((element) => Math.round(element.getBoundingClientRect().left)),
+      );
+    expect(lines).toHaveLength(meterCases.length - 1);
+    expect(new Set(lines).size).toBe(1);
+
+    const parts: [string, string, 'backgroundColor' | 'borderTopColor' | 'color'][] = [
+      ['Vacuum', '[data-meter-lead-faint]', 'backgroundColor'],
+      ['Fridge', '[data-meter-lead-full]', 'backgroundColor'],
+      ['Trash', '[data-meter-severity]', 'backgroundColor'],
+      ['Bed sheets', '[data-meter-severity]', 'backgroundColor'],
+      ['Windows', '[data-meter-severity]', 'backgroundColor'],
+      ['Bin day', '[data-meter-severity]', 'backgroundColor'],
+      ['Bins', '[data-due-line]', 'backgroundColor'],
+      ['Vacuum', '[data-due-line]', 'backgroundColor'],
+      ['Gutters', '[data-meter-track="dashed"]', 'borderTopColor'],
+    ];
+    for (const [name, selector, property] of parts) {
+      const ratio = await paintedContrast(part(name, selector), property);
+      expect(ratio, `${name} ${selector} in ${theme}`).toBeGreaterThanOrEqual(3);
+    }
+    // The ramp gains contrast as it rises.
+    const severity = (name: string) =>
+      paintedContrast(part(name, '[data-meter-severity]'), 'backgroundColor');
+    expect(await severity('Trash')).toBeGreaterThan(await severity('Bed sheets'));
+    expect(await severity('Bed sheets')).toBeGreaterThan(await severity('Windows'));
+
+    // Nothing reads as a score, a tag or an alarm.
+    const words = await page.getByRole('article').allInnerTexts();
+    expect(words.join('\n')).not.toMatch(/%|Gentle|Steep|Urgent/);
+    await page.screenshot({ path: info.outputPath(`meter-${theme}.png`), fullPage: true });
+  });
+}
+
+test('a bounce resets the meter in place, then the card moves on', async ({ page }, info) => {
+  await signUp(page, ZONE);
+  await seed(page, [
+    { name: 'Bed sheets', every: 14, lastDone: daysAgo(20) },
+    { name: 'Fridge', every: 30, lastDone: daysAgo(27) },
+    { name: 'Gutters', every: 30 },
+  ]);
+  const needs = section(page, 'Needs Bounce');
+  await expect(needs.getByRole('article')).toHaveCount(2);
+  await recordResets(page);
+
+  await bounceTracker(page, 'Bed sheets');
+  // The card keeps its place with its new state while the meter resets.
+  await expect(meterOf(page, 'Bed sheets')).toHaveAttribute('data-status', 'fresh');
+  await expect(needs.getByRole('article').first()).toHaveAttribute('aria-label', 'Bed sheets');
+  await page.screenshot({ path: info.outputPath('meter-reset-during.png') });
+  await expect(needs.getByRole('article')).toHaveCount(1);
+  await expect(toast(page, 'Bounced Bed sheets')).toBeVisible();
+  await expect
+    .poll(() => resets(page))
+    .toEqual(['Bed sheets:retract', 'Bed sheets:refill', 'Bed sheets:settle']);
+
+  // On time, there is no severity to retract: only the refill.
+  await bounceTracker(page, 'Fridge');
+  await expect(section(page, 'Coming Up')).toHaveCount(0);
+  expect((await resets(page)).filter((step) => step.startsWith('Fridge'))).toEqual([
+    'Fridge:refill',
+    'Fridge:settle',
+  ]);
+});
+
+test('with reduced motion a bounce crossfades the meter instead', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await signUp(page, ZONE);
+  await seed(page, [{ name: 'Bed sheets', every: 14, lastDone: daysAgo(20) }]);
+  await expect(meterOf(page, 'Bed sheets')).toHaveAttribute('data-status', 'overdue');
+  await recordResets(page);
+  await bounceTracker(page, 'Bed sheets');
+  await expect(section(page, 'Needs Bounce').getByRole('article')).toHaveCount(0);
+  expect(await resets(page)).toEqual(['Bed sheets:crossfade']);
 });
