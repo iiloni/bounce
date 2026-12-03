@@ -1,8 +1,5 @@
 import {
-  type Category,
   type Completion,
-  categorySchema,
-  compareCategories,
   completionSchema,
   homeSchema,
   parseTimestamptz,
@@ -57,8 +54,6 @@ import {
   updateSyncStatus,
 } from './syncStatus';
 import {
-  categoryCreateRequest,
-  categoryUpdateRequest,
   completionCreateRequest,
   completionUpdateRequest,
   homeUpdateRequest,
@@ -142,20 +137,6 @@ export const homesCollection = createCollection(
   ),
 );
 
-/** The categories of that home. Change them through `write`, never directly. */
-export const categoriesCollection = createCollection(
-  persisted(
-    electricCollectionOptions({
-      ...alwaysSynced,
-      id: 'categories',
-      schema: categorySchema,
-      getKey: (category) => category.id,
-      shapeOptions: shapeOptions('categories'),
-    }),
-    1,
-  ),
-);
-
 /** The home's tags. One that a tracker names can be gone, which reads as not having it. */
 export const tagsCollection = createCollection(
   persisted(
@@ -166,11 +147,11 @@ export const tagsCollection = createCollection(
       getKey: (tag) => tag.id,
       shapeOptions: shapeOptions('tags'),
     }),
-    1,
+    2,
   ),
 );
 
-/** The home's trackers, deleted ones too. A category it names can be gone, as a tag can. */
+/** The home's trackers, deleted ones too. Its primary tag can arrive on another stream. */
 export const trackersCollection = createCollection(
   persisted(
     electricCollectionOptions({
@@ -180,7 +161,7 @@ export const trackersCollection = createCollection(
       getKey: (tracker) => tracker.id,
       shapeOptions: shapeOptions('trackers'),
     }),
-    1,
+    2,
   ),
 );
 
@@ -250,7 +231,6 @@ export const userSettingsCollection = createCollection(
 /** Queued writes name their collection by its key here, so a key is never changed. */
 const writableCollections = {
   homes: homesCollection,
-  categories: categoriesCollection,
   tags: tagsCollection,
   trackers: trackersCollection,
   trackerTags: trackerTagsCollection,
@@ -277,14 +257,6 @@ const writers: Record<keyof typeof writableCollections, Writer> = {
       const body = homeUpdateRequest(changes);
       return body && api.updateHome(body);
     },
-  },
-  categories: {
-    insert: ({ modified }) => api.createCategory(categoryCreateRequest(modified)),
-    update: (mutation) => {
-      const body = categoryUpdateRequest(mutation.changes);
-      return body && api.updateCategory(keyOf(mutation), body);
-    },
-    delete: (mutation) => api.deleteCategory(keyOf(mutation)),
   },
   tags: {
     insert: ({ modified }) => api.createTag(tagCreateRequest(modified)),
@@ -351,9 +323,12 @@ const SYNC_WAIT_MS = 30_000;
 async function pushWrites({ transaction }: Parameters<OfflineConfig['mutationFns'][string]>[0]) {
   const waits: { collection: WritableCollection; txid: number }[] = [];
   try {
+    const branch: unknown = transaction.metadata?.deleteTagBranch;
     // In the order they were made, also when a retry follows one that got halfway.
     for (const mutation of transaction.mutations) {
       const [name, collection] = writableOf(mutation);
+      if (branch && !(name === 'tags' && mutation.type === 'delete' && keyOf(mutation) === branch))
+        continue;
       const send = writers[name][mutation.type];
       if (!send) throw reject('Nothing sends this change.');
       const answer = await send(mutation);
@@ -510,11 +485,15 @@ function nextQueueTime() {
 }
 
 /** The outbox's transaction in the tab that keeps it; a direct one in the others. */
-function createWrite() {
+function createWrite(metadata: { deleteTagBranch?: string }) {
   if (!executor.isOfflineEnabled)
-    return executor.createOfflineTransaction({ mutationFnName: 'push', autoCommit: false });
+    return executor.createOfflineTransaction({
+      mutationFnName: 'push',
+      autoCommit: false,
+      metadata,
+    });
   return new OfflineTransactionAPI(
-    { mutationFnName: 'push', autoCommit: false },
+    { mutationFnName: 'push', autoCommit: false, metadata },
     pushWrites,
     async (queued) => {
       if (reading) await reading;
@@ -545,13 +524,16 @@ const unstoredWrites = new Set<string>();
  * the server. The returned transaction's `isPersisted.promise` settles once the server has
  * them, which offline can be much later.
  */
-export function write(mutate: () => void): Transaction {
+export function write(
+  mutate: () => void,
+  metadata: { deleteTagBranch?: string } = {},
+): Transaction {
   if (user && localStorage.getItem(removedKey(user.id)) === 'true') {
     const reason = 'This account is signing out. Changes cannot be saved.';
     reportUnsaved(reason);
     throw new Error(reason);
   }
-  const offline = createWrite();
+  const offline = createWrite(metadata);
   const transaction = offline.mutate(mutate);
   addPendingWrite(transaction.id);
   unstoredWrites.add(transaction.id);
@@ -624,17 +606,6 @@ export async function waitForPendingWritesStored(): Promise<void> {
 export function useHome() {
   const { data, isLoading } = useLiveQuery((q) => q.from({ home: homesCollection }));
   return { home: data?.[0], isLoading };
-}
-
-const noCategories: Category[] = [];
-
-/** The home's categories, in their order. */
-export function useCategories() {
-  const { data = noCategories, isLoading } = useLiveQuery((q) =>
-    q.from({ category: categoriesCollection }),
-  );
-  const categories = useMemo(() => [...data].sort(compareCategories), [data]);
-  return { categories, isLoading };
 }
 
 const noTrackers: Tracker[] = [];

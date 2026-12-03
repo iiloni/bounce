@@ -9,6 +9,18 @@ does not apply: here the last write wins per field
 
 ## How it works
 
+The seven collections are `homes`, `tags`, `trackerTags`, `trackers`, `completions`,
+`reminders` and `userSettings`. A tracker’s primary tag is a nullable field. Each secondary
+assignment has its own key. Moving a tag changes only its row. An offline branch delete hides
+the local subtree and clears its assignments optimistically. Its queued transaction sends only
+the selected tag id, so the server deletes the branch as it exists when the write arrives.
+
+Protocol 2 introduces the tag tree. Protocol 1 clients pause at the compatibility gate.
+On upgrade the device drops the retired category cache and fetches fresh version-2 tag and
+tracker shapes. The outbox translates queued category operations and tracker references using
+the same id mapping as the server migration. Existing flat tags become uncolored roots.
+When several categories shared a color, the first by position and id keeps it.
+
 **Down.** The server's shape proxy (`apps/server/src/routes/shapes.ts`) chooses the table, the
 columns and the filter; a request chooses only where to resume. Each tab streams every shape,
 and saves what it streamed to the account's SQLite database on OPFS (`lib/localStore.ts`).
@@ -56,7 +68,7 @@ Known limits:
 - An edit whose answer was lost is sent again, and counts as arriving then: it wins over one that
   another device made in between. A create sent again after another device deleted the row brings
   the row back. The server keeps no list of changes it has seen.
-- A row can name another that is gone: a tracker's category or tag that was just deleted, or a
+- A row can name another that is gone: a tracker's primary tag that was just deleted, or a
   completion whose tracker was. Each shape streams on its own, too. Readers take it for none.
 - A second tab's changes are not ordered with those the first has queued.
 - A change leaves the outbox a moment before it streams back. A page that reloads in that moment
@@ -84,7 +96,7 @@ Known limits:
    `writableCollections` and its requests in `writers`. Build requests in `lib/writeRequests.ts`
    from the mutation's fields alone: the outbox keeps nothing else of it, so what a request needs
    besides the row's own columns is an optional field of the device's row (`restores`).
-6. **Operations.** Add `lib/<name>.ts` with functions that call `write()`, as `lib/categories.ts`
+6. **Operations.** Add `lib/<name>.ts` with functions that call `write()`, as `lib/tags.ts`
    does, with ids from `uuidv7()`. Make one change per `write()` where you can: changes in one
    `write()` are sent as separate requests, and the device undoes them all when one is refused.
    A change the server makes by itself, such as another completion's new `dueOn`, belongs in the

@@ -37,7 +37,7 @@ export type Notes = z.infer<typeof notesSchema>;
 const fields = {
   name: shortTextSchema(200),
   notes: notesSchema,
-  categoryId: idSchema.nullable(),
+  primaryTagId: idSchema.nullable(),
   /** An override of the lead. */
   leadDays: leadDaysSchema,
   escalation: escalationSchema,

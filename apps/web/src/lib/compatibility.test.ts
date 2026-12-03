@@ -9,7 +9,7 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 const compatible = { min: API_PROTOCOL_VERSION, max: API_PROTOCOL_VERSION };
 const newer = { min: API_PROTOCOL_VERSION + 1, max: API_PROTOCOL_VERSION + 1 };
 const home = 'https://bounce.example/api/home';
-const shape = 'https://bounce.example/api/shapes/categories';
+const shape = 'https://bounce.example/api/shapes/tags';
 /** Electric's answer. */
 const rows = (status = 200) =>
   new Response('[]', { status, headers: { 'electric-handle': 'handle' } });

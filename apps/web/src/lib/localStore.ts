@@ -14,6 +14,7 @@ import {
 } from '@tanstack/offline-transactions';
 import { z } from 'zod';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
+import { dropCategoryCache, migrateTagWrites } from './tagMigration';
 
 /**
  * The device's copy of one user's synced data, a SQLite database that collections persist
@@ -99,7 +100,9 @@ class OutboxDatabase implements StorageAdapter {
   constructor(private readonly name: string) {}
 
   get = (key: string) =>
-    this.read((store) => store.get(key)).then((value): string | null => value ?? null);
+    this.read((store) => store.get(key)).then((value): string | null =>
+      value == null ? null : migrateTagWrites(value),
+    );
   keys = () =>
     this.read((store) => store.getAllKeys()).then((keys) => keys.map((key) => String(key)));
   set = (key: string, value: string) => this.change((store) => store.put(value, key));
@@ -349,6 +352,7 @@ const TURN_MS = 3000;
  * more than a dozen.
  */
 function startInTurn(database: BrowserWASQLiteDatabase, name: string): BrowserWASQLiteDatabase {
+  let migrated: Promise<void> | undefined;
   let running = 0;
   let turn: Promise<void> | undefined;
   let endTurn = () => {};
@@ -372,6 +376,11 @@ function startInTurn(database: BrowserWASQLiteDatabase, name: string): BrowserWA
       turn ??= takeTurn();
       try {
         await turn;
+        migrated ??= dropCategoryCache(
+          (query) => database.execute(query),
+          (statement) => database.execute(statement),
+        );
+        await migrated;
         return await database.execute(sql, params);
       } finally {
         running -= 1;
@@ -491,9 +500,12 @@ async function openNativeDatabase(name: string): Promise<LocalDatabase> {
   const { createCapacitorSQLitePersistence } = await import(
     '@tanstack/capacitor-db-sqlite-persistence'
   );
-  const persistence = createCapacitorSQLitePersistence({
-    database: await openNativeConnection(name),
-  });
+  const database = await openNativeConnection(name);
+  await dropCategoryCache(
+    async (sql) => (await database.query(sql)).values ?? [],
+    (sql) => database.execute(sql, false),
+  );
+  const persistence = createCapacitorSQLitePersistence({ database });
   // The app is one page, so saves only wait for one another here. Live reload serves it from an
   // origin without Web Locks.
   const saving = new Map<string, Promise<void>>();

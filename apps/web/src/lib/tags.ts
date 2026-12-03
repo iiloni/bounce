@@ -1,18 +1,29 @@
-import type { Tag } from '@bounce/shared';
+import {
+  type Tag,
+  tagSchema,
+  tagSubtreeIds,
+  tagTree,
+  tagWriteIssue,
+  type UpdateTag,
+  updateTagSchema,
+} from '@bounce/shared';
 import { useLiveQuery } from '@tanstack/react-db';
 import { useMemo } from 'react';
 import { uuidv7 } from 'uuidv7';
-import { tagsCollection, trackerTagKey, trackerTagsCollection, write } from './collections';
+import {
+  tagsCollection,
+  trackersCollection,
+  trackerTagKey,
+  trackerTagsCollection,
+  write,
+} from './collections';
 
 const noTags: Tag[] = [];
 
-/** The home's tags by name. */
+/** The home's tags in tree order. */
 export function useTags() {
   const { data = noTags, isLoading } = useLiveQuery((q) => q.from({ tag: tagsCollection }));
-  const tags = useMemo(
-    () => [...data].sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1)),
-    [data],
-  );
+  const tags = useMemo(() => tagTree(data).map(({ tag }) => tag), [data]);
   return { tags, isLoading };
 }
 
@@ -28,34 +39,85 @@ export function useTrackerTagIds(trackerId: string) {
   return { tagIds, isLoading };
 }
 
-/** Adds a tag and returns its id. Its times are placeholders until the server's arrive. */
-export function createTag(name: string) {
+function validate(tag: Tag) {
+  const issue = tagWriteIssue(tag, [...tagsCollection.values()]);
+  if (issue) throw new Error(issue);
+}
+
+export function createTag(
+  name: string,
+  fields: Partial<Pick<Tag, 'parentId' | 'color' | 'icon' | 'position'>> = {},
+) {
   const now = new Date().toISOString();
-  const tag = { id: uuidv7(), name, createdAt: now, updatedAt: now };
+  const tag = tagSchema.parse({
+    id: uuidv7(),
+    name,
+    parentId: null,
+    icon: null,
+    color: null,
+    position: null,
+    ...fields,
+    createdAt: now,
+    updatedAt: now,
+  });
+  validate(tag);
   write(() => tagsCollection.insert(tag));
   return tag.id;
 }
 
-export function renameTag(id: string, name: string) {
+export function updateTag(id: string, fields: UpdateTag) {
+  const current = tagsCollection.get(id);
+  if (!current) throw new Error('Tag not found');
+  const changes = updateTagSchema.parse(fields);
+  if (changes.parentId !== undefined && changes.parentId !== current.parentId)
+    changes.position ??= null;
+  validate({ ...current, ...changes });
   return write(() =>
-    tagsCollection.update(id, (tag) => {
-      tag.name = name;
+    tagsCollection.update(id, (draft) => {
+      Object.assign(draft, changes);
     }),
   );
 }
 
-/** Its trackers stay. The rows that say they have it go with it once the server's arrive. */
 export function deleteTag(id: string) {
-  return write(() => tagsCollection.delete(id));
+  if (!tagsCollection.has(id)) return;
+  const removed = tagSubtreeIds([...tagsCollection.values()], id);
+  // Only the selected root is sent. A descendant or tracker may have moved on another device.
+  return write(
+    () => {
+      for (const tagId of removed) tagsCollection.delete(tagId);
+      for (const tracker of trackersCollection.values()) {
+        if (tracker.primaryTagId && removed.has(tracker.primaryTagId))
+          trackersCollection.update(tracker.id, (draft) => {
+            draft.primaryTagId = null;
+          });
+      }
+      for (const assignment of trackerTagsCollection.values())
+        if (removed.has(assignment.tagId)) trackerTagsCollection.delete(trackerTagKey(assignment));
+    },
+    { deleteTagBranch: id },
+  );
 }
 
-export function addTrackerTag(trackerId: string, tagId: string) {
-  if (trackerTagsCollection.has(trackerTagKey({ trackerId, tagId }))) return;
-  write(() => trackerTagsCollection.insert({ trackerId, tagId }));
+export function setPrimaryTag(trackerId: string, tagId: string | null) {
+  const tracker = trackersCollection.get(trackerId);
+  if (!tracker) throw new Error('Tracker not found');
+  if (tagId !== null && !tagsCollection.has(tagId)) throw new Error('Tag not found');
+  if (tracker.primaryTagId === tagId) return;
+  return write(() =>
+    trackersCollection.update(trackerId, (draft) => {
+      draft.primaryTagId = tagId;
+    }),
+  );
 }
 
-export function removeTrackerTag(trackerId: string, tagId: string) {
-  const key = trackerTagKey({ trackerId, tagId });
-  if (!trackerTagsCollection.has(key)) return;
-  write(() => trackerTagsCollection.delete(key));
+export function setSecondaryTag(trackerId: string, tagId: string, present: boolean) {
+  const row = { trackerId, tagId };
+  const key = trackerTagKey(row);
+  if (trackerTagsCollection.has(key) === present) return;
+  if (present && !tagsCollection.has(tagId)) throw new Error('Tag not found');
+  return write(() => {
+    if (present) trackerTagsCollection.insert(row);
+    else trackerTagsCollection.delete(key);
+  });
 }

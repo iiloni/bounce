@@ -2,14 +2,14 @@ import { expect, type Page, test } from '@playwright/test';
 import { addDays, dateInZone } from '../packages/shared/src/engine/dates.ts';
 import {
   APP_LOAD_TIMEOUT,
-  addCategory,
+  addTag,
   addTracker,
   completeTracker,
-  deleteCategory,
+  deleteTag,
   disconnect,
   expectAgreement,
-  expectCategories,
   expectStored,
+  expectTags,
   openTrackers,
   SYNC_TIMEOUT,
   serverRows,
@@ -292,7 +292,7 @@ test('a completion made offline is kept by a tracker deleted elsewhere, unless f
   await expectSynced(page, account);
 });
 
-test('categories and tags of trackers are set offline, and are cleared when they are deleted', async ({
+test('primary and secondary tags of trackers are set offline, and are cleared when they are deleted', async ({
   page,
   context,
 }) => {
@@ -301,8 +301,8 @@ test('categories and tags of trackers are set offline, and are cleared when they
   await addTracker(page, 'Bed sheets', 14);
   await addTracker(page, 'Gutters', 30);
   await page.getByRole('button', { name: 'Delete Gutters' }).click();
-  await addCategory(page, 'Bedroom');
-  await expectCategories(page, account, ['Bedroom']);
+  await addTag(page, 'Bedroom');
+  await expectTags(page, account, ['Bedroom']);
   await expectSynced(page, account);
 
   const reconnect = await disconnect(context);
@@ -310,14 +310,16 @@ test('categories and tags of trackers are set offline, and are cleared when they
     const collections = await import(/* @vite-ignore */ '/src/lib/collections.ts');
     const { updateTracker } = await import(/* @vite-ignore */ '/src/lib/trackers.ts');
     const tags = await import(/* @vite-ignore */ '/src/lib/tags.ts');
-    const [category] = collections.categoriesCollection.keys();
-    const [kept, renamed, deleted] = ['Upstairs', 'Quik', 'Gone'].map(tags.createTag);
+    const [tag] = collections.tagsCollection.keys();
+    const [kept, renamed, deleted] = ['Upstairs', 'Quik', 'Gone'].map((name) =>
+      tags.createTag(name),
+    );
     for (const id of [...collections.trackersCollection.keys()]) {
-      updateTracker(id, { categoryId: category, notes: [{ type: 'paragraph', content: [] }] });
-      for (const tagId of [kept, renamed, deleted]) tags.addTrackerTag(id, tagId);
-      tags.removeTrackerTag(id, kept);
+      updateTracker(id, { primaryTagId: tag, notes: [{ type: 'paragraph', content: [] }] });
+      for (const tagId of [kept, renamed, deleted]) tags.setSecondaryTag(id, tagId, true);
+      tags.setSecondaryTag(id, kept, false);
     }
-    tags.renameTag(renamed, 'Quick');
+    tags.updateTag(renamed, { name: 'Quick' });
     tags.deleteTag(deleted);
   });
   await reconnect();
@@ -329,21 +331,65 @@ test('categories and tags of trackers are set offline, and are cleared when they
       ),
     );
     return {
-      categories: trackers.map(({ categoryId }) => categoryId !== null),
+      hasPrimary: trackers.map(({ primaryTagId }) => primaryTagId !== null),
       tags: tags.map(({ name }) => String(name)).sort(),
       links: links.length,
     };
   };
   expect(await rows()).toEqual({
-    categories: [true, true],
-    tags: ['Quick', 'Upstairs'],
+    hasPrimary: [true, true],
+    tags: ['Bedroom', 'Quick', 'Upstairs'],
     links: 2,
   });
 
   // The deleted tracker's is cleared too, so restoring it names nothing that is gone.
-  await deleteCategory(page, 'Bedroom');
+  await deleteTag(page, 'Bedroom');
   await expectSynced(page, account);
-  expect(await rows()).toMatchObject({ categories: [false, false] });
+  expect(await rows()).toMatchObject({ hasPrimary: [false, false] });
   await page.getByRole('button', { name: 'Restore Gutters' }).click();
   await expectSynced(page, account);
+});
+
+test('an offline branch delete replays against the current tree', async ({ page, context }) => {
+  const account = await signUp(page, ZONE);
+  await openTrackers(page);
+  const { child, trackerId } = await page.evaluate(async () => {
+    const { createTag, setPrimaryTag, setSecondaryTag } = await import(
+      /* @vite-ignore */ '/src/lib/tags.ts'
+    );
+    const { createTracker } = await import(/* @vite-ignore */ '/src/lib/trackers.ts');
+    const root = createTag('Kitchen');
+    const child = createTag('Filters', { parentId: root });
+    const trackerId = createTracker(
+      { name: 'Cartridge', scheduleType: 'relative', schedule: { every: 30, unit: 'day' } },
+      null,
+    );
+    setPrimaryTag(trackerId, child);
+    setSecondaryTag(trackerId, child, true);
+    return { child, trackerId };
+  });
+  await expectSynced(page, account);
+  await expectStored(page, 'tags', 2);
+  const reconnect = await disconnect(context);
+  await deleteTag(page, 'Kitchen');
+  expect(await shownRows(page, 'tags')).toEqual([]);
+  expect(await shownRows(page, 'trackerTags')).toEqual([]);
+  expect(await shownRows(page, 'trackers')).toMatchObject([{ id: trackerId, primaryTagId: null }]);
+  await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
+  await page.reload();
+  await openTrackers(page);
+  await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
+
+  // Another device moves the child out of the deleted branch before replay.
+  const moved = await page.request.patch(`/api/tags/${child}`, {
+    headers: account.headers,
+    data: { parentId: null },
+  });
+  expect(moved.ok()).toBe(true);
+  await reconnect();
+  await expectTags(page, account, ['Filters']);
+  await expectSynced(page, account);
+  expect(await shownRows(page, 'tags')).toMatchObject([{ id: child, parentId: null }]);
+  expect(await shownRows(page, 'trackers')).toMatchObject([{ id: trackerId, primaryTagId: child }]);
+  expect(await shownRows(page, 'trackerTags')).toEqual([{ trackerId, tagId: child }]);
 });

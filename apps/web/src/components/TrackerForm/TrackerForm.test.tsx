@@ -13,18 +13,12 @@ vi.mock('motion/react', async (original) => ({
 const mocks = vi.hoisted(() => ({
   createTracker: vi.fn(() => 'new-id'),
   editTracker: vi.fn(() => true),
-  createCategory: vi.fn(() => 'category-new'),
-  createTag: vi.fn(() => 'tag-new'),
-  categories: [] as object[],
+  createTag: vi.fn((name: string) => (name === 'Car' ? 'primary-new' : 'tag-new')),
   tags: [] as object[],
 }));
 vi.mock('@/lib/trackers', () => ({
   createTracker: mocks.createTracker,
   editTracker: mocks.editTracker,
-}));
-vi.mock('@/lib/categories', () => ({ createCategory: mocks.createCategory }));
-vi.mock('@/lib/collections', () => ({
-  useCategories: () => ({ categories: mocks.categories, isLoading: false }),
 }));
 vi.mock('@/lib/tags', () => ({
   useTags: () => ({ tags: mocks.tags, isLoading: false }),
@@ -33,7 +27,7 @@ vi.mock('@/lib/tags', () => ({
 
 const TODAY = '2026-12-02';
 const KITCHEN = {
-  id: 'category-1',
+  id: 'primary-1',
   name: 'Kitchen',
   icon: 'utensils',
   color: 'green',
@@ -46,8 +40,7 @@ const QUICK = { id: 'tag-1', name: 'Quick', createdAt: '', updatedAt: '' };
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  mocks.categories = [KITCHEN];
-  mocks.tags = [QUICK];
+  mocks.tags = [KITCHEN, QUICK];
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener: () => {},
@@ -95,7 +88,7 @@ describe('a new tracker', () => {
         name: 'Bed sheets',
         scheduleType: 'relative',
         schedule: { every: 1, unit: 'week' },
-        categoryId: null,
+        primaryTagId: null,
         leadDays: null,
         escalation: 'standard',
         priority: 'normal',
@@ -231,7 +224,7 @@ describe('a new tracker', () => {
     expect(mocks.createTracker).toHaveBeenCalledWith(expect.anything(), '2026-11-20', []);
   });
 
-  it('has a category, tags, a duration and an energy', () => {
+  it('has a primary tag, tags, a duration and an energy', () => {
     render(<TrackerForm today={TODAY} onDone={onDone} />);
     named('Fridge');
     next();
@@ -242,54 +235,58 @@ describe('a new tracker', () => {
     choose('Low');
     create();
     expect(mocks.createTracker).toHaveBeenCalledWith(
-      expect.objectContaining({ categoryId: 'category-1', durationMinutes: 15, energy: 'low' }),
+      expect.objectContaining({ primaryTagId: 'primary-1', durationMinutes: 15, energy: 'low' }),
       TODAY,
       ['tag-1'],
     );
   });
 
-  it('makes a category and a tag in place, and chooses them', () => {
+  it('makes a primary tag and a tag in place, and chooses them', () => {
     const { rerender } = render(<TrackerForm today={TODAY} onDone={onDone} />);
     named('Oil change');
     next();
     details();
-    tap('New category');
-    type('Category name', 'Car');
+    tap('New primary tag');
+    type('Primary tag name', 'Car');
     choose('Blue');
     choose('Car');
     // Enter adds the category rather than sending the tracker's form.
-    fireEvent.keyDown(screen.getByLabelText('Category name'), { key: 'Enter' });
-    expect(mocks.createCategory).toHaveBeenCalledWith('Car', { color: 'blue', icon: 'car' });
+    fireEvent.keyDown(screen.getByLabelText('Primary tag name'), { key: 'Enter' });
+    expect(mocks.createTag).toHaveBeenCalledWith('Car', { color: 'blue', icon: 'car' });
     expect(mocks.createTracker).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'New category' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'New primary tag' })).toHaveFocus();
 
     tap('New tag');
     type('Tag name', 'Outdoor');
     tap('Add tag');
     expect(mocks.createTag).toHaveBeenCalledWith('Outdoor');
 
-    mocks.categories = [KITCHEN, { ...KITCHEN, id: 'category-new', name: 'Car' }];
-    mocks.tags = [QUICK, { ...QUICK, id: 'tag-new', name: 'Outdoor' }];
+    mocks.tags = [
+      KITCHEN,
+      QUICK,
+      { ...KITCHEN, id: 'primary-new', name: 'Car' },
+      { ...QUICK, id: 'tag-new', name: 'Outdoor' },
+    ];
     rerender(<TrackerForm today={TODAY} onDone={onDone} />);
     expect(screen.getByRole('radio', { name: 'Car' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Outdoor' })).toBeChecked();
     create();
     expect(mocks.createTracker).toHaveBeenCalledWith(
-      expect.objectContaining({ categoryId: 'category-new' }),
+      expect.objectContaining({ primaryTagId: 'primary-new' }),
       TODAY,
       ['tag-new'],
     );
   });
 
-  it('closes a category being made on Escape, and keeps the form', () => {
+  it('closes a primary tag being made on Escape, and keeps the form', () => {
     render(<TrackerForm today={TODAY} onDone={onDone} />);
     named('Fridge');
     next();
     details();
-    tap('New category');
-    fireEvent.keyDown(screen.getByLabelText('Category name'), { key: 'Escape' });
-    expect(screen.queryByLabelText('Category name')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'New category' })).toHaveFocus();
+    tap('New primary tag');
+    fireEvent.keyDown(screen.getByLabelText('Primary tag name'), { key: 'Escape' });
+    expect(screen.queryByLabelText('Primary tag name')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New primary tag' })).toHaveFocus();
   });
 
   it('keeps timing and severity in a closed panel until it is opened', () => {
@@ -392,7 +389,7 @@ describe('an edit', () => {
     id: 'tracker-1',
     name: 'Rent',
     notes: null,
-    categoryId: 'category-1',
+    primaryTagId: 'primary-1',
     scheduleType: 'fixed_calendar',
     schedule: {
       frequency: 'monthly',

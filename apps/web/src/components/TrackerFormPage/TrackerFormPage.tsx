@@ -42,7 +42,7 @@ function useNameFocus(shown: boolean) {
 export function NewTrackerPage() {
   // Today, and so the form's defaults, come from the home's time zone.
   const ready = useLocalRowsReady('homes');
-  useLaunchScreenReady(useLocalRowsReady('homes', 'categories', 'tags'));
+  useLaunchScreenReady(useLocalRowsReady('homes', 'tags'));
   const today = useToday();
   const leave = useLeave();
   const name = useNameFocus(ready);
@@ -57,7 +57,7 @@ export function NewTrackerPage() {
 
 /** A tracker's edit form, a page of its own that goes back to the tracker's detail. */
 export function EditTrackerPage({ trackerId }: { trackerId: string }) {
-  const ready = useLocalRowsReady('homes', 'categories', 'tags', 'trackers', 'trackerTags');
+  const ready = useLocalRowsReady('homes', 'tags', 'trackers', 'trackerTags');
   const { trackers, isLoading } = useTrackers();
   const { tagIds, isLoading: tagsLoading } = useTrackerTagIds(trackerId);
   // The form starts from the tracker as it is, so it waits for all of it.

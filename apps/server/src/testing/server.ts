@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { API_PROTOCOL_HEADER, TIME_ZONE_HEADER, txidResponseSchema } from '@bounce/shared';
+import {
+  API_PROTOCOL_HEADER,
+  API_PROTOCOL_VERSION,
+  TIME_ZONE_HEADER,
+  txidResponseSchema,
+} from '@bounce/shared';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { uuidv7 } from 'uuidv7';
@@ -54,7 +59,7 @@ export async function startTestServer(name: string) {
       app.request(`${origin}/api/${path}`, {
         method,
         headers: {
-          [API_PROTOCOL_HEADER]: '1',
+          [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION),
           'Content-Type': 'application/json',
           Origin: origin,
           ...(as ? { Authorization: `Bearer ${as.token}` } : {}),
@@ -97,18 +102,13 @@ export async function expectTxid(answer: Response | Promise<Response>, status = 
   return txidResponseSchema.strict().parse(await response.json()).txid;
 }
 
-export const newCategory = (changes: Record<string, unknown> = {}) => ({
+export const newTag = (changes: Record<string, unknown> = {}) => ({
   id: uuidv7(),
   name: 'Kitchen',
   icon: null,
   color: null,
   position: 'a0',
-  ...changes,
-});
-
-export const newTag = (changes: Record<string, unknown> = {}) => ({
-  id: uuidv7(),
-  name: 'Upstairs',
+  parentId: null,
   ...changes,
 });
 
@@ -117,7 +117,7 @@ export const newTracker = (changes: Record<string, unknown> = {}) => ({
   id: uuidv7(),
   name: 'Bed sheets',
   notes: null,
-  categoryId: null,
+  primaryTagId: null,
   scheduleType: 'relative',
   schedule: { every: 14, unit: 'day' },
   leadDays: null,

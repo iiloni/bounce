@@ -78,8 +78,8 @@ CI does not run the app. The `android` project of the E2E suite is Chromium with
 After changing the shell, the native driver or the launch, install a bundled build and go through
 this on a phone, or on an emulator of API 36:
 
-1. Install it beside another channel. Sign in, and add a category.
-2. Stop the stack, or remove the port forward. Add another category, force-stop the app and open
+1. Install it beside another channel. Sign in, and add a tag.
+2. Stop the stack, or remove the port forward. Add another tag, force-stop the app and open
    it. Both are there, and the sync indicator counts one waiting change.
 3. Bring the server back. The change is sent, and another browser shows it.
 4. Add a second account, switch between them and sign one out. Only its database goes:

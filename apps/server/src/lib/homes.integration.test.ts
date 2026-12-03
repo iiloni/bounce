@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   API_PROTOCOL_HEADER,
+  API_PROTOCOL_VERSION,
   createInviteResponseSchema,
   FALLBACK_TIME_ZONE,
   INVITE_HEADER,
@@ -37,7 +38,7 @@ describe.skipIf(!testPostgres)('homes against Postgres', { timeout: 30_000 }, ()
       app.request(`${origin}/api/${path}`, {
         method,
         headers: {
-          [API_PROTOCOL_HEADER]: '1',
+          [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION),
           'Content-Type': 'application/json',
           Origin: origin,
           ...(token ? { Authorization: `Bearer ${token}` } : {}),

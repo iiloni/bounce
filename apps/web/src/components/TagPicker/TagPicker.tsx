@@ -1,11 +1,11 @@
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
+import { ChoiceToggles, pill } from '@/components/ChoiceGroup/ChoiceGroup';
 import {
   enterAdds,
   escapeCancels,
   useInlineForm,
-} from '@/components/CategoryPicker/CategoryPicker';
-import { ChoiceToggles, pill } from '@/components/ChoiceGroup/ChoiceGroup';
+} from '@/components/PrimaryTagPicker/PrimaryTagPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { haptics } from '@/lib/haptics';

@@ -27,7 +27,7 @@ const sheets: Tracker = {
   id: 'sheets',
   name: 'Bed sheets',
   notes: null,
-  categoryId: null,
+  primaryTagId: null,
   scheduleType: 'relative',
   schedule: { every: 14, unit: 'day' },
   leadDays: null,

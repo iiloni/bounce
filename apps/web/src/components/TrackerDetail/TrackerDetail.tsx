@@ -3,17 +3,16 @@ import { useNavigate } from '@tanstack/react-router';
 import { CalendarDays, RotateCcw, Trash2, Undo2 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { CategoryMark } from '@/components/CategoryPicker/CategoryPicker';
 import { CompletionHistory } from '@/components/CompletionHistory/CompletionHistory';
 import {
   type CompletionRequest,
   CompletionSheet,
 } from '@/components/CompletionSheet/CompletionSheet';
+import { PrimaryTagMark } from '@/components/PrimaryTagPicker/PrimaryTagPicker';
 import { Button } from '@/components/ui/button';
 import {
   completionsCollection,
   trackersCollection,
-  useCategories,
   useCompletions,
   useTrackers,
 } from '@/lib/collections';
@@ -81,11 +80,10 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
   const navigate = useNavigate();
   const today = useToday();
   const completions = useCompletions().byTracker.get(tracker.id) ?? none;
-  const { categories } = useCategories();
   const { tags } = useTags();
   const { tagIds } = useTrackerTagIds(tracker.id);
   const state = trackerState(tracker, completions, today);
-  const category = categories.find(({ id }) => id === tracker.categoryId);
+  const primaryTag = tags.find(({ id }) => id === tracker.primaryTagId);
   const trackerTags = tags.filter(({ id }) => tagIds.includes(id));
   const missed = missedText(state, today);
   const notes = notesText(tracker.notes);
@@ -238,11 +236,11 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
             'Not logged yet'
           )}
         </Row>
-        {category && (
-          <Row term="Category">
+        {primaryTag && (
+          <Row term="Primary tag">
             <span className="flex items-center gap-1.5">
-              <CategoryMark icon={category.icon} color={category.color} />
-              {category.name}
+              <PrimaryTagMark icon={primaryTag.icon} color={primaryTag.color} />
+              {primaryTag.name}
             </span>
           </Row>
         )}

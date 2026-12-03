@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { chromium, firefox } from '@playwright/test';
 
-const PROTOCOL = { 'X-Bounce-Protocol': '1' };
+const PROTOCOL = { 'X-Bounce-Protocol': '2' };
 
 /** A certificate for localhost, and the fingerprint by which Chromium takes it. */
 function selfSigned() {
@@ -229,7 +229,7 @@ async function check(browserType, { upstream, origin, join }) {
   const { user } = await signedUp.json();
   const token = signedUp.headers.get('set-auth-token');
   const names = async () =>
-    (await shapeRows(upstream, 'categories', token)).map(({ name }) => name).sort();
+    (await shapeRows(upstream, 'tags', token)).map(({ name }) => name).sort();
   const proxy = await startProxy(upstream, origin);
   // Chromium lets no service worker in by `ignoreHTTPSErrors` alone; Firefox knows no such option.
   const browser = await browserType.launch(
@@ -273,7 +273,7 @@ async function check(browserType, { upstream, origin, join }) {
   };
   const shown = (page, text) => page.getByText(text, { exact: true }).waitFor();
   const add = async (page, name) => {
-    await page.getByLabel('New category').fill(name);
+    await page.getByLabel('New tag').fill(name);
     await page.getByRole('button', { name: 'Add' }).click();
     await shown(page, name);
   };

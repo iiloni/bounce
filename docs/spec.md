@@ -162,19 +162,19 @@ Snooze exists only on a reminder's notification.
 
 ## Organization
 
-- **Category.** A tracker has at most one, so grouped views never repeat a row. Categories
-  are flat and user-defined (Kitchen, Maintenance, Admin, Car), each with an icon and a
-  color. There are no opinionated "Spaces". A tracker can be created without one and is then
-  grouped under "No category" **(default)**.
-- **Tags.** Any number per tracker: flat, freeform, optional, for cross-cutting filters.
+- **Tags.** A home has one tag tree. A root can have a bundled icon and one palette color.
+  Each color belongs to at most one root in that home. Any number of roots can be uncolored.
+  Descendants inherit their root's appearance. Siblings can be ordered and names can repeat.
+- **Assignments.** A tracker can have one primary tag and any number of secondary tags.
+  Any tag in the tree can serve either role or both on the same tracker.
 - **Notes.** Rich reference text in BlockNote, such as part numbers, purchase links and
   instructions. Text only: no attachments and no code blocks. Detail shows a static preview
   and loads the editor only when editing starts.
 - **Duration and Energy.** Optional, low-key fields at creation and edit. The catalog can
   filter by them.
 
-Creating a tracker needs only a name and a schedule. Categories and tags can be made inline.
-Deleting a category or tag leaves its trackers intact and first says how many it affects.
+Creating a tracker needs only a name and a schedule. Tags can be made inline.
+Deleting a branch clears its primary and secondary assignments and keeps every tracker. The tag manager shows how many trackers a deletion affects.
 
 ## Views
 
@@ -203,7 +203,7 @@ time with concrete dates, the meter at full width (its due line at the same x on
 down the column), and an unmistakable one-tap Bounce button at least 44 px tall. Severe cards
 in Needs Bounce carry more surface and border contrast; low-consequence drift stays calm. Coming
 Up's cards are quieter and lighter, and Fresh's, behind a disclosure bar with its count, are
-muted.
+muted. Tag colors never tint a full Pulse card. Severity drives its emphasis.
 
 A card leads with a bold, plain status:
 
@@ -257,8 +257,10 @@ its new section. Home Freshness % rises at once.
 
 ### Trackers
 
-The catalog is the full list, for management. It groups by Category, Schedule Type or
-Priority, filters by Category, Tags, Energy and Duration, and searches by name. Grouping and
+The catalog is the full list, for management. It groups by the primary tag’s root, Schedule Type or
+Priority. Trackers without a primary tag group under “No primary tag”. A tag filter matches
+a primary or secondary assignment anywhere in the selected subtree. The catalog also filters
+by Energy and Duration and searches by name. Grouping and
 filters are remembered per device. Multi-select edits or deletes many trackers, with Undo.
 A deleted tracker keeps its history and can be restored or permanently removed.
 
@@ -273,7 +275,7 @@ Insights is purely descriptive and non-judgmental: no scores and no advice.
   behind each average. Early completions count as negative days **(default)**.
 - **Completion rhythm:** when trackers are actually completed, by day of week and time of
   day. Completions with no known time are left out of time of day.
-- **History:** a cross-tracker log and month calendar, filtered by category, tag and tracker.
+- **History:** a cross-tracker log and month calendar, filtered by tag subtree and tracker.
 
 Second completions on one date and the entry made at creation are left out of averages.
 Everything is computed on the device and works offline.

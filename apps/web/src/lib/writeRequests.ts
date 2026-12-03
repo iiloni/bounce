@@ -2,12 +2,10 @@ import {
   type AddTrackerTag,
   addTrackerTagSchema,
   COMPLETION_DATE_FIELDS,
-  type CreateCategory,
   type CreateCompletion,
   type CreateReminder,
   type CreateTag,
   type CreateTracker,
-  createCategorySchema,
   createCompletionSchema,
   createReminderSchema,
   createTagSchema,
@@ -15,14 +13,12 @@ import {
   DEFAULT_USER_SETTINGS,
   REMINDER_ONCE_FIELDS,
   REMINDER_SNOOZE_FIELDS,
-  type UpdateCategory,
   type UpdateCompletion,
   type UpdateHome,
   type UpdateReminder,
   type UpdateTag,
   type UpdateTracker,
   type UpdateUserSettings,
-  updateCategorySchema,
   updateCompletionSchema,
   updateHomeSchema,
   updateReminderSchema,
@@ -61,12 +57,6 @@ export const homeUpdateRequest = (changes: object): UpdateHome | null =>
   changedFields(updateHomeSchema, changes);
 
 /** Without the times the device stamped for the time being. */
-export const categoryCreateRequest = (category: object): CreateCategory =>
-  createCategorySchema.parse(category);
-
-export const categoryUpdateRequest = (changes: object): UpdateCategory | null =>
-  changedFields(updateCategorySchema, changes);
-
 export const tagCreateRequest = (tag: object): CreateTag => createTagSchema.parse(tag);
 
 export const tagUpdateRequest = (changes: object): UpdateTag | null =>

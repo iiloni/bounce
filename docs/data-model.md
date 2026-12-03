@@ -16,7 +16,7 @@ columns are snake case.
 - `reminders` and `userSettings` also belong to one user, and their shapes filter on
   `userId`.
 - An id in another home answers as if it did not exist, also to a create. A table whose ids devices
-  make is therefore keyed by `homeId` and `id` together. References (category, tag, tracker) must be
+  make is therefore keyed by `homeId` and `id` together. References (tag, tracker) must be
   in the same home, so they are foreign keys on both.
 - **Who sets it** is *Client* (the value in the write is stored), *Server* (set when the
   write is applied) or *Fixed* (set at creation and never changed).
@@ -28,7 +28,7 @@ columns are snake case.
   of a row that is gone, answer `{ txid: null }`.
 - A write under a permanently removed tracker answers 404 and is dropped with a notice, except one
   that only takes something away, which is gone as it wanted: `{ txid: null }`.
-- Synced tables are `homes`, `categories`, `tags`, `trackerTags`, `trackers`, `completions`,
+- The seven synced tables are `homes`, `tags`, `trackerTags`, `trackers`, `completions`,
   `reminders` and `userSettings`, each with an explicit column list. Where `homeId` is part of
   the key it is synced, because Electric needs the key columns, and the device drops it.
 
@@ -52,30 +52,30 @@ synced.
 - Changing `timeZone` rewrites no `completedOn` and no `dueOn`. It recomputes every
   reminder's `fireAt` in the same transaction.
 
-## Category
+## Tag tree
 
 | Field | Who sets it | Notes |
 | --- | --- | --- |
-| `id` | Client, fixed | |
-| `name` | Client | Trimmed, 1 to 100 characters **(default)**. |
-| `icon` | Client | Nullable bundled icon name. |
-| `color` | Client | Nullable palette color. Not unique. |
-| `position` | Client | Fractional index; ties break by id. |
+| `id` | Client, fixed | Keyed with `homeId`. |
+| `name` | Client | Trimmed, 1 to 100 characters. Names may repeat. |
+| `parentId` | Client | Null for a root, otherwise another tag in this home. |
+| `icon`, `color` | Client | Nullable bundled icon and palette color. Only roots hold them. A non-null color is unique within the home. |
+| `position` | Client | Nullable fractional index among siblings, compared by code unit. Positioned tags come first, with name and id breaking ties. |
 | `createdAt`, `updatedAt` | Server | |
 
-Flat. Deleting one sets its trackers' `categoryId` to null, including deleted trackers.
+Writes take the home's tree lock before validating parentage and color. A move under a missing
+parent or into the tag's own branch is refused. A root moving under a parent must clear any
+appearance it holds in the same patch. A move clears its old position unless the patch supplies
+one in the new sibling group. Descendants derive appearance along the path to their root.
 
-## Tag
+One branch delete clears every affected `primaryTagId`, including on soft-deleted trackers, and
+cascades the subtree and its secondary assignments in one transaction. Trackers survive.
+Deleting an absent branch returns `{ txid: null }`.
 
-| Field | Who sets it | Notes |
-| --- | --- | --- |
-| `id` | Client, fixed | |
-| `name` | Client | Trimmed, 1 to 100 characters **(default)**. Need not be unique. |
-| `createdAt`, `updatedAt` | Server | |
-
-Flat. `trackerTags` has `homeId`, `trackerId` and `tagId`, together the key. Adds and removes are
-separate writes, so different tags never conflict. Adding a tag that is gone answers 404. Deleting
-a tag, or removing a tracker for good, deletes the rows; it never deletes a tracker.
+`trackerTags` holds secondary assignments, keyed by `homeId`, `trackerId` and `tagId`.
+Any tag can be both primary and secondary. Secondary adds and removes apply independently on
+arrival. Repeating one is a no-op. Adding a missing tag returns 404. Permanently removing a
+tracker cascades its assignments.
 
 ## Tracker
 
@@ -84,7 +84,7 @@ a tag, or removing a tracker for good, deletes the rows; it never deletes a trac
 | `id` | Client, fixed | |
 | `name` | Client | Trimmed, 1 to 200 characters **(default)**. |
 | `notes` | Client | Nullable BlockNote JSON, text only. One field: the whole document is replaced. |
-| `categoryId` | Client | Nullable. |
+| `primaryTagId` | Client | Nullable. |
 | `scheduleType` | Client | `relative` or `fixed_calendar`. |
 | `schedule` | Client | JSON, validated against `scheduleType`. |
 | `leadDays` | Client | Nullable override of the lead, 1 to 365 **(default)**. Null means `min(7, 0.25 * I)`. |
@@ -106,7 +106,7 @@ a tag, or removing a tracker for good, deletes the rows; it never deletes a trac
   `{ txid: null }`.
 - A replay of the create of a tracker removed for good makes it again, without its history: the
   server keeps no trace of it. What was undone under it stays undone.
-- A create or update naming a category that no longer exists stores null.
+- A create or update naming a primary tag that no longer exists stores null.
 - Notes lose NULs and halves of surrogate pairs, which Postgres cannot store in JSON.
 
 ### Schedule JSON

@@ -58,7 +58,7 @@ vi.mock('./collections', async () => {
 const { completionsCollection, trackersCollection, trackerTagsCollection } = await import(
   './collections'
 );
-const { createTag, deleteTag, renameTag, addTrackerTag, removeTrackerTag } = await import('./tags');
+const { createTag, deleteTag, updateTag, setSecondaryTag } = await import('./tags');
 const {
   createTracker,
   deleteTracker,
@@ -95,7 +95,7 @@ describe('a new tracker', () => {
     expect(trackersCollection.get(id)).toMatchObject({
       name: 'Bed sheets',
       notes: null,
-      categoryId: null,
+      primaryTagId: null,
       ...days,
       leadDays: null,
       escalation: 'standard',
@@ -240,7 +240,7 @@ describe('an edit of a tracker', () => {
 describe('tags', () => {
   it('are made, renamed and deleted', () => {
     const id = createTag(' Quick ');
-    renameTag(id, 'Short');
+    updateTag(id, { name: 'Short' });
     deleteTag(id);
     expect(mocks.writes).toMatchObject([
       [{ collection: 'tags', type: 'insert', key: id, changes: { name: 'Quick' } }],
@@ -253,12 +253,12 @@ describe('tags', () => {
     const trackerId = createTracker({ ...days, name: 'Bed sheets' }, null);
     const tagId = createTag('Quick');
     mocks.writes = [];
-    removeTrackerTag(trackerId, tagId);
-    addTrackerTag(trackerId, tagId);
-    addTrackerTag(trackerId, tagId);
+    setSecondaryTag(trackerId, tagId, false);
+    setSecondaryTag(trackerId, tagId, true);
+    setSecondaryTag(trackerId, tagId, true);
     expect(trackerTagsCollection.has(`${trackerId}:${tagId}`)).toBe(true);
-    removeTrackerTag(trackerId, tagId);
-    removeTrackerTag(trackerId, tagId);
+    setSecondaryTag(trackerId, tagId, false);
+    setSecondaryTag(trackerId, tagId, false);
     const key = `${trackerId}:${tagId}`;
     expect(mocks.writes).toMatchObject([
       [{ collection: 'trackerTags', type: 'insert', key, changes: { trackerId, tagId } }],

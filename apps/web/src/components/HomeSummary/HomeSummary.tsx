@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CategoryList } from '@/components/CategoryList/CategoryList';
+import { TagList } from '@/components/TagList/TagList';
 import { TrackerList } from '@/components/TrackerList/TrackerList';
 import { getSignedInUser } from '@/lib/auth';
 import { useHome } from '@/lib/collections';
@@ -9,15 +9,13 @@ import { useAwaitingSync } from '@/lib/syncStatus';
 
 /**
  * A stand-in for the catalog on Trackers: who is signed in, their home’s zone, its trackers with
- * their history, and its categories.
+ * their history, and its tags.
  */
 export function HomeSummary() {
   const { home, isLoading } = useHome();
   const awaiting = useAwaitingSync(isLoading, home ? 1 : 0);
   // With them in place the rest of the page is too.
-  useLaunchScreenReady(
-    useLocalRowsReady('homes', 'trackers', 'completions', 'categories') && !awaiting,
-  );
+  useLaunchScreenReady(useLocalRowsReady('homes', 'trackers', 'completions', 'tags') && !awaiting);
   const [user] = useState(getSignedInUser);
   return (
     <div className="flex flex-col gap-6">
@@ -35,7 +33,7 @@ export function HomeSummary() {
         {home && <p className="text-muted-foreground">Time zone: {home.timeZone}</p>}
       </div>
       {home && <TrackerList zone={home.timeZone} />}
-      <CategoryList />
+      <TagList />
     </div>
   );
 }

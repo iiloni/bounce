@@ -33,11 +33,11 @@ test('a tracker is made with all it can have, then read, edited, bounced and del
   await choose(form, 'Unknown / Never');
   await form.getByRole('button', { name: /^Add details/ }).click();
 
-  await form.getByRole('button', { name: 'New category' }).click();
-  await form.getByLabel('Category name').fill('Home admin');
+  await form.getByRole('button', { name: 'New primary tag' }).click();
+  await form.getByLabel('Primary tag name').fill('Home admin');
   await choose(form, 'Teal');
   await choose(form, 'Wallet');
-  await form.getByRole('button', { name: 'Add category' }).click();
+  await form.getByRole('button', { name: 'Add primary tag' }).click();
   await expect(form.getByRole('radio', { name: 'Home admin' })).toBeChecked();
   await form.getByRole('button', { name: 'New tag' }).click();
   await form.getByLabel('Tag name').fill('Monthly');

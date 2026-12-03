@@ -64,23 +64,23 @@ it('resyncs an upgraded collection without resetting other collections during le
       mode: 'sync-present',
       schemaVersion: 1,
     });
-    const oldCategories = resolve({
-      collectionId: 'categories',
+    const oldTags = resolve({
+      collectionId: 'tags',
       mode: 'sync-present',
       schemaVersion: 1,
     });
-    await oldCategories.adapter.applyCommittedTx('categories', {
-      txId: 'old-categories-note',
+    await oldTags.adapter.applyCommittedTx('tags', {
+      txId: 'old-tags-note',
       term: 1,
       seq: 1,
       rowVersion: 1,
-      mutations: [{ type: 'insert', key: 'categories', value: { id: 'categories' } }],
+      mutations: [{ type: 'insert', key: 'tags', value: { id: 'tags' } }],
       collectionMetadataMutations: [
         { type: 'set', key: 'electric:resume', value: { handle: 'old-shape', offset: '0_inf' } },
       ],
     });
-    const categories = resolve({
-      collectionId: 'categories',
+    const tags = resolve({
+      collectionId: 'tags',
       mode: 'sync-present',
       schemaVersion: 2,
     });
@@ -91,17 +91,17 @@ it('resyncs an upgraded collection without resetting other collections during le
       rowVersion: 1,
       mutations: [{ type: 'insert', key: 'note', value: { id: 'note', text: 'Keep offline' } }],
     });
-    await categories.adapter.getStreamPosition?.('categories');
-    expect(await categories.adapter.loadCollectionMetadata?.('categories')).toEqual([]);
-    expect(await categories.adapter.scanRows?.('categories')).toEqual([]);
+    await tags.adapter.getStreamPosition?.('tags');
+    expect(await tags.adapter.loadCollectionMetadata?.('tags')).toEqual([]);
+    expect(await tags.adapter.scanRows?.('tags')).toEqual([]);
 
     // Leadership reads the stream position through the coordinator, rather than the
-    // collection's direct adapter. The previous wiring used categories' version here.
+    // collection's direct adapter. The previous wiring used tags' version here.
     homes.coordinator?.subscribe('homes', () => {});
-    categories.coordinator?.subscribe('categories', () => {});
+    tags.coordinator?.subscribe('tags', () => {});
     await vi.waitFor(() => {
       expect(homes.coordinator?.isLeader('homes')).toBe(true);
-      expect(categories.coordinator?.isLeader('categories')).toBe(true);
+      expect(tags.coordinator?.isLeader('tags')).toBe(true);
     });
     expect(await homes.adapter.scanRows?.('homes')).toEqual([
       expect.objectContaining({ key: 'note', value: { id: 'note', text: 'Keep offline' } }),
@@ -113,8 +113,8 @@ it('resyncs an upgraded collection without resetting other collections during le
         )
         .all(),
     ).toEqual([
-      { collection_id: 'categories', schema_version: 2 },
       { collection_id: 'homes', schema_version: 1 },
+      { collection_id: 'tags', schema_version: 2 },
     ]);
   } finally {
     await local.destroy();
@@ -138,12 +138,12 @@ describe('saving rows from several tabs', () => {
   async function openTab(schemaVersion = 1) {
     const local = await openLocalDatabase('tabs-test');
     const adapter = local?.persistence.resolvePersistenceForCollection?.({
-      collectionId: 'categories',
+      collectionId: 'tags',
       mode: 'sync-present',
       schemaVersion,
     }).adapter;
     if (!adapter) throw new Error('Database failed to open');
-    const position = await adapter.getStreamPosition?.('categories');
+    const position = await adapter.getStreamPosition?.('tags');
     let seq = position?.latestSeq ?? 0;
     const save = (
       state: ReturnType<typeof resume> | { kind: 'reset'; updatedAt: number },
@@ -151,7 +151,7 @@ describe('saving rows from several tabs', () => {
       truncate = false,
     ) => {
       seq += 1;
-      return adapter.applyCommittedTx('categories', {
+      return adapter.applyCommittedTx('tags', {
         txId: `${Math.random()}`,
         term: position?.latestTerm || 1,
         seq,
@@ -168,13 +168,10 @@ describe('saving rows from several tabs', () => {
         save(state, put(...rows), true),
       rows: async () =>
         Object.fromEntries(
-          ((await adapter.scanRows?.('categories')) ?? []).map(({ value }) => [
-            value.id,
-            value.name,
-          ]),
+          ((await adapter.scanRows?.('tags')) ?? []).map(({ value }) => [value.id, value.name]),
         ),
       state: async () =>
-        (await adapter.loadCollectionMetadata?.('categories'))?.find(
+        (await adapter.loadCollectionMetadata?.('tags'))?.find(
           ({ key }) => key === 'electric:resume',
         )?.value,
     };
@@ -302,10 +299,10 @@ describe('saving rows from several tabs', () => {
     const post = vi.spyOn(BroadcastChannel.prototype, 'postMessage');
     const { local } = await openTab();
     const coordinator = local?.persistence.coordinator;
-    coordinator?.publish('categories', {
+    coordinator?.publish('tags', {
       v: 1,
       dbName: 'tabs-test',
-      collectionId: 'categories',
+      collectionId: 'tags',
       senderId: 'tab',
       ts: 0,
       payload: { type: 'tx:committed' },
@@ -349,7 +346,7 @@ describe('starting several tabs at once', () => {
   /** Has a tab start three collections. */
   const start = (local: Awaited<ReturnType<typeof openTab>>) =>
     Promise.all(
-      ['homes', 'categories', 'trackers'].map((collectionId) =>
+      ['homes', 'tags', 'trackers'].map((collectionId) =>
         local?.persistence
           .resolvePersistenceForCollection?.({ collectionId, mode: 'sync-present' })
           .adapter.getStreamPosition?.(collectionId),
