@@ -9,6 +9,7 @@ import { Check, RotateCcw, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { SettingsSection } from '@/components/SettingsSection/SettingsSection';
+import { openTrackerDetail } from '@/components/TrackerDetail/TrackerDetail';
 import { Button } from '@/components/ui/button';
 import { useCompletions, useTrackers } from '@/lib/collections';
 import { complete, type Removal, removeCompletion, restoreCompletion } from '@/lib/completions';
@@ -99,7 +100,15 @@ function TrackerRow({ tracker, completions, today }: RowProps) {
     <article aria-label={tracker.name} className="flex flex-col py-1 pr-2 pl-4">
       <div className="flex min-h-12 items-center gap-1">
         <div className="min-w-0 flex-1">
-          <h3 className="break-words">{tracker.name}</h3>
+          <h3 className="break-words">
+            <button
+              type="button"
+              className="min-h-11 text-left underline-offset-4 hover:underline"
+              onClick={() => openTrackerDetail(tracker.id)}
+            >
+              {tracker.name}
+            </button>
+          </h3>
           <p className="text-muted-foreground text-sm">
             {[status, dueOn && `due ${dueOn}`, missedOn && `missed ${missedOn}`]
               .filter(Boolean)

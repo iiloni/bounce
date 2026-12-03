@@ -1,5 +1,32 @@
+import type { Tag } from '@bounce/shared';
+import { useLiveQuery } from '@tanstack/react-db';
+import { useMemo } from 'react';
 import { uuidv7 } from 'uuidv7';
 import { tagsCollection, trackerTagKey, trackerTagsCollection, write } from './collections';
+
+const noTags: Tag[] = [];
+
+/** The home's tags by name. */
+export function useTags() {
+  const { data = noTags, isLoading } = useLiveQuery((q) => q.from({ tag: tagsCollection }));
+  const tags = useMemo(
+    () => [...data].sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1)),
+    [data],
+  );
+  return { tags, isLoading };
+}
+
+const noTagIds: string[] = [];
+
+/** The ids of the tags a tracker has. */
+export function useTrackerTagIds(trackerId: string) {
+  const { data, isLoading } = useLiveQuery((q) => q.from({ trackerTag: trackerTagsCollection }));
+  const tagIds = useMemo(
+    () => data?.filter((row) => row.trackerId === trackerId).map(({ tagId }) => tagId) ?? noTagIds,
+    [data, trackerId],
+  );
+  return { tagIds, isLoading };
+}
 
 /** Adds a tag and returns its id. Its times are placeholders until the server's arrive. */
 export function createTag(name: string) {

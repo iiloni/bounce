@@ -5,10 +5,8 @@ import { SignOutAccountHost } from '@/components/AccountSwitcher/SignOutAccountH
 import { DetailPane } from '@/components/DetailPane/DetailPane';
 import { Dock, SideDock } from '@/components/Dock/Dock';
 import { MainPagePager } from '@/components/MainPagePager/MainPagePager';
-import { NewTracker } from '@/components/NewTracker/NewTracker';
 import { PageBottomBlur } from '@/components/PageBottomBlur/PageBottomBlur';
 import { WebUpdatePrompt } from '@/components/WebUpdatePrompt/WebUpdatePrompt';
-import { newTrackerOpen } from '@/lib/dockState';
 import { useDesktop } from '@/lib/media';
 import { pageBounceY, watchScrollBounce } from '@/lib/scrollBounce';
 import { detailPane, useDetailLayout } from '@/lib/splitView';
@@ -30,7 +28,6 @@ const SIDE_DOCK_SPACE = 104;
 export function AppShell() {
   const desktop = useDesktop();
   const layout = useDetailLayout(desktop ? SIDE_DOCK_SPACE : 0);
-  const creating = newTrackerOpen.use();
   const detailOpen = detailPane.use() !== null;
   useEffect(watchScrollBounce, []);
   return (
@@ -61,7 +58,7 @@ export function AppShell() {
             tabIndex={-1}
             className="flex flex-1 flex-col pb-[var(--dock-space)] outline-none md:pb-8"
           >
-            <MainPagePager enabled={!desktop && !creating && !detailOpen}>
+            <MainPagePager enabled={!desktop && !detailOpen}>
               <Outlet />
             </MainPagePager>
           </main>
@@ -70,7 +67,6 @@ export function AppShell() {
       {!desktop && <PageBottomBlur />}
       {desktop ? <SideDock /> : <Dock />}
       <DetailPane layout={layout} />
-      <NewTracker />
       <SignOutAccountHost />
       <WebUpdatePrompt />
     </>

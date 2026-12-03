@@ -9,9 +9,12 @@ import {
   daysBetween,
   fromDay,
   instantInZone,
+  monthDayDate,
+  partsOf,
   timeZoneOffset,
   toDay,
   weekdayOf,
+  weekdayOrdinalOf,
 } from './dates';
 import { dates, holds } from './testing/arbitraries';
 import { between, plus } from './testing/reference';
@@ -91,6 +94,13 @@ describe('calendar dates', () => {
       }),
     );
   });
+});
+
+it('puts a month and day in the year given, or the next that has it', () => {
+  expect(monthDayDate(3, 4, '2026-12-02')).toBe('2026-03-04');
+  expect(monthDayDate(12, 31, '2026-01-01')).toBe('2026-12-31');
+  expect(monthDayDate(2, 29, '2026-12-02')).toBe('2028-02-29');
+  expect(monthDayDate(2, 29, '2028-06-01')).toBe('2028-02-29');
 });
 
 describe('the date in a zone', () => {
@@ -246,6 +256,17 @@ describe('the instant of a time of day in a zone', () => {
     }
     expect(() => instantInZone('2026-02-01', '12:00', '+05:30')).toThrow(RangeError);
     expect(() => instantInZone('2026-02-01', '12:00', 'Mars/Olympus')).toThrow(RangeError);
+  });
+});
+
+describe('partsOf and weekdayOrdinalOf', () => {
+  it('reads a date’s parts, and which of its month’s weekdays it is', () => {
+    expect(partsOf('2028-02-29')).toEqual({ year: 2028, month: 2, dayOfMonth: 29 });
+    expect(weekdayOrdinalOf('2026-12-01')).toBe(1);
+    expect(weekdayOrdinalOf('2026-12-28')).toBe(4);
+    // A weekday past the 28th is the month's last.
+    expect(weekdayOrdinalOf('2026-12-29')).toBe(-1);
+    expect(weekdayOrdinalOf('2026-12-31')).toBe(-1);
   });
 });
 

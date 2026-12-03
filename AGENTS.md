@@ -47,21 +47,25 @@ app.
 
 The app shell is Catch's (ADR 0008): a floating dock and a swipe pager (`MainPagePager`) between
 Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of
-a desktop (`SideDock`), and on a desktop a detail pane beside the page (`lib/splitView.ts`) that
-nothing opens yet. The dock has New tracker, which opens a stand-in form with a name, a schedule and
-Last Done. Pulse, the default page (`components/Pulse`), is the radar: Home Freshness %, Needs
-Bounce ranked by `compareNeedsBounce`, Coming Up and a collapsed Fresh, as cards with one-tap
-Bounce, an Undo toast and Add note (`lib/bounce.ts`; its words are in `lib/pulse.ts`). Home
-Freshness % is hidden when the user turns off Show Home Freshness %. `lib/clock.ts` gives Pulse
-the home's date, read on a tick, when the app comes back and at the home's midnight. Each card
-shows the due-line meter (`components/DueLineMeter`, its geometry, motion and words in
-`lib/meter.ts`), which the catalog and tracker detail can use as it is. After a completion that
-satisfies an occurrence, Pulse holds the card in place, with its new state, while the meter resets
-(`placeHeld`), then moves it on. Trackers holds a
-stand-in for the catalog: who is signed in, the home's time zone, and the plainest lists that
-complete, undo, delete and restore trackers and add, rename and delete categories. Insights is an
-empty state. Editing a tracker, its category and its tags have operations (`lib/trackers.ts`,
-`lib/tags.ts`) and no screen.
+a desktop (`SideDock`), and on a desktop a detail pane beside the page (`lib/splitView.ts`), which
+is a sheet on a phone. The dock has New tracker, which opens the tracker form (`TrackerForm`) on a
+page of its own, `/trackers/new`, one step at a time: a name, a schedule of either type and Last
+Done, then optional details, which are a category and tags that can be made in place, Duration and
+Energy, and the Timing & Severity panel. Tracker detail (`openTrackerDetail`), opened from a
+tracker's name, shows its status and dates, bounces it with Undo, edits it with the same form, on
+cards, on `/trackers/<id>/edit`, and deletes or restores it; it has a slot for the due-line meter,
+and shows notes only as plain text. Pulse, the default page (`components/Pulse`), is the radar:
+Home Freshness %, Needs Bounce ranked by `compareNeedsBounce`, Coming Up and a collapsed Fresh, as
+cards with one-tap Bounce, an Undo toast and Add note (`lib/bounce.ts`; its words are in
+`lib/pulse.ts`). Home Freshness % is hidden when the user turns off Show Home Freshness %.
+`lib/clock.ts` gives Pulse the home's date, read on a tick, when the app comes back and at the
+home's midnight. Each card shows the due-line meter (`components/DueLineMeter`, its geometry,
+motion and words in `lib/meter.ts`), which the catalog and tracker detail can use as it is. After a
+completion that satisfies an occurrence, Pulse holds the card in place, with its new state, while
+the meter resets (`placeHeld`), then moves it on. Trackers holds a stand-in for the catalog: who is signed in, the home's time zone, and
+the plainest lists that complete, undo, delete and restore trackers, open their detail, and add,
+rename and delete categories. Insights is an empty state. Renaming and deleting tags have
+operations (`lib/tags.ts`) and no screen.
 
 Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` keeps each user's
 browser subscriptions, and `lib/push.ts` subscribes the device for every account signed in on it and
