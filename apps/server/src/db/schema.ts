@@ -287,6 +287,8 @@ export type CompletionRemoval = RemovedCompletion & {
   timeKnown: boolean;
   completedOn: string;
   zone: string;
+  /** ISO 8601: when the server first had it. Missing from tombstones made before it was kept. */
+  createdAt?: string;
 };
 
 /**

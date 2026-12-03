@@ -65,6 +65,10 @@ export function addOnceReminder(trackerId: string, localAt: string, timeZone = h
 
 /** Only the fields given, so another device's change to the rest stands. */
 export function editDueReminder(id: string, changes: Partial<DueReminderFields>) {
+  const row = remindersCollection.get(id);
+  if (!row) return;
+  // The server would turn it away after it was queued.
+  if (row.kind !== 'due') throw new Error('Only a due reminder has these fields.');
   const valid = updateReminderSchema.parse(changes);
   write(() =>
     remindersCollection.update(id, (draft) => {

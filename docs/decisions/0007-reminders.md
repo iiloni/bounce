@@ -63,7 +63,7 @@ occurrence.
 **Snooze is per reminder.** It rings at `snoozed_until` while what it was snoozed for stands,
 besides the reminder's other times: whichever comes first rings. A `due` snooze names the due
 date of the ring it put off (`snoozed_for`) and stands while that date is still open, also when a
-later due date rings meanwhile. Satisfying it, or the next occurrence taking over, drops the
+later due date rings meanwhile. Satisfying it, or the next occurrence taking over, ends the
 snooze. A `once` snooze stands while the reminder is not cancelled. A snooze is spent when the
 scheduler reaches it. Nothing snoozes the tracker.
 
@@ -74,9 +74,11 @@ distance after the change (02:30 becomes 03:30); a time shown twice rings the fi
 loses a ring and never repeats one. A ring up to a day late is sent; a later one is dropped. It
 pauses during a restore (`pauseReminders`, which waits for a pass under way). It takes the
 tracker's lock before the reminder's, and checks again that the ring still stands before moving
-it on. Writes that touch several trackers lock them in id order: a zone change locks all the
-home's trackers before the home, and deleting an account locks its homes' trackers before the
-user.
+it on. Every write that works out `fire_at` holds the tracker, then the home's row in share mode,
+then the reminder: a zone change holds the trackers it knows of, and the home stops a write to a
+tracker made since from reading the old zone. Writes that touch several trackers lock them in id
+order: a zone change locks all the home's trackers before the home, and deleting an account locks
+its homes' trackers, then the homes, then the user.
 
 **The rule is in `packages/shared/src/engine/reminders.ts`.** The server keeps its result as
 `fire_at`; a phone ringing its own alarms asks the same functions for its times.

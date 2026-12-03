@@ -214,10 +214,12 @@ recompute its reminders.
 undo, with nothing in between, history reads as it did, the neighbor included, also when the
 schedule was edited earlier.
 
-- The tombstone keeps the removed row's four dates, its `dueOn` and `outsideWindow`, and the
-  `dueOn` and `outsideWindow` of the completions on its date and on the next one, before the
-  removal and after it. The restored row takes its dates and target from it, and the note and
-  `initial` from the request. `completedBy` is the user who restores it.
+- The tombstone keeps the removed row's four dates, its `createdAt`, its `dueOn` and
+  `outsideWindow`, and the `dueOn` and `outsideWindow` of the completions on its date and on the
+  next one, before the removal and after it. The restored row takes its dates, `createdAt` and
+  target from it, and the note and `initial` from the request. `completedBy` is the user who
+  restores it. Keeping `createdAt` keeps a one-off reminder set in between from counting the
+  restored entry as new.
 - The server takes them from its own tombstone, never from the request, and only from one of the
   same tracker in the same home. Otherwise, and when the removal found nothing to remove, it is an
   ordinary create, judged now.
@@ -250,7 +252,7 @@ that arrives before its completion still wins.
 | `timeZone` | Client | `once`: the zone it was set in. |
 | `setOn` | Client | `once`: the home's date when it was set or its time last changed. |
 | `setAt` | Server | `once`: when the server received that. |
-| `snoozedUntil` | Client | Nullable instant. The scheduler clears it once reached. |
+| `snoozedUntil` | Client | Nullable instant. A past one means nothing; the scheduler clears it when it reaches the reminder. |
 | `snoozedFor` | Client | `due`: the due date the snooze belongs to, set with `snoozedUntil`. Null on a `once`. |
 | `firedAt` | Server | Last ring. |
 | `fireAt` | Server | The instant the scheduler waits for. Indexed and never synced. |
@@ -260,8 +262,8 @@ A tracker can have several. A check constraint requires the fields of the row's 
 forbids the other's. `localAt`, `timeZone` and `setOn` are one field, as are the snooze's
 two. How `fireAt` is computed is in [ADR 0007](decisions/0007-reminders.md).
 
-**Writes.** Each runs under a lock on its tracker's row, then the reminder's, and computes
-`fireAt` in the same transaction. A field of the other kind answers 400.
+**Writes.** Each holds its tracker's row, then the home's in share mode, then the reminder's, and
+computes `fireAt` in the same transaction. A field of the other kind answers 400.
 
 - Create under a tracker that is gone for good answers 404. Under a deleted one it is stored and
   rings once the tracker is restored.

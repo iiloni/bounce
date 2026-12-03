@@ -160,6 +160,14 @@ describe('a one-off', () => {
     });
   });
 
+  it('takes no fields of a due reminder', () => {
+    const id = addOnceReminder(trackerId, '2026-12-04T17:00');
+    const writes = mocks.writes.length;
+    expect(() => editDueReminder(id, { time: '08:00' })).toThrow();
+    expect(mocks.writes).toHaveLength(writes);
+    expect(remindersCollection.get(id)).not.toHaveProperty('time');
+  });
+
   it('is removed once, and not again', () => {
     const id = addOnceReminder(trackerId, '2026-12-04T17:00');
     removeReminder(id);

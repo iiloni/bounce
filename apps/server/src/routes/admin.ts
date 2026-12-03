@@ -114,54 +114,58 @@ export const adminRoutes = new Hono<AppEnv>()
     if (id === actorId) return c.json({ error: 'You cannot delete your own account here' }, 409);
     const result = await db.transaction(async (tx) => {
       if (!(await lockAdminMutation(tx, actorId))) return 'forbidden';
-      // Block new memberships for this user while collecting their homes.
+      const memberships = async () =>
+        (
+          await tx
+            .select({ id: homeMembers.homeId })
+            .from(homeMembers)
+            .where(eq(homeMembers.userId, id))
+            .orderBy(homeMembers.homeId)
+        ).map((row) => row.id);
+      // Their homes' trackers, then the homes, then the user: a zone change holds the trackers
+      // before the home, and a write to a tracker holds it before its rows refer to the user.
+      const lockHomes = async (homeIds: string[]) => {
+        if (homeIds.length === 0) return;
+        const lockTrackers = () =>
+          tx
+            .select({ id: trackers.id })
+            .from(trackers)
+            .where(inArray(trackers.homeId, homeIds))
+            .orderBy(trackers.homeId, trackers.id)
+            .for('no key update');
+        await lockTrackers();
+        await tx
+          .select({ id: homes.id })
+          .from(homes)
+          .where(inArray(homes.id, homeIds))
+          .orderBy(homes.id)
+          .for('update');
+        // Any made before the homes were held: none can be made now.
+        await lockTrackers();
+      };
+      const first = await memberships();
+      await lockHomes(first);
+      // Block new memberships for this user while their homes go.
       const [target] = await tx
         .select({ id: user.id })
         .from(user)
         .where(eq(user.id, id))
         .for('update');
       if (!target) return null;
-      const memberOf = await tx
-        .select({ id: homes.id })
-        .from(homes)
-        .where(
-          inArray(
-            homes.id,
-            tx
-              .select({ id: homeMembers.homeId })
-              .from(homeMembers)
-              .where(eq(homeMembers.userId, id)),
-          ),
-        )
-        .orderBy(homes.id)
-        .for('update');
-      if (memberOf.length) {
-        // Their trackers before the reminders that go with the account: a write to a tracker
-        // and the reminder scheduler hold the tracker first, then its reminders.
-        await tx
-          .select({ id: trackers.id })
-          .from(trackers)
-          .where(
-            inArray(
-              trackers.homeId,
-              memberOf.map((row) => row.id),
-            ),
-          )
-          .orderBy(trackers.homeId, trackers.id)
-          .for('no key update');
-      }
+      const memberOf = await memberships();
+      // Only a membership made in between, which nothing makes yet, is held out of order.
+      await lockHomes(memberOf.filter((homeId) => !first.includes(homeId)));
       await tx.delete(user).where(eq(user.id, id));
       if (memberOf.length) {
         // Their home goes with everything in it. One somebody else belongs to would stay.
-        await tx.delete(homes).where(
-          and(
-            inArray(
-              homes.id,
-              memberOf.map((row) => row.id),
+        await tx
+          .delete(homes)
+          .where(
+            and(
+              inArray(homes.id, memberOf),
+              notExists(tx.select().from(homeMembers).where(eq(homeMembers.homeId, homes.id))),
             ),
-            notExists(tx.select().from(homeMembers).where(eq(homeMembers.homeId, homes.id))),
-          ),
-        );
+          );
       }
       return true;
     });

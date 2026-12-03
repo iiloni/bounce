@@ -112,7 +112,9 @@ export async function addCompletion(
       trackerId,
       note,
       completedBy: userId,
-      createdAt: now,
+      // A restored entry was had since it was first received, which a one-off reminder set in
+      // between goes by (ADR 0007).
+      createdAt: removed?.createdAt ? new Date(removed.createdAt) : now,
     })
     // Another tracker of the home can have the id: no device would, and none loses by it.
     .onConflictDoNothing({ target: [completions.homeId, completions.id] })
@@ -183,7 +185,7 @@ export async function removeCompletion(
 
   const change = { type: 'remove', id } as const;
   const { others, removed } = recomputeCompletions(locked.tracker, locked.history, change);
-  const { completedAt, timeKnown, completedOn, zone } = row;
+  const { completedAt, timeKnown, completedOn, zone, createdAt } = row;
   const kept: CompletionRemoval = {
     ...removed!,
     trackerId,
@@ -191,6 +193,7 @@ export async function removeCompletion(
     timeKnown,
     completedOn,
     zone,
+    createdAt: createdAt.toISOString(),
   };
   await tx.delete(completions).where(completionIn(homeId, id));
   await tx

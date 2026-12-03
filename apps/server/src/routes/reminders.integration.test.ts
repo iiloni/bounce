@@ -362,6 +362,30 @@ describe.skipIf(!testPostgres)('reminders against Postgres', { timeout: 60_000 }
       expect(await fireAt(body.id)).toBe(ringAt(addDays(today(), 3), '17:00'));
     });
 
+    it('is not cancelled by a completion it had, removed and restored', async () => {
+      const trackerId = await tracker(ada);
+      const done = await log(trackerId, today());
+      const [had] = await sql`SELECT created_at FROM completions
+        WHERE home_id=${ada.homeId} AND id=${done.id}`;
+      const body = onceReminder(trackerId, at(2));
+      await expectTxid(create(body), 201);
+      await undo(trackerId, done.id);
+      const restored = newCompletion(today(), {
+        timeKnown: false,
+        zone: BERLIN,
+        restores: done.id,
+      });
+      await expectTxid(
+        request(`trackers/${trackerId}/completions`, { body: restored, as: ada }),
+        201,
+      );
+      // The same entry, as the server first had it.
+      const [again] = await sql`SELECT created_at FROM completions
+        WHERE home_id=${ada.homeId} AND id=${restored.id}`;
+      expect(Date.parse(again!.created_at as string)).toBe(Date.parse(had!.created_at as string));
+      expect(await fireAt(body.id)).toBe(ringAt(addDays(today(), 2), '17:00'));
+    });
+
     it('rings nothing while its tracker is deleted', async () => {
       const trackerId = await tracker(ada);
       const body = onceReminder(trackerId, at(2));
@@ -553,6 +577,44 @@ describe.skipIf(!testPostgres)('reminders against Postgres', { timeout: 60_000 }
       }
       await undo(trackerId, first.id);
       expect(await fireAt(due.id)).toBe(await recomputed(due.id));
+    });
+
+    it('give a tracker made during a zone change the new zone', async () => {
+      const home = await server.account(BERLIN);
+      const trackerId = await tracker(home);
+      await log(trackerId, addDays(today(), -3), home);
+      const body = dueReminder(trackerId, { daysBefore: 0 });
+      let settled = false;
+      let answer!: Promise<Response>;
+      await sql.begin(async (tx) => {
+        // The zone change holds only the trackers there were before this one.
+        await tx`UPDATE homes SET time_zone='Asia/Tokyo' WHERE id=${home.homeId}`;
+        answer = create(body, home).then((response) => {
+          settled = true;
+          return response;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(settled).toBe(false);
+      });
+      await expectTxid(answer, 201);
+      expect(await fireAt(body.id, home)).toBe(ringAt(addDays(today(), 11), '09:00', 'Asia/Tokyo'));
+    });
+
+    it('let an account go while a write holds one of its trackers', async () => {
+      const dana = await server.account(BERLIN);
+      const trackerId = await tracker(dana);
+      let answer!: Promise<Response>;
+      await sql.begin(async (tx) => {
+        // A reminder's create holds the tracker, then its row refers to the user.
+        await tx`SELECT id FROM trackers WHERE home_id=${dana.homeId} AND id=${trackerId}
+          FOR NO KEY UPDATE`;
+        answer = request(`admin/users/${dana.id}`, { method: 'DELETE', as: ada });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await tx`SELECT id FROM "user" WHERE id=${dana.id} FOR KEY SHARE`;
+      });
+      const deleted = await answer;
+      expect(deleted.status, await deleted.text()).toBe(200);
+      expect(await sql`SELECT id FROM homes WHERE id=${dana.homeId}`).toEqual([]);
     });
 
     it('do not deadlock a zone change against writes to its trackers', async () => {

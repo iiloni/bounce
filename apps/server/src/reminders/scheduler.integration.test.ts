@@ -115,6 +115,22 @@ describe.skipIf(!testPostgres)(
       expect(fetch).toHaveBeenCalledTimes(1);
     });
 
+    it('does not wait on one push service to send the next ring', async () => {
+      const at = tomorrow();
+      await once(at, ada, 'First');
+      await once(later(at, SECOND), ada, 'Second');
+      const events: string[] = [];
+      let asked = 0;
+      pushServices(async () => {
+        const call = ++asked;
+        events.push(`asked ${call}`);
+        if (call === 1) await new Promise((resolve) => setTimeout(resolve, 500));
+        events.push(`answered ${call}`);
+      });
+      await scheduler.fireDueReminders(later(at, 5 * SECOND));
+      expect(events).toEqual(['asked 1', 'asked 2', 'answered 2', 'answered 1']);
+    });
+
     it('sends a ring up to a day late, and drops a later one', async () => {
       const at = tomorrow();
       const late = await once(at, ada, 'Late');

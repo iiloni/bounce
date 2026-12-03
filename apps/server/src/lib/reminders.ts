@@ -46,7 +46,11 @@ export function engineReminder(row: ReminderRow): EngineReminder {
 
 /**
  * What a tracker's reminders depend on besides themselves: its schedule, whether it is deleted,
- * its completions and the home's zone. Read under the tracker's lock. Null when it is gone.
+ * its completions and the home's zone. Read under the tracker's lock, and before a reminder's.
+ * Null when it is gone.
+ *
+ * It holds the home's row in share mode. A zone change holds the trackers it knows of, but not
+ * one made since, so a write to such a tracker waits here for the new zone instead.
  */
 export async function reminderContext(
   tx: Transaction,
@@ -62,7 +66,8 @@ export async function reminderContext(
     })
     .from(trackers)
     .innerJoin(homes, eq(homes.id, trackers.homeId))
-    .where(trackerIn(homeId, trackerId));
+    .where(trackerIn(homeId, trackerId))
+    .for('share', { of: homes });
   if (!tracker) return null;
   const history = await tx
     .select({

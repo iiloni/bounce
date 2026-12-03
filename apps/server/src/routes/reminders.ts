@@ -38,8 +38,8 @@ const ownReminder = (homeId: string, userId: string, id: string) =>
   and(reminderIn(homeId, id), eq(reminders.userId, userId));
 
 /**
- * Finds one of the user's reminders and holds its tracker, then the reminder: the order the
- * scheduler and every other write to a tracker keep. Null when either is gone.
+ * Finds one of the user's reminders and holds its tracker, the home, then the reminder: the order
+ * the scheduler and every other write to a tracker keep. Null when either is gone.
  */
 async function lockReminder(tx: Transaction, homeId: string, userId: string, id: string) {
   const [found] = await tx
@@ -47,12 +47,13 @@ async function lockReminder(tx: Transaction, homeId: string, userId: string, id:
     .from(reminders)
     .where(ownReminder(homeId, userId, id));
   if (!found || !(await lockTracker(tx, homeId, found.trackerId))) return null;
+  const context = await reminderContext(tx, homeId, found.trackerId);
   const [row] = await tx
     .select()
     .from(reminders)
     .where(ownReminder(homeId, userId, id))
     .for('update');
-  return row ?? null;
+  return row ? { row, context } : null;
 }
 
 /**
@@ -97,8 +98,9 @@ export const reminderRoutes = new Hono<HomeEnv>()
     const { id } = c.req.valid('param');
     const changes = c.req.valid('json');
     const answer = await db.transaction(async (tx) => {
-      const row = await lockReminder(tx, homeId, userId, id);
-      if (!row) return 'missing';
+      const locked = await lockReminder(tx, homeId, userId, id);
+      if (!locked) return 'missing';
+      const { row, context } = locked;
       if (!fitsKind(row.kind, changes)) return 'unfit';
       const now = new Date();
       const { snoozedUntil, ...fields } = changes;
@@ -109,7 +111,6 @@ export const reminderRoutes = new Hono<HomeEnv>()
           : { snoozedUntil: snoozedUntil === null ? null : new Date(snoozedUntil) }),
         ...(fields.localAt === undefined ? {} : { setAt: now }),
       };
-      const context = await reminderContext(tx, homeId, row.trackerId);
       const ring = ringOf({ ...row, ...set }, context, now);
       // Also when nothing changes: `updated_at` moves, so the device sees its edit stream back.
       await tx

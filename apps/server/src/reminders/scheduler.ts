@@ -40,20 +40,20 @@ type Due = { homeId: string; id: string; trackerId: string };
 
 /**
  * Rings one reminder that has come due, and moves it on to what it waits for next. Its tracker is
- * held first, then the reminder, as every write to them takes them, and the reminder is checked
- * again: a write since it was read may have changed what it waits for. What it waited for must
- * still stand, and be under a day late, to ring.
+ * held first, then the home and the reminder, as every write to them takes them, and the reminder
+ * is checked again: a write since it was read may have changed what it waits for. What it waited
+ * for must still stand, and be under a day late, to ring.
  */
 async function ringOne(tx: Transaction, { homeId, id, trackerId }: Due, now: Date) {
   if (!(await lockTracker(tx, homeId, trackerId))) return null;
+  const context = await reminderContext(tx, homeId, trackerId);
+  if (!context) return null;
   const [row] = await tx
     .select()
     .from(reminders)
     .where(and(reminderIn(homeId, id), lte(reminders.fireAt, now)))
     .for('update');
   if (!row?.fireAt) return null;
-  const context = await reminderContext(tx, homeId, trackerId);
-  if (!context) return null;
   const ring = ringOf(row, context, now);
   const stands = ring !== null && ring.at.getTime() === row.fireAt.getTime();
   const rings = stands && now.getTime() - row.fireAt.getTime() <= LATE_MS;
@@ -86,17 +86,25 @@ async function fireBatch(now: Date) {
     .where(lte(reminders.fireAt, now))
     .orderBy(asc(reminders.fireAt), asc(reminders.homeId), asc(reminders.id))
     .limit(BATCH);
-  for (const reminder of due) {
-    if (pauses > 0) return 0;
-    // Moved on and committed before it is sent: a crash in between loses this ring rather than
-    // repeating it on every start.
-    const ringing = await db.transaction((tx) => ringOne(tx, reminder, now));
-    if (!ringing) continue;
-    await notifyUser(ringing.userId, ringing.message).catch((error: unknown) =>
-      console.error('Could not send a reminder', error),
-    );
+  // A push service can take seconds to answer, so one slow browser holds up no other ring.
+  const sending: Promise<unknown>[] = [];
+  try {
+    for (const reminder of due) {
+      if (pauses > 0) return 0;
+      // Moved on and committed before it is sent: a crash in between loses this ring rather than
+      // repeating it on every start.
+      const ringing = await db.transaction((tx) => ringOne(tx, reminder, now));
+      if (!ringing) continue;
+      sending.push(
+        notifyUser(ringing.userId, ringing.message).catch((error: unknown) =>
+          console.error('Could not send a reminder', error),
+        ),
+      );
+    }
+    return due.length;
+  } finally {
+    await Promise.all(sending);
   }
-  return due.length;
 }
 
 /**
