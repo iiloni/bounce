@@ -13,14 +13,13 @@ import { type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 
 import { dockScrollProgress, useDockScroll } from '@/lib/dockScroll';
 import {
   isTabPath,
-  newTrackerOpen,
+  lastMainPage,
   pageSwipePosition,
   TAB_PATHS,
   type TabPath,
 } from '@/lib/dockState';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
-import { createStore } from '@/lib/store';
 import { cn } from '@/lib/utils';
 
 const TABS = [
@@ -29,25 +28,24 @@ const TABS = [
   { path: '/insights', label: 'Insights', icon: ChartColumn },
 ] as const satisfies ReadonlyArray<{ path: TabPath; label: string; icon: unknown }>;
 
-/** The main page to go back to from Settings. */
-const lastTab = createStore<TabPath>('/');
-
 /** The open tab, if a main page is open, and what the detached button does there. */
 function useDockState() {
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const tab = isTabPath(pathname) ? pathname : null;
-  const creating = newTrackerOpen.use();
   useEffect(() => {
-    if (tab) lastTab.set(tab);
+    if (tab) lastMainPage.set(tab);
   }, [tab]);
   return {
     pathname,
     tab,
-    creating,
     back: () => {
       haptics.selection();
-      void navigate({ to: lastTab.get() });
+      void navigate({ to: lastMainPage.get() });
+    },
+    create: () => {
+      haptics.toggle();
+      void navigate({ to: '/trackers/new' });
     },
   };
 }
@@ -55,15 +53,15 @@ function useDockState() {
 /**
  * Catch's floating glass tab bar with a detached create button, for phones. Its tabs are the
  * three main pages, and its indicator follows a swipe between them; the button opens the new
- * tracker form. Pages other than the three (Settings) keep the tabs, with none chosen, and the
+ * tracker page. Pages other than the three (Settings, a tracker's form) keep the tabs, with none chosen, and the
  * button becomes Back to the page they came from. It slides away as the page scrolls down,
  * and back as it scrolls up.
  */
 export function Dock() {
-  const { pathname, tab, creating, back } = useDockState();
+  const { pathname, tab, back, create } = useDockState();
   const swipePosition = pageSwipePosition.use();
   const dockRef = useRef<HTMLDivElement>(null);
-  const scrollHidden = useDockScroll(pathname, !creating && !swipePosition, dockRef);
+  const scrollHidden = useDockScroll(pathname, !swipePosition, dockRef);
   const dockY = useTransform(() => {
     const progress = dockScrollProgress.get();
     return progress === 0
@@ -92,7 +90,7 @@ export function Dock() {
           />
           <Tabs active={tab} swipePosition={swipePosition} />
         </div>
-        <DockActionButton back={tab === null} creating={creating} onBack={back} />
+        <DockActionButton back={tab === null} onBack={back} onCreate={create} />
       </motion.div>
     </motion.div>
   );
@@ -104,7 +102,7 @@ export function Dock() {
  * to keep, so it stays where it is while the page scrolls.
  */
 export function SideDock() {
-  const { tab, creating, back } = useDockState();
+  const { tab, back, create } = useDockState();
   return (
     <div
       data-side-dock=""
@@ -123,7 +121,7 @@ export function SideDock() {
           />
           <Tabs active={tab} swipePosition={null} vertical />
         </div>
-        <DockActionButton back={tab === null} creating={creating} onBack={back} vertical />
+        <DockActionButton back={tab === null} onBack={back} onCreate={create} vertical />
       </motion.div>
     </div>
   );
@@ -314,13 +312,13 @@ function TabIcon({
 /** The detached button: New tracker on the main pages, Back elsewhere. One surface for both. */
 function DockActionButton({
   back,
-  creating,
   onBack,
+  onCreate,
   vertical = false,
 }: {
   back: boolean;
-  creating: boolean;
   onBack: () => void;
+  onCreate: () => void;
   vertical?: boolean;
 }) {
   return (
@@ -333,13 +331,7 @@ function DockActionButton({
       <motion.button
         type="button"
         aria-label={back ? 'Back' : 'New tracker'}
-        aria-haspopup={back ? undefined : 'dialog'}
-        aria-expanded={back ? undefined : creating}
-        onClick={() => {
-          if (back) return onBack();
-          haptics.toggle();
-          newTrackerOpen.set(true);
-        }}
+        onClick={back ? onBack : onCreate}
         whileTap={{ scale: 0.88 }}
         transition={springs.snappy}
         className={cn(

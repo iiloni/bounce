@@ -16,7 +16,7 @@ test('a tracker is made with all it can have, then read, edited, bounced and del
 }) => {
   await signUp(page);
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
-  const form = page.getByRole('dialog', { name: 'New tracker' });
+  const form = page.getByRole('form', { name: 'New tracker' });
   await form.getByLabel('Name', { exact: true }).fill('Rent');
   await expect(form.getByText('Resets from when you finish')).toBeVisible();
   await choose(form, 'Fixed calendar');
@@ -58,11 +58,14 @@ test('a tracker is made with all it can have, then read, edited, bounced and del
   await expect(shown.getByText('Steep escalation')).toBeVisible();
 
   await shown.getByRole('button', { name: 'Edit' }).click();
-  const edit = shown.getByRole('form', { name: 'Edit Rent' });
+  await expect(page).toHaveURL(/\/trackers\/[^/]+\/edit$/);
+  await expect(shown).toBeHidden();
+  const edit = page.getByRole('form', { name: 'Edit Rent' });
   await expect(edit.getByLabel('Name', { exact: true })).toBeFocused();
   await expect(edit.getByRole('checkbox', { name: 'Monthly' })).toBeChecked();
   await edit.getByLabel('Name', { exact: true }).fill('Rent and bills');
   await edit.getByRole('button', { name: 'Save' }).click();
+  await expect(edit).toBeHidden();
   const renamed = detail(page, 'Rent and bills', isMobile);
   await expect(renamed.getByRole('button', { name: 'Bounce' })).toBeVisible();
 
@@ -79,10 +82,13 @@ test('a tracker is made with all it can have, then read, edited, bounced and del
   await expect(tracker(page, 'Rent and bills')).toBeVisible();
 });
 
-test('Escape leaves an edit first, then the detail', async ({ page, isMobile }) => {
+test('Cancel leaves an edit for the detail, saving nothing, and Back from the page too', async ({
+  page,
+  isMobile,
+}) => {
   await signUp(page);
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
-  const form = page.getByRole('dialog', { name: 'New tracker' });
+  const form = page.getByRole('form', { name: 'New tracker' });
   await form.getByLabel('Name', { exact: true }).fill('Bed sheets');
   await form.getByRole('button', { name: 'Create tracker' }).click();
   await expect(form).toBeHidden();
@@ -97,15 +103,20 @@ test('Escape leaves an edit first, then the detail', async ({ page, isMobile }) 
   await expect(shown.getByText('In 7d')).toBeVisible();
   await expect(shown.getByText('0d / 7d · Last')).toBeVisible();
   await shown.getByRole('button', { name: 'Edit' }).click();
-  const edit = shown.getByRole('form', { name: 'Edit Bed sheets' });
-  await expect(edit.getByLabel('Name', { exact: true })).toBeFocused();
+  const edit = page.getByRole('form', { name: 'Edit Bed sheets' });
   await edit.getByLabel('Name', { exact: true }).fill('Sheets');
-  await page.keyboard.press('Escape');
+  await edit.getByRole('button', { name: 'Cancel' }).click();
   await expect(edit).toBeHidden();
-  await expect(shown.getByRole('button', { name: 'Edit' })).toBeFocused();
+  await expect(shown.getByRole('button', { name: 'Edit' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(shown).toBeHidden();
-  // Nothing of the edit was saved.
   await expect(name).toBeVisible();
-  if (isMobile) await expect(name).toBeFocused();
+
+  // The browser's Back leaves an edit as well, with nothing saved.
+  await openDetail(page, 'Bed sheets');
+  await shown.getByRole('button', { name: 'Edit' }).click();
+  await edit.getByLabel('Name', { exact: true }).fill('Sheets');
+  await page.goBack();
+  await expect(edit).toBeHidden();
+  await expect(name).toBeVisible();
 });

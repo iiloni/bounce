@@ -142,10 +142,7 @@ export function useInlineForm() {
   };
 }
 
-/**
- * Escape in a form inside another surface closes the form only. `BottomSheet` leaves an Escape
- * from inside `data-own-escape` to it.
- */
+/** Escape in a form inside another closes the inner form only. */
 export function escapeCancels(cancel: () => void) {
   return (event: KeyboardEvent) => {
     if (event.key !== 'Escape') return;
@@ -182,7 +179,6 @@ function NewCategory({
   return (
     // Not a form: it sits inside the tracker's.
     <fieldset
-      data-own-escape=""
       onKeyDown={escapeCancels(onCancel)}
       className="mt-1 flex flex-col gap-3 rounded-2xl bg-foreground/[0.04] p-3"
     >

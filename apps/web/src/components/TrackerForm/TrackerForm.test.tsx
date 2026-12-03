@@ -329,12 +329,11 @@ describe('an edit', () => {
     expect(onDone).toHaveBeenCalledWith('tracker-1');
   });
 
-  it('leaves on Cancel or Escape without saving', () => {
+  it('leaves on Cancel without saving', () => {
     const onCancel = vi.fn();
     render(<TrackerForm tracker={rent} today={TODAY} onDone={onDone} onCancel={onCancel} />);
-    fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Escape' });
     tap('Cancel');
-    expect(onCancel).toHaveBeenCalledTimes(2);
+    expect(onCancel).toHaveBeenCalledOnce();
     expect(mocks.editTracker).not.toHaveBeenCalled();
   });
 });

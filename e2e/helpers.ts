@@ -252,7 +252,7 @@ export async function pickDate(scope: Locator, date: string) {
  */
 export async function addTracker(page: Page, name: string, days: number, lastDone?: string) {
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
-  const form = page.getByRole('dialog', { name: 'New tracker' });
+  const form = page.getByRole('form', { name: 'New tracker' });
   await form.getByLabel('Name', { exact: true }).fill(name);
   await form.getByLabel('Every', { exact: true }).fill(String(days));
   await form.getByLabel('Period', { exact: true }).selectOption('day');

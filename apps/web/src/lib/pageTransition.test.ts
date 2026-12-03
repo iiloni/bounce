@@ -34,6 +34,14 @@ describe('pageTransition', () => {
     ]);
   });
 
+  it('slides a tracker’s form in from any main page, and back out', () => {
+    prefersReducedMotion(false);
+    expect(pageTransition(at('/insights'), at('/trackers/new'))).toEqual(['forward']);
+    expect(pageTransition(at('/trackers/new'), at('/'))).toEqual(['back']);
+    expect(pageTransition(at('/'), at('/trackers/0193-a/edit'))).toEqual(['forward']);
+    expect(pageTransition(at('/trackers/0193-a/edit'), at('/trackers'))).toEqual(['back']);
+  });
+
   it('changes in place for a first load, a redirect or the same page', () => {
     prefersReducedMotion(false);
     expect(pageTransition(undefined, at('/'))).toBe(false);

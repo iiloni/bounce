@@ -71,11 +71,7 @@ function NewTag({
   }
   return (
     // Not a form: it sits inside the tracker's.
-    <fieldset
-      data-own-escape=""
-      onKeyDown={escapeCancels(onCancel)}
-      className="mt-1 flex items-end gap-2"
-    >
+    <fieldset onKeyDown={escapeCancels(onCancel)} className="mt-1 flex items-end gap-2">
       <legend className="sr-only">Add a tag</legend>
       {/* biome-ignore lint/a11y/noLabelWithoutControl: the control is its child. */}
       <label className="flex min-w-0 flex-1 flex-col gap-1 text-muted-foreground text-xs">

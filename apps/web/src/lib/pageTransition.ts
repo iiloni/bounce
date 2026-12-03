@@ -18,9 +18,12 @@ const PAGE_ORDER: Record<string, number> = {
   '/settings/admin/users': 3.1,
 };
 
+/** A tracker's form, new or an edit, opens from the main pages and comes before Settings. */
+const TRACKER_FORM = /^\/trackers\/(new|[^/]+\/edit)$/;
+
 function orderOf(pathname: string) {
   const path = pathname.length > 1 ? pathname.replace(/\/$/, '') : pathname;
-  return PAGE_ORDER[path];
+  return TRACKER_FORM.test(path) ? 2.5 : PAGE_ORDER[path];
 }
 
 function reducedMotion() {

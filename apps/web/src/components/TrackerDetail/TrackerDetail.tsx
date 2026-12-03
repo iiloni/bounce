@@ -1,24 +1,15 @@
-import {
-  type Completion,
-  completionOutcome,
-  dateInZone,
-  type Tracker,
-  trackerState,
-} from '@bounce/shared';
+import { type Completion, completionOutcome, type Tracker, trackerState } from '@bounce/shared';
+import { useNavigate } from '@tanstack/react-router';
 import { CalendarDays, RotateCcw, Trash2, Undo2 } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { CategoryMark } from '@/components/CategoryPicker/CategoryPicker';
-import { TrackerForm } from '@/components/TrackerForm/TrackerForm';
 import { Button } from '@/components/ui/button';
-import { useBackHandler } from '@/lib/backButton';
 import {
   completionsCollection,
   trackersCollection,
   useCategories,
   useCompletions,
-  useHome,
   useTrackers,
 } from '@/lib/collections';
 import { complete, removeCompletion } from '@/lib/completions';
@@ -40,6 +31,7 @@ import {
   statusText,
   timingText,
 } from '@/lib/trackerText';
+import { useToday } from '@/lib/useToday';
 
 const detailKey = (trackerId: string) => `tracker:${trackerId}`;
 
@@ -57,19 +49,10 @@ export function openTrackerDetail(trackerId: string) {
 
 const none: Completion[] = [];
 
-/** A tracker's detail, and its edit form in the same place. */
+/** A tracker's detail. Its edit form is a page of its own. */
 export function TrackerDetail({ trackerId }: { trackerId: string }) {
   const { trackers, isLoading } = useTrackers();
   const tracker = trackers.find(({ id }) => id === trackerId);
-  const [editing, setEditing] = useState(false);
-  const reduced = useReducedMotion();
-  // Leaving an edit puts focus back on Edit, once the view is back.
-  const returning = useRef(false);
-  const leaveEdit = () => {
-    returning.current = true;
-    setEditing(false);
-  };
-  useBackHandler(editing, leaveEdit);
 
   // The title follows a rename, also one from another device.
   const name = tracker?.name;
@@ -85,73 +68,16 @@ export function TrackerDetail({ trackerId }: { trackerId: string }) {
     if (gone && detailPane.get()?.key === detailKey(trackerId)) closeDetail();
   }, [gone, trackerId]);
 
-  if (!tracker) return null;
-  const fade = reduced
-    ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 } }
-    : {
-        initial: { opacity: 0, y: 8 },
-        animate: { opacity: 1, y: 0 },
-        exit: { opacity: 0, y: -8 },
-      };
-  return (
-    <AnimatePresence mode="wait" initial={false}>
-      <motion.div
-        key={editing ? 'edit' : 'view'}
-        {...fade}
-        transition={{ duration: reduced ? 0.15 : 0.18 }}
-      >
-        {editing ? (
-          <EditTracker tracker={tracker} onClose={leaveEdit} />
-        ) : (
-          <TrackerView tracker={tracker} returning={returning} onEdit={() => setEditing(true)} />
-        )}
-      </motion.div>
-    </AnimatePresence>
-  );
+  return tracker ? <TrackerView tracker={tracker} /> : null;
 }
 
-function useToday() {
-  const { home } = useHome();
-  return dateInZone(new Date(), home?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
-}
-
-function EditTracker({ tracker, onClose }: { tracker: Tracker; onClose: () => void }) {
-  const nameRef = useRef<HTMLInputElement>(null);
-  useEffect(() => nameRef.current?.focus({ preventScroll: true }), []);
-  const tagIds = useTrackerTagIds(tracker.id);
-  const today = useToday();
-  return (
-    <TrackerForm
-      tracker={tracker}
-      tagIds={tagIds}
-      today={today}
-      nameRef={nameRef}
-      onDone={onClose}
-      onCancel={onClose}
-    />
-  );
-}
-
-function TrackerView({
-  tracker,
-  returning,
-  onEdit,
-}: {
-  tracker: Tracker;
-  returning: RefObject<boolean>;
-  onEdit: () => void;
-}) {
-  const editButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!returning.current) return;
-    returning.current = false;
-    editButton.current?.focus({ preventScroll: true });
-  }, [returning]);
+function TrackerView({ tracker }: { tracker: Tracker }) {
+  const navigate = useNavigate();
   const today = useToday();
   const completions = useCompletions().byTracker.get(tracker.id) ?? none;
   const { categories } = useCategories();
   const { tags } = useTags();
-  const tagIds = useTrackerTagIds(tracker.id);
+  const { tagIds } = useTrackerTagIds(tracker.id);
   const state = trackerState(tracker, completions, today);
   const category = categories.find(({ id }) => id === tracker.categoryId);
   const trackerTags = tags.filter(({ id }) => tagIds.includes(id));
@@ -188,6 +114,12 @@ function TrackerView({
   function undo() {
     if (last) removeCompletion(last.id);
     setLast(null);
+  }
+
+  function edit() {
+    haptics.selection();
+    closeDetail();
+    void navigate({ to: '/trackers/$trackerId/edit', params: { trackerId: tracker.id } });
   }
 
   function remove() {
@@ -236,7 +168,7 @@ function TrackerView({
             <Button className="flex-1" onClick={bounce}>
               Bounce
             </Button>
-            <Button ref={editButton} variant="outline" className="flex-1" onClick={onEdit}>
+            <Button variant="outline" className="flex-1" onClick={edit}>
               Edit
             </Button>
           </>

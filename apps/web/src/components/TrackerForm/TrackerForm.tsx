@@ -8,15 +8,7 @@ import {
 } from '@bounce/shared';
 import { ChevronDown } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import {
-  type FormEvent,
-  type KeyboardEvent,
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useId,
-  useState,
-} from 'react';
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useState } from 'react';
 import { CategoryPicker } from '@/components/CategoryPicker/CategoryPicker';
 import { type Choice, ChoiceGroup, ChoiceToggles } from '@/components/ChoiceGroup/ChoiceGroup';
 import { DatePicker } from '@/components/DatePicker/DatePicker';
@@ -90,7 +82,7 @@ export function TrackerForm({
   nameRef?: RefObject<HTMLInputElement | null>;
   /** After it was saved, with the tracker's id. */
   onDone: (id: string) => void;
-  /** An edit's way out without saving. Escape takes it too. */
+  /** The way out without saving. */
   onCancel?: () => void;
 }) {
   const ids = useId();
@@ -100,7 +92,7 @@ export function TrackerForm({
     setDraft((previous) => ({ ...previous, [field]: value }));
   const setSchedule = (changes: Partial<ScheduleDraft>) =>
     setDraft((previous) => ({ ...previous, schedule: { ...previous.schedule, ...changes } }));
-  // Saved, it is no longer holding anything while its surface closes.
+  // Saved, it is no longer holding anything while its page leaves.
   const [saved, setSaved] = useState(false);
   const changed = tracker
     ? JSON.stringify(draft) !== JSON.stringify(initial)
@@ -126,19 +118,10 @@ export function TrackerForm({
     onDone(createTracker({ ...schedule, ...fields, name: fields.name! }, lastDone, draft.tagIds));
   }
 
-  function leave(event: KeyboardEvent) {
-    if (!onCancel || event.key !== 'Escape') return;
-    event.stopPropagation();
-    onCancel();
-  }
-
   return (
     <form
       aria-label={tracker ? `Edit ${tracker.name}` : 'New tracker'}
       onSubmit={submit}
-      onKeyDown={leave}
-      // An edit's Escape leaves the edit, not the surface it is in.
-      data-own-escape={onCancel ? '' : undefined}
       className="flex flex-col gap-5 pb-1"
     >
       {/* biome-ignore lint/a11y/noLabelWithoutControl: the control is its child. */}
@@ -494,7 +477,6 @@ function EffortFields({ id, draft, set }: { id: string; draft: TrackerDraft; set
         ]}
         below={
           custom && (
-            // biome-ignore lint/a11y/noLabelWithoutControl: the control is its child.
             // biome-ignore lint/a11y/noLabelWithoutControl: the control is its child.
             <label className="mt-1 flex items-center gap-2 text-sm">
               <Input

@@ -20,11 +20,12 @@ const noTagIds: string[] = [];
 
 /** The ids of the tags a tracker has. */
 export function useTrackerTagIds(trackerId: string) {
-  const { data } = useLiveQuery((q) => q.from({ trackerTag: trackerTagsCollection }));
-  return useMemo(
+  const { data, isLoading } = useLiveQuery((q) => q.from({ trackerTag: trackerTagsCollection }));
+  const tagIds = useMemo(
     () => data?.filter((row) => row.trackerId === trackerId).map(({ tagId }) => tagId) ?? noTagIds,
     [data, trackerId],
   );
+  return { tagIds, isLoading };
 }
 
 /** Adds a tag and returns its id. Its times are placeholders until the server's arrive. */

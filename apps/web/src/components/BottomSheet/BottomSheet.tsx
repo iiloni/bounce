@@ -57,12 +57,6 @@ export function BottomSheet({
                 if (initialFocusRef?.current) initialFocusRef.current.focus();
                 else if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus();
               }}
-              onEscapeKeyDown={(event) => {
-                // A form inside it, such as an edit, takes its own Escape.
-                if (event.target instanceof Element && event.target.closest('[data-own-escape]')) {
-                  event.preventDefault();
-                }
-              }}
               onCloseAutoFocus={(event) => {
                 event.preventDefault();
                 if (opener.current?.isConnected) opener.current.focus();

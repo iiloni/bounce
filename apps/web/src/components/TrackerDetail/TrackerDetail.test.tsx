@@ -11,10 +11,10 @@ const mocks = vi.hoisted(() => ({
   removeCompletion: vi.fn(),
   deleteTracker: vi.fn(),
   restoreTracker: vi.fn(),
-  editTracker: vi.fn(),
-  createTracker: vi.fn(),
   toast: vi.fn(),
+  navigate: vi.fn(),
 }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate }));
 vi.mock('sonner', () => ({ toast: mocks.toast }));
 vi.mock('@/lib/collections', () => ({
   useTrackers: () => ({ trackers: mocks.trackers, isLoading: false }),
@@ -49,15 +49,13 @@ vi.mock('@/lib/completions', () => ({
 vi.mock('@/lib/trackers', () => ({
   deleteTracker: mocks.deleteTracker,
   restoreTracker: mocks.restoreTracker,
-  editTracker: mocks.editTracker,
-  createTracker: mocks.createTracker,
 }));
 vi.mock('@/lib/tags', () => ({
   useTags: () => ({
     tags: [{ id: 'tag-1', name: 'Weekend', createdAt: '', updatedAt: '' }],
     isLoading: false,
   }),
-  useTrackerTagIds: () => ['tag-1'],
+  useTrackerTagIds: () => ({ tagIds: ['tag-1'], isLoading: false }),
   createTag: vi.fn(),
 }));
 
@@ -168,13 +166,15 @@ it('says which date is still due when a tap satisfies nothing', () => {
   expect(screen.getByText('Logged. Jan 1, 2027 is still due.')).toBeInTheDocument();
 });
 
-it('switches to its edit form and back', async () => {
+it('closes for its edit page', () => {
+  act(() => openTrackerDetail('tracker-1'));
   render(<TrackerDetail trackerId="tracker-1" />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-  const form = await screen.findByRole('form', { name: 'Edit Bed sheets' });
-  expect(form).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  expect(await screen.findByRole('button', { name: 'Bounce' })).toBeInTheDocument();
+  expect(detailPane.get()).toBeNull();
+  expect(mocks.navigate).toHaveBeenCalledWith({
+    to: '/trackers/$trackerId/edit',
+    params: { trackerId: 'tracker-1' },
+  });
 });
 
 it('deletes with Undo, and offers a deleted one back', () => {
