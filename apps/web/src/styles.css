@@ -310,6 +310,108 @@
   mask-image: linear-gradient(to top, black 0%, black 35%, transparent 100%);
 }
 
+/*
+ * A tracker's notes: the preview (DescriptionPreview) and the editor it turns into
+ * (DescriptionEditor) set text alike, so starting to edit moves nothing. BlockNote's own
+ * stylesheet loads with the editor's chunk.
+ */
+.notes-preview,
+.bn-container.notes-editor-view .bn-editor {
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.notes-preview-block > :first-child {
+  padding-block: 3px;
+}
+.notes-preview-children {
+  padding-left: 1.5rem;
+}
+.notes-preview-item {
+  display: flex;
+  gap: 0.5rem;
+}
+.notes-preview-marker {
+  min-width: 1rem;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.notes-preview-check {
+  position: relative;
+  top: 0.2em;
+  width: 1.125rem;
+  height: 1.125rem;
+  flex-shrink: 0;
+  border: 1.5px solid var(--muted-foreground);
+  border-radius: 0.3rem;
+}
+.notes-preview-check[data-checked] {
+  border-color: var(--brand);
+  background: var(--brand);
+}
+.notes-preview-check[data-checked]::after {
+  content: "";
+  position: absolute;
+  inset: 0.125rem 0.3rem 0.2rem;
+  border: solid var(--brand-foreground);
+  border-width: 0 2px 2px 0;
+  rotate: 45deg;
+}
+.notes-preview-heading,
+.bn-container.notes-editor-view [data-content-type="heading"] {
+  font-family: var(--font-display);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.notes-preview-heading {
+  font-size: 1.05em;
+}
+.notes-preview-block > .notes-preview-heading {
+  padding-top: 0.5rem;
+}
+.notes-preview-heading[data-level="1"] {
+  font-size: 1.35em;
+}
+.notes-preview-heading[data-level="2"] {
+  font-size: 1.2em;
+}
+.bn-container.notes-editor-view .bn-block-content[data-content-type="heading"] {
+  --level: 1.05em;
+}
+.bn-container.notes-editor-view .bn-block-content[data-content-type="heading"][data-level="1"] {
+  --level: 1.35em;
+}
+.bn-container.notes-editor-view .bn-block-content[data-content-type="heading"][data-level="2"] {
+  --level: 1.2em;
+}
+.notes-link,
+.bn-container.notes-editor-view a {
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.bn-root.notes-editor-view[data-color-scheme] {
+  --bn-colors-editor-background: transparent;
+  --bn-colors-editor-text: var(--foreground);
+  --bn-font-family: var(--font-sans);
+}
+.bn-container.notes-editor-view .bn-default-styles {
+  font-family: var(--font-sans);
+}
+.bn-container.notes-editor-view .bn-editor {
+  padding: 0;
+  min-height: 6rem;
+}
+/* BlockNote's stylesheet resets .bn-block-outer to 1.5, which would shift the text from the preview's. */
+.bn-container.notes-editor-view .bn-block-outer {
+  line-height: inherit;
+}
+.bn-container.notes-editor-view [data-content-type="checkListItem"] input {
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--brand);
+}
+
 /* Toasts are as wide as their text and centered, where Sonner gives them one fixed width. */
 [data-sonner-toaster][data-y-position] [data-sonner-toast] {
   left: 0;

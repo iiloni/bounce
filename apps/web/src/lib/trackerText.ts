@@ -186,49 +186,6 @@ export const ESCALATION_NAMES: Record<Escalation, string> = {
   steep: 'Steep',
 };
 
-/**
- * A tracker's notes as plain paragraphs, for a static preview until the editor loads
- * (`docs/spec.md`, "Organization"). Each block is a paragraph, its children after it.
- */
-export function notesText(notes: readonly Record<string, unknown>[] | null): string[] {
-  const paragraphs: string[] = [];
-  const visit = (blocks: unknown) => {
-    if (!Array.isArray(blocks)) return;
-    for (const block of blocks) {
-      if (typeof block !== 'object' || block === null) continue;
-      const { content, children } = block as { content?: unknown; children?: unknown };
-      const text = Array.isArray(content)
-        ? content
-            .map((inline) =>
-              typeof inline === 'object' && inline !== null && 'text' in inline
-                ? String(inline.text)
-                : typeof inline === 'object' && inline !== null && 'content' in inline
-                  ? notesInline(inline.content)
-                  : '',
-            )
-            .join('')
-        : '';
-      if (text.trim()) paragraphs.push(text);
-      visit(children);
-    }
-  };
-  visit(notes);
-  return paragraphs;
-}
-
-/** The text of a link's content. */
-function notesInline(content: unknown): string {
-  return Array.isArray(content)
-    ? content
-        .map((inline) =>
-          typeof inline === 'object' && inline !== null && 'text' in inline
-            ? String(inline.text)
-            : '',
-        )
-        .join('')
-    : '';
-}
-
 const days = (count: number) => (count === 1 ? '1 day' : `${count} days`);
 
 /**

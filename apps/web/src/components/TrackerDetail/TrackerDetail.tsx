@@ -9,6 +9,7 @@ import {
   type CompletionRequest,
   CompletionSheet,
 } from '@/components/CompletionSheet/CompletionSheet';
+import { TrackerNotes } from '@/components/TrackerNotes/TrackerNotes';
 import { Button } from '@/components/ui/button';
 import {
   completionsCollection,
@@ -28,7 +29,6 @@ import {
   ESCALATION_NAMES,
   fullDate,
   missedText,
-  notesText,
   PRIORITY_NAMES,
   SCHEDULE_TYPE_TEXT,
   scheduleText,
@@ -87,7 +87,6 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
   const category = categories.find(({ id }) => id === tracker.categoryId);
   const trackerTags = tags.filter(({ id }) => tagIds.includes(id));
   const missed = missedText(state, today);
-  const notes = notesText(tracker.notes);
   const deleted = tracker.deletedAt !== null;
   const type = SCHEDULE_TYPE_TEXT[tracker.scheduleType];
   const TypeIcon = tracker.scheduleType === 'relative' ? RotateCcw : CalendarDays;
@@ -256,17 +255,7 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
         {timing.length > 0 && <Row term="Timing">{timing.join(' · ')}</Row>}
       </dl>
 
-      {notes.length > 0 && (
-        <section aria-label="Notes" className="flex flex-col gap-1.5 text-sm">
-          <h3 className="text-muted-foreground text-xs">Notes</h3>
-          {notes.map((paragraph, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: paragraphs have no ids and may repeat.
-            <p key={index} className="break-words">
-              {paragraph}
-            </p>
-          ))}
-        </section>
-      )}
+      <TrackerNotes key={tracker.id} tracker={tracker} />
 
       <CompletionHistory
         completions={completions}
