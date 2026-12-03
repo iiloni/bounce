@@ -2,25 +2,21 @@ import type { CalendarDate, Tracker, TrackerState } from '@bounce/shared';
 import { Bell, CalendarDays, Check, Timer } from 'lucide-react';
 import { motion } from 'motion/react';
 import { memo } from 'react';
+import { DueLineMeter } from '@/components/DueLineMeter/DueLineMeter';
 import { springs } from '@/lib/motion';
 import {
   type PulseCard as Card,
   detailText,
   type Emphasis,
   missedText,
+  type SectionName,
   statusPhrase,
   statusText,
 } from '@/lib/pulse';
 import { cn } from '@/lib/utils';
 
 /** Which section a card is in, which sets how loudly it reads. */
-export type PulseSection = 'needsBounce' | 'comingUp' | 'fresh';
-
-/**
- * Where the due line stands across the meter slot, the same on every card so it lines up down
- * the column. The due-line meter itself replaces the slot's placeholder.
- */
-export const DUE_LINE = 0.4;
+export type PulseSection = SectionName;
 
 interface Props {
   card: Card;
@@ -29,20 +25,24 @@ interface Props {
   /** "Reminder Tue 5:00 PM", while a one-off reminder is pending. */
   reminder?: string | null;
   onBounce: (tracker: Tracker) => void;
+  /** While its meter plays the reset after a completion that satisfied an occurrence. */
+  resetting?: boolean;
   /** Opens the tracker's detail. Without it the name is plain text. */
   onSelectTracker?: (trackerId: string) => void;
 }
 
+/** Every section pads its sides alike, so the meter's due line stands at one x down the column. */
 const surfaces: Record<PulseSection, string> = {
-  needsBounce: 'gap-4 bg-card p-5 shadow-[0_1px_3px_oklch(0.3_0.02_70/0.06)]',
-  comingUp: 'gap-3 border-border/70 bg-card/70 p-4',
-  fresh: 'gap-3 border-border/60 bg-transparent p-4',
+  needsBounce: 'gap-4 bg-card py-5 shadow-[0_1px_3px_oklch(0.3_0.02_70/0.06)]',
+  comingUp: 'gap-3 border-border/70 bg-card/70 py-4',
+  fresh: 'gap-3 border-border/60 bg-transparent py-4',
 };
 
 const emphases: Record<Emphasis, string> = {
   calm: '',
   raised: 'border-attention/35',
-  severe: 'border-attention/60 bg-[color-mix(in_oklch,var(--attention)_7%,var(--card))]',
+  severe:
+    'border-attention/60 [--meter-surface:color-mix(in_oklch,var(--attention)_7%,var(--card))] bg-(--meter-surface)',
 };
 
 const buttons: Record<PulseSection, string> = {
@@ -53,7 +53,7 @@ const buttons: Record<PulseSection, string> = {
 
 /**
  * A tracker on Pulse: a spacious card that leads with its name and a bold plain status, pairs
- * relative time with dates, holds the meter's slot at full width, and has one-tap Bounce.
+ * relative time with dates, shows the due-line meter at full width, and has one-tap Bounce.
  */
 export const PulseCard = memo(function PulseCard({
   card: { tracker, state, emphasis },
@@ -61,6 +61,7 @@ export const PulseCard = memo(function PulseCard({
   today,
   reminder = null,
   onBounce,
+  resetting = false,
   onSelectTracker,
 }: Props) {
   const missed = missedText(state, today);
@@ -73,7 +74,7 @@ export const PulseCard = memo(function PulseCard({
       data-section={section}
       data-emphasis={section === 'needsBounce' ? emphasis : undefined}
       className={cn(
-        'flex flex-col rounded-[1.375rem] border transition-colors',
+        'flex flex-col rounded-[1.375rem] border px-5 transition-colors',
         surfaces[section],
         section === 'needsBounce' && emphases[emphasis],
       )}
@@ -141,34 +142,16 @@ export const PulseCard = memo(function PulseCard({
           <span aria-hidden>Bounce</span>
         </motion.button>
       </div>
-      <MeterSlot neverLogged={state.status === 'neverLogged'} />
+      <DueLineMeter
+        status={state.status}
+        lead={state.lead}
+        severity={state.severity}
+        priority={tracker.priority}
+        resetting={resetting}
+      />
     </article>
   );
 }, sameCard);
-
-/**
- * The due-line meter's place: a hairline track with the due line at `DUE_LINE`, or a dashed
- * track while nothing was logged. The meter fills it in; until then the slot keeps every card's
- * line at the same height and x.
- */
-function MeterSlot({ neverLogged }: { neverLogged: boolean }) {
-  return (
-    <div aria-hidden data-meter-slot className="relative flex h-3 w-full items-center">
-      {neverLogged ? (
-        <span className="w-full border-current border-t border-dashed opacity-25" />
-      ) : (
-        <>
-          <span className="h-px w-full bg-current opacity-20" />
-          <span
-            data-due-line
-            className="absolute top-0 h-3 w-px bg-current opacity-40"
-            style={{ left: `${DUE_LINE * 100}%` }}
-          />
-        </>
-      )}
-    </div>
-  );
-}
 
 const sameState = (a: TrackerState, b: TrackerState) =>
   (Object.keys(a) as (keyof TrackerState)[]).every((key) =>
@@ -189,6 +172,7 @@ function sameCard(a: Props, b: Props) {
     a.today === b.today &&
     a.reminder === b.reminder &&
     a.onBounce === b.onBounce &&
+    a.resetting === b.resetting &&
     a.onSelectTracker === b.onSelectTracker
   );
 }

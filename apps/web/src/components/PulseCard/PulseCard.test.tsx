@@ -67,12 +67,21 @@ it('shows a pending one-off reminder quietly', () => {
   expect(card).toHaveTextContent('Reminder Sat 5:00 PM');
 });
 
-it('keeps the meter’s slot on every card, dashed while nothing was logged', () => {
+it('shows the due-line meter at full width, dashed while nothing was logged', () => {
   const { card } = show(relativeTracker('Water filter', 60), []);
   expect(card).toHaveTextContent('Not logged yet');
-  const slot = card.querySelector('[data-meter-slot]');
-  expect(slot).toBeInTheDocument();
-  expect(slot?.querySelector('[data-due-line]')).toBeNull();
+  const meter = screen.getByRole('img', { name: 'Meter: nothing logged yet' });
+  expect(card).toContainElement(meter);
+  expect(meter.querySelector('[data-meter-track="dashed"]')).toBeInTheDocument();
+});
+
+it('draws an overdue card’s meter past its due line, its tone set by the card’s priority', () => {
+  const trash = relativeTracker('Trash', 3, { priority: 'high', escalation: 'steep' });
+  const { card } = show(trash, ['2026-11-24']);
+  const meter = card.querySelector('[data-meter]');
+  expect(meter).toHaveAttribute('data-status', 'overdue');
+  expect(meter?.querySelector('[data-meter-severity]')).toHaveAttribute('data-tone', 'severe');
+  expect(card).not.toHaveTextContent(/priority|urgent/i);
 });
 
 it('opens the tracker from its name only when something can open it', () => {

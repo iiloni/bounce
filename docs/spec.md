@@ -34,7 +34,7 @@ Feedback is tactile polish only:
 - a crisp, spring-physics reset of the card's indicator;
 - subtle haptics and sound, which can be turned off. Nothing plays for a synced change or
   another device's completion;
-- the card leaving the queue at once;
+- the card leaving the queue as soon as its indicator has reset, under a second;
 - Home Freshness % rising with the freshness gained.
 
 There is no gamification: no XP, points, badges, streaks or playful mascots.
@@ -241,7 +241,9 @@ Pulse, the catalog and tracker detail share one due-line meter. It reads only `l
 
 **Reset.** On completion the severity retracts to the due line, then the lead side springs
 back to full and settles to faint. An on-time completion gets the same refill; a tap that
-satisfies nothing plays none. With reduced motion this is a short crossfade.
+satisfies nothing plays none. With reduced motion this is a short crossfade. The card holds its
+place, already showing its new state, until the refill lands (or the crossfade ends), then moves to
+its new section. Home Freshness % rises at once.
 
 - Phase is never shown by color alone. Side of the line, thickness, marker and text carry
   it too.

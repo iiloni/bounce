@@ -12,6 +12,8 @@ import {
   emphasisOf,
   missedText,
   pendingOnceReminders,
+  placeHeld,
+  placeOf,
   pulseSections,
   reminderText,
   scheduleText,
@@ -239,5 +241,47 @@ describe('pending one-off reminders', () => {
     ).toBe(0);
     const past = onceReminder(plants.id, '2026-12-03T08:00', '2026-12-02');
     expect(pendingOnceReminders([past], trackers, new Map(), 'UTC', now).size).toBe(0);
+  });
+});
+
+describe('a bounced card held in place', () => {
+  const sheets = relativeTracker('Bed sheets', 14);
+  const filter = relativeTracker('Water filter', 60);
+  const vacuum = relativeTracker('Vacuum', 7);
+  const trackers = [sheets, filter, vacuum];
+  const before = pulseSections(
+    trackers,
+    byTracker(completion(sheets.id, '2026-11-16'), completion(vacuum.id, '2026-12-01')),
+    TODAY,
+  );
+  const after = pulseSections(
+    trackers,
+    byTracker(
+      completion(sheets.id, '2026-11-16'),
+      completion(sheets.id, TODAY),
+      completion(vacuum.id, '2026-12-01'),
+    ),
+    TODAY,
+  );
+  const names = (cards: { tracker: Tracker }[]) => cards.map(({ tracker }) => tracker.name);
+
+  it('finds where a card is', () => {
+    expect(placeOf(before, sheets.id)).toEqual({ section: 'needsBounce', index: 0 });
+    expect(placeOf(before, vacuum.id)).toEqual({ section: 'fresh', index: 0 });
+    expect(placeOf(before, 'gone')).toBeNull();
+  });
+
+  it('keeps it where it was, with its new state, and Home Freshness % as it is', () => {
+    const held = placeHeld(after, new Map([[sheets.id, { section: 'needsBounce', index: 0 }]]));
+    expect(names(held.needsBounce)).toEqual(['Bed sheets', 'Water filter']);
+    expect(held.needsBounce[0]?.state.status).toBe('fresh');
+    expect(names(held.fresh)).toEqual(['Vacuum']);
+    expect(held.freshness).toBe(after.freshness);
+  });
+
+  it('changes nothing without a hold, and skips a card that is gone', () => {
+    expect(placeHeld(after, new Map())).toBe(after);
+    const held = placeHeld(after, new Map([['gone', { section: 'needsBounce', index: 0 }]]));
+    expect(names(held.needsBounce)).toEqual(['Water filter']);
   });
 });
