@@ -34,11 +34,16 @@ RUN --mount=type=cache,id=bounce-pnpm-store,target=/pnpm-store \
 RUN node scripts/check-deployed-modules.mjs /out/node_modules
 
 FROM node:24-slim AS production
+# The release workflow names the image's release; a local build is a development one.
+ARG BOUNCE_VERSION=
+ARG BOUNCE_CHANNEL=dev
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=3000 \
     WEB_DIST_DIR=/app/web \
-    MIGRATIONS_DIR=/app/drizzle
+    MIGRATIONS_DIR=/app/drizzle \
+    BOUNCE_VERSION=${BOUNCE_VERSION} \
+    BOUNCE_CHANNEL=${BOUNCE_CHANNEL}
 COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /out/package.json ./package.json
 COPY --from=build /workspace/apps/server/dist ./dist

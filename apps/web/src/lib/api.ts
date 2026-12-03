@@ -7,6 +7,7 @@ import {
   type CreateTracker,
   type PushSubscriptionInput,
   pushKeySchema,
+  releasesResponseSchema,
   type TxidResponse,
   testPushResponseSchema,
   txidResponseSchema,
@@ -17,6 +18,7 @@ import {
   type UpdateTag,
   type UpdateTracker,
   type UpdateUserSettings,
+  versionInfoSchema,
 } from '@bounce/shared';
 import { z } from 'zod';
 import { getAuthToken } from './auth';
@@ -126,7 +128,25 @@ async function request<T extends z.ZodType>(
   return schema.parse(await response.json());
 }
 
+/**
+ * Version discovery, which skips the protocol gate (`lib/protocol.ts` of the server): an app
+ * the server has outgrown must still learn which version to update to.
+ */
+async function bootstrap<T extends z.ZodType>(path: string, schema: T): Promise<z.infer<T>> {
+  const token = getAuthToken();
+  const response = await fetch(`${getServerUrl()}/api${path}`, {
+    cache: 'no-store',
+    credentials: 'omit',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new ApiError(response.status, `The server answered ${response.status}.`);
+  return schema.parse(await response.json());
+}
+
 export const api = {
+  versionInfo: () => bootstrap('/updates', versionInfoSchema),
+  releases: () => bootstrap('/updates/releases', releasesResponseSchema),
   updateHome: (body: UpdateHome) => write('PATCH', '/home', body),
   createCategory: (body: CreateCategory) => write('POST', '/categories', body),
   updateCategory: (id: string, body: UpdateCategory) => write('PATCH', `/categories/${id}`, body),

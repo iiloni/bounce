@@ -1,3 +1,4 @@
+import { releaseChannelSchema } from '@bounce/shared';
 import { z } from 'zod';
 import { isProxyRange } from './lib/clientIp';
 
@@ -55,6 +56,9 @@ const envSchema = z.object({
     .or(z.literal('').transform(() => undefined)),
   /** Directory containing the built web app. Served when set. */
   WEB_DIST_DIR: z.string().optional(),
+  /** The release this image was built from (docs/releases.md). Unset in development. */
+  BOUNCE_VERSION: z.string().optional(),
+  BOUNCE_CHANNEL: releaseChannelSchema.default('dev'),
 });
 
 export const env = envSchema.parse(process.env);

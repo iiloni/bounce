@@ -1,9 +1,10 @@
 # The Android app
 
 A [Capacitor](https://capacitorjs.com) shell around the web app, in `apps/web/android`. It is
-Throw's, without the parts Bounce has no use for yet: updates, notifications, sharing and widgets,
-along with their permissions. There is no release workflow and nothing is
-signed or published. Android 7 (API 24) is the minimum.
+Throw's, without the parts Bounce has no use for yet: notifications, sharing and widgets, along
+with their permissions. Stable and preview builds are signed and published by the release
+workflows once the owner enables them, and update themselves from GitHub Releases
+([releases.md](releases.md)). Android 7 (API 24) is the minimum.
 
 | Channel | Name | Application ID |
 | --- | --- | --- |
@@ -44,10 +45,13 @@ BOUNCE_CHANNEL=preview pnpm --filter @bounce/web android:sync
 (cd apps/web/android && ./gradlew assemblePreviewDebug testPreviewDebugUnitTest)
 ```
 
-Sync a channel before building it: the web build and the native source set must agree. Release
-builds fail on purpose, as signing does not exist yet. `pnpm --filter @bounce/web android:open`
+Sync a channel before building it: the web build and the native source set must agree. Debug
+builds need no signing secrets. A stable or preview release build refuses to start without its
+version, a version code in Bounce's range and the signing inputs, and dev has none
+([releases.md](releases.md#workflow-and-recovery)). `pnpm --filter @bounce/web android:open`
 opens the project in Android Studio. CI compiles and unit-tests all three debug builds
-([ci.md](ci.md#native-android-build)).
+([ci.md](ci.md#native-android-build)); `AppUpdatesTest` checks each flavor's application ID and
+the updater's checks.
 
 ## How it differs from the browser
 
@@ -69,6 +73,13 @@ opens the project in Android Studio. CI compiles and unit-tests all three debug 
   An overlay registers with `useBackHandler` (`lib/backButton.ts`).
 - **Resume.** `ResumeRepaint` makes the WebView draw again after the app returns from the
   background.
+- **Updates.** No service worker or `build.json`: the app updates as a whole. `AppUpdatesPlugin`
+  installs the server's exact, newer release of the app's own channel from GitHub Releases, after
+  checking its checksum, package, version, code and signing certificate, and hands it to
+  Android's installer through a FileProvider limited to `cache/updates/`. It asks for
+  `REQUEST_INSTALL_PACKAGES`; Android still asks the owner to allow it and to confirm. Settings ›
+  Update installs it, a prompt offers it, and the page notice opens Update when the server
+  requires it. Dev builds get none.
 
 ## Validate it
 

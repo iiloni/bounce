@@ -2,6 +2,7 @@ apply plugin: 'com.android.application'
 
 def releaseVersion = providers.environmentVariable('BOUNCE_VERSION').getOrElse('0.0.0-dev')
 def releaseVersionCode = providers.environmentVariable('BOUNCE_VERSION_CODE').getOrElse('1').toInteger()
+def releaseKeystore = providers.environmentVariable('ANDROID_KEYSTORE_PATH').orNull
 
 android {
     namespace = "org.iloni.bounce"
@@ -36,8 +37,21 @@ android {
             applicationIdSuffix '.preview'
         }
     }
+    // Debug builds keep Android's debug key, so they need no secrets. Release signing comes only
+    // from the environment the Release workflow sets up (docs/releases.md).
+    signingConfigs {
+        release {
+            if (releaseKeystore) {
+                storeFile file(releaseKeystore)
+                storePassword providers.environmentVariable('ANDROID_KEYSTORE_PASSWORD').orNull
+                keyAlias providers.environmentVariable('ANDROID_KEY_ALIAS').orNull
+                keyPassword providers.environmentVariable('ANDROID_KEY_PASSWORD').orNull
+            }
+        }
+    }
     buildTypes {
         release {
+            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
@@ -75,6 +89,9 @@ def stageRobolectricSdks = tasks.register('stageRobolectricSdks', Sync) {
 }
 
 tasks.withType(Test).configureEach {
+    // Tells each variant's tests which channel they are testing (AppUpdatesTest).
+    def flavor = (name =~ /^test(Dev|Stable|Preview)/)
+    if (flavor.find()) systemProperty 'bounce.channel', flavor.group(1).toLowerCase()
     inputs.files(stageRobolectricSdks).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty 'robolectric.offline', 'true'
     systemProperty 'robolectric.dependency.dir', robolectricSdkDir.get().asFile.absolutePath
@@ -82,11 +99,25 @@ tasks.withType(Test).configureEach {
 
 apply from: 'capacitor.build.gradle'
 
-// Nothing is signed or released yet; an unsigned APK must not be mistaken for a release.
+// Keep unsigned APKs from being mistaken for installable releases, including local builds.
 tasks.configureEach { task ->
-    if (task.name ==~ /pre(Dev|Stable|Preview)ReleaseBuild/) {
+    if (task.name == 'preDevReleaseBuild') {
         task.doFirst {
-            throw new GradleException('Bounce has no Android releases yet; build a debug variant.')
+            throw new GradleException('The dev flavor is not distributed; build stable or preview for release.')
+        }
+    }
+    if (task.name == 'preStableReleaseBuild' || task.name == 'prePreviewReleaseBuild') {
+        task.doFirst {
+            def required = ['BOUNCE_VERSION', 'BOUNCE_VERSION_CODE', 'ANDROID_KEYSTORE_PATH',
+                            'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD']
+            def missing = required.findAll { !providers.environmentVariable(it).orNull }
+            if (missing) {
+                throw new GradleException("Release builds require: ${missing.join(', ')}")
+            }
+            // Bounce's own range (docs/releases.md): 1,100,000,000 plus the Release run number.
+            if (releaseVersionCode < 1100000001 || releaseVersionCode > 1199999999) {
+                throw new GradleException('BOUNCE_VERSION_CODE must be between 1100000001 and 1199999999')
+            }
         }
     }
 }
