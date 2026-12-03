@@ -10,8 +10,8 @@ import {
   expectCategories,
   expectStored,
   newSession,
+  openCategories,
   openHomeOf,
-  openTrackers,
   renameCategory,
   SYNC_TIMEOUT,
   shapeRows,
@@ -73,7 +73,7 @@ test('a change is the device’s to keep before it is on screen', async ({ page,
   await page.close();
 
   const next = await context.newPage();
-  await next.goto('/trackers');
+  await next.goto('/settings/categories');
   await expect(category(next, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await reconnect();
   await expectCategories(next, account, ['Kitchen']);
@@ -128,16 +128,19 @@ test('a write whose answer was lost is sent again, and lands once', async ({ pag
   await renameCategory(page, 'Kitchen', 'Pantry');
   await deleteCategory(page, 'Garden');
   await expectCategories(page, account, ['Pantry']);
+  // The last answer lost is retried after the server already has the change.
+  await expect
+    .poll(() => writes.map(({ what }) => what), { timeout: SYNC_TIMEOUT })
+    .toEqual([
+      'POST Kitchen',
+      'POST Kitchen',
+      'POST Garden',
+      'PATCH Pantry',
+      'PATCH Pantry',
+      'DELETE',
+      'DELETE',
+    ]);
   await expect(syncStatus(page)).toHaveCount(0);
-  expect(writes.map(({ what }) => what)).toEqual([
-    'POST Kitchen',
-    'POST Kitchen',
-    'POST Garden',
-    'PATCH Pantry',
-    'PATCH Pantry',
-    'DELETE',
-    'DELETE',
-  ]);
   await expect(category(page, 'Pantry')).toHaveCount(1);
   await expect(category(page, 'Garden')).toHaveCount(0);
 });
@@ -178,6 +181,8 @@ test('a connection that drops under an open page resumes without a reload', asyn
 }) => {
   const account = await signUp(page);
   await expectStored(page, 'homes', 1);
+  // The development server sends each page's code as it is opened.
+  await openCategories(page);
   await context.setOffline(true);
   await expect(syncStatus(page)).toHaveText('Offline');
   await addCategory(page, 'Kitchen');
@@ -190,7 +195,7 @@ test('a connection that drops under an open page resumes without a reload', asyn
 
 test('rows keep arriving after something else answered for the server', async ({ page }) => {
   const account = await signUp(page);
-  await openTrackers(page);
+  await openCategories(page);
   let answered = 0;
   // What a proxy in front of it says during a deploy, and then a captive portal.
   await page.route('**/api/shapes/**', async (route) => {
@@ -324,7 +329,7 @@ test('two devices editing one category keep both fields, and the last edit of th
 
   const other = await browser.newContext({ storageState: await page.context().storageState() });
   const tablet = await other.newPage();
-  await tablet.goto('/trackers');
+  await tablet.goto('/settings/categories');
   await expect(category(tablet, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
 
   // The first device renames it offline. Meanwhile the other gives it a color and a name.

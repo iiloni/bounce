@@ -2,7 +2,14 @@ import type { Tag } from '@bounce/shared';
 import { useLiveQuery } from '@tanstack/react-db';
 import { useMemo } from 'react';
 import { uuidv7 } from 'uuidv7';
-import { tagsCollection, trackerTagKey, trackerTagsCollection, write } from './collections';
+import {
+  tagsCollection,
+  trackerTagKey,
+  trackerTagsCollection,
+  useTrackers,
+  write,
+} from './collections';
+import { countTrackersBy } from './trackerCounts';
 
 const noTags: Tag[] = [];
 
@@ -31,15 +38,18 @@ export function useTrackerTagIds(trackerId: string) {
 /** Adds a tag and returns its id. Its times are placeholders until the server's arrive. */
 export function createTag(name: string) {
   const now = new Date().toISOString();
-  const tag = { id: uuidv7(), name, createdAt: now, updatedAt: now };
+  const tag = { id: uuidv7(), name: name.trim(), createdAt: now, updatedAt: now };
   write(() => tagsCollection.insert(tag));
   return tag.id;
 }
 
+/** Answers null when the name is the one it has. */
 export function renameTag(id: string, name: string) {
+  const tag = tagsCollection.get(id);
+  if (!tag || tag.name === name.trim()) return null;
   return write(() =>
     tagsCollection.update(id, (tag) => {
-      tag.name = name;
+      tag.name = name.trim();
     }),
   );
 }
@@ -58,4 +68,17 @@ export function removeTrackerTag(trackerId: string, tagId: string) {
   const key = trackerTagKey({ trackerId, tagId });
   if (!trackerTagsCollection.has(key)) return;
   write(() => trackerTagsCollection.delete(key));
+}
+
+/** The trackers that have each tag, by its id. */
+export function useTagTrackerCounts() {
+  const { trackers } = useTrackers();
+  const { data } = useLiveQuery((q) => q.from({ trackerTag: trackerTagsCollection }));
+  return useMemo(() => {
+    const tagIds = new Map<string, string[]>();
+    for (const { trackerId, tagId } of data ?? []) {
+      tagIds.set(trackerId, [...(tagIds.get(trackerId) ?? []), tagId]);
+    }
+    return countTrackersBy(trackers, ({ id }) => tagIds.get(id) ?? []);
+  }, [trackers, data]);
 }

@@ -341,9 +341,11 @@ test('categories and tags of trackers are set offline, and are cleared when they
   });
 
   // The deleted tracker's is cleared too, so restoring it names nothing that is gone.
-  await deleteCategory(page, 'Bedroom');
+  await deleteCategory(page, 'Bedroom', '1 tracker is in Bedroom.');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expectSynced(page, account);
   expect(await rows()).toMatchObject({ categories: [false, false] });
+  await openTrackers(page);
   await page.getByRole('button', { name: 'Restore Gutters' }).click();
   await expectSynced(page, account);
 });

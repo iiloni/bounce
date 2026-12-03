@@ -1,8 +1,10 @@
+import type { Tag } from '@bounce/shared';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import {
   enterAdds,
   escapeCancels,
+  sameName,
   useInlineForm,
 } from '@/components/CategoryPicker/CategoryPicker';
 import { ChoiceToggles, pill } from '@/components/ChoiceGroup/ChoiceGroup';
@@ -44,9 +46,10 @@ export function TagPicker({
       below={
         creating && (
           <NewTag
+            tags={tags}
             onCancel={close}
             onCreated={(id) => {
-              onChange([...value, id]);
+              if (!value.includes(id)) onChange([...value, id]);
               close();
             }}
           />
@@ -57,17 +60,21 @@ export function TagPicker({
 }
 
 function NewTag({
+  tags,
   onCreated,
   onCancel,
 }: {
+  tags: readonly Tag[];
   onCreated: (id: string) => void;
   onCancel: () => void;
 }) {
   const [name, setName] = useState('');
   function add() {
-    if (!name.trim()) return;
+    const trimmed = name.trim();
+    if (!trimmed) return;
     haptics.success();
-    onCreated(createTag(name.trim()));
+    // The same name again picks the tag that has it rather than making a twin.
+    onCreated(tags.find((tag) => sameName(tag.name, trimmed))?.id ?? createTag(trimmed));
   }
   return (
     // Not a form: it sits inside the tracker's.

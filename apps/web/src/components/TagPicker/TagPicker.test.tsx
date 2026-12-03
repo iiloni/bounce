@@ -29,3 +29,14 @@ it('turns tags on and off, and makes one in place that it turns on', () => {
   expect(onChange).toHaveBeenLastCalledWith(['tag-2', 'tag-new']);
   expect(screen.getByRole('button', { name: 'New tag' })).toHaveFocus();
 });
+
+it('picks the tag a new name matches rather than making a twin', () => {
+  const onChange = vi.fn();
+  mocks.createTag.mockClear();
+  render(<TagPicker value={[]} onChange={onChange} />);
+  fireEvent.click(screen.getByRole('button', { name: 'New tag' }));
+  fireEvent.change(screen.getByLabelText('Tag name'), { target: { value: '  quick ' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+  expect(mocks.createTag).not.toHaveBeenCalled();
+  expect(onChange).toHaveBeenLastCalledWith(['tag-2']);
+});

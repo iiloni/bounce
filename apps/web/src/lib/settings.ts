@@ -1,4 +1,12 @@
-import { CircleUser, DatabaseBackup, House, type LucideIcon, Palette, Users } from 'lucide-react';
+import {
+  CircleUser,
+  DatabaseBackup,
+  House,
+  type LucideIcon,
+  Palette,
+  Tags,
+  Users,
+} from 'lucide-react';
 import { z } from 'zod';
 import { authClient } from './auth';
 
@@ -25,6 +33,7 @@ export const SETTINGS_PAGES = [
   { path: '/settings/appearance', label: 'Appearance', icon: Palette, section: 'You' },
   { path: '/settings/account', label: 'Account', icon: CircleUser, section: 'You' },
   { path: '/settings/home', label: 'Home', icon: House, section: 'Home' },
+  { path: '/settings/categories', label: 'Categories & tags', icon: Tags, section: 'Home' },
   { path: '/settings/admin/users', label: 'Users', icon: Users, section: 'Admin' },
   { path: '/settings/admin/backups', label: 'Backups', icon: DatabaseBackup, section: 'Admin' },
 ] as const satisfies ReadonlyArray<{

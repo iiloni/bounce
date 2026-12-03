@@ -19,8 +19,8 @@ bearer tokens, registration (`open` or `closed`), invite links, user administrat
 gate and the hidden home: signup makes the account, its `homes` row and its membership in one
 transaction (`auth.ts`). The web app has sign-in and sign-up, several accounts per device at
 `/u/<n>` with the switcher, and Settings (`SettingsLayout`): Account, Appearance (the device's
-theme, `lib/theme.ts`, and Show Home Freshness %), Home (its time zone, `TimeZonePicker`) and the
-admin's Users. A desktop lists the pages beside the open one; a phone's dock picks between them
+theme, `lib/theme.ts`, and Show Home Freshness %), Home (its time zone, `TimeZonePicker`),
+Categories & tags (`CategoriesSettings`) and the admin's Users. A desktop lists the pages beside the open one; a phone's dock picks between them
 (`SettingsTabPicker`).
 
 Eight collections sync: `homes`, whose time zone can be edited, `categories`, `tags`, `trackers`,
@@ -61,9 +61,13 @@ cards with one-tap Bounce, an Undo toast and Add note (`lib/bounce.ts`; its word
 `lib/clock.ts` gives Pulse the home's date, read on a tick, when the app comes back and at the
 home's midnight. Each card keeps the meter's slot, with a placeholder in it: the due-line meter is
 not built. Trackers holds a stand-in for the catalog: who is signed in, the home's time zone, and
-the plainest lists that complete, undo, delete and restore trackers, open their detail, and add,
-rename and delete categories. Insights is an empty state. Renaming and deleting tags have
-operations (`lib/tags.ts`) and no screen.
+the plainest lists that complete, undo, delete and restore trackers and open their detail.
+Insights is an empty state. Settings' Categories & tags manages both: `CategoryManager` makes,
+edits (name, color and icon, `CategoryAppearance`), moves up and down and deletes categories, and
+`TagManager` makes, renames and deletes tags. Each row says how many trackers it is on, and a
+delete first says how many it affects (`DeleteConfirm`, `lib/trackerCounts.ts`). Their operations
+are in `lib/categories.ts` and `lib/tags.ts`. Made in place in the tracker form, a name the home
+already has picks that category or tag instead of making another.
 
 Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` keeps each user's
 browser subscriptions, and `lib/push.ts` subscribes the device for every account signed in on it and

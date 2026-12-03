@@ -7,11 +7,12 @@ import {
   endSession,
   expectCategories,
   expectStored,
+  openCategories,
   openHomeOf,
-  openTrackers,
   renameCategory,
   SYNC_TIMEOUT,
   signUp,
+  submitCategory,
   syncStatus,
   watchWrites,
 } from './helpers';
@@ -20,7 +21,7 @@ const WRITES = '**/api/categories**';
 
 async function openTab(page: Page) {
   const tab = await page.context().newPage();
-  await tab.goto('/trackers');
+  await tab.goto('/settings/categories');
   return tab;
 }
 
@@ -30,7 +31,7 @@ test('a second tab sends straight away, and says so when it cannot', async ({ pa
   await openHomeOf(second, account);
   await addCategory(second, 'Kitchen');
   await expectCategories(page, account, ['Kitchen']);
-  await openTrackers(page);
+  await openCategories(page);
   await expect(category(page, 'Kitchen')).toBeVisible();
   await expectStored(page, 'categories', 1);
   await expectStored(page, 'homes', 1);
@@ -38,8 +39,7 @@ test('a second tab sends straight away, and says so when it cannot', async ({ pa
   const reconnect = await disconnect(context);
   await addCategory(page, 'Garden');
   await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
-  await second.getByLabel('New category').fill('Attic');
-  await second.getByRole('button', { name: 'Add', exact: true }).click();
+  await submitCategory(second, 'Attic');
   // Undone, and said so: only the first tab queues.
   await expect(second.getByText('A change could not be saved')).toBeVisible();
   await expect(
@@ -54,7 +54,8 @@ test('a second tab sends straight away, and says so when it cannot', async ({ pa
 
   await reconnect();
   await expectCategories(page, account, ['Garden', 'Kitchen']);
-  await expect(category(second, 'Garden')).toBeVisible();
+  // Reloaded offline, the second tab reads again only once its retry comes round.
+  await expect(category(second, 'Garden')).toBeVisible({ timeout: SYNC_TIMEOUT });
   for (const tab of [page, second]) await expect(syncStatus(tab)).toHaveCount(0);
 });
 
@@ -96,6 +97,7 @@ for (const [what, reached] of [
       'PATCH Pantry',
       'POST Garden',
     ]);
+    await openCategories(second);
     for (const name of ['Garden', 'Pantry']) await expect(category(second, name)).toHaveCount(1);
     // And it queues from now on.
     const reconnect = await disconnect(context, WRITES);
@@ -114,8 +116,7 @@ test('a second tab is offline no longer than it takes rows to arrive again', asy
   const second = await openTab(page);
   await openHomeOf(second, account);
   const reconnect = await disconnect(context);
-  await second.getByLabel('New category').fill('Attic');
-  await second.getByRole('button', { name: 'Add', exact: true }).click();
+  await submitCategory(second, 'Attic');
   await expect(syncStatus(second)).toHaveText('Offline · use the other tab');
   // Nothing is left to send here.
   await reconnect();
@@ -254,7 +255,19 @@ test('a browser without IndexedDB warns before a page with unsent writes closes'
   await reconnect();
   await expectCategories(page, account, ['Kitchen']);
   await expect(syncStatus(page)).toHaveCount(0);
-  // Nothing is left to warn about.
+  // Nothing is left to warn about once the write has streamed back, a moment after the server
+  // answered it.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const leaving = new Event('beforeunload', { cancelable: true });
+          window.dispatchEvent(leaving);
+          return leaving.defaultPrevented;
+        }),
+      { timeout: SYNC_TIMEOUT },
+    )
+    .toBe(false);
   let warned = false;
   page.on('dialog', async (again) => {
     warned = true;

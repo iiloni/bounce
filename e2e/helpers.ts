@@ -47,17 +47,47 @@ export async function createAccount(request: APIRequestContext, timeZone = 'UTC'
 
 export type TestAccount = Awaited<ReturnType<typeof createAccount>>;
 
-/**
- * Opens Trackers, where a stand-in for the catalog says whose home it is, and lists its trackers
- * with their history and its categories.
- */
+/** Opens Trackers, where a stand-in for the catalog says whose home it is and lists its trackers. */
 export async function openTrackers(page: Page) {
-  if (new URL(page.url()).pathname.endsWith('/trackers')) return;
+  const { pathname } = new URL(page.url());
+  if (pathname.endsWith('/trackers')) return;
+  // A phone's dock is Settings' page picker there, so it leaves the way it came.
+  if (pathname.includes('/settings')) {
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(page).not.toHaveURL(/\/settings/);
+    if (new URL(page.url()).pathname.endsWith('/trackers')) return;
+  }
   await page
     .getByRole('navigation', { name: 'Main' })
     .getByRole('link', { name: 'Trackers', exact: true })
     .click({ timeout: APP_LOAD_TIMEOUT });
   await expect(page.getByRole('heading', { level: 1, name: 'Trackers' })).toBeVisible();
+}
+
+/** Opens Settings' Categories & tags, where the home's categories and tags are managed. */
+export async function openCategories(page: Page) {
+  const { pathname } = new URL(page.url());
+  if (pathname.endsWith('/settings/categories')) return;
+  if (!pathname.includes('/settings')) {
+    await page
+      .getByRole('link', { name: 'Settings', exact: true })
+      .click({ timeout: APP_LOAD_TIMEOUT });
+    await expect(page).toHaveURL(/\/settings\//);
+  }
+  if (test.info().project.use.isMobile) {
+    await page.getByRole('button', { name: /^Settings page: / }).click();
+    await page
+      .getByRole('navigation', { name: 'Settings pages' })
+      .getByRole('button', { name: 'Categories & tags', exact: true })
+      .click();
+  } else {
+    await page
+      .getByRole('navigation', { name: 'Settings pages' })
+      .getByRole('link', { name: 'Categories & tags', exact: true })
+      .click();
+  }
+  await expect(page).toHaveURL(/\/settings\/categories$/);
+  await expect(page.getByRole('heading', { name: 'Categories', exact: true })).toBeVisible();
 }
 
 /** The page is the account's: the header names it, and it has the home the server keeps. */
@@ -73,12 +103,16 @@ export async function expectHomeOf(page: Page, account: TestAccount) {
     .toEqual([account.timeZone]);
 }
 
-/** The page is the account's, opened at Trackers, whose stand-in says whose home it is. */
+/**
+ * The page is the account's, as Trackers' stand-in says, and is left open at Categories & tags,
+ * whose rows the sync tests watch.
+ */
 export async function openHomeOf(page: Page, account: TestAccount) {
   await expectHomeOf(page, account);
   await openTrackers(page);
   await expect(page.getByText(`Signed in as ${account.email}`)).toBeVisible();
   await expect(page.getByText(`Time zone: ${account.timeZone}`)).toBeVisible();
+  await openCategories(page);
 }
 
 /**
@@ -153,26 +187,71 @@ export async function expectCategories(page: Page, account: TestAccount, names: 
     .toEqual([...names].sort());
 }
 
+/** A category or tag as Categories & tags lists it. */
 export const category = (page: Page, name: string) => page.getByText(name, { exact: true });
 
+/** The sheet that makes, edits or deletes a category or tag. */
+const sheet = (page: Page, title: string) => page.getByRole('dialog', { name: title, exact: true });
+
+async function fillName(page: Page, title: string, name: string, submit: string) {
+  const dialog = sheet(page, title);
+  await dialog.getByLabel('Name', { exact: true }).fill(name);
+  await dialog.getByRole('button', { name: submit, exact: true }).click();
+  return dialog;
+}
+
+/** Makes a category, without waiting to see it: a write can be refused on the device. */
+export async function submitCategory(page: Page, name: string) {
+  await openCategories(page);
+  await page.getByRole('button', { name: 'New category', exact: true }).click();
+  return fillName(page, 'New category', name, 'Add category');
+}
+
 export async function addCategory(page: Page, name: string) {
-  await openTrackers(page);
-  await page.getByLabel('New category').fill(name);
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(await submitCategory(page, name)).toHaveCount(0);
   await expect(category(page, name)).toBeVisible();
 }
 
 export async function renameCategory(page: Page, name: string, next: string) {
-  await openTrackers(page);
-  await page.getByRole('button', { name: `Rename ${name}`, exact: true }).click();
-  await page.getByLabel(`Name of ${name}`, { exact: true }).fill(next);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await openCategories(page);
+  await page.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
+  await expect(await fillName(page, 'Edit category', next, 'Save')).toHaveCount(0);
   await expect(category(page, next)).toBeVisible();
 }
 
-export async function deleteCategory(page: Page, name: string) {
-  await openTrackers(page);
-  await page.getByRole('button', { name: `Delete ${name}`, exact: true }).click();
+/** Deletes a category, first reading how many trackers the confirmation says it affects. */
+export async function deleteCategory(page: Page, name: string, affected?: string) {
+  await openCategories(page);
+  await page.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
+  await sheet(page, 'Edit category').getByRole('button', { name: 'Delete category' }).click();
+  const confirm = sheet(page, `Delete ${name}?`);
+  if (affected) await expect(confirm).toContainText(affected);
+  await confirm.getByRole('button', { name: 'Delete category', exact: true }).click();
+  await expect(category(page, name)).toHaveCount(0);
+}
+
+export async function addTag(page: Page, name: string) {
+  await openCategories(page);
+  await page.getByRole('button', { name: 'New tag', exact: true }).click();
+  await expect(await fillName(page, 'New tag', name, 'Add tag')).toHaveCount(0);
+  await expect(category(page, name)).toBeVisible();
+}
+
+export async function renameTag(page: Page, name: string, next: string) {
+  await openCategories(page);
+  await page.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
+  await expect(await fillName(page, 'Rename tag', next, 'Save')).toHaveCount(0);
+  await expect(category(page, next)).toBeVisible();
+}
+
+/** Deletes a tag, first reading how many trackers the confirmation says it affects. */
+export async function deleteTag(page: Page, name: string, affected?: string) {
+  await openCategories(page);
+  await page.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
+  await sheet(page, 'Rename tag').getByRole('button', { name: 'Delete tag' }).click();
+  const confirm = sheet(page, `Delete ${name}?`);
+  if (affected) await expect(confirm).toContainText(affected);
+  await confirm.getByRole('button', { name: 'Delete tag', exact: true }).click();
   await expect(category(page, name)).toHaveCount(0);
 }
 

@@ -1,12 +1,8 @@
-import { COLORS, type Color } from '@bounce/shared';
-import { Ban, Check, Plus } from 'lucide-react';
+import type { Color } from '@bounce/shared';
+import { Plus } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
-import {
-  CATEGORY_ICONS,
-  CategoryIcon,
-  type CategoryIconName,
-  iconName,
-} from '@/components/CategoryIcon/CategoryIcon';
+import { CategoryAppearance } from '@/components/CategoryAppearance/CategoryAppearance';
+import { CategoryIcon } from '@/components/CategoryIcon/CategoryIcon';
 import { ChoiceGroup, pill } from '@/components/ChoiceGroup/ChoiceGroup';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,10 +10,6 @@ import { createCategory } from '@/lib/categories';
 import { useCategories } from '@/lib/collections';
 import { haptics } from '@/lib/haptics';
 import { cn } from '@/lib/utils';
-
-export function colorName(color: Color) {
-  return color === 'dark-blue' ? 'Indigo' : color.charAt(0).toUpperCase() + color.slice(1);
-}
 
 /**
  * A category's icon in its color, as it marks the category everywhere: a dot of the color when
@@ -167,14 +159,17 @@ function NewCategory({
   onCreated: (id: string) => void;
   onCancel: () => void;
 }) {
-  const ids = useId();
+  const { categories } = useCategories();
   const [name, setName] = useState('');
   const [color, setColor] = useState<Color | null>(null);
-  const [icon, setIcon] = useState<CategoryIconName | null>(null);
+  const [icon, setIcon] = useState<string | null>(null);
   function add() {
-    if (!name.trim()) return;
+    const trimmed = name.trim();
+    if (!trimmed) return;
     haptics.success();
-    onCreated(createCategory(name.trim(), { color, icon }));
+    // The same name again picks the category that has it rather than making a twin.
+    const existing = categories.find((category) => sameName(category.name, trimmed));
+    onCreated(existing?.id ?? createCategory(trimmed, { color, icon }));
   }
   return (
     // Not a form: it sits inside the tracker's.
@@ -195,84 +190,12 @@ function NewCategory({
           onKeyDown={enterAdds(add)}
         />
       </label>
-      <fieldset className="flex flex-col gap-1.5">
-        <legend className="mb-1.5 text-muted-foreground text-xs">Color</legend>
-        <div className="grid grid-cols-6 justify-items-center gap-2 sm:grid-cols-9">
-          {[null, ...COLORS].map((each) => {
-            const label = each === null ? 'No color' : colorName(each);
-            return (
-              <label
-                key={label}
-                title={label}
-                data-color={each ?? undefined}
-                className={cn(
-                  'relative flex h-11 w-full max-w-11 cursor-pointer items-center justify-center rounded-full border has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50',
-                  each === null ? 'bg-muted text-muted-foreground' : 'bg-tint text-tint-accent',
-                  each === color
-                    ? 'border-foreground/70 ring-2 ring-foreground/15'
-                    : 'border-foreground/10',
-                )}
-              >
-                <input
-                  type="radio"
-                  name={`${ids}-color`}
-                  aria-label={label}
-                  checked={each === color}
-                  onChange={() => {
-                    haptics.selection();
-                    setColor(each);
-                  }}
-                  className="sr-only"
-                />
-                {each === null ? (
-                  <Ban className="size-4" aria-hidden />
-                ) : (
-                  each === color && <Check className="size-4" aria-hidden />
-                )}
-              </label>
-            );
-          })}
-        </div>
-      </fieldset>
-      <fieldset className="flex flex-col gap-1.5">
-        <legend className="mb-1.5 text-muted-foreground text-xs">Icon</legend>
-        <div
-          data-color={color ?? undefined}
-          className="grid max-h-36 grid-cols-6 justify-items-center gap-1 overflow-y-auto overscroll-contain sm:grid-cols-9"
-        >
-          {[null, ...CATEGORY_ICONS].map((each) => {
-            const label = each === null ? 'No icon' : iconName(each);
-            return (
-              <label
-                key={label}
-                title={label}
-                className={cn(
-                  'relative flex h-11 w-full max-w-11 cursor-pointer items-center justify-center rounded-xl has-focus-visible:ring-2 has-focus-visible:ring-ring/70',
-                  each === icon ? 'glass-chosen' : 'hover:bg-foreground/[0.06]',
-                  color ? 'text-tint-accent' : 'text-muted-foreground',
-                )}
-              >
-                <input
-                  type="radio"
-                  name={`${ids}-icon`}
-                  aria-label={label}
-                  checked={each === icon}
-                  onChange={() => {
-                    haptics.selection();
-                    setIcon(each);
-                  }}
-                  className="sr-only"
-                />
-                {each === null ? (
-                  <Ban className="size-4" aria-hidden />
-                ) : (
-                  <CategoryIcon name={each} className="size-4" />
-                )}
-              </label>
-            );
-          })}
-        </div>
-      </fieldset>
+      <CategoryAppearance
+        color={color}
+        icon={icon}
+        onColorChange={setColor}
+        onIconChange={setIcon}
+      />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel
@@ -283,4 +206,10 @@ function NewCategory({
       </div>
     </fieldset>
   );
+}
+
+/** Whether two names are the same to a reader: case and spacing aside. */
+export function sameName(a: string, b: string) {
+  const plain = (name: string) => name.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+  return plain(a) === plain(b);
 }
