@@ -3,14 +3,19 @@ import { useLiveQuery } from '@tanstack/react-db';
 import { Activity, ChevronDown } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { CompletionNote } from '@/components/CompletionNote/CompletionNote';
+import {
+  type CompletionRequest,
+  CompletionSheet,
+} from '@/components/CompletionSheet/CompletionSheet';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { HomeFreshness } from '@/components/HomeFreshness/HomeFreshness';
 import { PulseCard, type PulseSection } from '@/components/PulseCard/PulseCard';
-import { bounce } from '@/lib/bounce';
+import { BOUNCE_TOAST_MS, bounce } from '@/lib/bounce';
 import { formatTime, useMinute, useToday } from '@/lib/clock';
 import { remindersCollection, useCompletions, useHome, useTrackers } from '@/lib/collections';
-import { outcomeOf } from '@/lib/completions';
+import { outcomeOf, removeCompletion } from '@/lib/completions';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
 import { useLocalRowsReady } from '@/lib/localRows';
 import { resetHoldMs } from '@/lib/meter';
@@ -24,6 +29,7 @@ import {
   placeOf,
   pulseSections,
   reminderText,
+  shortDate,
 } from '@/lib/pulse';
 import { useAwaitingSync } from '@/lib/syncStatus';
 import { cn } from '@/lib/utils';
@@ -102,6 +108,24 @@ function PulseContent({
   const { held, onBounce } = useResetHolds(sections, setNoteFor);
   const shown = useMemo(() => placeHeld(sections, held), [sections, held]);
   const closeNote = useCallback(() => setNoteFor(null), []);
+  const [logging, setLogging] = useState<CompletionRequest | null>(null);
+  const onLogPast = useCallback(
+    (tracker: Tracker) =>
+      setLogging({ kind: 'log', trackerId: tracker.id, trackerName: tracker.name }),
+    [],
+  );
+  const closeLog = useCallback(() => setLogging(null), []);
+  const logged = useCallback(
+    (id: string, on: CalendarDate) => {
+      const name = logging?.kind === 'log' ? logging.trackerName : '';
+      toast(`Logged ${name} for ${shortDate(on, today)}`, {
+        id: `log-${id}`,
+        duration: BOUNCE_TOAST_MS,
+        action: { label: 'Undo', onClick: () => removeCompletion(id) },
+      });
+    },
+    [logging, today],
+  );
 
   const { needsBounce, comingUp, fresh } = shown;
   const { freshness } = sections;
@@ -115,6 +139,7 @@ function PulseContent({
       held={held}
       onBounce={onBounce}
       onSelectTracker={onSelectTracker}
+      onLogPast={onLogPast}
     />
   );
 
@@ -149,6 +174,7 @@ function PulseContent({
         </>
       )}
       <CompletionNote completionId={noteFor} onClose={closeNote} />
+      <CompletionSheet request={logging} onClose={closeLog} onLogged={logged} />
     </div>
   );
 }
@@ -277,6 +303,7 @@ function CardList({
   held,
   onBounce,
   onSelectTracker,
+  onLogPast,
 }: {
   cards: Card[];
   section: PulseSection;
@@ -286,6 +313,7 @@ function CardList({
   held: ReadonlyMap<string, HeldPlace>;
   onBounce: (tracker: Tracker) => void;
   onSelectTracker?: (trackerId: string) => void;
+  onLogPast: (tracker: Tracker) => void;
 }) {
   return (
     <ul className={cn('relative flex flex-col', section === 'needsBounce' ? 'gap-3' : 'gap-2.5')}>
@@ -308,6 +336,7 @@ function CardList({
               resetting={held.has(card.tracker.id)}
               onBounce={onBounce}
               onSelectTracker={onSelectTracker}
+              onLogPast={onLogPast}
             />
           </motion.li>
         ))}

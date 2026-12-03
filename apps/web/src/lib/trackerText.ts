@@ -228,3 +228,15 @@ function notesInline(content: unknown): string {
         .join('')
     : '';
 }
+
+const days = (count: number) => (count === 1 ? '1 day' : `${count} days`);
+
+/**
+ * How a completion stood to its target, described rather than judged: "3 days after due", "On
+ * due date", "2 days before due". Null without a target.
+ */
+export function driftText(drift: number | null) {
+  if (drift === null) return null;
+  if (drift === 0) return 'On due date';
+  return drift > 0 ? `${days(drift)} after due` : `${days(-drift)} before due`;
+}

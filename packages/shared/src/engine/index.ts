@@ -18,6 +18,7 @@ export {
 export * from './constants';
 export {
   addDays,
+  addMonths,
   type CalendarDate,
   calendarDateSchema,
   dateInZone,
@@ -26,7 +27,9 @@ export {
   FIRST_CALENDAR_DATE,
   instantInZone,
   monthDayDate,
+  monthStart,
   partsOf,
+  timeInZone,
   timeOfDaySchema,
   timeZoneOffset,
   type Weekday,

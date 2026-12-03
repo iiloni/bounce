@@ -1,8 +1,17 @@
 import type { CalendarDate, Tracker, TrackerState } from '@bounce/shared';
-import { Bell, CalendarDays, Check, Timer } from 'lucide-react';
+import { Bell, CalendarDays, Check, Ellipsis, History, PanelRight, Timer } from 'lucide-react';
 import { motion } from 'motion/react';
 import { memo } from 'react';
 import { DueLineMeter } from '@/components/DueLineMeter/DueLineMeter';
+import { IconButton } from '@/components/IconButton/IconButton';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { haptics } from '@/lib/haptics';
+import { OWN_PRESS, useLongPress } from '@/lib/longPress';
 import { springs } from '@/lib/motion';
 import {
   type PulseCard as Card,
@@ -29,6 +38,8 @@ interface Props {
   resetting?: boolean;
   /** Opens the tracker's detail. Without it the name is plain text. */
   onSelectTracker?: (trackerId: string) => void;
+  /** Log past date, from a long-press on the card or its menu. Without it there is neither. */
+  onLogPast?: (tracker: Tracker) => void;
 }
 
 /** Every section pads its sides alike, so the meter's due line stands at one x down the column. */
@@ -62,7 +73,13 @@ export const PulseCard = memo(function PulseCard({
   onBounce,
   resetting = false,
   onSelectTracker,
+  onLogPast,
 }: Props) {
+  const longPress = useLongPress(() => {
+    if (!onLogPast) return;
+    haptics.longPress();
+    onLogPast(tracker);
+  });
   const missed = missedText(state, today);
   const urgent = section === 'needsBounce' && emphasis === 'severe';
   const calendar = tracker.scheduleType === 'fixed_calendar';
@@ -72,8 +89,10 @@ export const PulseCard = memo(function PulseCard({
       aria-label={tracker.name}
       data-section={section}
       data-emphasis={section === 'needsBounce' ? emphasis : undefined}
+      {...(onLogPast && longPress)}
       className={cn(
         'flex flex-col rounded-[1.375rem] border px-5 transition-colors',
+        onLogPast && 'select-none [-webkit-touch-callout:none]',
         surfaces[section],
         section === 'needsBounce' && emphases[emphasis],
       )}
@@ -126,8 +145,12 @@ export const PulseCard = memo(function PulseCard({
             </p>
           )}
         </div>
+        {onLogPast && (
+          <CardMenu tracker={tracker} onLogPast={onLogPast} onSelectTracker={onSelectTracker} />
+        )}
         <motion.button
           type="button"
+          {...{ [OWN_PRESS]: '' }}
           aria-label={`Bounce ${tracker.name}`}
           onClick={() => onBounce(tracker)}
           whileTap={{ scale: 0.92 }}
@@ -152,6 +175,43 @@ export const PulseCard = memo(function PulseCard({
   );
 }, sameCard);
 
+/** A card's secondary actions, a tap away on touch as well as with a long-press. */
+function CardMenu({
+  tracker,
+  onLogPast,
+  onSelectTracker,
+}: {
+  tracker: Tracker;
+  onLogPast: (tracker: Tracker) => void;
+  onSelectTracker?: (trackerId: string) => void;
+}) {
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <IconButton
+          label={`More for ${tracker.name}`}
+          {...{ [OWN_PRESS]: '' }}
+          className="size-12 shrink-0 text-muted-foreground"
+        >
+          <Ellipsis />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => onLogPast(tracker)}>
+          <History />
+          Log past date
+        </DropdownMenuItem>
+        {onSelectTracker && (
+          <DropdownMenuItem onSelect={() => onSelectTracker(tracker.id)}>
+            <PanelRight />
+            Details
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 const sameState = (a: TrackerState, b: TrackerState) =>
   (Object.keys(a) as (keyof TrackerState)[]).every((key) =>
     key === 'window'
@@ -172,6 +232,7 @@ function sameCard(a: Props, b: Props) {
     a.reminder === b.reminder &&
     a.onBounce === b.onBounce &&
     a.resetting === b.resetting &&
-    a.onSelectTracker === b.onSelectTracker
+    a.onSelectTracker === b.onSelectTracker &&
+    a.onLogPast === b.onLogPast
   );
 }
