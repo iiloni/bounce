@@ -6,6 +6,7 @@ import { Hono } from 'hono';
 import { createApp } from './app';
 import { env } from './env';
 import { appContentSecurityPolicy, securityHeaders } from './lib/securityHeaders';
+import { startReminderSchedule } from './reminders/scheduler';
 
 const webDist = env.WEB_DIST_DIR;
 const indexHtml = webDist ? await readFile(join(webDist, 'index.html'), 'utf8') : null;
@@ -38,6 +39,7 @@ if (webDist && indexHtml !== null) {
 const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
   console.log(`Bounce server listening on http://localhost:${info.port}`);
 });
+startReminderSchedule();
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {

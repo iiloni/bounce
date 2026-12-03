@@ -153,8 +153,9 @@ export function removeCompletion(id: string): Removal | null {
 }
 
 /**
- * Undoes a removal: the same entry, with a new id. The server restores what it kept of it, and
- * the device what it did (ADR 0004). Returns the new id, or null when the tracker is gone.
+ * Undoes a removal: the same entry, with a new id, as first received. The server restores what it
+ * kept of it, and the device what it did (ADR 0004). Returns the new id, or null when the tracker
+ * is gone.
  */
 export function restoreCompletion({ completion, removed }: Removal) {
   const { dueOn: _, outsideWindow: __, ...entry } = completion;
@@ -163,7 +164,6 @@ export function restoreCompletion({ completion, removed }: Removal) {
     id: uuidv7(),
     restores: completion.id,
     completedBy: getSignedInUser()?.id ?? null,
-    createdAt: new Date().toISOString(),
   };
   return insert(restored, { type: 'restore', completion: engineRow(restored), removed });
 }

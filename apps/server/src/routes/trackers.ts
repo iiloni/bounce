@@ -10,6 +10,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { db } from '../db/client';
 import { trackers } from '../db/schema';
+import { rescheduleReminders } from '../lib/reminders';
 import { type HomeEnv, requireHome } from '../lib/requireHome';
 import { existingCategory, trackerIn } from '../lib/trackers';
 import { currentTxid } from '../lib/txid';
@@ -37,11 +38,15 @@ export const trackerRoutes = new Hono<HomeEnv>()
   })
   /**
    * Writes only the fields sent, so edits to different fields never undo each other. Deleting
-   * and restoring are such a field; a delete of a deleted tracker keeps the time it has.
+   * and restoring are such a field; a delete of a deleted tracker keeps the time it has. A new
+   * schedule, a delete and a restore work out its reminders again: a deleted tracker rings
+   * nothing, and what passed while it was deleted does not ring when it is restored.
    */
   .patch('/:id', idParam, zValidator('json', updateTrackerSchema), async (c) => {
     const homeId = c.get('homeId');
+    const { id } = c.req.valid('param');
     const { deleted, ...changes } = c.req.valid('json');
+    const now = new Date();
     const txid = await db.transaction(async (tx) => {
       if (changes.categoryId !== undefined) {
         changes.categoryId = await existingCategory(tx, homeId, changes.categoryId);
@@ -54,16 +59,21 @@ export const trackerRoutes = new Hono<HomeEnv>()
             ? {}
             : { deletedAt: deleted ? sql`coalesce(${trackers.deletedAt}, now())` : null }),
         })
-        .where(trackerIn(homeId, c.req.valid('param').id))
+        .where(trackerIn(homeId, id))
         .returning({ id: trackers.id });
-      return updated.length > 0 ? currentTxid(tx) : null;
+      if (updated.length === 0) return null;
+      // The update holds the tracker's row, as `lockTracker` would.
+      if (deleted !== undefined || changes.schedule !== undefined) {
+        await rescheduleReminders(tx, homeId, id, now);
+      }
+      return currentTxid(tx);
     });
     if (txid === null) return c.json({ error: 'Tracker not found' }, 404);
     return c.json({ txid } satisfies TxidResponse);
   })
   /**
-   * Removes a deleted tracker for good, with its completions and tags. Answers a null txid when
-   * it is gone already, and when it is not deleted: another device has restored it.
+   * Removes a deleted tracker for good, with its completions, tags and reminders. Answers a null
+   * txid when it is gone already, and when it is not deleted: another device has restored it.
    */
   .delete('/:id', idParam, async (c) => {
     const txid = await db.transaction(async (tx) => {

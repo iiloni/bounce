@@ -10,11 +10,13 @@ import {
 import { and, eq } from 'drizzle-orm';
 import type { Transaction } from '../db/client';
 import { type CompletionRemoval, completions, completionTombstones } from '../db/schema';
+import { rescheduleReminders } from './reminders';
 import { lockTracker } from './trackers';
 
 /**
  * The writes of completions (ADR 0004). Each holds its tracker's row, judges with the engine the
- * devices use, and is safe to replay and to arrive in any order.
+ * devices use, works out its reminders again (ADR 0007), and is safe to replay and to arrive in
+ * any order.
  *
  * They answer `written`, `unchanged` when there was nothing left to do, or `missing`.
  */
@@ -45,14 +47,16 @@ async function lockHistory(tx: Transaction, { homeId, trackerId }: CompletionCon
   return { tracker: trackerScheduleSchema.parse(row), history };
 }
 
+/** Writes the other completions' new targets, then what the tracker's reminders wait for. */
 async function writeTargets(
   tx: Transaction,
-  homeId: string,
+  { homeId, trackerId, now }: CompletionContext,
   others: readonly ({ id: string } & CompletionTarget)[],
 ) {
   for (const { id, dueOn, outsideWindow } of others) {
     await tx.update(completions).set({ dueOn, outsideWindow }).where(completionIn(homeId, id));
   }
+  await rescheduleReminders(tx, homeId, trackerId, now);
 }
 
 const fromWire = (dates: Omit<CompletionDates, 'completedAt'> & { completedAt: string }) => ({
@@ -108,13 +112,15 @@ export async function addCompletion(
       trackerId,
       note,
       completedBy: userId,
-      createdAt: now,
+      // A restored entry was had since it was first received, which a one-off reminder set in
+      // between goes by (ADR 0007).
+      createdAt: removed?.createdAt ? new Date(removed.createdAt) : now,
     })
     // Another tracker of the home can have the id: no device would, and none loses by it.
     .onConflictDoNothing({ target: [completions.homeId, completions.id] })
     .returning({ id: completions.id });
   if (inserted.length === 0) return 'unchanged';
-  await writeTargets(tx, homeId, others);
+  await writeTargets(tx, context, others);
   return 'written';
 }
 
@@ -155,7 +161,7 @@ export async function editCompletion(
     .update(completions)
     .set({ ...dates, ...own, ...(note === undefined ? {} : { note }) })
     .where(completionIn(context.homeId, id));
-  await writeTargets(tx, context.homeId, others);
+  await writeTargets(tx, context, others);
   return 'written';
 }
 
@@ -179,7 +185,7 @@ export async function removeCompletion(
 
   const change = { type: 'remove', id } as const;
   const { others, removed } = recomputeCompletions(locked.tracker, locked.history, change);
-  const { completedAt, timeKnown, completedOn, zone } = row;
+  const { completedAt, timeKnown, completedOn, zone, createdAt } = row;
   const kept: CompletionRemoval = {
     ...removed!,
     trackerId,
@@ -187,6 +193,7 @@ export async function removeCompletion(
     timeKnown,
     completedOn,
     zone,
+    createdAt: createdAt.toISOString(),
   };
   await tx.delete(completions).where(completionIn(homeId, id));
   await tx
@@ -196,6 +203,6 @@ export async function removeCompletion(
       target: [completionTombstones.homeId, completionTombstones.id],
       set: { removed: kept },
     });
-  await writeTargets(tx, homeId, others);
+  await writeTargets(tx, context, others);
   return 'written';
 }

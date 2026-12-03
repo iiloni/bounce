@@ -28,7 +28,7 @@ async function fill(request: APIRequestContext, account: TestAccount, name: stri
     expect(response.status(), path).toBe(201);
   };
   const category = await createCategory(request, account, name);
-  const [tagId, trackerId, completionId] = [1, 2, 3].map(() => crypto.randomUUID());
+  const [tagId, trackerId, completionId, reminderId] = [1, 2, 3, 4].map(() => crypto.randomUUID());
   await post('tags', { id: tagId, name });
   await post('trackers', {
     id: trackerId,
@@ -52,6 +52,14 @@ async function fill(request: APIRequestContext, account: TestAccount, name: stri
     zone: 'UTC',
     initial: false,
     note: name,
+  });
+  await post('reminders', {
+    id: reminderId,
+    trackerId,
+    kind: 'once',
+    localAt: '2030-01-01T09:00',
+    timeZone: 'UTC',
+    setOn: '2026-11-01',
   });
 }
 
@@ -196,6 +204,26 @@ const COLUMNS = {
     'note',
     'completed_by',
     'created_at',
+  ],
+  // Not `fire_at`, which is the server's alone.
+  reminders: [
+    'home_id',
+    'id',
+    'tracker_id',
+    'user_id',
+    'kind',
+    'days_before',
+    'time',
+    'repeat_daily',
+    'local_at',
+    'time_zone',
+    'set_on',
+    'set_at',
+    'snoozed_until',
+    'snoozed_for',
+    'fired_at',
+    'created_at',
+    'updated_at',
   ],
 };
 

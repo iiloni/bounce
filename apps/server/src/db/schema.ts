@@ -3,12 +3,15 @@ import type {
   Escalation,
   Notes,
   Priority,
+  ReminderKind,
   RemovedCompletion,
   ScheduleType,
   TrackerSchedule,
 } from '@bounce/shared';
+import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   date,
   foreignKey,
   index,
@@ -284,7 +287,66 @@ export type CompletionRemoval = RemovedCompletion & {
   timeKnown: boolean;
   completedOn: string;
   zone: string;
+  /** ISO 8601: when the server first had it. Missing from tombstones made before it was kept. */
+  createdAt?: string;
 };
+
+/**
+ * A user's reminders on a tracker (ADR 0007). Written only under a lock on the tracker's row, in
+ * the transaction that works out `fireAt` again (lib/reminders.ts).
+ */
+export const reminders = pgTable(
+  'reminders',
+  {
+    homeId: uuid().notNull(),
+    id: uuid().notNull(),
+    trackerId: uuid().notNull(),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    kind: text().$type<ReminderKind>().notNull(),
+    // `due`.
+    daysBefore: integer(),
+    time: text(),
+    repeatDaily: boolean(),
+    // `once`: the first three are one field.
+    localAt: text(),
+    timeZone: text(),
+    setOn: date(),
+    setAt: timestamp({ withTimezone: true }),
+    /** With `snoozedFor`, one field. */
+    snoozedUntil: timestamp({ withTimezone: true }),
+    snoozedFor: date(),
+    firedAt: timestamp({ withTimezone: true }),
+    /** The instant the scheduler waits for. Server-only: never synced. */
+    fireAt: timestamp({ withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.homeId, table.id] }),
+    foreignKey({
+      columns: [table.homeId, table.trackerId],
+      foreignColumns: [trackers.homeId, trackers.id],
+    }).onDelete('cascade'),
+    index().on(table.homeId, table.trackerId),
+    index().on(table.userId),
+    index().on(table.fireAt).where(sql`fire_at IS NOT NULL`),
+    // The fields of its kind, and none of the other's.
+    check(
+      'reminders_kind_fields',
+      sql`CASE kind
+        WHEN 'due' THEN days_before IS NOT NULL AND time IS NOT NULL AND repeat_daily IS NOT NULL
+          AND local_at IS NULL AND time_zone IS NULL AND set_on IS NULL AND set_at IS NULL
+          AND (snoozed_until IS NULL) = (snoozed_for IS NULL)
+        WHEN 'once' THEN local_at IS NOT NULL AND time_zone IS NOT NULL AND set_on IS NOT NULL
+          AND set_at IS NOT NULL AND days_before IS NULL AND time IS NULL
+          AND repeat_daily IS NULL AND snoozed_for IS NULL
+        ELSE false
+      END`,
+    ),
+  ],
+);
 
 // Push (ADR 0007). Server state of each user's own, never synced.
 
