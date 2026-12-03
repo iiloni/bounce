@@ -224,6 +224,23 @@ describe('lead time', () => {
     expect(opensAt(365)).toBe(0);
   });
 
+  it('falls straight from full when it covers the whole interval', () => {
+    for (const leadDays of [4, 10]) {
+      const to = every(4, 'day', { leadDays });
+      const rows = [row('2026-11-01')];
+      const at = (date: string) => trackerState(to, rows, date);
+      expect(at('2026-11-01')).toMatchObject({ phase: 'comingUp', lead: 1, freshness: 1 });
+      expect(at('2026-11-02')).toMatchObject({ phase: 'comingUp', lead: 0.75, freshness: 0.875 });
+      expect(at('2026-11-03')).toMatchObject({ phase: 'comingUp', lead: 0.5, freshness: 0.75 });
+      expect(at('2026-11-04')).toMatchObject({ phase: 'comingUp', lead: 0.25 });
+      expect(at('2026-11-05')).toMatchObject({ phase: 'needsBounce', lead: 0, freshness: 0.5 });
+    }
+    // One day short of the interval keeps the usual curve.
+    const shorter = curve(0.5, 4, { leadDays: 3, escalation: 'standard' });
+    expect(shorter.lead).toBeCloseTo(1 - 0.2 * 0.25, 12);
+    expect(curve(1, 4, { leadDays: 3, escalation: 'standard' }).lead).toBeCloseTo(0.8, 12);
+  });
+
   it('is never a division by zero', () => {
     for (const leadDays of [0, 1, 14]) {
       expect(
@@ -374,11 +391,13 @@ describe('the curves', () => {
         const lead = settings.leadDays ?? Math.min(7, interval / 4);
         const opens = interval - Math.min(lead, interval);
         const step = 1e-9;
+        expect(curve(0, interval, settings).lead).toBe(1);
         if (opens > 0) {
           expect(curve(opens - step, interval, settings).lead).toBeCloseTo(0.8, 6);
-          expect(curve(0, interval, settings).lead).toBe(1);
+          expect(curve(opens, interval, settings).lead).toBeCloseTo(0.8, 10);
+        } else {
+          expect(curve(interval / 2, interval, settings).lead).toBeCloseTo(0.5, 10);
         }
-        expect(curve(opens, interval, settings).lead).toBeCloseTo(0.8, 10);
         expect(curve(interval - step, interval, settings).lead).toBeCloseTo(0, 6);
         expect(curve(interval, interval, settings).severity).toBe(0);
         expect(curve(interval + step, interval, settings).severity).toBeCloseTo(0, 6);

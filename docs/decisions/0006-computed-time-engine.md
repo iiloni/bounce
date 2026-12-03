@@ -32,10 +32,15 @@ that is a miss ([0005](0005-fixed-calendar-windows.md)).
 | When | `lead` | `severity` |
 | --- | --- | --- |
 | `e < I - L` | `1 - 0.2 * (e / (I - L))^2` | 0 |
-| `I - L <= e <= I` | `0.8 * (1 - (e - (I - L)) / L)` | 0 |
+| `I - L <= e <= I`, when `L < I` | `0.8 * (1 - (e - (I - L)) / L)` | 0 |
+| `e <= I`, when `L = I` | `1 - e / I` | 0 |
 | `e > I` | 0 | `1 - exp(-(e - I) / (k * sqrt(I)))` |
 
 `k` is 5 for Gentle, 2 for Standard and 0.75 for Steep.
+
+When the Lead Time override covers the whole interval there is no fresh part to fall from, so
+`lead` falls in a straight line from 1 to 0 instead of starting at 0.8. A tracker just done
+reads fully fresh whatever its Lead Time.
 
 Freshness is `0.5 + 0.5 * lead` up to and including the due date, and `0.5 * (1 - severity)`
 after it. Both give 0.5 on the due date.
@@ -49,9 +54,8 @@ the priority: Low 0.5, Normal 1 or High 2. Lost freshness is squared so that fre
 not hide a neglected one, and it is not part of `w`, so a gain in freshness can never lower the
 result. Never-completed and deleted trackers are excluded, and with none left there is no value.
 
-A completion dated today can lower the result in two cases. A first one brings a tracker in, and
-it may be due again soon. An early one can move a calendar tracker into an interval no longer
-than its Lead Time override, which is `comingUp` from the start, with freshness 0.9.
+A completion dated today can lower the result only when it is the tracker's first: it brings the
+tracker in, and it may be due again soon.
 
 **Never logged.** A tracker with no completions is `needsBounce` and has no freshness. A
 `relative` one has no due date, and its `lead` and `severity` are 0. A calendar one reads the
@@ -88,5 +92,5 @@ and the same outputs.
 - Both sides must ship the same engine. A change that affects `due_on` or `fire_at` needs
   thinking through for old clients.
 - Satisfying a calendar occurrence early makes elapsed time negative for the next one. It
-  clamps to zero, so the tracker reads fully fresh, unless its Lead Time override covers the
-  whole interval.
+  clamps to zero, so the tracker reads fully fresh, also when its Lead Time override covers the
+  whole interval and it is `comingUp` from the start.
