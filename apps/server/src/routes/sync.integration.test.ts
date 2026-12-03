@@ -40,7 +40,16 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
     const under = `trackers/${tracker.id}`;
     await expectTxid(request(`${under}/tags`, { body: { tagId: own.tag.id }, as }), 201);
     await expectTxid(request(`${under}/completions`, { body: own.completion, as }), 201);
-    return { ...own, tracker };
+    const reminder = {
+      id: uuidv7(),
+      trackerId: tracker.id,
+      kind: 'due',
+      daysBefore: 1,
+      time: '09:00',
+      repeatDaily: false,
+    };
+    await expectTxid(request('reminders', { body: reminder, as }), 201);
+    return { ...own, tracker, reminder };
   }
 
   const rows = () => sql`SELECT *, xmin::text FROM categories ORDER BY home_id, id`;
@@ -239,6 +248,9 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
         ['POST', `${under}/completions`, newCompletion('2026-11-02')],
         ['PATCH', completion, { note: 'No' }],
         ['DELETE', completion, undefined],
+        ['POST', 'reminders', { ...adas.reminder, id: uuidv7() }],
+        ['PATCH', `reminders/${adas.reminder.id}`, { time: '10:00' }],
+        ['DELETE', `reminders/${adas.reminder.id}`, undefined],
       ];
       const everything = async () =>
         Promise.all(
@@ -384,7 +396,15 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
       expect((await request(path, { headers: { Authorization: 'Bearer ' } })).status).toBe(401);
       const outdated = { [API_PROTOCOL_HEADER]: '2' };
       expect((await request(path, { as: ada, headers: outdated })).status).toBe(426);
-      const none = ['user', 'session', 'home_members', 'completionTombstones', '__proto__', ''];
+      const none = [
+        'user',
+        'session',
+        'home_members',
+        'completionTombstones',
+        'push_subscriptions',
+        '__proto__',
+        '',
+      ];
       for (const name of [...none, 'completion_tombstones', 'constructor']) {
         expect((await request(`shapes/${name}?offset=-1`, { as: ada })).status, name).toBe(404);
       }

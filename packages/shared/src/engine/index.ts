@@ -30,6 +30,20 @@ export {
 } from './dates';
 export { compareNeedsBounce, homeFreshness, type RankedTracker, type WeighedTracker } from './home';
 export { occurrenceAfter, occurrenceAtOrBefore, occurrencesBetween } from './occurrences';
+export {
+  type DueReminder,
+  type EngineReminder,
+  localDateTimeSchema,
+  MAX_DAYS_BEFORE,
+  moveOn,
+  nextReminderRing,
+  type OnceReminder,
+  REMINDER_GRACE_MS,
+  type ReminderCompletion,
+  type ReminderContext,
+  type ReminderRing,
+  ringAfter,
+} from './reminders';
 export * from './schedule';
 export {
   currentDueOn,

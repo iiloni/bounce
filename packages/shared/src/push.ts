@@ -30,8 +30,8 @@ export type TestPushResponse = z.infer<typeof testPushResponseSchema>;
  * rings for every account signed in on it.
  */
 export const pushMessageSchema = z.object({
-  type: z.enum(['test']),
-  /** The tracker it is about; null for a test. */
+  type: z.enum(['reminder', 'test']),
+  /** The tracker a reminder is about, which a tap opens; null for a test. */
   trackerId: z.uuid().nullable(),
   title: z.string(),
   body: z.string(),

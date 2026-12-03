@@ -19,6 +19,7 @@ import { adminRoutes } from './routes/admin';
 import { categoryRoutes } from './routes/categories';
 import { homeRoutes } from './routes/home';
 import { pushRoutes } from './routes/push';
+import { reminderRoutes } from './routes/reminders';
 import { shapeRoutes } from './routes/shapes';
 import { tagRoutes } from './routes/tags';
 import { trackerRoutes } from './routes/trackers';
@@ -99,6 +100,7 @@ export function createApp() {
     .route('/categories', categoryRoutes)
     .route('/home', homeRoutes)
     .route('/push', pushRoutes)
+    .route('/reminders', reminderRoutes)
     .route('/shapes', shapeRoutes)
     .route('/tags', tagRoutes)
     .route('/trackers', trackerRoutes);
