@@ -2,9 +2,10 @@
 <resources>
     <!-- sRGB equivalent of the web app canvas in styles.css. -->
     <color name="splashBackground">#F6F3ED</color>
-    <!-- Neutral placeholders until Bounce has a brand. -->
-    <color name="accent">#8A857D</color>
-    <color name="splashGlow">#8A857D</color>
-    <color name="launcherBackground">#F6F3ED</color>
-    <color name="launcherMark">#8A857D</color>
+    <!-- The web app's light brand accent (docs/branding.md). -->
+    <color name="accent">#1B4C96</color>
+    <!-- Each launch icon's glow, from its channel's own background gradient. -->
+    <color name="splashGlowStable">#3372CC</color>
+    <color name="splashGlowPreview">#6654B0</color>
+    <color name="splashGlowDev">#69B3F4</color>
 </resources>

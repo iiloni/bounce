@@ -1,7 +1,7 @@
 # Pull requests and CI
 
 Bounce's [CI workflow](../.github/workflows/ci.yml) separates PR iteration from full
-validation. Every PR update targeting `main` runs lint, type checks, unit tests and builds.
+validation. Every PR update targeting `main` runs the brand asset check, lint, type checks, unit tests and builds.
 The `run e2e` label requests the full suite on a draft without merge approval. The
 `merge on pass` label means functionality and design are approved and the agent may
 merge once all required checks pass. Either label requests the Docker-backed test suite with

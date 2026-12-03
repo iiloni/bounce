@@ -100,7 +100,7 @@ function LoginPage() {
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center gap-6 px-4 pt-[calc(var(--safe-top)+1rem)] pb-[calc(max(var(--safe-bottom),var(--keyboard))+1rem)]">
       <h1>
-        <BrandLockup />
+        <BrandLockup orientation="horizontal" iconSize={48} />
       </h1>
       <form onSubmit={submit} className="flex w-full max-w-sm flex-col gap-3">
         {invite && mode === 'sign-up' && (

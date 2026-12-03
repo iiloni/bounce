@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Bounce dev micro icon">
+<title>Bounce dev micro icon</title>
+<defs>
+<linearGradient id="channel-background" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1024" y2="1024" color-interpolation="sRGB"><stop offset="0" stop-color="#9AD6FA" /><stop offset="0.55" stop-color="#69B3F4" /><stop offset="1" stop-color="#3C86EC" /></linearGradient>
+</defs>
+<rect id="background-tile" x="0" y="0" width="1024" height="1024" rx="228" fill="url(#channel-background)" />
+<g id="inverted-funnel-foreground">
+  <g id="ripple-rings">
+    <path id="ring-lower" d="M 160 812 A 352 82 0 1 0 864 812 A 352 82 0 1 0 160 812 Z M 248 800 A 264 44 0 1 1 776 800 A 264 44 0 1 1 248 800 Z" fill-rule="evenodd" fill="#B4DFFD" />
+    <path id="ring-upper" d="M 276 644 A 236 54 0 1 0 748 644 A 236 54 0 1 0 276 644 Z M 348 636 A 164 26 0 1 1 676 636 A 164 26 0 1 1 348 636 Z" fill-rule="evenodd" fill="#DAF1FE" />
+  </g>
+  <g id="habit-tile" transform="translate(512 326) rotate(10)">
+    <rect id="habit-surface" x="-182" y="-192" width="364" height="384" rx="68" fill="#FFF9F0" />
+    <circle id="habit-accent" cx="-55" cy="-65" r="59" fill="#69B3F4" />
+    <rect id="habit-line" x="-120" y="38" width="248" height="64" rx="32" fill="#AEB3B0" />
+  </g>
+</g>
+</svg>
