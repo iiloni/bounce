@@ -9,6 +9,7 @@ import {
   daysBetween,
   fromDay,
   instantInZone,
+  timeZoneOffset,
   toDay,
   weekdayOf,
 } from './dates';
@@ -245,5 +246,18 @@ describe('the instant of a time of day in a zone', () => {
     }
     expect(() => instantInZone('2026-02-01', '12:00', '+05:30')).toThrow(RangeError);
     expect(() => instantInZone('2026-02-01', '12:00', 'Mars/Olympus')).toThrow(RangeError);
+  });
+});
+
+describe('the offset of a zone', () => {
+  it('reads as people write it, with daylight saving', () => {
+    expect(timeZoneOffset('Asia/Kathmandu', new Date('2026-01-15T12:00:00Z'))).toBe('GMT+5:45');
+    expect(timeZoneOffset('America/New_York', new Date('2026-01-15T12:00:00Z'))).toBe('GMT-5');
+    expect(timeZoneOffset('America/New_York', new Date('2026-07-15T12:00:00Z'))).toBe('GMT-4');
+    expect(timeZoneOffset('UTC', 0)).toBe('GMT');
+  });
+
+  it('is empty for a zone this runtime does not know', () => {
+    expect(timeZoneOffset('Mars/Olympus', 0)).toBe('');
   });
 });

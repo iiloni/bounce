@@ -1,6 +1,6 @@
 import { createFileRoute, Navigate, Outlet } from '@tanstack/react-router';
 import { authClient } from '@/lib/auth';
-import { hasAdminRole } from '@/lib/settings';
+import { DEFAULT_SETTINGS_PATH, hasAdminRole } from '@/lib/settings';
 
 export const Route = createFileRoute('/_app/settings/admin')({ component: AdminSettings });
 
@@ -20,5 +20,5 @@ function AdminSettings() {
         Connect to the server to open the admin pages.
       </p>
     );
-  return <Navigate to="/settings/account" replace />;
+  return <Navigate to={DEFAULT_SETTINGS_PATH} replace />;
 }

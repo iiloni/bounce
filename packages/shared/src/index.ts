@@ -14,4 +14,5 @@ export * from './sync';
 export * from './tags';
 export * from './text';
 export * from './trackers';
+export * from './userSettings';
 export * from './users';

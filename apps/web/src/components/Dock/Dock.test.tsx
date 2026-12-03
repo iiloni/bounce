@@ -21,9 +21,14 @@ afterEach(() => act(() => newTrackerOpen.set(false)));
 
 async function open(path: string, component = Dock) {
   const root = createRootRoute({ component });
-  const routes = ['/', '/trackers', '/insights', '/settings/account'].map((page) =>
-    createRoute({ getParentRoute: () => root, path: page }),
-  );
+  const routes = [
+    '/',
+    '/trackers',
+    '/insights',
+    '/settings/account',
+    '/settings/appearance',
+    '/settings/home',
+  ].map((page) => createRoute({ getParentRoute: () => root, path: page }));
   const router = createRouter({
     routeTree: root.addChildren(routes),
     history: createMemoryHistory({ initialEntries: ['/', path] }),
@@ -73,4 +78,38 @@ it('picks the tab under a finger dragged down the desktop dock', async () => {
   fireEvent.pointerMove(nav, { clientX: 30, clientY: 350, pointerId: 1 });
   fireEvent.pointerUp(nav, { clientX: 30, clientY: 350, pointerId: 1 });
   await vi.waitFor(() => expect(router.state.location.pathname).toBe('/insights'));
+});
+
+it('turns its tabs into a picker of Settings’ pages, which replaces the page', async () => {
+  const router = await open('/settings/account');
+  expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
+  const selector = screen.getByRole('button', { name: 'Settings page: Account' });
+  expect(selector).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(selector);
+  expect(selector).toHaveAttribute('aria-expanded', 'true');
+  const pages = within(screen.getByRole('navigation', { name: 'Settings pages' }));
+  expect(pages.getByRole('button', { name: 'Account' })).toHaveAttribute('aria-current', 'page');
+  // Not the admin's.
+  expect(pages.queryByRole('button', { name: 'Users' })).toBeNull();
+  const before = router.history.length;
+  fireEvent.click(pages.getByRole('button', { name: 'Home' }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe('/settings/home'));
+  expect(router.history.length).toBe(before);
+  expect(screen.getByRole('button', { name: 'Settings page: Home' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+  expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
+});
+
+it('closes the picker on Escape or a tap outside it', async () => {
+  await open('/settings/appearance');
+  const selector = screen.getByRole('button', { name: 'Settings page: Appearance' });
+  fireEvent.click(selector);
+  fireEvent.keyDown(window, { key: 'Escape' });
+  await vi.waitFor(() => expect(selector).toHaveAttribute('aria-expanded', 'false'));
+  expect(selector).toHaveFocus();
+  fireEvent.click(selector);
+  fireEvent.pointerDown(document.body);
+  await vi.waitFor(() => expect(selector).toHaveAttribute('aria-expanded', 'false'));
 });

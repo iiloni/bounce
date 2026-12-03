@@ -1,14 +1,17 @@
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { useEffect } from 'react';
-import { useMedia } from './media';
+import { useResolvedTheme } from './theme';
 
-/** Status and navigation bar icons readable over the app's theme, which is the device's. */
+/**
+ * Status and navigation bar icons follow the app's theme rather than the OS theme,
+ * which differ when the user picks one in Settings.
+ */
 export function useSystemBarsStyle() {
-  const dark = useMedia('(prefers-color-scheme: dark)');
+  const theme = useResolvedTheme();
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     void SystemBars.setStyle({
-      style: dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
+      style: theme === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
     }).catch(() => {});
-  }, [dark]);
+  }, [theme]);
 }
