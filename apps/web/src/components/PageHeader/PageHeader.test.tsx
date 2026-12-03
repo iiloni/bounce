@@ -10,6 +10,10 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { PageHeader } from './PageHeader';
 
+// The lockup measures its width and reads the theme, which jsdom does not provide.
+vi.mock('@/components/BrandLockup/BrandLockup', () => ({
+  BrandLockup: () => <img alt="Bounce" />,
+}));
 vi.mock('@/components/AccountSwitcher/AccountSwitcher', () => ({
   AccountSwitcher: () => <button type="button">Switch account</button>,
 }));

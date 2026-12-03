@@ -1,0 +1,367 @@
+{
+  "tokenFormatVersion": 1,
+  "brand": "Bounce",
+  "direction": "Inverted Funnel \u2014 Two-Ring Vertical Takeoff",
+  "tagline": null,
+  "canonicalGeometry": "bounce-icon-geometry.svg",
+  "canvas": {
+    "width": 1024,
+    "height": 1024,
+    "units": "SVG user units"
+  },
+  "sharedColors": {
+    "cream": {
+      "hex": "#FFF9F0",
+      "rgb": [
+        255,
+        249,
+        240
+      ],
+      "alpha": 1,
+      "usage": "shared warm tile surface and light wordmark"
+    },
+    "creamHighlight": {
+      "hex": "#FFFCF7",
+      "rgb": [
+        255,
+        252,
+        247
+      ],
+      "alpha": 1,
+      "usage": "tile gradient start; subtle surface lighting"
+    },
+    "charcoal": {
+      "hex": "#292B2D",
+      "rgb": [
+        41,
+        43,
+        45
+      ],
+      "alpha": 1,
+      "usage": "dark wordmark and monochrome mark"
+    },
+    "tileLine": {
+      "hex": "#C3C4C2",
+      "rgb": [
+        195,
+        196,
+        194
+      ],
+      "alpha": 1,
+      "usage": "one rounded habit-detail line"
+    },
+    "microLine": {
+      "hex": "#AEB3B0",
+      "rgb": [
+        174,
+        179,
+        176
+      ],
+      "alpha": 1,
+      "usage": "micro-only detail line contrast adjustment"
+    }
+  },
+  "geometry": {
+    "background": {
+      "bounds": [
+        0,
+        0,
+        1024,
+        1024
+      ],
+      "rx": 228
+    },
+    "tile": {
+      "center": [
+        512,
+        326
+      ],
+      "width": 364,
+      "height": 384,
+      "rx": 68,
+      "rotationClockwiseDeg": 10,
+      "localRect": [
+        -182,
+        -192,
+        364,
+        384
+      ]
+    },
+    "accent": {
+      "kind": "circle",
+      "cx": -55,
+      "cy": -65,
+      "r": 59
+    },
+    "line": {
+      "localRect": [
+        -120,
+        42,
+        248,
+        56
+      ],
+      "rx": 28
+    },
+    "rings": {
+      "upper": {
+        "svgId": "ring-upper",
+        "outer": {
+          "cx": 512,
+          "cy": 644,
+          "rx": 236,
+          "ry": 54
+        },
+        "inner": {
+          "cx": 512,
+          "cy": 636,
+          "rx": 164,
+          "ry": 26
+        }
+      },
+      "lower": {
+        "svgId": "ring-lower",
+        "outer": {
+          "cx": 512,
+          "cy": 812,
+          "rx": 352,
+          "ry": 82
+        },
+        "inner": {
+          "cx": 512,
+          "cy": 800,
+          "rx": 264,
+          "ry": 44
+        }
+      },
+      "pathAuthority": "Exact evenodd arc commands in bounce-icon-geometry.svg; do not independently redraw."
+    }
+  },
+  "gradients": {
+    "background": {
+      "id": "channel-background",
+      "from": [
+        0,
+        0
+      ],
+      "to": [
+        1024,
+        1024
+      ],
+      "offsets": [
+        0,
+        0.55,
+        1
+      ]
+    },
+    "ringUpper": {
+      "id": "ring-upper-paint",
+      "from": [
+        512,
+        590
+      ],
+      "to": [
+        512,
+        698
+      ],
+      "offsets": [
+        0,
+        0.55,
+        1
+      ]
+    },
+    "ringLower": {
+      "id": "ring-lower-paint",
+      "from": [
+        512,
+        730
+      ],
+      "to": [
+        512,
+        894
+      ],
+      "offsets": [
+        0,
+        0.55,
+        1
+      ]
+    },
+    "habitAccent": {
+      "id": "habit-accent-paint",
+      "from": [
+        -114,
+        -124
+      ],
+      "to": [
+        4,
+        -6
+      ],
+      "offsets": [
+        0,
+        0.55,
+        1
+      ]
+    }
+  },
+  "surfaceGradient": {
+    "id": "tile-surface-paint",
+    "from": [
+      -182,
+      -192
+    ],
+    "to": [
+      182,
+      192
+    ],
+    "stops": [
+      {
+        "offset": 0,
+        "color": "creamHighlight"
+      },
+      {
+        "offset": 1,
+        "color": "cream"
+      }
+    ],
+    "units": "userSpaceOnUse",
+    "colorInterpolation": "sRGB"
+  },
+  "depth": {
+    "kind": "tile-attached drop shadow, not a landing ellipse",
+    "dx": 0,
+    "dy": 14,
+    "gaussianStdDeviation": 12,
+    "filterBoundsInTileLocalCoordinates": [
+      -242,
+      -252,
+      484,
+      504
+    ],
+    "opacity": 0.18,
+    "blendMode": "normal",
+    "colorInterpolation": "sRGB"
+  },
+  "variantRules": {
+    "primary": {
+      "minDisplayedPx": 128
+    },
+    "small": {
+      "minDisplayedPx": 48,
+      "maxDisplayedPxExclusive": 128,
+      "omit": [
+        "tile drop shadow"
+      ],
+      "flatTile": true
+    },
+    "micro": {
+      "minDisplayedPx": 16,
+      "maxDisplayedPxExclusive": 48,
+      "omit": [
+        "tile drop shadow",
+        "foreground gradients"
+      ],
+      "lineLocalRect": [
+        -120,
+        38,
+        248,
+        64
+      ],
+      "lineRx": 32,
+      "lineColor": "microLine",
+      "geometryOtherwiseUnchanged": true
+    }
+  },
+  "clearSpace": {
+    "outsideIconTile": 96,
+    "outsideStandaloneMark": 96
+  },
+  "adaptive": {
+    "layerDp": 108,
+    "viewportDp": 72,
+    "safeDiameterDp": 66,
+    "safeCircle": {
+      "center": [
+        512,
+        512
+      ],
+      "radius": 312.8888888888889
+    },
+    "foregroundTransform": {
+      "sourceCenter": [
+        512,
+        510
+      ],
+      "targetCenter": [
+        512,
+        512
+      ],
+      "scale": 0.64,
+      "matrix": [
+        0.64,
+        0,
+        0,
+        0.64,
+        184.32,
+        185.6
+      ]
+    },
+    "omit": [
+      "rounded background tile",
+      "tile drop shadow"
+    ],
+    "background": "full-bleed channel background gradient"
+  },
+  "pwaMaskable": {
+    "safeCircle": {
+      "center": [
+        512,
+        512
+      ],
+      "radius": 409.6
+    },
+    "foregroundTransform": {
+      "sourceCenter": [
+        512,
+        510
+      ],
+      "targetCenter": [
+        512,
+        512
+      ],
+      "scale": 0.84,
+      "matrix": [
+        0.84,
+        0,
+        0,
+        0.84,
+        81.92,
+        83.6
+      ]
+    },
+    "omit": [
+      "rounded background tile",
+      "tile drop shadow"
+    ]
+  },
+  "monochrome": {
+    "tileClearance": 0,
+    "tileDetails": "transparent knockouts",
+    "background": "transparent",
+    "rings": "solid; retain both canonical evenodd rings",
+    "themedAsset": "bounce-adaptive-monochrome.svg"
+  },
+  "channelFiles": {
+    "stable": "../stable/bounce-stable-tokens.json",
+    "preview": "../preview/bounce-preview-tokens.json",
+    "dev": "../dev/bounce-dev-tokens.json"
+  },
+  "applicationUiOverrides": {},
+  "familyRelationship": {
+    "sharedCream": "#FFF9F0",
+    "sharedCharcoal": "#292B2D",
+    "sharedWordmarkFont": "Manrope ExtraBold 800",
+    "stableGradientSpreadMatchedTo": "Throw PR #58 (#43DEBD -> #20AE96 -> #148B79; OKLCH dL 0.240)",
+    "previewBackground": "matches family preview Indigo tokens (#6654B0 -> #504389 -> #363166)",
+    "devBackground": "matches family dev Sky Blue tokens (#9AD6FA -> #69B3F4 -> #3C86EC)"
+  },
+  "standaloneColorMark": "omitted: pale rings and cream need the tile for dependable contrast; monochrome marks are supplied"
+}

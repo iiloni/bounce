@@ -1,0 +1,240 @@
+{
+  "tokenFormatVersion": 1,
+  "brand": "Bounce",
+  "buildTreatment": "preview",
+  "officialReleaseChannel": true,
+  "extends": "../shared/bounce-brand-tokens.json",
+  "scope": "icon and lockup icon paints only",
+  "palette": {
+    "backgroundStart": {
+      "hex": "#6654B0",
+      "rgb": [
+        102,
+        84,
+        176
+      ],
+      "alpha": 1,
+      "usage": "preview background gradient stop at 0%"
+    },
+    "backgroundMid": {
+      "hex": "#504389",
+      "rgb": [
+        80,
+        67,
+        137
+      ],
+      "alpha": 1,
+      "usage": "preview background gradient stop at 55%"
+    },
+    "backgroundEnd": {
+      "hex": "#363166",
+      "rgb": [
+        54,
+        49,
+        102
+      ],
+      "alpha": 1,
+      "usage": "preview background gradient stop at 100%"
+    },
+    "ringUpperStart": {
+      "hex": "#8272C5",
+      "rgb": [
+        130,
+        114,
+        197
+      ],
+      "alpha": 1,
+      "usage": "preview ringUpper gradient stop at 0% (back rim)"
+    },
+    "ringUpperMid": {
+      "hex": "#B9AAF2",
+      "rgb": [
+        185,
+        170,
+        242
+      ],
+      "alpha": 1,
+      "usage": "preview ringUpper gradient stop at 55%"
+    },
+    "ringUpperEnd": {
+      "hex": "#E5DFFF",
+      "rgb": [
+        229,
+        223,
+        255
+      ],
+      "alpha": 1,
+      "usage": "preview ringUpper gradient stop at 100% (front rim)"
+    },
+    "ringLowerStart": {
+      "hex": "#6D5CB8",
+      "rgb": [
+        109,
+        92,
+        184
+      ],
+      "alpha": 1,
+      "usage": "preview ringLower gradient stop at 0% (back rim)"
+    },
+    "ringLowerMid": {
+      "hex": "#9D8CE0",
+      "rgb": [
+        157,
+        140,
+        224
+      ],
+      "alpha": 1,
+      "usage": "preview ringLower gradient stop at 55%"
+    },
+    "ringLowerEnd": {
+      "hex": "#CFC4FA",
+      "rgb": [
+        207,
+        196,
+        250
+      ],
+      "alpha": 1,
+      "usage": "preview ringLower gradient stop at 100% (front rim)"
+    },
+    "habitAccentStart": {
+      "hex": "#9683D8",
+      "rgb": [
+        150,
+        131,
+        216
+      ],
+      "alpha": 1,
+      "usage": "preview habitAccent gradient stop at 0%"
+    },
+    "habitAccentMid": {
+      "hex": "#6654B0",
+      "rgb": [
+        102,
+        84,
+        176
+      ],
+      "alpha": 1,
+      "usage": "preview habitAccent gradient stop at 55%"
+    },
+    "habitAccentEnd": {
+      "hex": "#504389",
+      "rgb": [
+        80,
+        67,
+        137
+      ],
+      "alpha": 1,
+      "usage": "preview habitAccent gradient stop at 100%"
+    },
+    "tileShadow": {
+      "hex": "#18122E",
+      "rgb": [
+        24,
+        18,
+        46
+      ],
+      "alpha": 0.18,
+      "usage": "tile-attached primary shadow only"
+    },
+    "microUpper": {
+      "hex": "#D7CDFA",
+      "rgb": [
+        215,
+        205,
+        250
+      ],
+      "alpha": 1,
+      "usage": "preview micro upper ring flat fill"
+    },
+    "microLower": {
+      "hex": "#B3A3E6",
+      "rgb": [
+        179,
+        163,
+        230
+      ],
+      "alpha": 1,
+      "usage": "preview micro lower ring flat fill"
+    }
+  },
+  "gradientOverrides": {
+    "background": {
+      "gradientId": "channel-background",
+      "stops": [
+        {
+          "offset": 0,
+          "color": "backgroundStart"
+        },
+        {
+          "offset": 0.55,
+          "color": "backgroundMid"
+        },
+        {
+          "offset": 1,
+          "color": "backgroundEnd"
+        }
+      ]
+    },
+    "ringUpper": {
+      "gradientId": "ring-upper-paint",
+      "stops": [
+        {
+          "offset": 0,
+          "color": "ringUpperStart"
+        },
+        {
+          "offset": 0.55,
+          "color": "ringUpperMid"
+        },
+        {
+          "offset": 1,
+          "color": "ringUpperEnd"
+        }
+      ]
+    },
+    "ringLower": {
+      "gradientId": "ring-lower-paint",
+      "stops": [
+        {
+          "offset": 0,
+          "color": "ringLowerStart"
+        },
+        {
+          "offset": 0.55,
+          "color": "ringLowerMid"
+        },
+        {
+          "offset": 1,
+          "color": "ringLowerEnd"
+        }
+      ]
+    },
+    "habitAccent": {
+      "gradientId": "habit-accent-paint",
+      "stops": [
+        {
+          "offset": 0,
+          "color": "habitAccentStart"
+        },
+        {
+          "offset": 0.55,
+          "color": "habitAccentMid"
+        },
+        {
+          "offset": 1,
+          "color": "habitAccentEnd"
+        }
+      ]
+    }
+  },
+  "shadowOverride": {
+    "color": "tileShadow",
+    "opacity": 0.18
+  },
+  "microOverrides": {
+    "upper": "microUpper",
+    "lower": "microLower",
+    "accent": "habitAccentMid"
+  },
+  "applicationUiOverrides": {}
+}

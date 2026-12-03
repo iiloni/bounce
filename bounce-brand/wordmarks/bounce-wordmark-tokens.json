@@ -1,0 +1,75 @@
+{
+  "brand": "Bounce",
+  "text": "Bounce",
+  "tagline": null,
+  "canonicalWordmark": "bounce-wordmark-dark.svg",
+  "lightWordmark": "bounce-wordmark-light.svg",
+  "canonicalWordmarkSha256": "8a12af51ec5f89e84de6c670b16abbb5038b9cfe882f74f9a1f5ab4aaf2583cf",
+  "typeface": {
+    "family": "Manrope",
+    "style": "ExtraBold",
+    "weight": 800,
+    "trackingEm": -0.009,
+    "nativeKerning": true,
+    "runtime": "six outlined paths; no font dependency"
+  },
+  "canvas": [
+    4934.19506463,
+    1024
+  ],
+  "ink": {
+    "dark": "#292B2D",
+    "light": "#FFF9F0"
+  },
+  "layouts": {
+    "horizontal": {
+      "canvas": [
+        4171.12992068164,
+        1024
+      ],
+      "iconBox": [
+        0,
+        0,
+        1024,
+        1024
+      ],
+      "wordmarkInkBox": [
+        1280,
+        204,
+        2891.1299206816407,
+        600
+      ],
+      "wordmarkScale": 0.5859375,
+      "gap": 256,
+      "opticalVerticalShift": -8
+    },
+    "stacked": {
+      "canvas": [
+        1536,
+        1534.7681028816287
+      ],
+      "iconBox": [
+        256,
+        0,
+        1024,
+        1024
+      ],
+      "wordmarkInkBox": [
+        0,
+        1216,
+        1536,
+        318.7681028816286
+      ],
+      "wordmarkScale": 0.3112969754703404,
+      "gap": 192
+    }
+  },
+  "clearSpace": 192,
+  "minimumDisplay": {
+    "horizontalWidthCssPx": 112,
+    "stackedWidthCssPx": 96,
+    "wordmarkOnlyInkHeightCssPx": 18
+  },
+  "iconTierSelection": "Use shared icon size rules based on displayed icon width, not raster density or lockup width.",
+  "taglineUsage": "No tagline is prescribed for Bounce."
+}
