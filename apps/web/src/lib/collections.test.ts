@@ -69,6 +69,7 @@ vi.mock('./api', async (original) => ({
     createReminder: (body: object) => mocks.send('create reminder', body),
     updateReminder: (...args: unknown[]) => mocks.send('update reminder', ...args),
     removeReminder: (...args: string[]) => mocks.send('remove reminder', ...args),
+    updateUserSettings: (body: object) => mocks.send('update settings', body),
   },
 }));
 
@@ -557,6 +558,45 @@ describe('a reminder', () => {
       ['update reminder', id, { localAt: '2026-12-06T08:00', timeZone, setOn: '2026-12-03' }],
       ['update reminder', id, { snoozedUntil: '2026-12-06T08:30:00.000Z', snoozedFor: null }],
       ['remove reminder', id],
+    ]);
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+});
+
+describe('the user’s settings', () => {
+  const times = { createdAt: '2026-12-02T08:00:00.000Z', updatedAt: '2026-12-02T08:00:00.000Z' };
+  const settings = {
+    userId: 'user-1',
+    showHomeFreshness: true,
+    sound: true,
+    snoozeMinutes: 30,
+    reminderTimes: null,
+    ...times,
+  };
+
+  it('are made with only what differs from the defaults, then changed field by field', async () => {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { userSettingsCollection, write } = collections;
+    const inOrder = [
+      () => userSettingsCollection.insert({ ...settings, showHomeFreshness: false }),
+      () =>
+        userSettingsCollection.update('user-1', (draft) => {
+          draft.snoozeMinutes = 60;
+        }),
+      () =>
+        userSettingsCollection.update('user-1', (draft) => {
+          draft.showHomeFreshness = true;
+        }),
+    ];
+    for (const mutate of inOrder) ignore(write(mutate));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(inOrder.length));
+    mocks.send.mockReset().mockResolvedValue(done);
+    await load();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(mocks.send.mock.calls).toEqual([
+      ['update settings', { showHomeFreshness: false }],
+      ['update settings', { snoozeMinutes: 60 }],
+      ['update settings', { showHomeFreshness: true }],
     ]);
     expect(mocks.toast).not.toHaveBeenCalled();
   });

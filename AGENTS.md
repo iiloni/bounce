@@ -18,10 +18,15 @@ The stack, CI, accounts and offline sync, ported from Throw. The server has Bett
 bearer tokens, registration (`open` or `closed`), invite links, user administration, the protocol
 gate and the hidden home: signup makes the account, its `homes` row and its membership in one
 transaction (`auth.ts`). The web app has sign-in and sign-up, several accounts per device at
-`/u/<n>` with the switcher, and settings with an account page and an admin's users page.
+`/u/<n>` with the switcher, and Settings (`SettingsLayout`): Account, Appearance (the device's
+theme, `lib/theme.ts`, and Show Home Freshness %), Home (its time zone, `TimeZonePicker`) and the
+admin's Users. A desktop lists the pages beside the open one; a phone's dock picks between them
+(`SettingsTabPicker`).
 
-Seven collections sync: `homes`, whose time zone can be edited, `categories`, `tags`, `trackers`,
-`trackerTags`, `completions` and each user's own `reminders`. The server has the shape proxy and
+Eight collections sync: `homes`, whose time zone can be edited, `categories`, `tags`, `trackers`,
+`trackerTags`, `completions`, and each user's own `reminders` and `userSettings`. A user has no
+settings row until their first change, which `PATCH /api/user-settings` makes; until then
+`useUserSettings()` (`lib/userSettings.ts`) reads the defaults. The server has the shape proxy and
 their write routes; the device has a SQLite database and an outbox per account, and the sync
 indicator (`docs/sync.md`). The app is a PWA that opens offline and offers updates.
 
@@ -56,8 +61,8 @@ under the tracker's lock. `apps/server/src/reminders` is the scheduler, which ri
 Web Push.
 
 The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of the collections,
-`completion_tombstones`, `push_subscriptions` and `push_keys`. There are no user settings and no
-search. Update this section as those land, rather than describing what is planned.
+`completion_tombstones`, `push_subscriptions` and `push_keys`. Nothing reads `sound`,
+`snoozeMinutes` or `reminderTimes` of the user settings yet, and there is no search. Update this section as those land, rather than describing what is planned.
 
 ## Layout
 

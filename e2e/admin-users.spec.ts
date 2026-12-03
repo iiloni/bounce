@@ -42,14 +42,19 @@ const signUpWith = (request: APIRequestContext, email: string, invite: string) =
 
 test('admins change roles, reset passwords, delete accounts and make invite links', async ({
   page,
+  isMobile,
 }) => {
   const target = await createAccount(page.request);
   await signInAsAdmin(page);
   await page.goto('/settings/admin');
   await expect(page).toHaveURL(/\/settings\/admin\/users$/);
-  await expect(
-    page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Users' }),
-  ).toHaveAttribute('aria-current', 'page');
+  if (isMobile) {
+    await expect(page.getByRole('button', { name: 'Settings page: Users' })).toBeVisible();
+  } else {
+    await expect(
+      page.getByRole('navigation', { name: 'Settings pages' }).getByRole('link', { name: 'Users' }),
+    ).toHaveAttribute('aria-current', 'page');
+  }
 
   const users = page.getByRole('list', { name: 'Users' });
   await expect(users.getByRole('listitem', { name: 'admin@example.com' })).toContainText('You');

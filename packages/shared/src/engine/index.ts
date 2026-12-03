@@ -25,6 +25,7 @@ export {
   FIRST_CALENDAR_DATE,
   instantInZone,
   timeOfDaySchema,
+  timeZoneOffset,
   type Weekday,
   weekdayOf,
 } from './dates';

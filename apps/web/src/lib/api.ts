@@ -16,6 +16,7 @@ import {
   type UpdateReminder,
   type UpdateTag,
   type UpdateTracker,
+  type UpdateUserSettings,
 } from '@bounce/shared';
 import { z } from 'zod';
 import { getAuthToken } from './auth';
@@ -149,6 +150,7 @@ export const api = {
   createReminder: (body: CreateReminder) => write('POST', '/reminders', body),
   updateReminder: (id: string, body: UpdateReminder) => write('PATCH', `/reminders/${id}`, body),
   removeReminder: (id: string) => write('DELETE', `/reminders/${id}`),
+  updateUserSettings: (body: UpdateUserSettings) => write('PATCH', '/user-settings', body),
   pushKey: () => request('GET', '/push/key', pushKeySchema),
   savePushSubscription: (body: PushSubscriptionInput, token: string) =>
     request('POST', '/push/subscriptions', okSchema, { body, token }),

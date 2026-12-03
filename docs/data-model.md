@@ -275,7 +275,10 @@ computes `fireAt` in the same transaction. A field of the other kind answers 400
 
 ## User settings
 
-One row per user, keyed by `userId`, with last write wins per field.
+One row per user, keyed by `userId`, with last write wins per field. It belongs to no home and is
+deleted with its user. The first write makes it, with the defaults for the fields it does not
+send; until then a device reads the defaults, and a device that has no row sends only the fields it
+set otherwise.
 
 | Field | Notes |
 | --- | --- |

@@ -10,6 +10,11 @@ import {
   useTransform,
 } from 'motion/react';
 import { type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  SettingsTabPicker,
+  SettingsTabSelector,
+} from '@/components/SettingsTabPicker/SettingsTabPicker';
+import { useBackHandler } from '@/lib/backButton';
 import { dockScrollProgress, useDockScroll } from '@/lib/dockScroll';
 import {
   isTabPath,
@@ -20,6 +25,7 @@ import {
 } from '@/lib/dockState';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
+import { isSettingsPath, type SettingsPath, settingsPageFor, useAdminAccess } from '@/lib/settings';
 import { createStore } from '@/lib/store';
 import { cn } from '@/lib/utils';
 
@@ -55,15 +61,54 @@ function useDockState() {
 /**
  * Catch's floating glass tab bar with a detached create button, for phones. Its tabs are the
  * three main pages, and its indicator follows a swipe between them; the button opens the new
- * tracker form. Pages other than the three (Settings) keep the tabs, with none chosen, and the
+ * tracker form. In Settings the tabs become a picker for its pages, as Catch's do, and the
  * button becomes Back to the page they came from. It slides away as the page scrolls down,
  * and back as it scrolls up.
  */
 export function Dock() {
   const { pathname, tab, creating, back } = useDockState();
+  const navigate = useNavigate();
   const swipePosition = pageSwipePosition.use();
   const dockRef = useRef<HTMLDivElement>(null);
-  const scrollHidden = useDockScroll(pathname, !creating && !swipePosition, dockRef);
+  const inSettings = isSettingsPath(pathname);
+  const settingsPage = settingsPageFor(pathname);
+  const admin = useAdminAccess();
+  // The picker belongs to the page it was opened on, so it is closed on the next.
+  const [pickerOn, setPickerOn] = useState<string | null>(null);
+  const picking = inSettings && pickerOn === pathname;
+  const [hovered, setHovered] = useState<SettingsPath | null>(null);
+  const pickerRoot = useRef<HTMLDivElement>(null);
+  const scrollHidden = useDockScroll(pathname, !creating && !swipePosition && !picking, dockRef);
+
+  const closePicker = () => setPickerOn(null);
+  useBackHandler(picking, closePicker);
+  useEffect(() => {
+    if (!picking) return;
+    const outside = (event: Event) => {
+      if (!(event.target instanceof Node) || !pickerRoot.current?.contains(event.target))
+        setPickerOn(null);
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setPickerOn(null);
+      pickerRoot.current?.querySelector<HTMLElement>('[data-settings-selector]')?.focus();
+    };
+    window.addEventListener('pointerdown', outside, true);
+    window.addEventListener('keydown', onEscape);
+    return () => {
+      window.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('keydown', onEscape);
+    };
+  }, [picking]);
+
+  function selectSettingsPage(path: SettingsPath) {
+    setPickerOn(null);
+    setHovered(null);
+    if (path === settingsPage?.path) return;
+    haptics.selection();
+    // Moving between pages of Settings replaces history, so Back leaves it in one step.
+    void navigate({ to: path, replace: true });
+  }
   const dockY = useTransform(() => {
     const progress = dockScrollProgress.get();
     return progress === 0
@@ -80,17 +125,52 @@ export function Dock() {
       className="pointer-events-none fixed inset-x-0 bottom-[var(--dock-bottom)] z-40 flex justify-center overflow-x-clip pr-[calc(var(--detail-pane,0px)+max(0.75rem,var(--safe-right)))] pl-[max(0.75rem,var(--safe-left))]"
     >
       <motion.div
+        ref={pickerRoot}
         className="pointer-events-auto relative flex w-full max-w-md items-end"
         initial={{ opacity: 0, y: 24 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ ...springs.smooth, bounce: 0 }}
       >
+        <SettingsTabPicker
+          open={picking}
+          admin={admin}
+          current={settingsPage}
+          hovered={hovered}
+          onSelect={selectSettingsPage}
+          onClose={() => {
+            closePicker();
+            pickerRoot.current?.querySelector<HTMLElement>('[data-settings-selector]')?.focus();
+          }}
+        />
         <div className="relative isolate min-h-[var(--dock-height)] min-w-0 flex-1 rounded-[var(--dock-radius)] border border-transparent">
           <span
             aria-hidden
             className="glass pointer-events-none absolute -inset-px rounded-[inherit]"
           />
-          <Tabs active={tab} swipePosition={swipePosition} />
+          <AnimatePresence initial={false}>
+            {inSettings ? (
+              <SettingsTabSelector
+                key="settings"
+                current={settingsPage}
+                open={picking}
+                onOpenChange={(open) => setPickerOn(open ? pathname : null)}
+                onHover={setHovered}
+                onSelect={selectSettingsPage}
+                pickerRoot={pickerRoot}
+              />
+            ) : (
+              <motion.div
+                key="tabs"
+                className="absolute inset-0"
+                initial={{ opacity: 0, scale: 0.92 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.16 } }}
+                transition={springs.smooth}
+              >
+                <Tabs active={tab} swipePosition={swipePosition} />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
         <DockActionButton back={tab === null} creating={creating} onBack={back} />
       </motion.div>

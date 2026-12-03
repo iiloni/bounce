@@ -13,6 +13,8 @@ import {
   tagSchema,
   trackerSchema,
   trackerTagSchema,
+  type UserSettings,
+  userSettingsSchema,
 } from '@bounce/shared';
 import { type Row, snakeCamelMapper } from '@electric-sql/client';
 import {
@@ -67,6 +69,8 @@ import {
   trackerCreateRequest,
   trackerTagAddRequest,
   trackerUpdateRequest,
+  userSettingsCreateRequest,
+  userSettingsUpdateRequest,
 } from './writeRequests';
 
 // Collections read from and write to the signed-in user's store on this device, so the app
@@ -226,6 +230,23 @@ export const remindersCollection = createCollection(
   ),
 );
 
+/**
+ * The signed-in user's own settings: one row, or none until the user first changes one, which
+ * reads as the defaults (`DEFAULT_USER_SETTINGS`). Change it only through `lib/userSettings`.
+ */
+export const userSettingsCollection = createCollection(
+  persisted(
+    electricCollectionOptions({
+      ...alwaysSynced,
+      id: 'userSettings',
+      schema: userSettingsSchema,
+      getKey: (settings: UserSettings) => settings.userId,
+      shapeOptions: shapeOptions('userSettings'),
+    }),
+    1,
+  ),
+);
+
 /** Queued writes name their collection by its key here, so a key is never changed. */
 const writableCollections = {
   homes: homesCollection,
@@ -235,6 +256,7 @@ const writableCollections = {
   trackerTags: trackerTagsCollection,
   completions: completionsCollection,
   reminders: remindersCollection,
+  userSettings: userSettingsCollection,
 };
 
 type WritableCollection = (typeof writableCollections)[keyof typeof writableCollections];
@@ -304,6 +326,17 @@ const writers: Record<keyof typeof writableCollections, Writer> = {
       return body && api.updateReminder(keyOf(mutation), body);
     },
     delete: (mutation) => api.removeReminder(keyOf(mutation)),
+  },
+  // The server makes the row on the first write, so a device's first change is a create.
+  userSettings: {
+    insert: ({ modified }) => {
+      const body = userSettingsCreateRequest(modified);
+      return body && api.updateUserSettings(body);
+    },
+    update: ({ changes }) => {
+      const body = userSettingsUpdateRequest(changes);
+      return body && api.updateUserSettings(body);
+    },
   },
 };
 

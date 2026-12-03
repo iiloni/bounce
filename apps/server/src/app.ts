@@ -23,6 +23,7 @@ import { reminderRoutes } from './routes/reminders';
 import { shapeRoutes } from './routes/shapes';
 import { tagRoutes } from './routes/tags';
 import { trackerRoutes } from './routes/trackers';
+import { userSettingsRoutes } from './routes/userSettings';
 
 /** JSON bodies are read into memory whole. */
 export const MAX_JSON_BODY_BYTES = 1024 * 1024;
@@ -103,7 +104,8 @@ export function createApp() {
     .route('/reminders', reminderRoutes)
     .route('/shapes', shapeRoutes)
     .route('/tags', tagRoutes)
-    .route('/trackers', trackerRoutes);
+    .route('/trackers', trackerRoutes)
+    .route('/user-settings', userSettingsRoutes);
 
   return api;
 }
