@@ -43,7 +43,10 @@ export interface PulseSections {
 
 const none: Completion[] = [];
 
-export function emphasisOf(tracker: Pick<Tracker, 'priority'>, state: TrackerState): Emphasis {
+export function emphasisOf(
+  tracker: Pick<Tracker, 'priority'>,
+  state: Pick<TrackerState, 'severity'>,
+): Emphasis {
   const rank = state.severity * PRIORITY_WEIGHT[tracker.priority];
   if (rank >= SEVERE_RANK) return 'severe';
   if (rank >= RAISED_RANK) return 'raised';
@@ -81,6 +84,52 @@ export function pulseSections(
     ...sections.fresh,
   ]);
   return sections;
+}
+
+/** A section of Pulse's cards. */
+export type SectionName = 'needsBounce' | 'comingUp' | 'fresh';
+
+/** Where a card was when it was bounced, which it keeps while its meter resets. */
+export interface HeldPlace {
+  section: SectionName;
+  index: number;
+}
+
+const SECTION_NAMES: readonly SectionName[] = ['needsBounce', 'comingUp', 'fresh'];
+
+/** Where a tracker's card is among the sections, if it is shown. */
+export function placeOf(sections: PulseSections, trackerId: string): HeldPlace | null {
+  for (const section of SECTION_NAMES) {
+    const index = sections[section].findIndex((card) => card.tracker.id === trackerId);
+    if (index !== -1) return { section, index };
+  }
+  return null;
+}
+
+/**
+ * The sections with each held card back where it was bounced, showing its new state, so its
+ * meter resets in place before the card moves on. Home Freshness % is left as it is.
+ */
+export function placeHeld(
+  sections: PulseSections,
+  held: ReadonlyMap<string, HeldPlace>,
+): PulseSections {
+  if (held.size === 0) return sections;
+  const cards = new Map<string, PulseCard>();
+  const placed = { ...sections };
+  for (const section of SECTION_NAMES) {
+    placed[section] = sections[section].filter((card) => {
+      if (!held.has(card.tracker.id)) return true;
+      cards.set(card.tracker.id, card);
+      return false;
+    });
+  }
+  const order = [...held].sort(([, a], [, b]) => a.index - b.index);
+  for (const [trackerId, { section, index }] of order) {
+    const card = cards.get(trackerId);
+    if (card) placed[section].splice(Math.min(index, placed[section].length), 0, card);
+  }
+  return placed;
 }
 
 /** The next ring of each tracker's pending one-off reminder, the earliest when it has several. */

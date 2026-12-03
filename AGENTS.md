@@ -59,8 +59,10 @@ Home Freshness %, Needs Bounce ranked by `compareNeedsBounce`, Coming Up and a c
 cards with one-tap Bounce, an Undo toast and Add note (`lib/bounce.ts`; its words are in
 `lib/pulse.ts`). Home Freshness % is hidden when the user turns off Show Home Freshness %.
 `lib/clock.ts` gives Pulse the home's date, read on a tick, when the app comes back and at the
-home's midnight. Each card keeps the meter's slot, with a placeholder in it: the due-line meter is
-not built. Trackers holds a stand-in for the catalog: who is signed in, the home's time zone, and
+home's midnight. Each card shows the due-line meter (`components/DueLineMeter`, its geometry,
+motion and words in `lib/meter.ts`), which the catalog and tracker detail can use as it is. After a
+completion that satisfies an occurrence, Pulse holds the card in place, with its new state, while
+the meter resets (`placeHeld`), then moves it on. Trackers holds a stand-in for the catalog: who is signed in, the home's time zone, and
 the plainest lists that complete, undo, delete and restore trackers, open their detail, and add,
 rename and delete categories. Insights is an empty state. Renaming and deleting tags have
 operations (`lib/tags.ts`) and no screen.
