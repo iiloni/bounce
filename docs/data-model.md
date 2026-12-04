@@ -83,7 +83,7 @@ tracker cascades its assignments.
 | --- | --- | --- |
 | `id` | Client, fixed | |
 | `name` | Client | Trimmed, 1 to 200 characters **(default)**. |
-| `notes` | Client | Nullable BlockNote JSON, text only. One field: the whole document is replaced. |
+| `notes` | Client | Nullable BlockNote JSON, text only. One field: the whole document is replaced. The app stores a document with no text as null. |
 | `primaryTagId` | Client | Nullable. |
 | `scheduleType` | Client | `relative` or `fixed_calendar`. |
 | `schedule` | Client | JSON, validated against `scheduleType`. |

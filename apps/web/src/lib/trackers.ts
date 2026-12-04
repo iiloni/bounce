@@ -10,6 +10,7 @@ import {
 import { uuidv7 } from 'uuidv7';
 import { trackersCollection, trackerTagKey, trackerTagsCollection, write } from './collections';
 import { homeZone, insertInitial } from './completions';
+import { sameNotes, storedNotes } from './notes';
 
 export type NewTracker = TrackerSchedule & Partial<CreateTracker> & Pick<CreateTracker, 'name'>;
 
@@ -62,6 +63,24 @@ export function updateTracker(id: string, changes: TrackerChanges) {
       Object.assign(tracker, changes);
     }),
   );
+}
+
+/**
+ * Saves a tracker's notes on their own, so an edit another device made to its other fields
+ * meanwhile stays. A document with no text clears them. Returns false when they did not change
+ * or the tracker is gone, and writes nothing.
+ */
+export function saveNotes(id: string, document: readonly Record<string, unknown>[]) {
+  const tracker = trackersCollection.get(id);
+  if (!tracker) return false;
+  const notes = storedNotes(document);
+  if (sameNotes(notes, tracker.notes)) return false;
+  write(() =>
+    trackersCollection.update(id, (draft) => {
+      draft.notes = notes;
+    }),
+  );
+  return true;
 }
 
 /** The same value, whatever order an object's fields were written in. */

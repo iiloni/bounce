@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   durationText,
   missedText,
-  notesText,
   ordinal,
   scheduleText,
   shortDate,
@@ -119,25 +118,4 @@ describe('status', () => {
 
 it('reads durations', () => {
   expect([5, 60, 90].map(durationText)).toEqual(['5 min', '1 h', '1 h 30 min']);
-});
-
-it('reads notes as paragraphs, links and nested blocks too', () => {
-  expect(
-    notesText([
-      {
-        type: 'paragraph',
-        content: [
-          { type: 'text', text: 'Filter ' },
-          { type: 'link', content: [{ type: 'text', text: 'XWF' }], href: 'https://example.com' },
-        ],
-      },
-      { type: 'paragraph', content: [] },
-      {
-        type: 'bulletListItem',
-        content: [{ type: 'text', text: 'Every 6 months' }],
-        children: [{ type: 'paragraph', content: [{ type: 'text', text: 'or sooner' }] }],
-      },
-    ]),
-  ).toEqual(['Filter XWF', 'Every 6 months', 'or sooner']);
-  expect(notesText(null)).toEqual([]);
 });

@@ -1,5 +1,6 @@
 import { forgetAccount, getAccounts, removedKey, withAccountStorage } from './auth';
 import { deleteLocalDatabase, deleteOutbox } from './localStore';
+import { clearNoteDrafts } from './noteDrafts';
 import { dropLeftSubscription, pushEnabledKey } from './push';
 
 let open: { userId: string; clear: () => Promise<void> } | null = null;
@@ -11,12 +12,13 @@ export function registerLocalData(userId: string, clear: () => Promise<void>) {
 
 /**
  * Deletes what this device keeps for an account besides its session: its copy of the synced
- * data and its unsent writes. Signing out calls it, with new sign-ins as the same account held
- * back until it is done. Rejects while another tab has the database open; that tab deletes it
+ * data, its unsent writes and its notes drafts. Signing out calls it, with new sign-ins as the
+ * same account held back until it is done. Rejects while another tab has the database open; that tab deletes it
  * as it leaves, or else the next page to load does (`finishSignOuts`).
  */
 export async function clearLocalData(userId: string) {
   localStorage.removeItem(pushEnabledKey(userId));
+  clearNoteDrafts(userId);
   if (open?.userId === userId) return open.clear();
   // Both are tried: what cannot be deleted must not keep the rest.
   const results = await Promise.allSettled([deleteOutbox(userId), deleteLocalDatabase(userId)]);

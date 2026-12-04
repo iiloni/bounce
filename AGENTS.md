@@ -53,8 +53,15 @@ page of its own, `/trackers/new`, one step at a time: a name, a schedule of eith
 Done, then optional details, which are a primary tag and secondary tags that can be made in place, Duration and
 Energy, and the Timing & Severity panel. Tracker detail (`openTrackerDetail`), opened from a
 tracker's name, shows its status and dates, bounces it with Undo, edits it with the same form, on
-cards, on `/trackers/<id>/edit`, and deletes or restores it; it has a slot for the due-line meter,
-and shows notes only as plain text. Its history (`CompletionHistory`) is a month calendar of the
+cards, on `/trackers/<id>/edit`, and deletes or restores it; it has a slot for the due-line meter.
+Its notes (`TrackerNotes`) are drawn by `DescriptionPreview`, with Add notes when there are none, and
+edited in Throw's BlockNote editor narrowed to text (`DescriptionEditor`: headings, paragraphs,
+lists, checklists, bold, italic, underline, strikethrough and links; no code blocks, so no Shiki),
+whose chunk `LazyDescriptionEditor` loads only once editing starts, with `FormattingBar` above it.
+`lib/notes.ts` reads any stored notes, plain text and unknown blocks included, into what both
+draw. Each change is a draft on the device (`lib/noteDrafts.ts`) until Done, Escape or closing the
+tracker saves the notes alone (`saveNotes`); a draft left by a reload opens again. The build fails if a
+file outgrows what the service worker precaches (`vite.config.ts`), so notes edit offline. Its history (`CompletionHistory`) is a month calendar of the
 days done and a log of each entry with its target, drift in words and note. Log past date and an
 entry's correction share one sheet (`CompletionSheet`): a date, an optional time of day and a note,
 and the entry's removal, whose Undo restores it (`restoreCompletion`). Undo in the detail is a line
@@ -69,7 +76,13 @@ motion and words in `lib/meter.ts`), which the catalog and tracker detail can us
 completion that satisfies an occurrence, Pulse holds the card in place, with its new state, while
 the meter resets (`placeHeld`), then moves it on. Trackers holds a stand-in for the catalog: who is signed in, the home's time zone, and
 the plainest lists that complete, undo, delete and restore trackers, open their detail, and add,
-rename and delete tags. The existing pickers select from the same tree. Tree moves, root appearance, sibling ordering and branch deletion have operations in `lib/tags.ts`. Insights is an empty state.
+rename and delete tags. Both pickers select from the same tree. Tree moves, root appearance,
+sibling ordering and branch deletion have operations in `lib/tags.ts`.
+Insights (`components/Insights`, worked out by `lib/insights.ts`
+with the engine's `driftRanking` and `completionRhythm`) has Drift, the trackers by average
+lateness with the completions behind each, which open their detail (`DriftList`), and Completion
+Rhythm, the days done by day of week and by hour, as hand-built SVG charts (`RhythmChart`) with a
+table for screen readers. It leaves out deleted trackers. History is not built.
 
 Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` keeps each user's
 browser subscriptions, and `lib/push.ts` subscribes the device for every account signed in on it and
