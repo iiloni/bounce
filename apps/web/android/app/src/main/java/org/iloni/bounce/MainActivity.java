@@ -32,6 +32,7 @@ public class MainActivity extends BridgeActivity {
         mainThread.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS);
         registerPlugin(LaunchScreenPlugin.class);
         registerPlugin(HapticFeedbackPlugin.class);
+        registerPlugin(RingerModePlugin.class);
         registerPlugin(KeyboardInsetsPlugin.class);
         registerPlugin(AppIconsPlugin.class);
         super.onCreate(savedInstanceState);

@@ -33,6 +33,28 @@ const freshness = (page: Page) => page.getByRole('region', { name: 'Home Freshne
 const toast = (page: Page, text: string | RegExp) =>
   page.locator('[data-sonner-toast]').filter({ hasText: text });
 
+/** Counts the tones the page strikes, as oscillators made in any of its audio contexts. */
+async function countStrikes(page: Page) {
+  await page.addInitScript(() => {
+    const strikes = window as unknown as { strikes: number };
+    strikes.strikes = 0;
+    const Base = window.AudioContext;
+    if (!Base) return;
+    window.AudioContext = class extends Base {
+      override createOscillator() {
+        strikes.strikes += 1;
+        return super.createOscillator();
+      }
+    };
+  });
+  const errors: Error[] = [];
+  page.on('pageerror', (error) => errors.push(error));
+  return {
+    strikes: () => page.evaluate(() => (window as unknown as { strikes: number }).strikes),
+    errors,
+  };
+}
+
 async function percent(page: Page) {
   const text = await freshness(page).locator('.sr-only').textContent();
   return Number(text?.replace('%', ''));
@@ -245,6 +267,59 @@ test('a tap before a calendar tracker’s window is logged, and says which date 
   await expect(section(page, 'Fresh').getByRole('article')).toHaveCount(1);
   await expect(meterOf(page, 'Recycling')).toHaveAttribute('data-status', 'fresh');
   expect(await resets(page)).toEqual([]);
+});
+
+test('a Bounce and its Undo are heard on this device, never a completion that syncs in', async ({
+  page,
+}) => {
+  const { strikes, errors } = await countStrikes(page);
+  const account = await signUp(page, ZONE);
+  await addTracker(page, 'Bed sheets', 14, daysAgo(20));
+  await addTracker(page, 'Gutters', 30, daysAgo(40));
+  expect(await strikes()).toBe(0);
+
+  await bounceTracker(page, 'Bed sheets');
+  await expect(toast(page, 'Bounced Bed sheets')).toBeVisible();
+  // Two rebounds, of three harmonics each.
+  await expect.poll(strikes).toBe(6);
+  await toast(page, 'Bounced Bed sheets').getByRole('button', { name: 'Undo' }).click();
+  await expect(section(page, 'Needs Bounce').getByRole('article')).toHaveCount(2);
+  // Two more, falling.
+  await expect.poll(strikes).toBe(12);
+
+  // Another device bounces Gutters: it leaves the queue here without a sound.
+  const gutters = (await shownRows(page, 'trackers')).find(({ name }) => name === 'Gutters');
+  const response = await page.request.post(`/api/trackers/${gutters?.id}/completions`, {
+    headers: account.headers,
+    data: {
+      id: crypto.randomUUID(),
+      completedAt: new Date().toISOString(),
+      timeKnown: true,
+      completedOn: today(),
+      zone: ZONE,
+      initial: false,
+      note: null,
+    },
+  });
+  expect(response.status()).toBe(201);
+  await expect(section(page, 'Needs Bounce').getByRole('article')).toHaveCount(1, {
+    timeout: SYNC_TIMEOUT,
+  });
+  // Nor does the app opening with completions in it.
+  await page.reload();
+  await expect(tracker(page, 'Bed sheets')).toContainText('6d overdue');
+  expect(await strikes()).toBe(0);
+
+  // With Sound off, a Bounce is quiet, and still bounces.
+  await page.goto('/settings/appearance');
+  await page.getByRole('switch', { name: 'Sound' }).click();
+  await expect(page.getByRole('switch', { name: 'Sound' })).not.toBeChecked();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await bounceTracker(page, 'Bed sheets');
+  await expect(toast(page, 'Bounced Bed sheets')).toBeVisible();
+  await expect(section(page, 'Needs Bounce')).toContainText('Nothing needs a bounce right now.');
+  expect(await strikes()).toBe(0);
+  expect(errors).toEqual([]);
 });
 
 test('Pulse moves on at the home’s midnight, with the page left open', async ({ page }) => {

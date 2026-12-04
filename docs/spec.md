@@ -32,8 +32,8 @@ happened ("3 days after due") and never scolds.
 Feedback is tactile polish only:
 
 - a crisp, spring-physics reset of the card's indicator;
-- subtle haptics and sound, which can be turned off. Nothing plays for a synced change or
-  another device's completion;
+- subtle haptics, and a short, springy sound that marks each Bounce as a small win, both of which
+  can be turned off. Nothing plays for a synced change or another device's completion;
 - the card leaving the queue as soon as its indicator has reset, under a second;
 - Home Freshness % rising with the freshness gained.
 
@@ -275,7 +275,9 @@ Insights is purely descriptive and non-judgmental: no scores and no advice.
   day. Completions with no known time are left out of time of day.
 - **History:** a cross-tracker log and month calendar, filtered by category, tag and tracker.
 
-Second completions on one date and the entry made at creation are left out of averages.
+Second completions on one date and the entry made at creation are left out of averages and of
+rhythm, which counts each day a tracker was done once. Drift and rhythm leave out deleted trackers.
+Time of day is read in the zone a completion's date was read in.
 Everything is computed on the device and works offline.
 
 ## Platform

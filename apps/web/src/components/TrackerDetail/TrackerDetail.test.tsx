@@ -14,7 +14,9 @@ const mocks = vi.hoisted(() => ({
   restoreTracker: vi.fn(),
   toast: vi.fn(),
   navigate: vi.fn(),
+  feel: vi.fn(),
 }));
+vi.mock('@/lib/feedback', () => ({ feel: mocks.feel }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate }));
 vi.mock('sonner', () => ({ toast: mocks.toast }));
 vi.mock('@/lib/collections', () => ({
@@ -161,9 +163,13 @@ it('bounces in one tap, with Undo', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Bounce' }));
   expect(mocks.complete).toHaveBeenCalledWith('tracker-1');
   expect(screen.getByText('Bed sheets bounced.')).toBeInTheDocument();
+  // Felt and heard as on Pulse.
+  expect(mocks.feel.mock.calls).toEqual([['bounce']]);
+  mocks.removeCompletion.mockReturnValueOnce({});
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
   expect(mocks.removeCompletion).toHaveBeenCalledWith('completion-2026-12-02');
   expect(screen.queryByText('Bed sheets bounced.')).not.toBeInTheDocument();
+  expect(mocks.feel.mock.calls).toEqual([['bounce'], ['undo']]);
 });
 
 it('says which date is still due when a tap satisfies nothing', () => {
@@ -191,6 +197,7 @@ it('says which date is still due when a tap satisfies nothing', () => {
   expect(screen.getByText('Every month on the 1st · Next Jan 1, 2027')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Bounce' }));
   expect(screen.getByText('Logged. Jan 1, 2027 is still due.')).toBeInTheDocument();
+  expect(mocks.feel.mock.calls).toEqual([['logged']]);
 });
 
 it('closes for its edit page', () => {

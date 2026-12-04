@@ -57,6 +57,16 @@
   --severity-severe: var(--attention);
   --meter-track: light-dark(oklch(0.24 0.016 70 / 0.06), oklch(0.12 0.01 70 / 0.45));
 
+  /*
+   * Insights' charts (`RhythmChart`, `DriftList`): one series in the cobalt, which keeps well over
+   * 3:1 on the card and the page in either scheme. The due line is the muted ink, at 3:1 or more
+   * too; the baseline and the stub of an empty column are recessive and carry no data alone.
+   */
+  --chart-mark: var(--brand);
+  --chart-due: var(--muted-foreground);
+  --chart-baseline: var(--border);
+  --chart-empty: light-dark(oklch(0.82 0.01 85), oklch(0.4 0.012 70));
+
   /* Frosted material for floating surfaces. */
   --glass: light-dark(oklch(0.99 0.005 85 / 0.66), oklch(0.29 0.012 70 / 0.6));
   /* For surfaces that carry text over busy content: sheets, menus and tooltips. */
@@ -174,6 +184,10 @@
   --color-severity-raised: var(--severity-raised);
   --color-severity-severe: var(--severity-severe);
   --color-meter-track: var(--meter-track);
+  --color-chart-mark: var(--chart-mark);
+  --color-chart-due: var(--chart-due);
+  --color-chart-baseline: var(--chart-baseline);
+  --color-chart-empty: var(--chart-empty);
 }
 
 @utility glass {
