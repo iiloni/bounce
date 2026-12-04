@@ -1,12 +1,10 @@
 import {
-  type Category,
   type Completion,
-  categorySchema,
-  compareCategories,
   completionSchema,
   homeSchema,
   parseTimestamptz,
   reminderSchema,
+  TAG_COLOR_CONFLICT,
   type Tracker,
   type TrackerTag,
   type TxidResponse,
@@ -57,8 +55,6 @@ import {
   updateSyncStatus,
 } from './syncStatus';
 import {
-  categoryCreateRequest,
-  categoryUpdateRequest,
   completionCreateRequest,
   completionUpdateRequest,
   homeUpdateRequest,
@@ -142,20 +138,6 @@ export const homesCollection = createCollection(
   ),
 );
 
-/** The categories of that home. Change them through `write`, never directly. */
-export const categoriesCollection = createCollection(
-  persisted(
-    electricCollectionOptions({
-      ...alwaysSynced,
-      id: 'categories',
-      schema: categorySchema,
-      getKey: (category) => category.id,
-      shapeOptions: shapeOptions('categories'),
-    }),
-    1,
-  ),
-);
-
 /** The home's tags. One that a tracker names can be gone, which reads as not having it. */
 export const tagsCollection = createCollection(
   persisted(
@@ -166,11 +148,11 @@ export const tagsCollection = createCollection(
       getKey: (tag) => tag.id,
       shapeOptions: shapeOptions('tags'),
     }),
-    1,
+    2,
   ),
 );
 
-/** The home's trackers, deleted ones too. A category it names can be gone, as a tag can. */
+/** The home's trackers, deleted ones too. Its primary tag can arrive on another stream. */
 export const trackersCollection = createCollection(
   persisted(
     electricCollectionOptions({
@@ -180,7 +162,7 @@ export const trackersCollection = createCollection(
       getKey: (tracker) => tracker.id,
       shapeOptions: shapeOptions('trackers'),
     }),
-    1,
+    2,
   ),
 );
 
@@ -250,7 +232,6 @@ export const userSettingsCollection = createCollection(
 /** Queued writes name their collection by its key here, so a key is never changed. */
 const writableCollections = {
   homes: homesCollection,
-  categories: categoriesCollection,
   tags: tagsCollection,
   trackers: trackersCollection,
   trackerTags: trackerTagsCollection,
@@ -277,14 +258,6 @@ const writers: Record<keyof typeof writableCollections, Writer> = {
       const body = homeUpdateRequest(changes);
       return body && api.updateHome(body);
     },
-  },
-  categories: {
-    insert: ({ modified }) => api.createCategory(categoryCreateRequest(modified)),
-    update: (mutation) => {
-      const body = categoryUpdateRequest(mutation.changes);
-      return body && api.updateCategory(keyOf(mutation), body);
-    },
-    delete: (mutation) => api.deleteCategory(keyOf(mutation)),
   },
   tags: {
     insert: ({ modified }) => api.createTag(tagCreateRequest(modified)),
@@ -343,6 +316,23 @@ const writers: Record<keyof typeof writableCollections, Writer> = {
 /** How long to wait for Electric to stream a write back before letting it settle anyway. */
 const SYNC_WAIT_MS = 30_000;
 
+/** Writes that would be lost with the page: nothing has stored them yet. */
+const unstoredWrites = new Set<string>();
+
+async function sendLegacyColor(send: NonNullable<Writer['insert']>, mutation: PendingMutation) {
+  try {
+    return await send(mutation);
+  } catch (error) {
+    if (!(error instanceof ApiError && error.isRefusal(409, TAG_COLOR_CONFLICT))) throw error;
+    // Protocol 1 allowed repeated colors. The server knows about claims from other devices.
+    return send({
+      ...mutation,
+      modified: { ...mutation.modified, color: null },
+      changes: { ...mutation.changes, color: null },
+    });
+  }
+}
+
 /**
  * Sends one queued transaction to the API, then waits until Electric streams it back so the
  * optimistic state hands over to synced rows without flicker. The outbox retries whatever
@@ -351,12 +341,19 @@ const SYNC_WAIT_MS = 30_000;
 async function pushWrites({ transaction }: Parameters<OfflineConfig['mutationFns'][string]>[0]) {
   const waits: { collection: WritableCollection; txid: number }[] = [];
   try {
+    const branch: unknown = transaction.metadata?.deleteTagBranch;
+    const legacyColors = transaction.metadata?.legacyColorKeys;
     // In the order they were made, also when a retry follows one that got halfway.
     for (const mutation of transaction.mutations) {
       const [name, collection] = writableOf(mutation);
+      if (branch && !(name === 'tags' && mutation.type === 'delete' && keyOf(mutation) === branch))
+        continue;
       const send = writers[name][mutation.type];
       if (!send) throw reject('Nothing sends this change.');
-      const answer = await send(mutation);
+      const answer =
+        name === 'tags' && Array.isArray(legacyColors) && legacyColors.includes(mutation.globalKey)
+          ? await sendLegacyColor(send, mutation)
+          : await send(mutation);
       if (answer && answer.txid !== null) waits.push({ collection, txid: answer.txid });
     }
   } catch (error) {
@@ -365,6 +362,7 @@ async function pushWrites({ transaction }: Parameters<OfflineConfig['mutationFns
     throw classified;
   }
   updateSyncStatus({ offline: false, signedOut: false });
+  unstoredWrites.delete(transaction.id);
   settlePendingWrite(transaction.id);
   // Now rather than once it streams back: a page that closed in between would send it again at
   // its next start, over anything newer. The outbox removes it once more after this.
@@ -510,11 +508,15 @@ function nextQueueTime() {
 }
 
 /** The outbox's transaction in the tab that keeps it; a direct one in the others. */
-function createWrite() {
+function createWrite(metadata: { deleteTagBranch?: string }) {
   if (!executor.isOfflineEnabled)
-    return executor.createOfflineTransaction({ mutationFnName: 'push', autoCommit: false });
+    return executor.createOfflineTransaction({
+      mutationFnName: 'push',
+      autoCommit: false,
+      metadata,
+    });
   return new OfflineTransactionAPI(
-    { mutationFnName: 'push', autoCommit: false },
+    { mutationFnName: 'push', autoCommit: false, metadata },
     pushWrites,
     async (queued) => {
       if (reading) await reading;
@@ -537,21 +539,21 @@ function createWrite() {
   );
 }
 
-/** Writes that would be lost with the page: nothing has stored them yet. */
-const unstoredWrites = new Set<string>();
-
 /**
  * Applies the changes `mutate` makes to the collections optimistically and queues them for
  * the server. The returned transaction's `isPersisted.promise` settles once the server has
  * them, which offline can be much later.
  */
-export function write(mutate: () => void): Transaction {
+export function write(
+  mutate: () => void,
+  metadata: { deleteTagBranch?: string } = {},
+): Transaction {
   if (user && localStorage.getItem(removedKey(user.id)) === 'true') {
     const reason = 'This account is signing out. Changes cannot be saved.';
     reportUnsaved(reason);
     throw new Error(reason);
   }
-  const offline = createWrite();
+  const offline = createWrite(metadata);
   const transaction = offline.mutate(mutate);
   addPendingWrite(transaction.id);
   unstoredWrites.add(transaction.id);
@@ -624,17 +626,6 @@ export async function waitForPendingWritesStored(): Promise<void> {
 export function useHome() {
   const { data, isLoading } = useLiveQuery((q) => q.from({ home: homesCollection }));
   return { home: data?.[0], isLoading };
-}
-
-const noCategories: Category[] = [];
-
-/** The home's categories, in their order. */
-export function useCategories() {
-  const { data = noCategories, isLoading } = useLiveQuery((q) =>
-    q.from({ category: categoriesCollection }),
-  );
-  const categories = useMemo(() => [...data].sort(compareCategories), [data]);
-  return { categories, isLoading };
 }
 
 const noTrackers: Tracker[] = [];

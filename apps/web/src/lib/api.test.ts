@@ -25,9 +25,9 @@ afterEach(() => vi.useRealTimers());
 
 it('sends a write as this page’s account alone and returns its transaction', async () => {
   compatibleFetch.mockResolvedValueOnce(json({ txid: 7 }));
-  expect(await api.updateCategory('id', { name: 'Kitchen' })).toEqual({ txid: 7 });
+  expect(await api.updateTag('id', { name: 'Kitchen' })).toEqual({ txid: 7 });
   expect(compatibleFetch).toHaveBeenCalledExactlyOnceWith(
-    'https://bounce.example/api/categories/id',
+    'https://bounce.example/api/tags/id',
     expect.objectContaining({
       method: 'PATCH',
       credentials: 'omit',
@@ -39,7 +39,7 @@ it('sends a write as this page’s account alone and returns its transaction', a
 });
 
 it.each([
-  ['Bounce itself', { error: 'Category not found' }, 404, true],
+  ['Bounce itself', { error: 'Tag not found' }, 404, true],
   ['its validation', { error: { issues: [] } }, 400, true],
   ['a proxy without the route', 'Not Found', 404, false],
   ['a sign-in page in front of it', '<html>Sign in</html>', 403, false],
@@ -48,7 +48,7 @@ it.each([
 ])('tells a refusal by %s apart', async (_, body, status, refused) => {
   const response = typeof body === 'string' ? new Response(body, { status }) : json(body, status);
   compatibleFetch.mockResolvedValueOnce(response);
-  const error = await failure(api.deleteCategory('id'));
+  const error = await failure(api.deleteTag('id'));
   expect(error).toBeInstanceOf(ApiError);
   expect(error).toMatchObject({ status, refused });
 });
@@ -59,7 +59,7 @@ it.each([
   ['nothing', () => new Response(null)],
 ])('takes a 200 that is no word on the write for a failure to retry: %s', async (_, answer) => {
   compatibleFetch.mockResolvedValueOnce(answer());
-  const error = await failure(api.deleteCategory('id'));
+  const error = await failure(api.deleteTag('id'));
   expect(error).not.toBeInstanceOf(ApiError);
   expect(error).toHaveProperty('name', 'Error');
 });
@@ -67,7 +67,7 @@ it.each([
 it('gives up on a connection that hangs, so the writes behind it are not held up', async () => {
   const timeout = vi.spyOn(AbortSignal, 'timeout');
   compatibleFetch.mockResolvedValueOnce(json({ txid: 7 }));
-  await api.deleteCategory('id');
+  await api.deleteTag('id');
   expect(timeout).toHaveBeenCalledWith(30_000);
 });
 

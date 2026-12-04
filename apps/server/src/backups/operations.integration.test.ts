@@ -12,7 +12,6 @@ import { rescheduleEverything } from '../lib/reminders';
 import { browser } from '../testing/push';
 import {
   expectTxid,
-  newCategory,
   newCompletion,
   newTag,
   newTracker,
@@ -45,7 +44,6 @@ const TABLES: Record<string, string> = {
   invites: 'id',
   homes: 'id',
   home_members: 'home_id, user_id',
-  categories: 'home_id, id',
   tags: 'home_id, id',
   trackers: 'home_id, id',
   tracker_tags: 'home_id, tracker_id, tag_id',
@@ -124,11 +122,11 @@ describe.skipIf(!available)(
       // The first account is the admin.
       ada = await server.account('Europe/Berlin');
       bob = await server.account('UTC');
-      const kitchen = newCategory();
-      await expectTxid(server.request('categories', { body: kitchen, as: ada }), 201);
+      const kitchen = newTag();
+      await expectTxid(server.request('tags', { body: kitchen, as: ada }), 201);
       const upstairs = newTag();
       await expectTxid(server.request('tags', { body: upstairs, as: ada }), 201);
-      sheets = await tracker(ada, { categoryId: kitchen.id });
+      sheets = await tracker(ada, { primaryTagId: kitchen.id });
       filter = await tracker(ada, { name: 'Water filter' });
       await tracker(bob, { name: 'Smoke alarm' });
       await expectTxid(

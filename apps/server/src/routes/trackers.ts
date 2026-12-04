@@ -12,7 +12,7 @@ import { db } from '../db/client';
 import { trackers } from '../db/schema';
 import { rescheduleReminders } from '../lib/reminders';
 import { type HomeEnv, requireHome } from '../lib/requireHome';
-import { existingCategory, trackerIn } from '../lib/trackers';
+import { existingTag, trackerIn } from '../lib/trackers';
 import { currentTxid } from '../lib/txid';
 import { completionRoutes } from './completions';
 import { trackerTagRoutes } from './trackerTags';
@@ -26,10 +26,10 @@ export const trackerRoutes = new Hono<HomeEnv>()
     const homeId = c.get('homeId');
     const values = c.req.valid('json');
     const txid = await db.transaction(async (tx) => {
-      const categoryId = await existingCategory(tx, homeId, values.categoryId);
+      const primaryTagId = await existingTag(tx, homeId, values.primaryTagId);
       const created = await tx
         .insert(trackers)
-        .values({ ...values, homeId, categoryId })
+        .values({ ...values, homeId, primaryTagId })
         .onConflictDoNothing({ target: [trackers.homeId, trackers.id] })
         .returning({ id: trackers.id });
       return created.length > 0 ? currentTxid(tx) : null;
@@ -48,8 +48,8 @@ export const trackerRoutes = new Hono<HomeEnv>()
     const { deleted, ...changes } = c.req.valid('json');
     const now = new Date();
     const txid = await db.transaction(async (tx) => {
-      if (changes.categoryId !== undefined) {
-        changes.categoryId = await existingCategory(tx, homeId, changes.categoryId);
+      if (changes.primaryTagId !== undefined) {
+        changes.primaryTagId = await existingTag(tx, homeId, changes.primaryTagId);
       }
       const updated = await tx
         .update(trackers)

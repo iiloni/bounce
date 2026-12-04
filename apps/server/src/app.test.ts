@@ -33,9 +33,9 @@ describe('api', () => {
     }
     for (const [method, path] of [
       ['PATCH', 'home'],
-      ['POST', 'categories'],
-      ['PATCH', 'categories/1'],
-      ['DELETE', 'categories/1'],
+      ['POST', 'tags'],
+      ['PATCH', 'tags/1'],
+      ['DELETE', 'tags/1'],
     ]) {
       expect((await request(`/api/${path}`, { method })).status, path).toBe(401);
     }

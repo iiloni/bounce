@@ -49,7 +49,6 @@ vi.mock('@/lib/trackers', () => ({
 }));
 vi.mock('@/lib/collections', () => ({
   useHome: () => ({ home: { timeZone: 'UTC' }, isLoading: false }),
-  useCategories: () => ({ categories: [], isLoading: false }),
   useTrackers: () => ({ trackers: mocks.trackers, isLoading: false }),
 }));
 vi.mock('@/lib/tags', () => ({
@@ -61,7 +60,7 @@ const filter = {
   id: 'tracker-1',
   name: 'Filter',
   notes: null,
-  categoryId: null,
+  primaryTagId: null,
   scheduleType: 'relative',
   schedule: { every: 3, unit: 'month' },
   leadDays: null,

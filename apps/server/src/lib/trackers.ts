@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import type { Transaction } from '../db/client';
-import { categories, trackers } from '../db/schema';
+import { tags, trackers } from '../db/schema';
 
 export const trackerIn = (homeId: string, id: string) =>
   and(eq(trackers.homeId, homeId), eq(trackers.id, id));
@@ -20,16 +20,16 @@ export async function lockTracker(tx: Transaction, homeId: string, id: string) {
 }
 
 /**
- * The category a write names, or null when the home has none of that id, also when it was just
+ * The tag a write names, or null when the home has none of that id, also when it was just
  * deleted. One that is there stays until the transaction ends. Ask before locking a tracker:
- * deleting a category takes the two in that order.
+ * deleting a tag takes the two in that order.
  */
-export async function existingCategory(tx: Transaction, homeId: string, categoryId: string | null) {
-  if (categoryId === null) return null;
-  const [category] = await tx
-    .select({ id: categories.id })
-    .from(categories)
-    .where(and(eq(categories.homeId, homeId), eq(categories.id, categoryId)))
+export async function existingTag(tx: Transaction, homeId: string, primaryTagId: string | null) {
+  if (primaryTagId === null) return null;
+  const [tag] = await tx
+    .select({ id: tags.id })
+    .from(tags)
+    .where(and(eq(tags.homeId, homeId), eq(tags.id, primaryTagId)))
     .for('key share');
-  return category?.id ?? null;
+  return tag?.id ?? null;
 }

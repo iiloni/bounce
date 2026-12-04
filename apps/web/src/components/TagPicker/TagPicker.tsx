@@ -1,18 +1,19 @@
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
+import { ChoiceToggles, pill } from '@/components/ChoiceGroup/ChoiceGroup';
 import {
   enterAdds,
   escapeCancels,
+  tagOptions,
   useInlineForm,
-} from '@/components/CategoryPicker/CategoryPicker';
-import { ChoiceToggles, pill } from '@/components/ChoiceGroup/ChoiceGroup';
+} from '@/components/PrimaryTagPicker/PrimaryTagPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { haptics } from '@/lib/haptics';
 import { createTag, useTags } from '@/lib/tags';
 import { cn } from '@/lib/utils';
 
-/** Any number of the home's flat, freeform tags, with a way to make one in place. */
+/** Any number of the home's tags, with a way to make one in place. */
 export function TagPicker({
   value,
   onChange,
@@ -27,7 +28,7 @@ export function TagPicker({
       legend="Tags"
       values={value}
       onChange={onChange}
-      options={tags.map((tag) => ({ value: tag.id, label: tag.name }))}
+      options={tagOptions(tags).map(({ value, name }) => ({ value, label: name }))}
       after={
         !creating && (
           <button

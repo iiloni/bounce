@@ -10,8 +10,9 @@ import { constants, createSecureServer } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { chromium, firefox } from '@playwright/test';
+import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
 
-const PROTOCOL = { 'X-Bounce-Protocol': '1' };
+const PROTOCOL = { [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION) };
 
 /** A certificate for localhost, and the fingerprint by which Chromium takes it. */
 function selfSigned() {
@@ -229,7 +230,7 @@ async function check(browserType, { upstream, origin, join }) {
   const { user } = await signedUp.json();
   const token = signedUp.headers.get('set-auth-token');
   const names = async () =>
-    (await shapeRows(upstream, 'categories', token)).map(({ name }) => name).sort();
+    (await shapeRows(upstream, 'tags', token)).map(({ name }) => name).sort();
   const proxy = await startProxy(upstream, origin);
   // Chromium lets no service worker in by `ignoreHTTPSErrors` alone; Firefox knows no such option.
   const browser = await browserType.launch(
@@ -268,13 +269,13 @@ async function check(browserType, { upstream, origin, join }) {
   const open = async () => {
     const page = await context.newPage();
     watch(page);
-    await page.goto('/');
+    await page.goto('/trackers');
     return page;
   };
   const shown = (page, text) => page.getByText(text, { exact: true }).waitFor();
   const add = async (page, name) => {
-    await page.getByLabel('New category').fill(name);
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByLabel('New tag').fill(name);
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
     await shown(page, name);
   };
   let page;
@@ -353,7 +354,7 @@ async function check(browserType, { upstream, origin, join }) {
     await until('a write made before the update', async () => (await names()).includes('Cellar'));
 
     // A server this build cannot speak to: nothing is sent, shown as such and lost.
-    proxy.protocol = { min: 2, max: 2 };
+    proxy.protocol = { min: API_PROTOCOL_VERSION + 1, max: API_PROTOCOL_VERSION + 1 };
     await page.reload();
     await page.getByRole('alert').getByText('This page is older than the Bounce server').waitFor();
     await add(page, 'Shed');

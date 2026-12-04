@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   API_PROTOCOL_HEADER,
+  API_PROTOCOL_VERSION,
   addDays,
   backupAccessSchema,
   backupItemSchema,
@@ -139,7 +140,7 @@ describe.skipIf(!available)('server backups through the API', { timeout: 120_000
     const uploaded = await server.app.request(`${server.origin}/api/admin/backups/upload`, {
       method: 'POST',
       headers: {
-        [API_PROTOCOL_HEADER]: '1',
+        [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION),
         Authorization: `Bearer ${ada.token}`,
         'Content-Type': 'application/octet-stream',
       },
@@ -151,7 +152,10 @@ describe.skipIf(!available)('server backups through the API', { timeout: 120_000
 
     const junk = await server.app.request(`${server.origin}/api/admin/backups/upload`, {
       method: 'POST',
-      headers: { [API_PROTOCOL_HEADER]: '1', Authorization: `Bearer ${ada.token}` },
+      headers: {
+        [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION),
+        Authorization: `Bearer ${ada.token}`,
+      },
       body: 'not a backup',
     });
     expect(junk.status).toBe(400);

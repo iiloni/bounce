@@ -167,7 +167,7 @@ test('backups answer only the admin, and download from a plain link with a ticke
   // Signing up keeps the new account's cookie in `request`, so the signed-out calls get their own.
   const anonymous = await playwright.request.newContext({
     baseURL,
-    extraHTTPHeaders: { 'X-Bounce-Protocol': '1' },
+    extraHTTPHeaders: { 'X-Bounce-Protocol': '2' },
   });
   const member = await createAccount(request);
   const routes = [

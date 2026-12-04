@@ -92,7 +92,7 @@ try {
     fetch(`${base}/api/${path}`, {
       method,
       headers: {
-        'X-Bounce-Protocol': '1',
+        'X-Bounce-Protocol': '2',
         'Content-Type': 'application/json',
         Origin: 'https://bounce.example.com',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -118,7 +118,7 @@ try {
   }
   const homes = 'shapes/homes?offset=-1';
   assert.equal((await api(homes)).status, 401);
-  assert.equal((await api(homes, { headers: { 'X-Bounce-Protocol': '2' } })).status, 426);
+  assert.equal((await api(homes, { headers: { 'X-Bounce-Protocol': '1' } })).status, 426);
   assert.equal((await fetch(`${base}/api/${homes}`)).status, 426);
 
   // The first account is the admin. After it, registration is closed to anyone uninvited.

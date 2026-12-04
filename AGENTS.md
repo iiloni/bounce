@@ -23,7 +23,7 @@ theme, `lib/theme.ts`, and Show Home Freshness %), Home (its time zone, `TimeZon
 admin's Users. A desktop lists the pages beside the open one; a phone's dock picks between them
 (`SettingsTabPicker`).
 
-Eight collections sync: `homes`, whose time zone can be edited, `categories`, `tags`, `trackers`,
+Seven collections sync: `homes`, whose time zone can be edited, hierarchical `tags`, `trackers`,
 `trackerTags`, `completions`, and each user's own `reminders` and `userSettings`. A user has no
 settings row until their first change, which `PATCH /api/user-settings` makes; until then
 `useUserSettings()` (`lib/userSettings.ts`) reads the defaults. The server has the shape proxy and
@@ -50,7 +50,7 @@ Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its 
 a desktop (`SideDock`), and on a desktop a detail pane beside the page (`lib/splitView.ts`), which
 is a sheet on a phone. The dock has New tracker, which opens the tracker form (`TrackerForm`) on a
 page of its own, `/trackers/new`, one step at a time: a name, a schedule of either type and Last
-Done, then optional details, which are a category and tags that can be made in place, Duration and
+Done, then optional details, which are a primary tag and secondary tags that can be made in place, Duration and
 Energy, and the Timing & Severity panel. Tracker detail (`openTrackerDetail`), opened from a
 tracker's name, shows its status and dates, bounces it with Undo, edits it with the same form, on
 cards, on `/trackers/<id>/edit`, and deletes or restores it; it has a slot for the due-line meter.
@@ -76,12 +76,13 @@ motion and words in `lib/meter.ts`), which the catalog and tracker detail can us
 completion that satisfies an occurrence, Pulse holds the card in place, with its new state, while
 the meter resets (`placeHeld`), then moves it on. Trackers holds a stand-in for the catalog: who is signed in, the home's time zone, and
 the plainest lists that complete, undo, delete and restore trackers, open their detail, and add,
-rename and delete categories. Insights (`components/Insights`, worked out by `lib/insights.ts`
+rename and delete tags. Both pickers select from the same tree. Tree moves, root appearance,
+sibling ordering and branch deletion have operations in `lib/tags.ts`.
+Insights (`components/Insights`, worked out by `lib/insights.ts`
 with the engine's `driftRanking` and `completionRhythm`) has Drift, the trackers by average
 lateness with the completions behind each, which open their detail (`DriftList`), and Completion
 Rhythm, the days done by day of week and by hour, as hand-built SVG charts (`RhythmChart`) with a
-table for screen readers. It leaves out deleted trackers. History is not built. Renaming and deleting tags have
-operations (`lib/tags.ts`) and no screen.
+table for screen readers. It leaves out deleted trackers. History is not built.
 
 Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` keeps each user's
 browser subscriptions, and `lib/push.ts` subscribes the device for every account signed in on it and
@@ -132,7 +133,7 @@ user settings yet, and there is no search. Update this section as those land, ra
 | Compose projects | `bounce` in production, `bounce_<branch>_<hash>` per worktree |
 | Development ports | 16080 to 20000, one per worktree |
 | Production port | 3200 |
-| Protocol header | `X-Bounce-Protocol`, protocol 1 |
+| Protocol header | `X-Bounce-Protocol`, protocol 2 |
 | Release channels | `stable`, `preview`, `dev` (`BOUNCE_CHANNEL`; unset is `dev`) |
 | Android application ID | `org.iloni.bounce`, plus `.preview` and `.dev` on those channels |
 
@@ -380,7 +381,7 @@ a shared package: the apps release independently.
   a credential belongs in `CREDENTIAL_TABLES` (`backups/postgres.ts`), and server state kept in
   memory must be dropped after a restore, as `forgetVapidKeys` drops the push keys.
 - Completions change only through the two `lib/completions.ts`. The server's holds the tracker's row
-  (`lockTracker`) for the whole write; a write that takes more locks goes category, trackers by id,
+  (`lockTracker`) for the whole write; a write that takes more locks takes the tree lock for structural writes, then tags by id, trackers by id,
   then the rest, or it deadlocks.
 - A row read from a collection also has the collection's own `$` fields. Parse it with its schema
   before keeping or comparing it.

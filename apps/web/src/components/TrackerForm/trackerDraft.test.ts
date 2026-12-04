@@ -17,7 +17,7 @@ const tracker = (schedule: Partial<Tracker>): Tracker =>
     id: '0192e000-0000-7000-8000-000000000001',
     name: 'Rent',
     notes: null,
-    categoryId: null,
+    primaryTagId: null,
     leadDays: 10,
     escalation: 'steep',
     priority: 'high',
@@ -36,10 +36,15 @@ describe('a new tracker', () => {
       scheduleType: 'relative',
       schedule: { every: 1, unit: 'week' },
     });
-    expect(fresh).toMatchObject({ lastDone: 'today', categoryId: null, tagIds: [], energy: null });
+    expect(fresh).toMatchObject({
+      lastDone: 'today',
+      primaryTagId: null,
+      tagIds: [],
+      energy: null,
+    });
     expect(fieldsOf({ ...fresh, name: '  Sheets ' })).toEqual({
       name: 'Sheets',
-      categoryId: null,
+      primaryTagId: null,
       leadDays: null,
       escalation: 'standard',
       priority: 'normal',

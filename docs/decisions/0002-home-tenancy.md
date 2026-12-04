@@ -10,7 +10,7 @@ Rows keyed by user would make sharing a rewrite of every table and filter.
 ## Decisions
 
 **Product rows hang off a home.** Every account gets one `homes` row and one `home_members`
-row at signup, in the account's transaction. Trackers, categories, tags and completions carry
+row at signup, in the account's transaction. Trackers, tags and completions carry
 a `home_id`.
 
 **The server checks membership on every query.** An id in a request is never trusted on its

@@ -195,7 +195,7 @@ beforeEach(() => {
     id: SHEETS,
     name: 'Bed sheets',
     notes: null,
-    categoryId: null,
+    primaryTagId: null,
     ...every(14),
     leadDays: null,
     escalation: 'standard',

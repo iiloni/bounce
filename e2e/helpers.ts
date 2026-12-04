@@ -49,7 +49,7 @@ export type TestAccount = Awaited<ReturnType<typeof createAccount>>;
 
 /**
  * Opens Trackers, where a stand-in for the catalog says whose home it is, and lists its trackers
- * with their history and its categories.
+ * with their history and its tags.
  */
 export async function openTrackers(page: Page) {
   if (new URL(page.url()).pathname.endsWith('/trackers')) return;
@@ -137,43 +137,43 @@ export async function shapeRows(request: APIRequestContext, shape: string, accou
   throw new Error(`The ${shape} shape never caught up`);
 }
 
-/** The names of an account's categories on the server, sorted. */
-export async function categoryNames(request: APIRequestContext, account: TestAccount) {
-  const rows = await shapeRows(request, 'categories', account);
+/** The names of an account's tags on the server, sorted. */
+export async function tagNames(request: APIRequestContext, account: TestAccount) {
+  const rows = await shapeRows(request, 'tags', account);
   return rows.map(({ name }) => String(name)).sort();
 }
 
 /** Long enough for a queued write to be retried and streamed back. */
 export const SYNC_TIMEOUT = 45_000;
 
-/** Waits until these are all the categories the server has for an account. */
-export async function expectCategories(page: Page, account: TestAccount, names: string[]) {
+/** Waits until these are all the tags the server has for an account. */
+export async function expectTags(page: Page, account: TestAccount, names: string[]) {
   await expect
-    .poll(() => categoryNames(page.request, account), { timeout: SYNC_TIMEOUT })
+    .poll(() => tagNames(page.request, account), { timeout: SYNC_TIMEOUT })
     .toEqual([...names].sort());
 }
 
-export const category = (page: Page, name: string) => page.getByText(name, { exact: true });
+export const tag = (page: Page, name: string) => page.getByText(name, { exact: true });
 
-export async function addCategory(page: Page, name: string) {
+export async function addTag(page: Page, name: string) {
   await openTrackers(page);
-  await page.getByLabel('New category').fill(name);
+  await page.getByLabel('New tag').fill(name);
   await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(category(page, name)).toBeVisible();
+  await expect(tag(page, name)).toBeVisible();
 }
 
-export async function renameCategory(page: Page, name: string, next: string) {
+export async function renameTag(page: Page, name: string, next: string) {
   await openTrackers(page);
   await page.getByRole('button', { name: `Rename ${name}`, exact: true }).click();
   await page.getByLabel(`Name of ${name}`, { exact: true }).fill(next);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(category(page, next)).toBeVisible();
+  await expect(tag(page, next)).toBeVisible();
 }
 
-export async function deleteCategory(page: Page, name: string) {
+export async function deleteTag(page: Page, name: string) {
   await openTrackers(page);
   await page.getByRole('button', { name: `Delete ${name}`, exact: true }).click();
-  await expect(category(page, name)).toHaveCount(0);
+  await expect(tag(page, name)).toHaveCount(0);
 }
 
 /** What the header says about sync: nothing when all is well. */
@@ -181,7 +181,6 @@ export const syncStatus = (page: Page) => page.locator('[data-sync-indicator]').
 
 export type Collection =
   | 'homes'
-  | 'categories'
   | 'tags'
   | 'trackers'
   | 'trackerTags'
@@ -251,7 +250,7 @@ const sorted = (rows: Record<string, unknown>[]) => {
 export async function expectAgreement(
   page: Page,
   account: TestAccount,
-  collections: Collection[] = ['categories', 'tags', 'trackers', 'trackerTags', 'completions'],
+  collections: Collection[] = ['tags', 'trackers', 'trackerTags', 'completions'],
 ) {
   for (const collection of collections) {
     await expect(async () => {
@@ -352,7 +351,7 @@ export function watchWrites(context: BrowserContext) {
   const writes: { what: string; token: string | undefined }[] = [];
   context.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if (!path.startsWith('/api/categories')) return;
+    if (!path.startsWith('/api/tags')) return;
     const body: unknown = request.postDataJSON();
     const name = z.object({ name: z.string() }).safeParse(body).data?.name;
     writes.push({

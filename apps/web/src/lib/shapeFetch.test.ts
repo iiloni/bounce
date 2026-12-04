@@ -4,8 +4,7 @@ import { shapeFetch } from './shapeFetch';
 
 vi.mock('./compatibility', () => ({ compatibleShapeFetch: vi.fn() }));
 const fetcher = vi.mocked(compatibleShapeFetch);
-const liveUrl =
-  'http://bounce.example/api/shapes/categories?live=true&handle=categories&offset=0_1';
+const liveUrl = 'http://bounce.example/api/shapes/tags?live=true&handle=tags&offset=0_1';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -23,7 +22,7 @@ afterEach(() => {
 
 describe('development shape transport', () => {
   it('leaves browser connections free between live shape reads', async () => {
-    const shapes = ['homes', 'categories'];
+    const shapes = ['homes', 'tags'];
     const pending = shapes.map((shape) =>
       shapeFetch(`http://bounce.example/api/shapes/${shape}?live=true&handle=${shape}&offset=0_1`),
     );
@@ -56,7 +55,7 @@ describe('development shape transport', () => {
     expect(request).toBeInstanceOf(Request);
     if (!(request instanceof Request)) throw new Error('Expected Request');
     const url = new URL(request.url);
-    expect(url.searchParams.get('handle')).toBe('categories');
+    expect(url.searchParams.get('handle')).toBe('tags');
     expect(url.searchParams.get('offset')).toBe('0_1');
     expect(url.searchParams.get('cursor')).toBe('abc');
     expect(url.searchParams.has('live_sse')).toBe(false);
@@ -88,7 +87,7 @@ describe('development shape transport', () => {
     fetcher.mockResolvedValueOnce(
       new Response(JSON.stringify(body), {
         headers: {
-          'electric-handle': 'categories',
+          'electric-handle': 'tags',
           'electric-offset': '0_inf',
           'electric-schema': '{}',
           'electric-up-to-date': '',
@@ -99,7 +98,7 @@ describe('development shape transport', () => {
     await vi.advanceTimersByTimeAsync(1000);
     const response = await pending;
     expect(response.headers.get('electric-cursor')).toBeTruthy();
-    expect(response.headers.get('electric-handle')).toBe('categories');
+    expect(response.headers.get('electric-handle')).toBe('tags');
     expect(response.headers.get('electric-offset')).toBe('0_inf');
     expect(response.headers.get('electric-schema')).toBe('{}');
     expect(response.headers.has('electric-up-to-date')).toBe(true);
@@ -127,9 +126,9 @@ describe('development shape transport', () => {
   });
 
   it.each([
-    'http://bounce.example/api/shapes/categories?offset=-1',
-    'http://bounce.example/api/shapes/categories?offset=0_1&handle=categories',
-    'https://bounce.example/api/shapes/categories?live=true&offset=0_1&handle=categories',
+    'http://bounce.example/api/shapes/tags?offset=-1',
+    'http://bounce.example/api/shapes/tags?offset=0_1&handle=tags',
+    'https://bounce.example/api/shapes/tags?live=true&offset=0_1&handle=tags',
   ])('keeps initial, catch-up and HTTPS requests unchanged: %s', async (input) => {
     const init = { headers: { Authorization: 'Bearer token' } };
     await shapeFetch(input, init);

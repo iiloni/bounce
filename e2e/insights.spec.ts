@@ -63,7 +63,7 @@ async function seedTracker(
     id,
     name,
     notes: [],
-    categoryId: null,
+    primaryTagId: null,
     scheduleType: 'relative',
     schedule: { every, unit: 'day' },
     leadDays: null,

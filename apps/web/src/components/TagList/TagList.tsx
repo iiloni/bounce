@@ -1,19 +1,19 @@
-import type { Category } from '@bounce/shared';
+import type { Tag } from '@bounce/shared';
 import { Pencil, Trash2 } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { createCategory, deleteCategory, renameCategory } from '@/lib/categories';
-import { useCategories } from '@/lib/collections';
 import { useAwaitingSync } from '@/lib/syncStatus';
+import { createTag, deleteTag, updateTag, useTags } from '@/lib/tags';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 
-/** A stand-in that shows categories syncing: add, rename and delete. */
-export function CategoryList() {
-  const { categories, isLoading } = useCategories();
-  const awaiting = useAwaitingSync(isLoading, categories.length);
+/** A stand-in that shows tags syncing: add, rename and delete. */
+export function TagList() {
+  const { tags, isLoading } = useTags();
+  const parents = new Set(tags.map((tag) => tag.parentId));
+  const awaiting = useAwaitingSync(isLoading, tags.length);
   const [name, setName] = useState('');
   const unsaved = name.trim() !== '';
   useEffect(() => (unsaved ? holdUpdateReload() : undefined), [unsaved]);
@@ -21,26 +21,26 @@ export function CategoryList() {
   function add(event: FormEvent) {
     event.preventDefault();
     if (!name.trim()) return;
-    createCategory(name);
+    createTag(name);
     setName('');
   }
 
   return (
-    <SettingsSection title="Categories">
+    <SettingsSection title="Tags">
       {awaiting && (
         <p role="status" className="p-4 text-muted-foreground">
-          Loading categories…
+          Loading tags…
         </p>
       )}
-      {categories.map((category) => (
-        <CategoryRow key={category.id} category={category} />
+      {tags.map((tag) => (
+        <TagRow key={tag.id} tag={tag} hasChildren={parents.has(tag.id)} />
       ))}
       <form onSubmit={add} className="flex gap-2 p-2">
         <Input
           value={name}
           maxLength={100}
-          placeholder="New category"
-          aria-label="New category"
+          placeholder="New tag"
+          aria-label="New tag"
           onChange={(event) => setName(event.target.value)}
         />
         <Button type="submit" variant="outline" className="h-11">
@@ -51,15 +51,15 @@ export function CategoryList() {
   );
 }
 
-function CategoryRow({ category }: { category: Category }) {
+function TagRow({ tag, hasChildren }: { tag: Tag; hasChildren: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const unsaved = draft !== null && draft !== category.name;
+  const unsaved = draft !== null && draft !== tag.name;
   useEffect(() => (unsaved ? holdUpdateReload() : undefined), [unsaved]);
 
   function rename(event: FormEvent) {
     event.preventDefault();
     if (!draft?.trim()) return;
-    if (draft.trim() !== category.name) renameCategory(category.id, draft);
+    if (draft.trim() !== tag.name) updateTag(tag.id, { name: draft });
     setDraft(null);
   }
 
@@ -70,7 +70,7 @@ function CategoryRow({ category }: { category: Category }) {
           autoFocus
           value={draft}
           maxLength={100}
-          aria-label={`Name of ${category.name}`}
+          aria-label={`Name of ${tag.name}`}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => event.key === 'Escape' && setDraft(null)}
         />
@@ -84,18 +84,27 @@ function CategoryRow({ category }: { category: Category }) {
     );
   return (
     <div className="flex min-h-14 items-center gap-1 py-1 pr-2 pl-4">
-      <p className="min-w-0 flex-1 break-words">{category.name}</p>
+      <p className="min-w-0 flex-1 break-words">{tag.name}</p>
       <IconButton
-        label={`Rename ${category.name}`}
+        label={`Rename ${tag.name}`}
         className="size-11"
-        onClick={() => setDraft(category.name)}
+        onClick={() => setDraft(tag.name)}
       >
         <Pencil className="size-4" aria-hidden />
       </IconButton>
       <IconButton
-        label={`Delete ${category.name}`}
+        label={`Delete ${tag.name}`}
         className="size-11"
-        onClick={() => deleteCategory(category.id)}
+        onClick={() => {
+          if (
+            hasChildren &&
+            !window.confirm(
+              `Delete “${tag.name}” and all tags under it? Their assignments will be cleared from trackers.`,
+            )
+          )
+            return;
+          deleteTag(tag.id);
+        }}
       >
         <Trash2 className="size-4" aria-hidden />
       </IconButton>

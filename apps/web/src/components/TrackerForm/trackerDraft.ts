@@ -54,7 +54,7 @@ export interface TrackerDraft {
   schedule: ScheduleDraft;
   lastDone: LastDone;
   lastDoneOn: CalendarDate;
-  categoryId: string | null;
+  primaryTagId: string | null;
   tagIds: string[];
   durationMinutes: string;
   energy: Energy | null;
@@ -89,7 +89,7 @@ export function newDraft(today: CalendarDate): TrackerDraft {
     },
     lastDone: 'today',
     lastDoneOn: today,
-    categoryId: null,
+    primaryTagId: null,
     tagIds: [],
     durationMinutes: '',
     energy: null,
@@ -138,7 +138,7 @@ export function draftOf(tracker: Tracker, tagIds: string[], today: CalendarDate)
     ...draft,
     name: tracker.name,
     schedule,
-    categoryId: tracker.categoryId,
+    primaryTagId: tracker.primaryTagId,
     tagIds,
     durationMinutes: text(tracker.durationMinutes),
     energy: tracker.energy,
@@ -229,7 +229,7 @@ export function fieldsOf(draft: TrackerDraft): TrackerChanges | null {
   }
   return {
     name,
-    categoryId: draft.categoryId,
+    primaryTagId: draft.primaryTagId,
     leadDays,
     escalation: draft.escalation,
     priority: draft.priority,

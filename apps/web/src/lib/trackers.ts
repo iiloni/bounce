@@ -33,7 +33,7 @@ export function createTracker(
   );
   const tracker: Tracker = {
     notes: null,
-    categoryId: null,
+    primaryTagId: null,
     leadDays: null,
     escalation: 'standard',
     priority: 'normal',

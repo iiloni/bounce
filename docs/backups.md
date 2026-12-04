@@ -5,7 +5,7 @@ Backups. The first account is the server's admin. Every backup route checks the 
 downloads use short-lived signed tickets checked against the current admin role.
 
 The port follows Throw's, which follows Catch's: see [ADR 0009](decisions/0009-server-backups.md).
-The entire database is covered: accounts, invites, homes and their members, categories, tags,
+The entire database is covered: accounts, invites, homes and their members, tags,
 trackers, completions and their tombstones, reminders, user settings, and push keys and
 subscriptions. No list of tables needs updating for a new feature.
 

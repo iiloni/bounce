@@ -19,9 +19,9 @@ import {
   useRef,
   useState,
 } from 'react';
-import { CategoryPicker } from '@/components/CategoryPicker/CategoryPicker';
 import { type Choice, ChoiceGroup, ChoiceToggles } from '@/components/ChoiceGroup/ChoiceGroup';
 import { DatePicker } from '@/components/DatePicker/DatePicker';
+import { PrimaryTagPicker } from '@/components/PrimaryTagPicker/PrimaryTagPicker';
 import { TagPicker } from '@/components/TagPicker/TagPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -238,7 +238,7 @@ export function TrackerForm({
   const details = (
     <>
       <Card title="Organize">
-        <CategoryPicker value={draft.categoryId} onChange={(id) => set('categoryId', id)} />
+        <PrimaryTagPicker value={draft.primaryTagId} onChange={(id) => set('primaryTagId', id)} />
         <TagPicker value={draft.tagIds} onChange={(tagIds) => set('tagIds', tagIds)} />
       </Card>
       <Card title="Effort">
@@ -361,9 +361,7 @@ export function TrackerForm({
         {step === LAST_DONE && (
           <Button type="button" variant="outline" onClick={() => goTo(DETAILS)}>
             Add details
-            <span className="font-normal text-muted-foreground">
-              category, tags, effort, timing
-            </span>
+            <span className="font-normal text-muted-foreground">tags, effort, timing</span>
           </Button>
         )}
       </div>

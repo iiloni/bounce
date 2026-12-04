@@ -20,7 +20,7 @@ async function addTracker(request: APIRequestContext, account: TestAccount, name
       id,
       name,
       notes: [],
-      categoryId: null,
+      primaryTagId: null,
       scheduleType: 'relative',
       schedule: { every: 14, unit: 'day' },
       leadDays: null,

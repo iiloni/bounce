@@ -18,7 +18,6 @@ import { requireCompatibleProtocol } from './lib/protocol';
 import { requestLogger } from './lib/requestLogger';
 import { adminRoutes } from './routes/admin';
 import { backupDownloadRoutes } from './routes/backups';
-import { categoryRoutes } from './routes/categories';
 import { homeRoutes } from './routes/home';
 import { pushRoutes } from './routes/push';
 import { reminderRoutes } from './routes/reminders';
@@ -115,7 +114,6 @@ export function createApp() {
     .basePath('/api')
     .get('/health', (c) => c.json({ ok: true } satisfies Health))
     .route('/admin', adminRoutes)
-    .route('/categories', categoryRoutes)
     .route('/home', homeRoutes)
     .route('/push', pushRoutes)
     .route('/reminders', reminderRoutes)

@@ -13,7 +13,7 @@ const times = {
 
 const fields = {
   notes: null,
-  categoryId: null,
+  primaryTagId: null,
   leadDays: null,
   escalation: 'standard',
   priority: 'normal',

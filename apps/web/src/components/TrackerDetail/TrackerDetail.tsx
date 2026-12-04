@@ -1,20 +1,25 @@
-import { type Completion, completionOutcome, type Tracker, trackerState } from '@bounce/shared';
+import {
+  type Completion,
+  completionOutcome,
+  type Tracker,
+  tagPath,
+  trackerState,
+} from '@bounce/shared';
 import { useNavigate } from '@tanstack/react-router';
 import { CalendarDays, RotateCcw, Trash2, Undo2 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { CategoryMark } from '@/components/CategoryPicker/CategoryPicker';
 import { CompletionHistory } from '@/components/CompletionHistory/CompletionHistory';
 import {
   type CompletionRequest,
   CompletionSheet,
 } from '@/components/CompletionSheet/CompletionSheet';
+import { PrimaryTagMark } from '@/components/PrimaryTagPicker/PrimaryTagPicker';
 import { TrackerNotes } from '@/components/TrackerNotes/TrackerNotes';
 import { Button } from '@/components/ui/button';
 import {
   completionsCollection,
   trackersCollection,
-  useCategories,
   useCompletions,
   useTrackers,
 } from '@/lib/collections';
@@ -81,11 +86,11 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
   const navigate = useNavigate();
   const today = useToday();
   const completions = useCompletions().byTracker.get(tracker.id) ?? none;
-  const { categories } = useCategories();
   const { tags } = useTags();
   const { tagIds } = useTrackerTagIds(tracker.id);
   const state = trackerState(tracker, completions, today);
-  const category = categories.find(({ id }) => id === tracker.categoryId);
+  const path = tracker.primaryTagId ? tagPath(tags, tracker.primaryTagId) : [];
+  const root = path[0]?.parentId === null ? path[0] : undefined;
   const trackerTags = tags.filter(({ id }) => tagIds.includes(id));
   const missed = missedText(state, today);
   const deleted = tracker.deletedAt !== null;
@@ -237,11 +242,11 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
             'Not logged yet'
           )}
         </Row>
-        {category && (
-          <Row term="Category">
+        {path.length > 0 && (
+          <Row term="Primary tag">
             <span className="flex items-center gap-1.5">
-              <CategoryMark icon={category.icon} color={category.color} />
-              {category.name}
+              <PrimaryTagMark icon={root?.icon ?? null} color={root?.color ?? null} />
+              {path.map((tag) => tag.name).join(' / ')}
             </span>
           </Row>
         )}

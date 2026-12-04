@@ -2,7 +2,7 @@ import { type APIRequestContext, expect, test } from '@playwright/test';
 import { z } from 'zod';
 import { createAccount, shapeRows, type TestAccount } from './helpers';
 
-const newCategory = (name: string) => ({
+const newTag = (name: string) => ({
   id: crypto.randomUUID(),
   name,
   icon: null,
@@ -10,9 +10,9 @@ const newCategory = (name: string) => ({
   position: 'a0',
 });
 
-async function createCategory(request: APIRequestContext, account: TestAccount, name: string) {
-  const values = newCategory(name);
-  const response = await request.post('/api/categories', {
+async function createTag(request: APIRequestContext, account: TestAccount, name: string) {
+  const values = newTag(name);
+  const response = await request.post('/api/tags', {
     headers: account.headers,
     data: values,
   });
@@ -27,14 +27,14 @@ async function fill(request: APIRequestContext, account: TestAccount, name: stri
     const response = await request.post(`/api/${path}`, { headers, data });
     expect(response.status(), path).toBe(201);
   };
-  const category = await createCategory(request, account, name);
-  const [tagId, trackerId, completionId, reminderId] = [1, 2, 3, 4].map(() => crypto.randomUUID());
-  await post('tags', { id: tagId, name });
+  const tag = await createTag(request, account, name);
+  const [trackerId, completionId, reminderId] = [1, 2, 3].map(() => crypto.randomUUID());
+  const tagId = tag.id;
   await post('trackers', {
     id: trackerId,
     name,
     notes: [{ type: 'paragraph', content: name }],
-    categoryId: category.id,
+    primaryTagId: tag.id,
     scheduleType: 'relative',
     schedule: { every: 14, unit: 'day' },
     leadDays: null,
@@ -81,7 +81,7 @@ test('an account streams only its own rows, whatever it asks for @api', async ({
   const adasHomeId = String(adasHome?.id);
   for (const shape of Object.keys(COLUMNS))
     expect(await shapeRows(request, shape, ada), shape).toHaveLength(1);
-  const adasShape = await request.get('/api/shapes/categories?offset=-1', { headers: ada.headers });
+  const adasShape = await request.get('/api/shapes/tags?offset=-1', { headers: ada.headers });
   const adasHandle = adasShape.headers()['electric-handle'] ?? '';
   expect(await adasShape.text()).toContain('Ada’s secret');
 
@@ -139,10 +139,9 @@ test('an account streams only its own rows, whatever it asks for @api', async ({
 
   // Another account's place in its log is not one in this account's.
   for (const offset of ['-1', '0_0', '0_inf', adasShape.headers()['electric-offset']]) {
-    const response = await request.get(
-      `/api/shapes/categories?offset=${offset}&handle=${adasHandle}`,
-      { headers: bob.headers },
-    );
+    const response = await request.get(`/api/shapes/tags?offset=${offset}&handle=${adasHandle}`, {
+      headers: bob.headers,
+    });
     const what = `offset ${offset}: ${response.status()}`;
     expect(await response.text(), what).not.toContain('Ada’s secret');
     if (offset !== '-1') expect(response.status(), what).toBe(409);
@@ -156,9 +155,9 @@ test('an account streams only its own rows, whatever it asks for @api', async ({
     'completionTombstones',
     'constructor',
     '__proto__',
-    'categories%3Ftable=users',
-    'categories%26table=users',
-    'categories/../../v1/shape',
+    'tags%3Ftable=users',
+    'tags%26table=users',
+    'tags/../../v1/shape',
   ]) {
     const response = await request.get(`/api/shapes/${path}?offset=-1&table=users`, {
       headers: bob.headers,
@@ -166,7 +165,7 @@ test('an account streams only its own rows, whatever it asks for @api', async ({
     expect(response.status(), path).toBe(404);
   }
   // Electric reads a subset's filter from a body too.
-  const posted = await request.post('/api/shapes/categories?offset=-1', {
+  const posted = await request.post('/api/shapes/tags?offset=-1', {
     headers: bob.headers,
     data: { where: 'true' },
   });
@@ -175,14 +174,23 @@ test('an account streams only its own rows, whatever it asks for @api', async ({
 
 const COLUMNS = {
   homes: ['id', 'time_zone', 'created_at', 'updated_at'],
-  categories: ['home_id', 'id', 'name', 'icon', 'color', 'position', 'created_at', 'updated_at'],
-  tags: ['home_id', 'id', 'name', 'created_at', 'updated_at'],
+  tags: [
+    'home_id',
+    'id',
+    'name',
+    'parent_id',
+    'icon',
+    'color',
+    'position',
+    'created_at',
+    'updated_at',
+  ],
   trackers: [
     'home_id',
     'id',
     'name',
     'notes',
-    'category_id',
+    'primary_tag_id',
     'schedule_type',
     'schedule',
     'lead_days',
@@ -245,30 +253,30 @@ const COLUMNS = {
 test('an account writes only its own rows, whatever it sends @api', async ({ request }) => {
   const ada = await createAccount(request, 'America/St_Johns');
   const bob = await createAccount(request, 'Pacific/Chatham');
-  const adas = await createCategory(request, ada, 'Ada’s');
+  const adas = await createTag(request, ada, 'Ada’s');
   const [adasHome] = await shapeRows(request, 'homes', ada);
   const aim = { headers: { ...bob.headers, 'X-Home-Id': String(adasHome?.id) } };
   const query = `?homeId=${adasHome?.id}&home_id=${adasHome?.id}`;
 
   const missing = crypto.randomUUID();
   for (const id of [adas.id, missing]) {
-    const edited = await request.patch(`/api/categories/${id}${query}`, {
+    const edited = await request.patch(`/api/tags/${id}${query}`, {
       ...aim,
       data: { name: 'Bob’s' },
     });
     expect(edited.status()).toBe(404);
-    expect(await edited.json()).toEqual({ error: 'Category not found' });
-    const deleted = await request.delete(`/api/categories/${id}${query}`, aim);
+    expect(await edited.json()).toEqual({ error: 'Tag not found' });
+    const deleted = await request.delete(`/api/tags/${id}${query}`, aim);
     expect(deleted.status()).toBe(200);
     expect(await deleted.json()).toEqual({ txid: null });
   }
-  const moved = await request.patch(`/api/categories/${adas.id}`, {
+  const moved = await request.patch(`/api/tags/${adas.id}`, {
     ...aim,
     data: { homeId: adasHome?.id, name: 'Bob’s' },
   });
   expect(moved.status()).toBe(400);
-  // The same id in another home is another category, and neither account can tell.
-  const own = await request.post(`/api/categories${query}`, {
+  // The same id in another home is another tag, and neither account can tell.
+  const own = await request.post(`/api/tags${query}`, {
     ...aim,
     data: { ...adas, name: 'Bob’s', homeId: adasHome?.id, home_id: adasHome?.id },
   });
@@ -280,12 +288,12 @@ test('an account writes only its own rows, whatever it sends @api', async ({ req
   expect(zone.ok()).toBeTruthy();
 
   await expect
-    .poll(async () => (await shapeRows(request, 'categories', bob)).map(({ name }) => name))
+    .poll(async () => (await shapeRows(request, 'tags', bob)).map(({ name }) => name))
     .toEqual(['Bob’s']);
   await expect
     .poll(async () => (await shapeRows(request, 'homes', bob)).map((home) => home.time_zone))
     .toEqual(['Asia/Seoul']);
-  expect(await shapeRows(request, 'categories', ada)).toMatchObject([
+  expect(await shapeRows(request, 'tags', ada)).toMatchObject([
     { id: adas.id, name: 'Ada’s', home_id: adasHome?.id },
   ]);
   expect(await shapeRows(request, 'homes', ada)).toMatchObject([{ time_zone: 'America/St_Johns' }]);
@@ -294,23 +302,23 @@ test('an account writes only its own rows, whatever it sends @api', async ({ req
 test('a write that arrives again streams one row, and undoes nothing @api', async ({ request }) => {
   const account = await createAccount(request);
   const { headers } = account;
-  const kitchen = await createCategory(request, account, 'Kitchen');
-  const rename = await request.patch(`/api/categories/${kitchen.id}`, {
+  const kitchen = await createTag(request, account, 'Kitchen');
+  const rename = await request.patch(`/api/tags/${kitchen.id}`, {
     headers,
     data: { name: 'Pantry' },
   });
   expect(rename.ok()).toBeTruthy();
-  const again = await request.post('/api/categories', { headers, data: kitchen });
+  const again = await request.post('/api/tags', { headers, data: kitchen });
   expect(again.status()).toBe(200);
   expect(await again.json()).toEqual({ txid: null });
-  const garden = await createCategory(request, account, 'Garden');
+  const garden = await createTag(request, account, 'Garden');
   for (const gone of [false, true]) {
-    const deleted = await request.delete(`/api/categories/${garden.id}`, { headers });
+    const deleted = await request.delete(`/api/tags/${garden.id}`, { headers });
     expect(deleted.status()).toBe(200);
     expect(await deleted.json()).toEqual({ txid: gone ? null : expect.any(Number) });
   }
   await expect
-    .poll(async () => (await shapeRows(request, 'categories', account)).map(({ name }) => name))
+    .poll(async () => (await shapeRows(request, 'tags', account)).map(({ name }) => name))
     .toEqual(['Pantry']);
 });
 
@@ -322,13 +330,13 @@ test('a shape is for a session on this protocol, and for no cache @api', async (
   const account = await createAccount(request);
   const bare = await playwright.request.newContext({ baseURL, extraHTTPHeaders: {} });
   const answer = (headers: Record<string, string>) =>
-    bare.get('/api/shapes/categories?offset=-1', { headers });
-  expect((await answer({ 'X-Bounce-Protocol': '1' })).status()).toBe(401);
-  expect((await answer({ 'X-Bounce-Protocol': '1', Authorization: 'Bearer x' })).status()).toBe(
+    bare.get('/api/shapes/tags?offset=-1', { headers });
+  expect((await answer({ 'X-Bounce-Protocol': '2' })).status()).toBe(401);
+  expect((await answer({ 'X-Bounce-Protocol': '2', Authorization: 'Bearer x' })).status()).toBe(
     401,
   );
   expect((await answer(account.headers)).status()).toBe(426);
-  const ok = await answer({ ...account.headers, 'X-Bounce-Protocol': '1' });
+  const ok = await answer({ ...account.headers, 'X-Bounce-Protocol': '2' });
   expect(ok.status()).toBe(200);
   expect(ok.headers()['cache-control']).toBe('no-store');
   await bare.dispose();

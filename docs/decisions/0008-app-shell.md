@@ -47,7 +47,7 @@ in the detail rather than in a toast outside it.
 **The tracker form is a page.** New tracker opens `/trackers/new`, and a detail's Edit closes the
 detail for `/trackers/<id>/edit`; both show the tracker form (`TrackerForm`,
 `TrackerFormPage`). The form has too much in it for a sheet over the page: a schedule, Last Done,
-category and tag creation, effort and the Timing & Severity panel. A page gives it the screen,
+primary and secondary tag creation, effort and the Timing & Severity panel. A page gives it the screen,
 scrolls like any other, and is in the URL, so Back and the dock's Back leave it. Saving or
 cancelling goes back where the form was opened from, and an edit then shows the tracker's detail
 again. Making a tracker asks one thing a step: what it is, how often, and when it was last done,

@@ -25,20 +25,6 @@ vi.mock('@/lib/collections', () => ({
     byTracker: new Map([['tracker-1', mocks.completions]]),
     isLoading: false,
   }),
-  useCategories: () => ({
-    categories: [
-      {
-        id: 'category-1',
-        name: 'Bedroom',
-        icon: 'bed',
-        color: 'blue',
-        position: 'a0',
-        createdAt: '',
-        updatedAt: '',
-      },
-    ],
-    isLoading: false,
-  }),
   useHome: () => ({ home: { timeZone: 'UTC' }, isLoading: false }),
   trackersCollection: {
     get: (id: string) => mocks.trackers.find((row) => 'id' in row && row.id === id),
@@ -81,7 +67,10 @@ vi.mock('@/lib/trackers', () => ({
 }));
 vi.mock('@/lib/tags', () => ({
   useTags: () => ({
-    tags: [{ id: 'tag-1', name: 'Weekend', createdAt: '', updatedAt: '' }],
+    tags: [
+      { id: 'primary-1', name: 'Bedroom', icon: 'bed', color: 'blue', parentId: null },
+      { id: 'tag-1', name: 'Weekend', createdAt: '', updatedAt: '' },
+    ],
     isLoading: false,
   }),
   useTrackerTagIds: () => ({ tagIds: ['tag-1'], isLoading: false }),
@@ -92,7 +81,7 @@ const sheets = {
   id: 'tracker-1',
   name: 'Bed sheets',
   notes: [{ type: 'paragraph', content: [{ type: 'text', text: 'Spare set in the hall' }] }],
-  categoryId: 'category-1',
+  primaryTagId: 'primary-1',
   scheduleType: 'relative',
   schedule: { every: 14, unit: 'day' },
   leadDays: null,

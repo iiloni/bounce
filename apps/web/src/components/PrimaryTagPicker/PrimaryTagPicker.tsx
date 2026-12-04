@@ -1,18 +1,12 @@
-import { COLORS, type Color } from '@bounce/shared';
+import { COLORS, type Color, TAG_ICONS, type Tag, type TagIconName } from '@bounce/shared';
 import { Ban, Check, Plus } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
-import {
-  CATEGORY_ICONS,
-  CategoryIcon,
-  type CategoryIconName,
-  iconName,
-} from '@/components/CategoryIcon/CategoryIcon';
 import { ChoiceGroup, pill } from '@/components/ChoiceGroup/ChoiceGroup';
+import { iconName, TagIcon } from '@/components/TagIcon/TagIcon';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { createCategory } from '@/lib/categories';
-import { useCategories } from '@/lib/collections';
 import { haptics } from '@/lib/haptics';
+import { createTag, useTags } from '@/lib/tags';
 import { cn } from '@/lib/utils';
 
 export function colorName(color: Color) {
@@ -20,10 +14,10 @@ export function colorName(color: Color) {
 }
 
 /**
- * A category's icon in its color, as it marks the category everywhere: a dot of the color when
+ * A tag's icon in its color, as it marks the tag everywhere: a dot of the color when
  * it has no icon, and nothing when it has neither.
  */
-export function CategoryMark({
+export function PrimaryTagMark({
   icon,
   color,
   className,
@@ -45,19 +39,31 @@ export function CategoryMark({
       {icon === null ? (
         <span aria-hidden className="size-2.5 rounded-full bg-current" />
       ) : (
-        <CategoryIcon name={icon} className="size-4" />
+        <TagIcon name={icon} className="size-4" />
       )}
     </span>
   );
 }
 
+/** useTags returns parents before their children, including during partial sync. */
+export function tagOptions(tags: readonly Tag[]) {
+  const byId = new Map<string, { name: string; root: Tag | undefined }>();
+  return tags.map((tag) => {
+    const parent = tag.parentId ? byId.get(tag.parentId) : undefined;
+    const root = tag.parentId === null ? tag : parent?.root;
+    const name = parent ? `${parent.name} / ${tag.name}` : tag.name;
+    byId.set(tag.id, { name, root });
+    return { value: tag.id, name, root };
+  });
+}
+
 const NONE = '';
 
 /**
- * The tracker's one category, or none, with a way to make one in place: a name and, if wanted,
+ * The tracker's one tag, or none, with a way to make one in place: a name and, if wanted,
  * a color and an icon (`docs/spec.md`, "Organization").
  */
-export function CategoryPicker({
+export function PrimaryTagPicker({
   value,
   onChange,
 }: {
@@ -65,26 +71,26 @@ export function CategoryPicker({
   onChange: (id: string | null) => void;
 }) {
   const name = useId();
-  const { categories } = useCategories();
+  const { tags } = useTags();
   const { creating, open, close, opener } = useInlineForm();
   return (
     <ChoiceGroup
-      legend="Category"
+      legend="Primary tag"
       name={name}
       stretch={false}
       value={value ?? NONE}
       onChange={(id) => onChange(id === NONE ? null : id)}
       options={[
-        { value: NONE, label: 'None', name: 'No category' },
-        ...categories.map((category) => ({
-          value: category.id,
+        { value: NONE, label: 'None', name: 'No primary tag' },
+        ...tagOptions(tags).map(({ value, name, root }) => ({
+          value,
           label: (
             <span className="flex min-w-0 items-center gap-1.5">
-              <CategoryMark icon={category.icon} color={category.color} />
-              <span className="truncate">{category.name}</span>
+              <PrimaryTagMark icon={root?.icon ?? null} color={root?.color ?? null} />
+              <span className="truncate">{name}</span>
             </span>
           ),
-          name: category.name,
+          name,
         })),
       ]}
       after={
@@ -96,13 +102,13 @@ export function CategoryPicker({
             onClick={open}
           >
             <Plus className="size-4" aria-hidden />
-            New category
+            New primary tag
           </button>
         )
       }
       below={
         creating && (
-          <NewCategory
+          <NewPrimaryTag
             onCancel={close}
             onCreated={(id) => {
               onChange(id);
@@ -116,7 +122,7 @@ export function CategoryPicker({
 }
 
 /**
- * A form that a button opens in place of itself, such as one that makes a category. Focus goes
+ * A form that a button opens in place of itself, such as one that makes a tag. Focus goes
  * back to the button when it closes.
  */
 export function useInlineForm() {
@@ -160,21 +166,22 @@ export function enterAdds(add: () => void) {
   };
 }
 
-function NewCategory({
+function NewPrimaryTag({
   onCreated,
   onCancel,
 }: {
   onCreated: (id: string) => void;
   onCancel: () => void;
 }) {
+  const { tags } = useTags();
   const ids = useId();
   const [name, setName] = useState('');
   const [color, setColor] = useState<Color | null>(null);
-  const [icon, setIcon] = useState<CategoryIconName | null>(null);
+  const [icon, setIcon] = useState<TagIconName | null>(null);
   function add() {
     if (!name.trim()) return;
     haptics.success();
-    onCreated(createCategory(name.trim(), { color, icon }));
+    onCreated(createTag(name.trim(), { color, icon }));
   }
   return (
     // Not a form: it sits inside the tracker's.
@@ -182,10 +189,10 @@ function NewCategory({
       onKeyDown={escapeCancels(onCancel)}
       className="mt-1 flex flex-col gap-3 rounded-2xl bg-foreground/[0.04] p-3"
     >
-      <legend className="sr-only">Add a category</legend>
+      <legend className="sr-only">Add a tag</legend>
       {/* biome-ignore lint/a11y/noLabelWithoutControl: the control is its child. */}
       <label className="flex flex-col gap-1 text-muted-foreground text-xs">
-        Category name
+        Primary tag name
         <Input
           autoFocus
           value={name}
@@ -198,40 +205,42 @@ function NewCategory({
       <fieldset className="flex flex-col gap-1.5">
         <legend className="mb-1.5 text-muted-foreground text-xs">Color</legend>
         <div className="grid grid-cols-6 justify-items-center gap-2 sm:grid-cols-9">
-          {[null, ...COLORS].map((each) => {
-            const label = each === null ? 'No color' : colorName(each);
-            return (
-              <label
-                key={label}
-                title={label}
-                data-color={each ?? undefined}
-                className={cn(
-                  'relative flex h-11 w-full max-w-11 cursor-pointer items-center justify-center rounded-full border has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50',
-                  each === null ? 'bg-muted text-muted-foreground' : 'bg-tint text-tint-accent',
-                  each === color
-                    ? 'border-foreground/70 ring-2 ring-foreground/15'
-                    : 'border-foreground/10',
-                )}
-              >
-                <input
-                  type="radio"
-                  name={`${ids}-color`}
-                  aria-label={label}
-                  checked={each === color}
-                  onChange={() => {
-                    haptics.selection();
-                    setColor(each);
-                  }}
-                  className="sr-only"
-                />
-                {each === null ? (
-                  <Ban className="size-4" aria-hidden />
-                ) : (
-                  each === color && <Check className="size-4" aria-hidden />
-                )}
-              </label>
-            );
-          })}
+          {[null, ...COLORS.filter((color) => !tags.some((tag) => tag.color === color))].map(
+            (each) => {
+              const label = each === null ? 'No color' : colorName(each);
+              return (
+                <label
+                  key={label}
+                  title={label}
+                  data-color={each ?? undefined}
+                  className={cn(
+                    'relative flex h-11 w-full max-w-11 cursor-pointer items-center justify-center rounded-full border has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50',
+                    each === null ? 'bg-muted text-muted-foreground' : 'bg-tint text-tint-accent',
+                    each === color
+                      ? 'border-foreground/70 ring-2 ring-foreground/15'
+                      : 'border-foreground/10',
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name={`${ids}-color`}
+                    aria-label={label}
+                    checked={each === color}
+                    onChange={() => {
+                      haptics.selection();
+                      setColor(each);
+                    }}
+                    className="sr-only"
+                  />
+                  {each === null ? (
+                    <Ban className="size-4" aria-hidden />
+                  ) : (
+                    each === color && <Check className="size-4" aria-hidden />
+                  )}
+                </label>
+              );
+            },
+          )}
         </div>
       </fieldset>
       <fieldset className="flex flex-col gap-1.5">
@@ -240,7 +249,7 @@ function NewCategory({
           data-color={color ?? undefined}
           className="grid max-h-36 grid-cols-6 justify-items-center gap-1 overflow-y-auto overscroll-contain sm:grid-cols-9"
         >
-          {[null, ...CATEGORY_ICONS].map((each) => {
+          {[null, ...TAG_ICONS].map((each) => {
             const label = each === null ? 'No icon' : iconName(each);
             return (
               <label
@@ -266,7 +275,7 @@ function NewCategory({
                 {each === null ? (
                   <Ban className="size-4" aria-hidden />
                 ) : (
-                  <CategoryIcon name={each} className="size-4" />
+                  <TagIcon name={each} className="size-4" />
                 )}
               </label>
             );
@@ -278,7 +287,7 @@ function NewCategory({
           Cancel
         </Button>
         <Button type="button" variant="outline" disabled={!name.trim()} onClick={add}>
-          Add category
+          Add primary tag
         </Button>
       </div>
     </fieldset>

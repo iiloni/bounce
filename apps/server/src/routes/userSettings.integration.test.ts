@@ -128,7 +128,7 @@ describe.skipIf(!testPostgres)('user settings against Postgres', { timeout: 30_0
         })
       ).status,
     ).toBe(401);
-    expect((await save(ada, { sound: true }, { [API_PROTOCOL_HEADER]: '2' })).status).toBe(426);
+    expect((await save(ada, { sound: true }, { [API_PROTOCOL_HEADER]: '1' })).status).toBe(426);
     for (const method of ['GET', 'POST', 'PUT', 'DELETE']) {
       expect((await server.request('user-settings', { method, as: ada })).status, method).toBe(404);
     }

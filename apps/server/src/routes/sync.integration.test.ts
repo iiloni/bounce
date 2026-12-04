@@ -2,7 +2,6 @@ import { API_PROTOCOL_HEADER } from '@bounce/shared';
 import { uuidv7 } from 'uuidv7';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  newCategory as category,
   expectTxid,
   newCompletion,
   newTag,
@@ -24,17 +23,16 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
 
   const request: TestServer['request'] = (path, options) => server.request(path, options);
   const account = (zone: string) => server.account(zone);
-  const create = (as: TestAccount, body: unknown) => request('categories', { body, as });
+  const create = (as: TestAccount, body: unknown) => request('tags', { body, as });
   const update = (as: TestAccount, id: string, body: unknown) =>
-    request(`categories/${id}`, { method: 'PATCH', body, as });
-  const remove = (as: TestAccount, id: string) =>
-    request(`categories/${id}`, { method: 'DELETE', as });
+    request(`tags/${id}`, { method: 'PATCH', body, as });
+  const remove = (as: TestAccount, id: string) => request(`tags/${id}`, { method: 'DELETE', as });
 
   /** A row in every synced table, for an account. */
   async function fill(as: TestAccount) {
-    const own = { category: category(), tag: newTag(), completion: newCompletion('2026-11-01') };
-    const tracker = newTracker({ categoryId: own.category.id });
-    await expectTxid(create(as, own.category), 201);
+    const own = { rootTag: newTag(), tag: newTag(), completion: newCompletion('2026-11-01') };
+    const tracker = newTracker({ primaryTagId: own.rootTag.id });
+    await expectTxid(create(as, own.rootTag), 201);
     await expectTxid(request('tags', { body: own.tag, as }), 201);
     await expectTxid(request('trackers', { body: tracker, as }), 201);
     const under = `trackers/${tracker.id}`;
@@ -53,9 +51,9 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
     return { ...own, tracker, reminder };
   }
 
-  const rows = () => sql`SELECT *, xmin::text FROM categories ORDER BY home_id, id`;
+  const rows = () => sql`SELECT *, xmin::text FROM tags ORDER BY home_id, id`;
   const row = async (as: TestAccount, id: string) =>
-    (await sql`SELECT * FROM categories WHERE home_id=${as.homeId} AND id=${id}`)[0];
+    (await sql`SELECT * FROM tags WHERE home_id=${as.homeId} AND id=${id}`)[0];
 
   beforeAll(async () => {
     server = await startTestServer('sync');
@@ -66,23 +64,23 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
   afterEach(() => vi.restoreAllMocks());
   afterAll(() => server?.stop());
 
-  describe('category writes', () => {
+  describe('tag writes', () => {
     it('create a row in the account’s own home and name its transaction', async () => {
-      const body = category({ name: '  Car \u0000', color: 'teal', icon: 'car-front' });
+      const body = newTag({ name: '  Car \u0000', color: 'teal', icon: 'car' });
       const txid = await expectTxid(await create(ada, body), 201);
       const stored = (await rows()).find(({ id }) => id === body.id)!;
       expect(stored).toMatchObject({
         home_id: ada.homeId,
         name: 'Car',
         color: 'teal',
-        icon: 'car-front',
+        icon: 'car',
         position: 'a0',
       });
       expect(String(txid)).toBe(stored.xmin);
     });
 
     it('take no home or time from the request', async () => {
-      const body = category({
+      const body = newTag({
         homeId: bob.homeId,
         home_id: bob.homeId,
         userId: bob.id,
@@ -97,20 +95,20 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
     });
 
     it('make one row of a create that arrives again', async () => {
-      const body = category();
+      const body = newTag();
       expect(await expectTxid(await create(ada, body), 201)).not.toBeNull();
       await expectTxid(await update(ada, body.id, { name: 'Renamed since' }));
       expect(await expectTxid(await create(ada, body))).toBeNull();
       expect(await row(ada, body.id)).toMatchObject({ name: 'Renamed since' });
       // Twice at once, as a retry overlapping a slow first try.
-      const twice = category();
+      const twice = newTag();
       const both = await Promise.all([create(ada, twice), create(ada, twice)]);
       const statuses = both.map(({ status }) => status).sort();
       expect(statuses).toEqual([200, 201]);
     });
 
     it('keep two devices’ edits of different fields, and the last of the same one', async () => {
-      const body = category();
+      const body = newTag();
       await create(ada, body);
       await expectTxid(await update(ada, body.id, { name: 'Phone' }));
       await expectTxid(await update(ada, body.id, { color: 'red' }));
@@ -127,7 +125,7 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
     });
 
     it('name the transaction of an edit that changes nothing, which still syncs', async () => {
-      const body = category();
+      const body = newTag();
       await create(ada, body);
       const before = await row(ada, body.id);
       expect(await expectTxid(await update(ada, body.id, { name: body.name }))).not.toBeNull();
@@ -146,7 +144,7 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
       [{ color: 'chartreuse' }],
       [{ position: "a0' OR 1=1" }],
     ])('refuse the update %j, changing nothing', async (changes) => {
-      const body = category();
+      const body = newTag();
       await create(ada, body);
       const before = await rows();
       expect((await update(ada, body.id, changes)).status).toBe(400);
@@ -154,7 +152,7 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
     });
 
     it('delete once, and answer a delete that arrives again', async () => {
-      const body = category();
+      const body = newTag();
       await create(ada, body);
       expect(await expectTxid(await remove(ada, body.id))).not.toBeNull();
       expect(await row(ada, body.id)).toBeUndefined();
@@ -194,7 +192,7 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
 
   describe('isolation', () => {
     it('answers an id of another home as if it did not exist', async () => {
-      const body = category({ name: 'Ada’s' });
+      const body = newTag({ name: 'Ada’s' });
       await create(ada, body);
       const before = await rows();
       // Whatever the request says about whose it is, and whether the browser's cookie is Ada's.
@@ -205,8 +203,8 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
       ];
       for (const headers of claims) {
         const options = { as: bob, headers };
-        const taken = `categories/${body.id}?homeId=${ada.homeId}&userId=${ada.id}`;
-        const nobodys = `categories/${uuidv7()}`;
+        const taken = `tags/${body.id}?homeId=${ada.homeId}&userId=${ada.id}`;
+        const nobodys = `tags/${uuidv7()}`;
         for (const [method, changes] of [
           ['PATCH', { name: 'Bob’s' }],
           ['DELETE', undefined],
@@ -219,7 +217,7 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
       }
       expect(await rows()).toEqual(before);
 
-      // The same id in another home is another category, not a conflict that would show it.
+      // The same id in another home is another tag, not a conflict that would show it.
       expect(await expectTxid(await create(bob, { ...body, name: 'Bob’s' }), 201)).not.toBeNull();
       expect(await row(ada, body.id)).toMatchObject({ name: 'Ada’s' });
       await expectTxid(await update(bob, body.id, { name: 'Changed' }));
@@ -228,19 +226,16 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
     });
 
     it('refuses every write without a session, a home or the protocol', async () => {
-      const body = category();
+      const body = newTag();
       await create(ada, body);
       const adas = await fill(ada);
       const under = `trackers/${adas.tracker.id}`;
       const completion = `${under}/completions/${adas.completion.id}`;
       const writes: [string, string, unknown][] = [
-        ['POST', 'categories', category()],
-        ['PATCH', `categories/${body.id}`, { name: 'No' }],
-        ['DELETE', `categories/${body.id}`, undefined],
-        ['PATCH', 'home', { timeZone: 'UTC' }],
         ['POST', 'tags', newTag()],
-        ['PATCH', `tags/${adas.tag.id}`, { name: 'No' }],
-        ['DELETE', `tags/${adas.tag.id}`, undefined],
+        ['PATCH', `tags/${body.id}`, { name: 'No' }],
+        ['DELETE', `tags/${body.id}`, undefined],
+        ['PATCH', 'home', { timeZone: 'UTC' }],
         ['POST', 'trackers', newTracker()],
         ['PATCH', under, { deleted: true }],
         ['DELETE', under, undefined],
@@ -270,7 +265,7 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
         expect((await write({ headers: { Authorization: 'Bearer nothing' } })).status).toBe(401);
         // A user's own settings need no home.
         if (path !== 'user-settings') expect((await write({ as: homeless })).status).toBe(404);
-        const outdated = { [API_PROTOCOL_HEADER]: '2' };
+        const outdated = { [API_PROTOCOL_HEADER]: '1' };
         expect((await write({ as: ada, headers: outdated })).status).toBe(426);
       }
       expect(await everything()).toEqual(before);
@@ -373,7 +368,7 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
         source_id: 'other',
         database_id: 'other',
       });
-      const response = await request(`shapes/categories?${hostile}`, {
+      const response = await request(`shapes/tags?${hostile}`, {
         as: ada,
         headers: { Cookie: bob.cookie, 'X-User-Id': bob.id },
       });
@@ -384,9 +379,9 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
         handle: 'other-handle',
         cursor: '1',
         live: 'true',
-        table: 'categories',
-        columns: shapes.categories!.columns.join(','),
-        where: shapes.categories!.where,
+        table: 'tags',
+        columns: shapes.tags!.columns.join(','),
+        where: shapes.tags!.where,
         'params[1]': ada.id,
         secret: 'electric-secret',
       });
@@ -404,10 +399,10 @@ describe.skipIf(!testPostgres)('synced tables against Postgres', { timeout: 30_0
 
     it('reach Electric only for a session on this protocol, and for a shape there is', async () => {
       const asked = electric();
-      const path = 'shapes/categories?offset=-1';
+      const path = 'shapes/tags?offset=-1';
       expect((await request(path)).status).toBe(401);
       expect((await request(path, { headers: { Authorization: 'Bearer ' } })).status).toBe(401);
-      const outdated = { [API_PROTOCOL_HEADER]: '2' };
+      const outdated = { [API_PROTOCOL_HEADER]: '1' };
       expect((await request(path, { as: ada, headers: outdated })).status).toBe(426);
       const none = [
         'user',

@@ -3,7 +3,7 @@ import { Page } from '@/components/Page/Page';
 
 /**
  * The catalog of every tracker, for management. Until it is built, a stand-in lists them with
- * their history, deleted ones to restore, and the categories.
+ * their history, deleted ones to restore, and the tags.
  */
 export default function TrackersPage() {
   return (
