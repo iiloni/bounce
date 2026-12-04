@@ -269,13 +269,13 @@ async function check(browserType, { upstream, origin, join }) {
   const open = async () => {
     const page = await context.newPage();
     watch(page);
-    await page.goto('/');
+    await page.goto('/trackers');
     return page;
   };
   const shown = (page, text) => page.getByText(text, { exact: true }).waitFor();
   const add = async (page, name) => {
     await page.getByLabel('New tag').fill(name);
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
     await shown(page, name);
   };
   let page;
