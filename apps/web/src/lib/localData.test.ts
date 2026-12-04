@@ -73,6 +73,14 @@ describe('clearing an account’s data', () => {
     expect(localStorage.getItem('bounce-notes-draft:bob:tracker-1')).toBeNull();
     expect(localStorage.getItem('bounce-notes-draft:ada:tracker-1')).toBe('{}');
   });
+
+  it('forgets how it viewed the catalog, which names its tags', async () => {
+    localStorage.setItem('bounce-catalog-view:bob', '{}');
+    localStorage.setItem('bounce-catalog-view:ada', '{}');
+    await localData.clearLocalData('bob');
+    expect(localStorage.getItem('bounce-catalog-view:bob')).toBeNull();
+    expect(localStorage.getItem('bounce-catalog-view:ada')).toBe('{}');
+  });
 });
 
 describe('sign-outs left half done', () => {

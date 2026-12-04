@@ -41,6 +41,15 @@ it('on a card, shows a few badges with a count of the rest, without a landmark o
   expect(screen.getByText('+2')).toHaveAccessibleDescription('D, E');
 });
 
+it('on a card that asks for it, shows a badge’s path on a tap', () => {
+  const tags = [makeTag('home', 'Home'), makeTag('kitchen', 'Kitchen', 'home')];
+  render(<TrackerTags tags={tags} primaryTagId="kitchen" secondaryTagIds={[]} card interactive />, {
+    wrapper: TooltipProvider,
+  });
+  expect(screen.queryByRole('region')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Home / Kitchen' })).toHaveTextContent('Kitchen');
+});
+
 it('keeps the root’s color on a card’s flat badges', () => {
   const { container } = render(
     <TrackerTags tags={[tag]} primaryTagId={tag.id} secondaryTagIds={[]} card />,

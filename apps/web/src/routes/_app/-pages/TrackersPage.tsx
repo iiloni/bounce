@@ -1,14 +1,12 @@
-import { HomeSummary } from '@/components/HomeSummary/HomeSummary';
 import { Page } from '@/components/Page/Page';
+import { TrackerCatalog } from '@/components/TrackerCatalog/TrackerCatalog';
+import { openTrackerDetail } from '@/components/TrackerDetail/TrackerDetail';
 
-/**
- * The catalog of every tracker, for management. Until it is built, a stand-in lists them with
- * their history, deleted ones to restore, and the tags.
- */
+/** The catalog of every tracker, for management: grouped, filtered and searched. */
 export default function TrackersPage() {
   return (
-    <Page title="Trackers">
-      <HomeSummary />
+    <Page title="Trackers" wide>
+      <TrackerCatalog onSelectTracker={openTrackerDetail} />
     </Page>
   );
 }

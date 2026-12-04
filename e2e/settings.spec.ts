@@ -7,6 +7,7 @@ import {
   openTrackers,
   SYNC_TIMEOUT,
   serverRows,
+  shownRows,
   signUp,
   syncStatus,
 } from './helpers';
@@ -136,9 +137,10 @@ test('the home’s time zone changes from Settings, and the app follows', async 
       timeout: SYNC_TIMEOUT,
     })
     .toBe('Asia/Tokyo');
+  // The device has it at once, and every page's dates follow the home's.
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await openTrackers(page);
-  await expect(page.getByText('Time zone: Asia/Tokyo')).toBeVisible();
+  expect((await shownRows(page, 'homes')).map(({ timeZone }) => timeZone)).toEqual(['Asia/Tokyo']);
 });
 
 test('Show Home Freshness % is the account’s, and changes offline', async ({ page, context }) => {

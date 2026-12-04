@@ -1,0 +1,249 @@
+import { expect, type Page, test } from '@playwright/test';
+import {
+  APP_LOAD_TIMEOUT,
+  bounceTracker,
+  disconnect,
+  expectStored,
+  openTrackerDetail,
+  openTrackers,
+  settled,
+  signUp,
+  tracker,
+  trackerDetail,
+} from './helpers';
+
+/** The catalog's groups as the page shows them: each heading with the cards under it. */
+const groups = (page: Page) =>
+  page
+    .locator('section[data-group]')
+    .evaluateAll((sections) =>
+      sections.map((section) => [
+        section.querySelector('h2')?.textContent ?? '',
+        [...section.querySelectorAll('article')].map((card) => card.getAttribute('aria-label')),
+      ]),
+    );
+
+const search = (page: Page) => page.getByRole('searchbox', { name: 'Search trackers' });
+const filtersSheet = (page: Page) => page.getByRole('dialog', { name: 'Group and filter' });
+
+/** A home with a small tree of tags and trackers across it, made on the device. */
+async function seedHome(page: Page) {
+  await page.evaluate(async () => {
+    const { createTag } = await import(/* @vite-ignore */ '/src/lib/tags.ts');
+    const { createTracker } = await import(/* @vite-ignore */ '/src/lib/trackers.ts');
+    const home = createTag('Home', { color: 'teal', icon: 'house' });
+    const kitchen = createTag('Kitchen', { parentId: home });
+    const car = createTag('Car', { color: 'amber', icon: 'car' });
+    const quick = createTag('Quick');
+    const days = (every: number) => ({
+      scheduleType: 'relative' as const,
+      schedule: { every, unit: 'day' as const },
+    });
+    createTracker(
+      { ...days(30), name: 'Descale kettle', primaryTagId: kitchen, durationMinutes: 10 },
+      null,
+    );
+    createTracker({ ...days(14), name: 'Bed sheets', primaryTagId: home, energy: 'low' }, null);
+    createTracker({ ...days(90), name: 'Tyres', primaryTagId: car, priority: 'high' }, null);
+    createTracker(
+      {
+        scheduleType: 'fixed_calendar',
+        schedule: {
+          frequency: 'monthly',
+          interval: 1,
+          anchor: '2026-01-01',
+          startsOn: '2026-01-01',
+          earlyDays: null,
+          lateDays: null,
+          monthDays: [1],
+        },
+        name: 'Rent',
+        energy: 'high',
+        durationMinutes: 90,
+      },
+      null,
+      [kitchen, quick],
+    );
+  });
+}
+
+test('groups and filters the catalog, remembered over a reload and offline', async ({
+  page,
+  context,
+}) => {
+  await signUp(page);
+  await openTrackers(page);
+  await seedHome(page);
+  await expectStored(page, 'trackers', 4);
+  await expectStored(page, 'trackerTags', 2);
+  // The roots in the tree's order, and trackers by name.
+  await expect
+    .poll(() => groups(page))
+    .toEqual([
+      ['Car1', ['Tyres']],
+      ['Home2', ['Bed sheets', 'Descale kettle']],
+      ['No primary tag1', ['Rent']],
+    ]);
+  const reconnect = await disconnect(context);
+
+  await search(page).fill('KETTLE');
+  await expect.poll(() => groups(page)).toEqual([['Home1', ['Descale kettle']]]);
+  await search(page).fill('nothing like it');
+  await expect(page.getByRole('heading', { name: 'No trackers match' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show all trackers' }).click();
+  await expect(search(page)).toHaveValue('');
+
+  await page.getByRole('button', { name: 'Group and filter', exact: true }).click();
+  const sheet = filtersSheet(page);
+  await sheet.locator('label').filter({ hasText: 'Schedule type' }).click();
+  // The tag keeps its branch, as a primary or a secondary tag.
+  await sheet.getByRole('radio', { name: 'Home / Kitchen' }).check();
+  await expect
+    .poll(() => groups(page))
+    .toEqual([
+      ['Bounce timer1', ['Descale kettle']],
+      ['Fixed calendar1', ['Rent']],
+    ]);
+  await sheet.locator('label').filter({ hasText: 'Over 1 h' }).click();
+  await sheet.getByRole('button', { name: 'Done' }).click();
+  await expect(sheet).toBeHidden();
+  await expect.poll(() => groups(page)).toEqual([['Fixed calendar1', ['Rent']]]);
+  const filters = page.getByRole('list', { name: 'Filters' });
+  await expect(filters.getByRole('button', { name: 'Home / Kitchen', exact: true })).toBeVisible();
+
+  await page.reload();
+  await expect
+    .poll(() => groups(page), { timeout: APP_LOAD_TIMEOUT })
+    .toEqual([['Fixed calendar1', ['Rent']]]);
+  await filters.getByRole('button', { name: 'Remove Over 1 h' }).click();
+  await expect
+    .poll(() => groups(page))
+    .toEqual([
+      ['Bounce timer1', ['Descale kettle']],
+      ['Fixed calendar1', ['Rent']],
+    ]);
+  await filters.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(filters).toHaveCount(0);
+  await expect
+    .poll(() => groups(page))
+    .toEqual([
+      ['Bounce timer3', ['Bed sheets', 'Descale kettle', 'Tyres']],
+      ['Fixed calendar1', ['Rent']],
+    ]);
+  await reconnect();
+});
+
+test('a card bounces in one tap with Undo, shows its tags’ paths and opens its detail', async ({
+  page,
+  isMobile,
+}) => {
+  await signUp(page);
+  await openTrackers(page);
+  await expect(page.getByRole('heading', { name: 'No trackers yet' })).toBeVisible();
+  await expect(search(page)).toHaveCount(0);
+  await seedHome(page);
+
+  const card = tracker(page, 'Descale kettle');
+  await expect(card).toContainText('Not logged yet');
+  await expect(card).toContainText('10 min');
+  // A tooltip closes as the page scrolls, as reaching the card does.
+  const badge = card.getByRole('button', { name: 'Home / Kitchen' });
+  await badge.scrollIntoViewIfNeeded();
+  await settled(badge);
+  await badge.click();
+  await expect(page.getByRole('tooltip')).toHaveText('Home / Kitchen');
+  await page.keyboard.press('Escape');
+
+  await bounceTracker(page, 'Descale kettle');
+  await expect(card).toContainText('In 30d');
+  const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Bounced Descale kettle' });
+  await toast.getByRole('button', { name: 'Undo' }).click();
+  await expect(card).toContainText('Not logged yet');
+
+  // Anywhere on the card but its controls opens it, as its name does.
+  await card.getByText('Not logged yet').first().click();
+  const detail = trackerDetail(page, 'Descale kettle', isMobile);
+  await expect(detail).toBeVisible();
+  if (isMobile) {
+    await page.keyboard.press('Escape');
+    await expect(detail).toBeHidden();
+  } else {
+    await expect(card).toHaveClass(/ring-2/);
+  }
+  await openTrackerDetail(page, 'Rent');
+  await expect(trackerDetail(page, 'Rent', isMobile)).toBeVisible();
+});
+
+/** The distinct left edges of the cards of a group: one per column. */
+const columns = (page: Page) =>
+  page
+    .locator('section[data-group]')
+    .first()
+    .locator('article')
+    .evaluateAll((cards) => new Set(cards.map((card) => card.getBoundingClientRect().left)).size);
+
+const scrollsSideways = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+
+test('the gallery is one column on a phone and reflows on a desktop as the detail opens', async ({
+  page,
+  isMobile,
+}) => {
+  await signUp(page);
+  await openTrackers(page);
+  await page.evaluate(async () => {
+    const { createTracker } = await import(/* @vite-ignore */ '/src/lib/trackers.ts');
+    for (const name of ['Bins', 'Dust', 'Filters', 'Gutters', 'Mop', 'Oven']) {
+      createTracker({ name, scheduleType: 'relative', schedule: { every: 7, unit: 'day' } }, null);
+    }
+  });
+  await expect(page.getByRole('article')).toHaveCount(6);
+  if (isMobile) {
+    expect(await columns(page)).toBe(1);
+    expect(await scrollsSideways(page)).toBe(false);
+    return;
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(() => columns(page)).toBe(3);
+  await openTrackerDetail(page, 'Bins');
+  await expect(trackerDetail(page, 'Bins', false)).toBeVisible();
+  await expect.poll(() => columns(page)).toBeLessThan(3);
+  expect(await scrollsSideways(page)).toBe(false);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect.poll(() => columns(page)).toBe(1);
+  expect(await scrollsSideways(page)).toBe(false);
+});
+
+test('two hundred trackers show at once and stay quick to search and bounce', async ({ page }) => {
+  await signUp(page);
+  await openTrackers(page);
+  await page.evaluate(async () => {
+    const { createTag } = await import(/* @vite-ignore */ '/src/lib/tags.ts');
+    const { createTracker } = await import(/* @vite-ignore */ '/src/lib/trackers.ts');
+    const roots = ['Home', 'Car', 'Garden', 'Pets'].map((name) => createTag(name));
+    for (let index = 0; index < 200; index++) {
+      createTracker(
+        {
+          name: `Chore ${String(index).padStart(3, '0')}`,
+          scheduleType: 'relative',
+          schedule: { every: 7 + (index % 30), unit: 'day' },
+          primaryTagId: roots[index % roots.length],
+          energy: (['low', 'medium', 'high'] as const)[index % 3],
+          durationMinutes: 5 + (index % 90),
+        },
+        null,
+      );
+    }
+  });
+  await expect(page.getByRole('article')).toHaveCount(200, { timeout: APP_LOAD_TIMEOUT });
+
+  const started = Date.now();
+  await search(page).fill('Chore 1');
+  await expect(page.getByRole('article')).toHaveCount(100);
+  await bounceTracker(page, 'Chore 150');
+  await expect(tracker(page, 'Chore 150')).not.toContainText('Not logged yet');
+  // Generous for a busy CI machine; a catalog that redrew everything would take seconds.
+  expect(Date.now() - started).toBeLessThan(3_000);
+  await search(page).fill('');
+  await expect(page.getByRole('article')).toHaveCount(200);
+});

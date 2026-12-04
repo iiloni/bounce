@@ -72,15 +72,27 @@ cards with one-tap Bounce, an Undo toast and Add note (`lib/bounce.ts`; its word
 `lib/longPress.ts`), also with an Undo toast. Home Freshness % is hidden when the user turns off Show Home Freshness %.
 `lib/clock.ts` gives Pulse the home's date, read on a tick, when the app comes back and at the
 home's midnight. Each card shows the due-line meter (`components/DueLineMeter`, its geometry,
-motion and words in `lib/meter.ts`), which the catalog and tracker detail can use as it is. After a
+motion and words in `lib/meter.ts`), which the catalog's cards share and tracker detail can use as it is. After a
 completion that satisfies an occurrence, Pulse holds the card in place, with its new state, while
-the meter resets (`placeHeld`), then moves it on. Trackers holds a stand-in for the catalog: who is signed in, the home's time zone, and
-the plainest list that completes, undoes, deletes and restores trackers and opens their detail.
+the meter resets (`placeHeld`), then moves it on.
+
+Trackers is the catalog (`components/TrackerCatalog`, worked out by `lib/catalog.ts`): every
+tracker once, grouped by its primary tag's root (those without one under No primary tag), Schedule
+Type or Priority, filtered by a tag's whole subtree, primary or secondary, by Energy and by
+Duration bands from Group and filter (`CatalogFilters`, with the active filters to take off
+above the gallery), and searched by name. The grouping and filters are kept per account on the
+device and cleared with its data. Each group is a gallery of Catch's warm cards (`CatalogCard`):
+one column on a phone, two or three as the page's width allows, by container queries, so it
+reflows when the detail opens beside. A card has the name, the status and the due-line meter, the
+schedule and last date, its tags, duration and energy, one-tap Bounce with its Undo toast, and a
+menu with Log past date, Details and Delete; a tap on the card opens its detail. Deleted trackers
+are in a collapsed Deleted section, to open or restore. There is no multi-select or permanent
+removal yet.
 
 The tag UI is Throw's (its `docs/tags.md`): `TagTree`, a searchable, collapsible tree with ancestry
 guides whose collapsed branches the device remembers (`useCollapsedTags`); `TagBadge`, a tag's name
 with its root's color and icon and its path on hover, focus or a tap; `TrackerTags`, a tracker's
-tags with its primary first, which tracker detail shows; `ColorTagPicker`, the primary tag by its
+tags with its primary first, which tracker detail and the catalog's cards show; `ColorTagPicker`, the primary tag by its
 root's color swatch and then its children; and `TagPicker`, the secondary tags as checkboxes in
 the tree. Settings › Tags, under Home, has the tags (`TagManager`): create, rename, color and icon a root
 (`TagEditor` in `TagForm`, with `ColorPicker`), move under another tag, order siblings (`moveTag`,

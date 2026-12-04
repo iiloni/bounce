@@ -1,0 +1,92 @@
+import { trackerState } from '@bounce/shared';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { makeTag } from '@/test/tags';
+import { completion, monthlyTracker, relativeTracker } from '@/test/trackers';
+import { CatalogCard, type CatalogCardProps } from './CatalogCard';
+
+const TODAY = '2026-12-03';
+const tags = [
+  makeTag('home', 'Home', null, { color: 'teal' }),
+  makeTag('kitchen', 'Kitchen', 'home'),
+  makeTag('quick', 'Quick'),
+];
+
+function show(changes: Partial<CatalogCardProps> = {}) {
+  const tracker =
+    changes.tracker ??
+    relativeTracker('Bed sheets', 14, {
+      primaryTagId: 'kitchen',
+      durationMinutes: 20,
+      energy: 'low',
+    });
+  const props: CatalogCardProps = {
+    tracker,
+    state: trackerState(tracker, [completion(tracker.id, '2026-11-16')], TODAY),
+    tagIds: ['quick'],
+    tags,
+    today: TODAY,
+    onBounce: vi.fn(),
+    onOpen: vi.fn(),
+    onLogPast: vi.fn(),
+    onDelete: vi.fn(),
+    ...changes,
+  };
+  render(<CatalogCard {...props} />, { wrapper: TooltipProvider });
+  return { ...props, card: screen.getByRole('article', { name: tracker.name }) };
+}
+
+it('shows the status, meter, schedule, tags and effort of a tracker', () => {
+  const { card } = show();
+  expect(within(card).getByRole('heading', { level: 3 })).toHaveTextContent('Bed sheets');
+  expect(card).toHaveTextContent('3d overdue');
+  expect(card).toHaveTextContent('17d / 14d · Last Nov 16');
+  expect(card.querySelector('[data-meter]')).not.toBeNull();
+  // The primary first, by its own name; its path on a tap.
+  expect(within(card).getByRole('button', { name: 'Home / Kitchen' })).toHaveTextContent('Kitchen');
+  expect(within(card).getByRole('button', { name: 'Quick' })).toBeInTheDocument();
+  const effort = within(card).getByRole('list', { name: 'Effort' });
+  expect(within(effort).getByText('Takes 20 min')).toHaveClass('sr-only');
+  expect(within(effort).getByText('Low energy')).toHaveClass('sr-only');
+});
+
+it('leaves effort out when a tracker has none, and says when an earlier date was missed', () => {
+  const tracker = monthlyTracker('Rent', [1], '2026-10-01');
+  const { card } = show({
+    tracker,
+    state: trackerState(tracker, [completion(tracker.id, '2026-10-01', '2026-10-01')], TODAY),
+    tagIds: [],
+  });
+  expect(within(card).queryByRole('list', { name: 'Effort' })).toBeNull();
+  expect(card).toHaveTextContent('2d overdue');
+  expect(within(card).getByText('Missed Nov 1')).toBeInTheDocument();
+});
+
+it('bounces in one tap, opens from its name or the card, and leaves the rest to its menu', () => {
+  const { card, tracker, onBounce, onOpen } = show();
+  fireEvent.click(within(card).getByRole('button', { name: 'Bounce Bed sheets' }));
+  expect(onBounce).toHaveBeenCalledWith(tracker);
+  expect(onOpen).not.toHaveBeenCalled();
+
+  fireEvent.click(within(card).getByRole('button', { name: 'Bed sheets' }));
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(card).getByText('3d overdue'));
+  expect(onOpen).toHaveBeenCalledTimes(2);
+  expect(onOpen).toHaveBeenLastCalledWith(tracker.id);
+  // A tag shows its path rather than opening the card.
+  fireEvent.click(within(card).getByRole('button', { name: 'Home / Kitchen' }));
+  expect(onOpen).toHaveBeenCalledTimes(2);
+});
+
+it('offers Log past date, Details and Delete from its menu', async () => {
+  const { card, tracker, onLogPast, onDelete } = show();
+  const menu = within(card).getByRole('button', { name: 'More for Bed sheets' });
+  fireEvent.pointerDown(menu, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Log past date' }));
+  expect(onLogPast).toHaveBeenCalledWith(tracker);
+  fireEvent.pointerDown(menu, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+  expect(await screen.findByRole('menuitem', { name: 'Details' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+  expect(onDelete).toHaveBeenCalledWith(tracker);
+});
