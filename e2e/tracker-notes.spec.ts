@@ -51,7 +51,7 @@ test('notes are written offline with formatting, links and a checklist, kept ove
   // Meanwhile another device renames it, which the notes saved here must leave alone.
   const [row] = await serverRows(page.request, account, 'trackers');
   const renamed = await page.request.patch(`/api/trackers/${String(row?.id)}`, {
-    headers: { ...account.headers, 'X-Bounce-Protocol': '1' },
+    headers: account.headers,
     data: { name: 'Water filter, kitchen' },
   });
   expect(renamed.ok()).toBe(true);
@@ -151,7 +151,7 @@ test('notes from another device show in the preview, blocks the editor lacks as 
   const editorLoads = watchEditorLoad(page);
 
   const response = await page.request.patch(`/api/trackers/${id}`, {
-    headers: { ...account.headers, 'X-Bounce-Protocol': '1' },
+    headers: account.headers,
     data: {
       notes: [
         { type: 'paragraph', content: [{ type: 'text', text: 'Battery 9V', styles: {} }] },
