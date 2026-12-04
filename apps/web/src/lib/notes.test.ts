@@ -90,6 +90,16 @@ describe('notes as blocks', () => {
     expect(notesBlocks(42)).toEqual([]);
   });
 
+  it('keep every block of a long document, which saving writes back whole', () => {
+    const long = Array.from({ length: 2500 }, (_, index) => ({
+      type: 'paragraph',
+      content: [text(`Line ${index}`)],
+    }));
+    const read = notesBlocks(long);
+    expect(read).toHaveLength(2500);
+    expect(read.at(-1)?.content).toEqual([text('Line 2499')]);
+  });
+
   it('are something only with text', () => {
     expect(hasNotes(null)).toBe(false);
     expect(hasNotes([{ type: 'paragraph', content: [] }, { type: 'checkListItem' }])).toBe(false);

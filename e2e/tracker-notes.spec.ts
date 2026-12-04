@@ -48,6 +48,13 @@ test('notes are written offline with formatting, links and a checklist, kept ove
   expect(editorLoads).toEqual([]);
 
   const reconnect = await disconnect(context);
+  // Meanwhile another device renames it, which the notes saved here must leave alone.
+  const [row] = await serverRows(page.request, account, 'trackers');
+  const renamed = await page.request.patch(`/api/trackers/${String(row?.id)}`, {
+    headers: { ...account.headers, 'X-Bounce-Protocol': '1' },
+    data: { name: 'Water filter, kitchen' },
+  });
+  expect(renamed.ok()).toBe(true);
   const updates: unknown[] = [];
   context.on('request', (request) => {
     if (
@@ -123,6 +130,7 @@ test('notes are written offline with formatting, links and a checklist, kept ove
   );
   await expect(async () => {
     const [row] = await serverRows(page.request, account, 'trackers');
+    expect(row?.name).toBe('Water filter, kitchen');
     const text = JSON.stringify(row?.notes);
     expect(text).toContain('"type":"heading"');
     expect(text).toContain('"bold":true');

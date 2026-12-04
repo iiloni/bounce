@@ -131,6 +131,38 @@ describe('TrackerNotes', () => {
     expect(screen.getByRole('textbox')).toBeInTheDocument();
   });
 
+  it('keeps the draft and says so when saving as the tracker closes fails', () => {
+    vi.useFakeTimers();
+    mocks.saveNotes.mockImplementationOnce(() => {
+      throw new Error('This account is signing out.');
+    });
+    const { unmount } = render(<TrackerNotes tracker={tracker()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add notes' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Kept' } });
+    unmount();
+    act(() => vi.runAllTimers());
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      'Could not save the notes. They are kept on this device.',
+    );
+    expect(readNoteDraft('tracker-1')).toMatchObject({ document: [paragraph('Kept')] });
+  });
+
+  it('says another device changed the notes even when the device could not keep a draft', () => {
+    const { rerender } = render(<TrackerNotes tracker={tracker()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add notes' }));
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Full', 'QuotaExceededError');
+    });
+    try {
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Mine' } });
+      expect(screen.getByRole('alert')).toHaveTextContent('could not keep a draft');
+      rerender(<TrackerNotes tracker={tracker({ notes: [paragraph('Theirs')] })} />);
+      expect(screen.getByRole('status')).toHaveTextContent('changed on another device');
+    } finally {
+      full.mockRestore();
+    }
+  });
+
   it('leaves the editor on Escape without closing the pane around it', () => {
     const outside = vi.fn();
     render(

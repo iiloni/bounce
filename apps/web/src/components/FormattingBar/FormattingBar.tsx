@@ -119,8 +119,11 @@ export function FormattingBar({
     haptics.selection();
     if ('style' in tool) controls.toggleStyle(tool.style);
     else if ('block' in tool) controls.toggleBlock(tool.block);
-    else if (tool.action === 'link') setLinking((open) => !open);
-    else controls[tool.action]();
+    else if (tool.action === 'link') {
+      // Closing it takes away the field that had the focus, and with it a phone's keyboard.
+      if (linking) controls.focus();
+      setLinking(!linking);
+    } else controls[tool.action]();
   }
 
   return (

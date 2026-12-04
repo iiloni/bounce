@@ -57,7 +57,8 @@ export function TrackerNotes({ tracker }: { tracker: Tracker }) {
   /** A draft the device would not store, saved as it closes all the same. */
   const unstored = useRef<NoteDraft | null>(null);
   const editable = tracker.deletedAt === null;
-  const changedElsewhere = editing && draft !== null && !sameNotes(draft.base, tracker.notes);
+  const current = unstored.current ?? draft;
+  const changedElsewhere = editing && current !== null && !sameNotes(current.base, tracker.notes);
 
   // Leaving the tracker saves what was typed, as Throw's descriptions do. A tick later, so that
   // React remounting it in development does not save a draft it has just restored.

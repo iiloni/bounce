@@ -59,8 +59,8 @@ edited in Throw's BlockNote editor narrowed to text (`DescriptionEditor`: headin
 lists, checklists, bold, italic, underline, strikethrough and links; no code blocks, so no Shiki),
 whose chunk `LazyDescriptionEditor` loads only once editing starts, with `FormattingBar` above it.
 `lib/notes.ts` reads any stored notes, plain text and unknown blocks included, into what both
-draw. Each change is a draft on the device (`lib/noteDrafts.ts`) until Done or closing the tracker
-saves the notes alone (`saveNotes`); a draft left by a reload opens again. The build fails if a
+draw. Each change is a draft on the device (`lib/noteDrafts.ts`) until Done, Escape or closing the
+tracker saves the notes alone (`saveNotes`); a draft left by a reload opens again. The build fails if a
 file outgrows what the service worker precaches (`vite.config.ts`), so notes edit offline. Its history (`CompletionHistory`) is a month calendar of the
 days done and a log of each entry with its target, drift in words and note. Log past date and an
 entry's correction share one sheet (`CompletionSheet`): a date, an optional time of day and a note,

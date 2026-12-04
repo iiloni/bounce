@@ -107,4 +107,14 @@ describe('FormattingBar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     expect(controls.removeLink).toHaveBeenCalledOnce();
   });
+
+  it('hands the editor its focus back when Link closes the field', () => {
+    const controls = fakeControls();
+    render(<FormattingBar controls={controls} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    expect(controls.focus).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    expect(screen.queryByRole('textbox', { name: 'Link address' })).toBeNull();
+    expect(controls.focus).toHaveBeenCalledOnce();
+  });
 });

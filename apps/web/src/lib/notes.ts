@@ -41,9 +41,6 @@ type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** A long document still opens quickly; nobody keeps this much reference text on a chore. */
-const MAX_BLOCKS = 2000;
-
 function styles(value: unknown): NoteText['styles'] {
   if (!isObject(value)) return {};
   return Object.fromEntries(
@@ -83,27 +80,24 @@ function tableRows(content: unknown): NoteInline[][] {
   );
 }
 
-function blocks(value: unknown, budget: { left: number }): NoteBlock[] {
+function blocks(value: unknown): NoteBlock[] {
   if (!Array.isArray(value)) return [];
   const result: NoteBlock[] = [];
   for (const row of value) {
-    if (budget.left <= 0) break;
     if (!isObject(row)) continue;
-    const children = blocks(row.children, budget);
+    const children = blocks(row.children);
     const id = typeof row.id === 'string' && row.id ? row.id : undefined;
     const props = isObject(row.props) ? row.props : {};
     const type = typeof row.type === 'string' ? row.type : 'paragraph';
     if (type === 'table') {
       for (const content of tableRows(row.content)) {
         if (content.length === 0) continue;
-        budget.left -= 1;
         result.push({ type: 'paragraph', props: {}, content, children: [] });
       }
       result.push(...children);
       continue;
     }
     const content = inline(row.content);
-    budget.left -= 1;
     if (BLOCK_TYPES.has(type)) {
       const block: NoteBlock = {
         ...(id && { id }),
@@ -137,7 +131,8 @@ export function notesBlocks(notes: unknown): NoteBlock[] {
       .split('\n')
       .map((line) => ({ type: 'paragraph', props: {}, content: texts(line), children: [] }));
   }
-  return blocks(notes, { left: MAX_BLOCKS });
+  // Every block is kept, however long: saving writes the whole document back.
+  return blocks(notes);
 }
 
 function hasText(block: NoteBlock): boolean {
