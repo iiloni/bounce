@@ -66,6 +66,7 @@ const {
   removeTracker,
   rescheduleTracker,
   restoreTracker,
+  saveNotes,
   updateTracker,
 } = await import('./trackers');
 
@@ -166,6 +167,25 @@ describe('an edit of a tracker', () => {
       { type: 'update', key: id, changes: { name: 'Sheets', energy: 'low' } },
     ]);
     expect(Object.keys(mocks.writes[1]![0]!.changes)).toEqual(['name', 'energy']);
+  });
+
+  it('saves its notes on their own, as nothing when they have no text, or writes nothing', () => {
+    const id = createTracker({ ...days, name: 'Filter' }, null);
+    const notes = [{ type: 'paragraph', content: [{ type: 'text', text: 'MERV 13', styles: {} }] }];
+    expect(saveNotes(id, notes)).toBe(true);
+    expect(mocks.writes[1]).toEqual([
+      { collection: 'trackers', type: 'update', key: id, changes: { notes } },
+    ]);
+    // The same document, its fields in Postgres's order.
+    const reordered = [
+      { content: [{ styles: {}, text: 'MERV 13', type: 'text' }], type: 'paragraph' },
+    ];
+    expect(saveNotes(id, reordered)).toBe(false);
+    expect(saveNotes(id, [{ type: 'paragraph', content: [] }])).toBe(true);
+    expect(trackersCollection.get(id)!.notes).toBeNull();
+    expect(saveNotes(id, [])).toBe(false);
+    expect(saveNotes('gone', notes)).toBe(false);
+    expect(mocks.writes).toHaveLength(3);
   });
 
   it('of its rule is tracked from today, and of its windows from where it was', () => {

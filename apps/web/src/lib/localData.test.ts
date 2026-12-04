@@ -65,6 +65,14 @@ describe('clearing an account’s data', () => {
     expect(localStorage.getItem('bounce-push:bob')).toBeNull();
     expect(localStorage.getItem('bounce-push:ada')).toBe('true');
   });
+
+  it('forgets its notes drafts, and only its own', async () => {
+    localStorage.setItem('bounce-notes-draft:bob:tracker-1', '{}');
+    localStorage.setItem('bounce-notes-draft:ada:tracker-1', '{}');
+    await localData.clearLocalData('bob');
+    expect(localStorage.getItem('bounce-notes-draft:bob:tracker-1')).toBeNull();
+    expect(localStorage.getItem('bounce-notes-draft:ada:tracker-1')).toBe('{}');
+  });
 });
 
 describe('sign-outs left half done', () => {
