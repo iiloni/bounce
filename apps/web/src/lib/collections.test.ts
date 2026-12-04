@@ -690,9 +690,9 @@ describe('a write', () => {
     ignore(create('1', 'Kitchen'));
     await vi.waitFor(() => expect(sent()).toHaveLength(1));
     expect(closing()).toBe(true);
-    finish(done);
+    finish({ txid: 7 });
     await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
-    await vi.waitFor(() => expect(closing()).toBe(false));
+    expect(closing()).toBe(false);
   });
 
   it.each([

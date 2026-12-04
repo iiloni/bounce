@@ -315,6 +315,9 @@ const writers: Record<keyof typeof writableCollections, Writer> = {
 /** How long to wait for Electric to stream a write back before letting it settle anyway. */
 const SYNC_WAIT_MS = 30_000;
 
+/** Writes that would be lost with the page: nothing has stored them yet. */
+const unstoredWrites = new Set<string>();
+
 /**
  * Sends one queued transaction to the API, then waits until Electric streams it back so the
  * optimistic state hands over to synced rows without flicker. The outbox retries whatever
@@ -340,6 +343,7 @@ async function pushWrites({ transaction }: Parameters<OfflineConfig['mutationFns
     throw classified;
   }
   updateSyncStatus({ offline: false, signedOut: false });
+  unstoredWrites.delete(transaction.id);
   settlePendingWrite(transaction.id);
   // Now rather than once it streams back: a page that closed in between would send it again at
   // its next start, over anything newer. The outbox removes it once more after this.
@@ -515,9 +519,6 @@ function createWrite(metadata: { deleteTagBranch?: string }) {
     executor,
   );
 }
-
-/** Writes that would be lost with the page: nothing has stored them yet. */
-const unstoredWrites = new Set<string>();
 
 /**
  * Applies the changes `mutate` makes to the collections optimistically and queues them for

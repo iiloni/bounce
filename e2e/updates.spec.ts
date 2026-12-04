@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
 import { addTag, signUp, syncStatus, tag } from './helpers';
 
 const current = '00000000-0000-4000-8000-000000000001';
@@ -48,7 +49,10 @@ test('a web update is offered for a build that differs, and waits after Later', 
 
 test('an update the server requires says so, and work goes on without it', async ({ page }) => {
   await signUp(page);
-  await page.route('**/api/compatibility', (route) => route.fulfill({ json: { min: 2, max: 2 } }));
+  const nextVersion = API_PROTOCOL_VERSION + 1;
+  await page.route('**/api/compatibility', (route) =>
+    route.fulfill({ json: { min: nextVersion, max: nextVersion } }),
+  );
   await check(page);
   const notice = page.getByRole('alert').filter({ hasText: 'older than the Bounce server' });
   await expect(notice).toBeVisible();

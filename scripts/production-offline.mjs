@@ -10,8 +10,9 @@ import { constants, createSecureServer } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { chromium, firefox } from '@playwright/test';
+import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
 
-const PROTOCOL = { 'X-Bounce-Protocol': '2' };
+const PROTOCOL = { [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION) };
 
 /** A certificate for localhost, and the fingerprint by which Chromium takes it. */
 function selfSigned() {
@@ -353,7 +354,7 @@ async function check(browserType, { upstream, origin, join }) {
     await until('a write made before the update', async () => (await names()).includes('Cellar'));
 
     // A server this build cannot speak to: nothing is sent, shown as such and lost.
-    proxy.protocol = { min: 2, max: 2 };
+    proxy.protocol = { min: API_PROTOCOL_VERSION + 1, max: API_PROTOCOL_VERSION + 1 };
     await page.reload();
     await page.getByRole('alert').getByText('This page is older than the Bounce server').waitFor();
     await add(page, 'Shed');
