@@ -33,6 +33,7 @@ describe('pageTransition', () => {
       'forward',
     ]);
     expect(pageTransition(at('/settings/home'), at('/settings/appearance'))).toEqual(['back']);
+    expect(pageTransition(at('/settings/home'), at('/settings/tags'))).toEqual(['forward']);
   });
 
   it('keeps a desktop’s list of settings pages still, changing only the page beside it', () => {

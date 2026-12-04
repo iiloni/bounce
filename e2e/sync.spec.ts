@@ -10,7 +10,7 @@ import {
   expectTags,
   newSession,
   openHomeOf,
-  openTrackers,
+  openTags,
   renameTag,
   SYNC_TIMEOUT,
   shapeRows,
@@ -73,7 +73,7 @@ test('a change is the device’s to keep before it is on screen', async ({ page,
   await page.close();
 
   const next = await context.newPage();
-  await next.goto('/trackers');
+  await next.goto('/settings/tags');
   await expect(tag(next, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await reconnect();
   await expectTags(next, account, ['Kitchen']);
@@ -129,15 +129,17 @@ test('a write whose answer was lost is sent again, and lands once', async ({ pag
   await deleteTag(page, 'Garden');
   await expectTags(page, account, ['Pantry']);
   await expect(syncStatus(page)).toHaveCount(0);
-  expect(writes.map(({ what }) => what)).toEqual([
-    'POST Kitchen',
-    'POST Kitchen',
-    'POST Garden',
-    'PATCH Pantry',
-    'PATCH Pantry',
-    'DELETE',
-    'DELETE',
-  ]);
+  await expect
+    .poll(() => writes.map(({ what }) => what), { timeout: SYNC_TIMEOUT })
+    .toEqual([
+      'POST Kitchen',
+      'POST Kitchen',
+      'POST Garden',
+      'PATCH Pantry',
+      'PATCH Pantry',
+      'DELETE',
+      'DELETE',
+    ]);
   await expect(tag(page, 'Pantry')).toHaveCount(1);
   await expect(tag(page, 'Garden')).toHaveCount(0);
 });
@@ -178,6 +180,8 @@ test('a connection that drops under an open page resumes without a reload', asyn
 }) => {
   const account = await signUp(page);
   await expectStored(page, 'homes', 1);
+  // The development server has no service worker to load a page's code offline.
+  await openTags(page);
   await context.setOffline(true);
   await expect(syncStatus(page)).toHaveText('Offline');
   await addTag(page, 'Kitchen');
@@ -190,7 +194,7 @@ test('a connection that drops under an open page resumes without a reload', asyn
 
 test('rows keep arriving after something else answered for the server', async ({ page }) => {
   const account = await signUp(page);
-  await openTrackers(page);
+  await openTags(page);
   let answered = 0;
   // What a proxy in front of it says during a deploy, and then a captive portal.
   await page.route('**/api/shapes/**', async (route) => {
@@ -324,7 +328,7 @@ test('two devices editing one tag keep both fields, and the last edit of the sam
 
   const other = await browser.newContext({ storageState: await page.context().storageState() });
   const tablet = await other.newPage();
-  await tablet.goto('/trackers');
+  await tablet.goto('/settings/tags');
   await expect(tag(tablet, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
 
   // The first device renames it offline. Meanwhile the other gives it a color and a name.

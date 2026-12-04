@@ -174,7 +174,13 @@ export function iconName(icon: string) {
 }
 
 /** A tag's icon. One this app does not know, from a newer one, shows as a tag. */
-export function TagIcon({ name, className }: { name: string | null; className?: string }) {
-  const Icon = (name !== null && Object.hasOwn(icons, name) && icons[name as TagIconName]) || Tag;
+export function TagIcon({
+  name,
+  className,
+}: {
+  name: string | null | undefined;
+  className?: string;
+}) {
+  const Icon = (name != null && Object.hasOwn(icons, name) && icons[name as TagIconName]) || Tag;
   return <Icon className={className} aria-hidden />;
 }

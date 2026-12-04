@@ -346,6 +346,7 @@ test('primary and secondary tags of trackers are set offline, and are cleared wh
   await deleteTag(page, 'Bedroom');
   await expectSynced(page, account);
   expect(await rows()).toMatchObject({ hasPrimary: [false, false] });
+  await openTrackers(page);
   await page.getByRole('button', { name: 'Restore Gutters' }).click();
   await expectSynced(page, account);
 });

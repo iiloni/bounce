@@ -12,7 +12,6 @@ const launch = vi.hoisted(() => ({ localRows: true, ready: vi.fn() }));
 vi.mock('@/lib/launchScreen', () => ({ useLaunchScreenReady: launch.ready }));
 vi.mock('@/lib/localRows', () => ({ useLocalRowsReady: () => launch.localRows }));
 vi.mock('@/lib/collections', () => ({ useHome: () => collections }));
-vi.mock('@/components/TagList/TagList', () => ({ TagList: () => null }));
 vi.mock('@/components/TrackerList/TrackerList', () => ({
   TrackerList: ({ zone }: { zone: string }) => <p>Trackers in {zone}</p>,
 }));

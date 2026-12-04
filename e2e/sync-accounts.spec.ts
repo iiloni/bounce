@@ -12,8 +12,9 @@ import {
   newSession,
   openAccounts,
   openHomeOf,
-  openTrackers,
+  openTags,
   SYNC_TIMEOUT,
+  saveTagForm,
   signIn,
   signOutAccount,
   signUp,
@@ -21,6 +22,7 @@ import {
   syncStatus,
   type TestAccount,
   tag,
+  tagsSection,
   watchWrites,
 } from './helpers';
 
@@ -166,7 +168,7 @@ test('signing out warns about unsent changes, then deletes them and the accountâ
   );
   await confirm.getByRole('button', { name: 'Cancel' }).click();
   await expect(confirm).toHaveCount(0);
-  await page.goto('/trackers');
+  await page.goto('/settings/tags');
   await expect(tag(page, 'Unsent')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
 
   await page.goto('/settings/account');
@@ -243,6 +245,7 @@ test('signing out another account deletes its queue and leaves the one showing a
   await addTag(page, 'Second unsent');
   await signOutAccount(page, first);
   expect(await keptFor(page, first)).toEqual([]);
+  await openTags(page);
   await expect(tag(page, 'Second unsent')).toBeVisible();
 
   await reconnect();
@@ -261,10 +264,10 @@ test('a page still open takes no writes for an account that is signing out', asy
     localStorage.setItem(`bounce-account-removed:${id}`, 'true');
   }, account.user.id);
   const writes = watchWrites(context);
-  await openTrackers(page);
-  await page.getByLabel('New tag').fill('Too late');
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(page.getByText('This account is signing out.')).toBeVisible();
+  await openTags(page);
+  await tagsSection(page).getByRole('button', { name: 'New tag', exact: true }).click();
+  await saveTagForm(page, 'New tag', 'Too late');
+  await expect(page.getByText(/This account is signing out\./).first()).toBeVisible();
   await expect(tag(page, 'Too late')).toHaveCount(0);
   expect(writes).toEqual([]);
 });

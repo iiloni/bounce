@@ -218,6 +218,21 @@
   }
 }
 
+/* A tag's chip, Throw's: glass, or its root's tint where it has a color. */
+@utility glass-badge {
+  background-color: var(--badge-glass, var(--glass));
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    0 1px 2px color-mix(in oklab, var(--glass-shadow) 50%, transparent);
+
+  @media (prefers-reduced-transparency: reduce) {
+    background-color: var(--badge-solid, var(--popover));
+    backdrop-filter: none;
+  }
+}
+
 /*
  * The chosen one among a setting's options, Catch's: glass, so the brand color is left to the
  * action that saves. The ring is drawn inside so a chosen option is the same size as the others.

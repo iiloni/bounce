@@ -19,9 +19,9 @@ bearer tokens, registration (`open` or `closed`), invite links, user administrat
 gate and the hidden home: signup makes the account, its `homes` row and its membership in one
 transaction (`auth.ts`). The web app has sign-in and sign-up, several accounts per device at
 `/u/<n>` with the switcher, and Settings (`SettingsLayout`): Account, Appearance (the device's
-theme, `lib/theme.ts`, and Show Home Freshness %), Home (its time zone, `TimeZonePicker`) and the
-admin's Users. A desktop lists the pages beside the open one; a phone's dock picks between them
-(`SettingsTabPicker`).
+theme, `lib/theme.ts`, and Show Home Freshness %), Home (its time zone, `TimeZonePicker`), Tags
+(the home's tags) and the admin's Users. A desktop lists the pages beside the open one; a phone's dock
+picks between them (`SettingsTabPicker`).
 
 Seven collections sync: `homes`, whose time zone can be edited, hierarchical `tags`, `trackers`,
 `trackerTags`, `completions`, and each user's own `reminders` and `userSettings`. A user has no
@@ -75,9 +75,17 @@ home's midnight. Each card shows the due-line meter (`components/DueLineMeter`, 
 motion and words in `lib/meter.ts`), which the catalog and tracker detail can use as it is. After a
 completion that satisfies an occurrence, Pulse holds the card in place, with its new state, while
 the meter resets (`placeHeld`), then moves it on. Trackers holds a stand-in for the catalog: who is signed in, the home's time zone, and
-the plainest lists that complete, undo, delete and restore trackers, open their detail, and add,
-rename and delete tags. Both pickers select from the same tree. Tree moves, root appearance,
-sibling ordering and branch deletion have operations in `lib/tags.ts`.
+the plainest list that completes, undoes, deletes and restores trackers and opens their detail.
+
+The tag UI is Throw's (its `docs/tags.md`): `TagTree`, a searchable, collapsible tree with ancestry
+guides whose collapsed branches the device remembers (`useCollapsedTags`); `TagBadge`, a tag's name
+with its root's color and icon and its path on hover, focus or a tap; `TrackerTags`, a tracker's
+tags with its primary first, which tracker detail shows; `ColorTagPicker`, the primary tag by its
+root's color swatch and then its children; and `TagPicker`, the secondary tags as checkboxes in
+the tree. Settings › Tags, under Home, has the tags (`TagManager`): create, rename, color and icon a root
+(`TagEditor` in `TagForm`, with `ColorPicker`), move under another tag, order siblings (`moveTag`,
+`lib/tagTree.ts`) and delete a branch after a confirmation that counts the trackers it affects.
+The tracker form's pickers make a tag in place (`NewTag`). Every change is a write in `lib/tags.ts`.
 Insights (`components/Insights`, worked out by `lib/insights.ts`
 with the engine's `driftRanking` and `completionRhythm`) has Drift, the trackers by average
 lateness with the completions behind each, which open their detail (`DriftList`), and Completion

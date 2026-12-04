@@ -47,12 +47,15 @@ export async function createAccount(request: APIRequestContext, timeZone = 'UTC'
 
 export type TestAccount = Awaited<ReturnType<typeof createAccount>>;
 
-/**
- * Opens Trackers, where a stand-in for the catalog says whose home it is, and lists its trackers
- * with their history and its tags.
- */
+/** Opens Trackers, where a stand-in for the catalog lists the home's trackers with their history. */
 export async function openTrackers(page: Page) {
   if (new URL(page.url()).pathname.endsWith('/trackers')) return;
+  // Settings is a page of its own, without the dock: Back leaves it in one step.
+  if (new URL(page.url()).pathname.includes('/settings/')) {
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(page).not.toHaveURL(/\/settings\//);
+    if (new URL(page.url()).pathname.endsWith('/trackers')) return;
+  }
   await page
     .getByRole('navigation', { name: 'Main' })
     .getByRole('link', { name: 'Trackers', exact: true })
@@ -73,12 +76,35 @@ export async function expectHomeOf(page: Page, account: TestAccount) {
     .toEqual([account.timeZone]);
 }
 
-/** The page is the account's, opened at Trackers, whose stand-in says whose home it is. */
+/** Opens a page of Settings by its name in the list, from wherever the page is, without a reload. */
+async function openSettingsPage(page: Page, name: string, path: string) {
+  if (new URL(page.url()).pathname.endsWith(path)) return;
+  if (!new URL(page.url()).pathname.includes('/settings/')) {
+    await page.getByRole('link', { name: 'Settings' }).click({ timeout: APP_LOAD_TIMEOUT });
+    await expect(page).toHaveURL(/\/settings\//);
+  }
+  const pages = page.getByRole('navigation', { name: 'Settings pages' });
+  if (test.info().project.use.isMobile) {
+    await page.getByRole('button', { name: /^Settings page: / }).click();
+    await pages.getByRole('button', { name, exact: true }).click();
+  } else {
+    await pages.getByRole('link', { name, exact: true }).click();
+  }
+  await expect(page).toHaveURL(new RegExp(`${path}$`));
+}
+
+/** Opens Settings › Tags, the home's tags, from wherever the page is and without a reload. */
+export async function openTags(page: Page) {
+  await openSettingsPage(page, 'Tags', '/settings/tags');
+  await expect(tagsSection(page)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+}
+
+/** The page is the account's: Settings › Home shows its time zone, and then its tags are open. */
 export async function openHomeOf(page: Page, account: TestAccount) {
   await expectHomeOf(page, account);
-  await openTrackers(page);
-  await expect(page.getByText(`Signed in as ${account.email}`)).toBeVisible();
-  await expect(page.getByText(`Time zone: ${account.timeZone}`)).toBeVisible();
+  await openSettingsPage(page, 'Home', '/settings/home');
+  await expect(page.getByText(account.timeZone.replaceAll('_', ' ')).first()).toBeVisible();
+  await openTags(page);
 }
 
 /**
@@ -153,26 +179,43 @@ export async function expectTags(page: Page, account: TestAccount, names: string
     .toEqual([...names].sort());
 }
 
-export const tag = (page: Page, name: string) => page.getByText(name, { exact: true });
+/** Settings › Tags' list of the home's tags. */
+export const tagsSection = (page: Page) => page.getByRole('region', { name: 'Tags', exact: true });
+
+/** A tag in Settings › Tags, which must be open (`openTags`) for its absence to mean anything. */
+export const tag = (page: Page, name: string) => tagsSection(page).getByText(name, { exact: true });
+
+/** The open sheet or dialog of tag management, by its title. */
+export const tagSheet = (page: Page, title: string) => page.getByRole('dialog', { name: title });
+
+/** Fills the open tag form and saves it. */
+export async function saveTagForm(page: Page, title: string, name: string) {
+  const form = tagSheet(page, title);
+  await form.getByLabel('Name', { exact: true }).fill(name);
+  await form.getByRole('button', { name: 'Save tag', exact: true }).click();
+}
 
 export async function addTag(page: Page, name: string) {
-  await openTrackers(page);
-  await page.getByLabel('New tag').fill(name);
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await openTags(page);
+  await tagsSection(page).getByRole('button', { name: 'New tag', exact: true }).click();
+  await saveTagForm(page, 'New tag', name);
+  await expect(tagSheet(page, 'New tag')).toHaveCount(0);
   await expect(tag(page, name)).toBeVisible();
 }
 
 export async function renameTag(page: Page, name: string, next: string) {
-  await openTrackers(page);
-  await page.getByRole('button', { name: `Rename ${name}`, exact: true }).click();
-  await page.getByLabel(`Name of ${name}`, { exact: true }).fill(next);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await openTags(page);
+  await page.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
+  await saveTagForm(page, 'Edit tag', next);
   await expect(tag(page, next)).toBeVisible();
 }
 
+/** Deletes a tag and its branch through its menu and the confirmation. */
 export async function deleteTag(page: Page, name: string) {
-  await openTrackers(page);
-  await page.getByRole('button', { name: `Delete ${name}`, exact: true }).click();
+  await openTags(page);
+  await page.getByRole('button', { name: `More for ${name}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await tagSheet(page, `Delete ${name}?`).getByRole('button', { name: 'Delete tag' }).click();
   await expect(tag(page, name)).toHaveCount(0);
 }
 
