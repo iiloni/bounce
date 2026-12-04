@@ -369,7 +369,13 @@ test('an offline branch delete replays against the current tree', async ({ page,
     return { child, trackerId };
   });
   await expectSynced(page, account);
-  await expectStored(page, 'tags', 2);
+  // The optimistic rows can already match the server while the assignment is still streaming.
+  // Go offline after SQLite has saved every shape this deletion changes.
+  await Promise.all([
+    expectStored(page, 'tags', 2),
+    expectStored(page, 'trackers', 1),
+    expectStored(page, 'trackerTags', 1),
+  ]);
   const reconnect = await disconnect(context);
   await deleteTag(page, 'Kitchen');
   expect(await shownRows(page, 'tags')).toEqual([]);
