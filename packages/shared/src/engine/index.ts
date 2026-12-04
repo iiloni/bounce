@@ -37,6 +37,14 @@ export {
   weekdayOrdinalOf,
 } from './dates';
 export { compareNeedsBounce, homeFreshness, type RankedTracker, type WeighedTracker } from './home';
+export {
+  type CompletionRhythm,
+  completionRhythm,
+  driftRanking,
+  type InsightCompletion,
+  type InsightHistory,
+  type TrackerDrift,
+} from './insights';
 export { occurrenceAfter, occurrenceAtOrBefore, occurrencesBetween } from './occurrences';
 export {
   type DueReminder,

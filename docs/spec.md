@@ -275,7 +275,9 @@ Insights is purely descriptive and non-judgmental: no scores and no advice.
   day. Completions with no known time are left out of time of day.
 - **History:** a cross-tracker log and month calendar, filtered by category, tag and tracker.
 
-Second completions on one date and the entry made at creation are left out of averages.
+Second completions on one date and the entry made at creation are left out of averages and of
+rhythm, which counts each day a tracker was done once. Drift and rhythm leave out deleted trackers.
+Time of day is read in the zone a completion's date was read in.
 Everything is computed on the device and works offline.
 
 ## Platform
