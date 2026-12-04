@@ -80,10 +80,17 @@ beforeEach(() => {
   mocks.resolved = [];
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-11-30T12:00:00Z'));
+  // The edit form's details hold the new tag sheet, which asks for the layout.
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
 });
 afterEach(() => {
   act(() => lastMainPage.set('/'));
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 it('makes a tracker on its own page, then goes back where it came from', async () => {

@@ -1,97 +1,82 @@
-import { Plus } from 'lucide-react';
-import { useState } from 'react';
-import { ChoiceToggles, pill } from '@/components/ChoiceGroup/ChoiceGroup';
-import {
-  enterAdds,
-  escapeCancels,
-  tagOptions,
-  useInlineForm,
-} from '@/components/PrimaryTagPicker/PrimaryTagPicker';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import type { Tag } from '@bounce/shared';
+import { useId } from 'react';
+import { Hint } from '@/components/Hint/Hint';
+import { NewTagButton } from '@/components/NewTag/NewTag';
+import { TagIcon } from '@/components/TagIcon/TagIcon';
+import { TagTree } from '@/components/TagTree/TagTree';
 import { haptics } from '@/lib/haptics';
-import { createTag, useTags } from '@/lib/tags';
-import { cn } from '@/lib/utils';
 
-/** Any number of the home's tags, with a way to make one in place. */
+/**
+ * Throw's searchable tree of secondary tags. The primary tag is picked by its color beside
+ * it; a tag may hold both roles (`docs/data-model.md`), so the primary is only marked here.
+ */
 export function TagPicker({
-  value,
+  tags,
+  primaryTagId,
+  secondaryTagIds,
   onChange,
+  onNewTag,
 }: {
-  value: readonly string[];
-  onChange: (ids: string[]) => void;
+  tags: readonly Tag[];
+  primaryTagId: string | null;
+  secondaryTagIds: readonly string[];
+  onChange: (id: string, present: boolean) => void;
+  /** Offers a new top-level tag beside the search, to add at once. */
+  onNewTag?: () => void;
 }) {
-  const { tags } = useTags();
-  const { creating, open, close, opener } = useInlineForm();
+  const marker = useId();
+  const newTag = onNewTag && <NewTagButton onClick={onNewTag} className="ml-1" />;
   return (
-    <ChoiceToggles
-      legend="Tags"
-      values={value}
-      onChange={onChange}
-      options={tagOptions(tags).map(({ value, name }) => ({ value, label: name }))}
-      after={
-        !creating && (
-          <button
-            ref={opener}
-            type="button"
-            className={cn(pill, 'gap-1 text-muted-foreground')}
-            onClick={open}
-          >
-            <Plus className="size-4" aria-hidden />
-            New tag
-          </button>
-        )
-      }
-      below={
-        creating && (
-          <NewTag
-            onCancel={close}
-            onCreated={(id) => {
-              onChange([...value, id]);
-              close();
-            }}
-          />
-        )
-      }
-    />
-  );
-}
-
-function NewTag({
-  onCreated,
-  onCancel,
-}: {
-  onCreated: (id: string) => void;
-  onCancel: () => void;
-}) {
-  const [name, setName] = useState('');
-  function add() {
-    if (!name.trim()) return;
-    haptics.success();
-    onCreated(createTag(name.trim()));
-  }
-  return (
-    // Not a form: it sits inside the tracker's.
-    <fieldset onKeyDown={escapeCancels(onCancel)} className="mt-1 flex items-end gap-2">
-      <legend className="sr-only">Add a tag</legend>
-      {/* biome-ignore lint/a11y/noLabelWithoutControl: the control is its child. */}
-      <label className="flex min-w-0 flex-1 flex-col gap-1 text-muted-foreground text-xs">
-        Tag name
-        <Input
-          autoFocus
-          value={name}
-          maxLength={100}
-          enterKeyHint="done"
-          onChange={(event) => setName(event.target.value)}
-          onKeyDown={enterAdds(add)}
+    <section aria-label="Secondary tags" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {!tags.length ? (
+        <div className="flex items-center gap-2">
+          <p className="min-w-0 flex-1 px-1 py-3 text-muted-foreground text-sm">
+            No tags yet. Make one to group trackers.
+          </p>
+          {newTag}
+        </div>
+      ) : (
+        <TagTree
+          tags={tags}
+          searchPosition="bottom"
+          searchAccessory={() => newTag}
+          className="max-h-[min(20rem,45dvh)] min-h-0 flex-1"
+          renderTag={(tag, path) => {
+            const label = path.map((item) => item.name).join(' / ');
+            const root = path[0] ?? tag;
+            return (
+              <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-xl px-2 hover:bg-foreground/5 has-focus-visible:ring-2 has-focus-visible:ring-ring">
+                <span
+                  data-color={root.color ?? undefined}
+                  className={root.color ? 'text-tint-accent' : 'text-muted-foreground'}
+                >
+                  <TagIcon name={root.icon} className="size-4" />
+                </span>
+                {/* The tree shows the path; the checkbox is named by it. */}
+                <Hint label={label} whenTruncated>
+                  <span className="min-w-0 flex-1 truncate text-sm">{tag.name}</span>
+                </Hint>
+                {tag.id === primaryTagId && (
+                  <span id={marker} className="text-muted-foreground text-xs">
+                    Primary
+                  </span>
+                )}
+                <input
+                  type="checkbox"
+                  aria-label={label}
+                  aria-describedby={tag.id === primaryTagId ? marker : undefined}
+                  checked={secondaryTagIds.includes(tag.id)}
+                  onChange={(event) => {
+                    haptics.toggle();
+                    onChange(tag.id, event.target.checked);
+                  }}
+                  className="size-4 shrink-0 accent-brand"
+                />
+              </label>
+            );
+          }}
         />
-      </label>
-      <Button type="button" variant="ghost" onClick={onCancel}>
-        Cancel
-      </Button>
-      <Button type="button" variant="outline" disabled={!name.trim()} onClick={add}>
-        Add tag
-      </Button>
-    </fieldset>
+      )}
+    </section>
   );
 }

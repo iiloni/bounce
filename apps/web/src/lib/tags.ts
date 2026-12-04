@@ -1,5 +1,6 @@
 import {
   type Tag,
+  type TrackerTag,
   tagSchema,
   tagSubtreeIds,
   tagTree,
@@ -15,8 +16,10 @@ import {
   trackersCollection,
   trackerTagKey,
   trackerTagsCollection,
+  useTrackers,
   write,
 } from './collections';
+import { siblingMove, trackersAffectedByTagDelete } from './tagTree';
 
 const noTags: Tag[] = [];
 
@@ -37,6 +40,21 @@ export function useTrackerTagIds(trackerId: string) {
     [data, trackerId],
   );
   return { tagIds, isLoading };
+}
+
+const noTrackerTags: TrackerTag[] = [];
+
+/** How many trackers lose a tag when it and its branch are deleted, each counted once. */
+export function useTagDeleteImpact(id: string | null) {
+  const { trackers } = useTrackers();
+  const { data: trackerTags = noTrackerTags } = useLiveQuery((q) =>
+    q.from({ trackerTag: trackerTagsCollection }),
+  );
+  const { tags } = useTags();
+  return useMemo(
+    () => (id ? trackersAffectedByTagDelete(tags, trackers, trackerTags, id) : 0),
+    [id, tags, trackers, trackerTags],
+  );
 }
 
 function validate(tag: Tag) {
@@ -119,5 +137,20 @@ export function setSecondaryTag(trackerId: string, tagId: string, present: boole
   return write(() => {
     if (present) trackerTagsCollection.insert(row);
     else trackerTagsCollection.delete(key);
+  });
+}
+
+/**
+ * Moves a tag `offset` places among its siblings. Usually only its own position changes; one
+ * moved among siblings that were never ordered also orders those that stay ahead of it.
+ */
+export function moveTag(id: string, offset: number) {
+  const moves = siblingMove([...tagsCollection.values()], id, offset);
+  if (!moves.length) return;
+  return write(() => {
+    for (const [tagId, position] of moves)
+      tagsCollection.update(tagId, (draft) => {
+        draft.position = position;
+      });
   });
 }

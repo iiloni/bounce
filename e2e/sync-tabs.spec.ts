@@ -7,12 +7,14 @@ import {
   expectStored,
   expectTags,
   openHomeOf,
-  openTrackers,
+  openTags,
   renameTag,
   SYNC_TIMEOUT,
+  saveTagForm,
   signUp,
   syncStatus,
   tag,
+  tagsSection,
   watchWrites,
 } from './helpers';
 
@@ -20,7 +22,7 @@ const WRITES = '**/api/tags**';
 
 async function openTab(page: Page) {
   const tab = await page.context().newPage();
-  await tab.goto('/trackers');
+  await tab.goto('/settings/home');
   return tab;
 }
 
@@ -30,7 +32,7 @@ test('a second tab sends straight away, and says so when it cannot', async ({ pa
   await openHomeOf(second, account);
   await addTag(second, 'Kitchen');
   await expectTags(page, account, ['Kitchen']);
-  await openTrackers(page);
+  await openTags(page);
   await expect(tag(page, 'Kitchen')).toBeVisible();
   await expectStored(page, 'tags', 1);
   await expectStored(page, 'homes', 1);
@@ -38,8 +40,9 @@ test('a second tab sends straight away, and says so when it cannot', async ({ pa
   const reconnect = await disconnect(context);
   await addTag(page, 'Garden');
   await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
-  await second.getByLabel('New tag').fill('Attic');
-  await second.getByRole('button', { name: 'Add', exact: true }).click();
+  await openTags(second);
+  await tagsSection(second).getByRole('button', { name: 'New tag', exact: true }).click();
+  await saveTagForm(second, 'New tag', 'Attic');
   // Undone, and said so: only the first tab queues.
   await expect(second.getByText('A change could not be saved')).toBeVisible();
   await expect(
@@ -114,8 +117,9 @@ test('a second tab is offline no longer than it takes rows to arrive again', asy
   const second = await openTab(page);
   await openHomeOf(second, account);
   const reconnect = await disconnect(context);
-  await second.getByLabel('New tag').fill('Attic');
-  await second.getByRole('button', { name: 'Add', exact: true }).click();
+  await openTags(second);
+  await tagsSection(second).getByRole('button', { name: 'New tag', exact: true }).click();
+  await saveTagForm(second, 'New tag', 'Attic');
   await expect(syncStatus(second)).toHaveText('Offline · use the other tab');
   // Nothing is left to send here.
   await reconnect();

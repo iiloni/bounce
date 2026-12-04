@@ -20,14 +20,16 @@ import {
   useState,
 } from 'react';
 import { type Choice, ChoiceGroup, ChoiceToggles } from '@/components/ChoiceGroup/ChoiceGroup';
+import { ColorTagPicker } from '@/components/ColorTagPicker/ColorTagPicker';
 import { DatePicker } from '@/components/DatePicker/DatePicker';
-import { PrimaryTagPicker } from '@/components/PrimaryTagPicker/PrimaryTagPicker';
+import { type NewTagRequest, NewTagSheet } from '@/components/NewTag/NewTag';
 import { TagPicker } from '@/components/TagPicker/TagPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useBackHandler } from '@/lib/backButton';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
+import { useTags } from '@/lib/tags';
 import { createTracker, editTracker } from '@/lib/trackers';
 import {
   durationText,
@@ -235,11 +237,22 @@ export function TrackerForm({
       />
     </label>
   );
+  const setSecondary = (id: string, present: boolean) =>
+    setDraft((previous) => ({
+      ...previous,
+      tagIds: present
+        ? [...previous.tagIds.filter((each) => each !== id), id]
+        : previous.tagIds.filter((each) => each !== id),
+    }));
   const details = (
     <>
       <Card title="Organize">
-        <PrimaryTagPicker value={draft.primaryTagId} onChange={(id) => set('primaryTagId', id)} />
-        <TagPicker value={draft.tagIds} onChange={(tagIds) => set('tagIds', tagIds)} />
+        <TagFields
+          primaryTagId={draft.primaryTagId}
+          secondaryTagIds={draft.tagIds}
+          onPrimaryChange={(id) => set('primaryTagId', id)}
+          onSecondaryChange={setSecondary}
+        />
       </Card>
       <Card title="Effort">
         <EffortFields id={ids} draft={draft} set={set} />
@@ -441,6 +454,58 @@ function StepHeading({ focus, children }: { focus: RefObject<boolean>; children:
     >
       {children}
     </h2>
+  );
+}
+
+/**
+ * The tracker's primary tag, picked by its color, and its other tags from the tree, with
+ * New tag in both to make one in place and pick it at once.
+ */
+function TagFields({
+  primaryTagId,
+  secondaryTagIds,
+  onPrimaryChange,
+  onSecondaryChange,
+}: {
+  primaryTagId: string | null;
+  secondaryTagIds: readonly string[];
+  onPrimaryChange: (id: string | null) => void;
+  onSecondaryChange: (id: string, present: boolean) => void;
+}) {
+  const { tags } = useTags();
+  const [newTag, setNewTag] = useState<NewTagRequest | null>(null);
+  return (
+    <>
+      <div className="flex flex-col gap-1">
+        <p aria-hidden className="text-muted-foreground text-xs">
+          Primary tag
+        </p>
+        <ColorTagPicker
+          tags={tags}
+          primaryTagId={primaryTagId}
+          onChange={onPrimaryChange}
+          onNewTag={({ parentId, color }) =>
+            setNewTag({ parentId, color, onCreated: onPrimaryChange })
+          }
+          className="-mx-3"
+        />
+      </div>
+      <div className="flex flex-col gap-1">
+        <p aria-hidden className="text-muted-foreground text-xs">
+          Secondary tags
+        </p>
+        <TagPicker
+          tags={tags}
+          primaryTagId={primaryTagId}
+          secondaryTagIds={secondaryTagIds}
+          onChange={onSecondaryChange}
+          onNewTag={() =>
+            setNewTag({ parentId: null, onCreated: (id) => onSecondaryChange(id, true) })
+          }
+        />
+      </div>
+      <NewTagSheet request={newTag} tags={tags} onClose={() => setNewTag(null)} />
+    </>
   );
 }
 

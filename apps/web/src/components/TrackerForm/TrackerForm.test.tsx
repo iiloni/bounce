@@ -1,7 +1,13 @@
-import { type FixedCalendarSchedule, occurrenceAfter, type Tracker } from '@bounce/shared';
+import {
+  type FixedCalendarSchedule,
+  occurrenceAfter,
+  type Tag,
+  type Tracker,
+} from '@bounce/shared';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeTag } from '@/test/tags';
 import { TrackerForm } from './TrackerForm';
 
 // Steps change at once: jsdom runs no exit animation for AnimatePresence to wait on.
@@ -14,7 +20,7 @@ const mocks = vi.hoisted(() => ({
   createTracker: vi.fn(() => 'new-id'),
   editTracker: vi.fn(() => true),
   createTag: vi.fn((name: string) => (name === 'Car' ? 'primary-new' : 'tag-new')),
-  tags: [] as object[],
+  tags: [] as Tag[],
 }));
 vi.mock('@/lib/trackers', () => ({
   createTracker: mocks.createTracker,
@@ -23,20 +29,16 @@ vi.mock('@/lib/trackers', () => ({
 vi.mock('@/lib/tags', () => ({
   useTags: () => ({ tags: mocks.tags, isLoading: false }),
   createTag: mocks.createTag,
+  updateTag: vi.fn(),
 }));
 
 const TODAY = '2026-12-02';
-const KITCHEN = {
-  id: 'primary-1',
-  name: 'Kitchen',
-  parentId: null,
+const KITCHEN = makeTag('primary-1', 'Kitchen', null, {
   icon: 'utensils',
   color: 'green',
   position: 'a0',
-  createdAt: '',
-  updatedAt: '',
-};
-const QUICK = { id: 'tag-1', name: 'Quick', createdAt: '', updatedAt: '' };
+});
+const QUICK = makeTag('tag-1', 'Quick');
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -57,6 +59,8 @@ const onDone = vi.fn();
 const type = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const choose = (name: string) => fireEvent.click(screen.getByRole('radio', { name }));
+/** Picks a primary tag: a swatch, or a tag in the open branch. */
+const pick = (name: string) => press(name);
 const toggle = (name: string) => fireEvent.click(screen.getByRole('checkbox', { name }));
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 /** A press, and then a moment, after which Create on a new step can be pressed. */
@@ -226,20 +230,24 @@ describe('a new tracker', () => {
   });
 
   it('distinguishes same-named child tags and shows their root appearance', () => {
-    const child = { id: 'filter', name: 'Filter', parentId: KITCHEN.id, color: null, icon: null };
+    const child = makeTag('filter', 'Filter', KITCHEN.id);
     mocks.tags = [
       KITCHEN,
       child,
-      { ...KITCHEN, id: 'garage', name: 'Garage' },
-      { ...child, id: 'oil-filter', parentId: 'garage' },
+      makeTag('garage', 'Garage', null, { color: 'blue', icon: 'car' }),
+      makeTag('oil-filter', 'Filter', 'garage'),
     ];
     render(<TrackerForm today={TODAY} onDone={onDone} />);
     named('Change filter');
     next();
     details();
-    const option = screen.getByRole('radio', { name: 'Kitchen / Filter' });
-    expect(option.closest('label')?.querySelector('[data-color="green"] svg')).toBeInTheDocument();
-    choose('Garage / Filter');
+    const checkbox = screen.getByRole('checkbox', { name: 'Kitchen / Filter' });
+    expect(
+      checkbox.closest('label')?.querySelector('[data-color="green"] svg'),
+    ).toBeInTheDocument();
+    // A swatch picks its tag and opens its branch for a more specific one.
+    pick('Blue: Garage');
+    pick('Garage / Filter');
     toggle('Kitchen / Filter');
     create();
     expect(mocks.createTracker).toHaveBeenCalledWith(
@@ -254,7 +262,7 @@ describe('a new tracker', () => {
     named('Fridge');
     next();
     details();
-    choose('Kitchen');
+    pick('Green: Kitchen');
     toggle('Quick');
     choose('15 min');
     choose('Low');
@@ -271,29 +279,43 @@ describe('a new tracker', () => {
     named('Oil change');
     next();
     details();
-    tap('New primary tag');
-    type('Primary tag name', 'Car');
-    choose('Blue');
-    choose('Car');
-    // Enter adds the category rather than sending the tracker's form.
-    fireEvent.keyDown(screen.getByLabelText('Primary tag name'), { key: 'Enter' });
-    expect(mocks.createTag).toHaveBeenCalledWith('Car', { color: 'blue', icon: 'car' });
+    const [primaryNew, secondaryNew] = screen.getAllByRole('button', { name: 'New tag' });
+    fireEvent.click(primaryNew!);
+    const sheet = screen.getByRole('dialog', { name: 'New tag' });
+    fireEvent.change(within(sheet).getByLabelText('Name'), { target: { value: 'Car' } });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Car' }));
+    // Saving the tag does not send the tracker's form around it.
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Save tag' }));
+    // The first color no top-level tag holds.
+    expect(mocks.createTag).toHaveBeenCalledWith('Car', {
+      name: 'Car',
+      parentId: null,
+      color: 'red',
+      icon: 'car',
+    });
     expect(mocks.createTracker).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'New primary tag' })).toHaveFocus();
+    expect(screen.queryByRole('dialog', { name: 'New tag' })).not.toBeInTheDocument();
 
-    tap('New tag');
-    type('Tag name', 'Outdoor');
-    tap('Add tag');
-    expect(mocks.createTag).toHaveBeenCalledWith('Outdoor');
+    fireEvent.click(secondaryNew!);
+    const second = screen.getByRole('dialog', { name: 'New tag' });
+    fireEvent.change(within(second).getByLabelText('Name'), { target: { value: 'Outdoor' } });
+    fireEvent.click(within(second).getByRole('button', { name: 'Save tag' }));
+    expect(mocks.createTag).toHaveBeenLastCalledWith(
+      'Outdoor',
+      expect.objectContaining({ parentId: null, color: null }),
+    );
 
     mocks.tags = [
       KITCHEN,
       QUICK,
-      { ...KITCHEN, id: 'primary-new', name: 'Car' },
-      { ...QUICK, id: 'tag-new', name: 'Outdoor' },
+      makeTag('primary-new', 'Car', null, { color: 'red', icon: 'car' }),
+      makeTag('tag-new', 'Outdoor'),
     ];
     rerender(<TrackerForm today={TODAY} onDone={onDone} />);
-    expect(screen.getByRole('radio', { name: 'Car' })).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Red: Car' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     expect(screen.getByRole('checkbox', { name: 'Outdoor' })).toBeChecked();
     create();
     expect(mocks.createTracker).toHaveBeenCalledWith(
@@ -303,15 +325,17 @@ describe('a new tracker', () => {
     );
   });
 
-  it('closes a primary tag being made on Escape, and keeps the form', () => {
+  it('closes a tag being made on Cancel, and keeps the form', () => {
     render(<TrackerForm today={TODAY} onDone={onDone} />);
     named('Fridge');
     next();
     details();
-    tap('New primary tag');
-    fireEvent.keyDown(screen.getByLabelText('Primary tag name'), { key: 'Escape' });
-    expect(screen.queryByLabelText('Primary tag name')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'New primary tag' })).toHaveFocus();
+    fireEvent.click(screen.getAllByRole('button', { name: 'New tag' })[0]!);
+    const sheet = screen.getByRole('dialog', { name: 'New tag' });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'New tag' })).not.toBeInTheDocument();
+    expect(mocks.createTag).not.toHaveBeenCalled();
+    expect(screen.getByRole('region', { name: 'Organize' })).toBeInTheDocument();
   });
 
   it('keeps timing and severity in a closed panel until it is opened', () => {
@@ -450,7 +474,10 @@ describe('an edit', () => {
       expect(screen.getByRole('region', { name: card })).toBeInTheDocument();
     }
     expect(screen.queryByRole('group', { name: 'Last done' })).not.toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Kitchen' })).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Green: Kitchen' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     expect(screen.getByRole('checkbox', { name: 'Quick' })).toBeChecked();
     expect(screen.getByRole('button', { name: /Timing & Severity/ })).toHaveTextContent(
       'Steep · High priority · Windows set',

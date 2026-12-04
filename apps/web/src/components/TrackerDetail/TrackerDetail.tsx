@@ -1,10 +1,4 @@
-import {
-  type Completion,
-  completionOutcome,
-  type Tracker,
-  tagPath,
-  trackerState,
-} from '@bounce/shared';
+import { type Completion, completionOutcome, type Tracker, trackerState } from '@bounce/shared';
 import { useNavigate } from '@tanstack/react-router';
 import { CalendarDays, RotateCcw, Trash2, Undo2 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -14,8 +8,8 @@ import {
   type CompletionRequest,
   CompletionSheet,
 } from '@/components/CompletionSheet/CompletionSheet';
-import { PrimaryTagMark } from '@/components/PrimaryTagPicker/PrimaryTagPicker';
 import { TrackerNotes } from '@/components/TrackerNotes/TrackerNotes';
+import { TrackerTags } from '@/components/TrackerTags/TrackerTags';
 import { Button } from '@/components/ui/button';
 import {
   completionsCollection,
@@ -89,9 +83,6 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
   const { tags } = useTags();
   const { tagIds } = useTrackerTagIds(tracker.id);
   const state = trackerState(tracker, completions, today);
-  const path = tracker.primaryTagId ? tagPath(tags, tracker.primaryTagId) : [];
-  const root = path[0]?.parentId === null ? path[0] : undefined;
-  const trackerTags = tags.filter(({ id }) => tagIds.includes(id));
   const missed = missedText(state, today);
   const deleted = tracker.deletedAt !== null;
   const type = SCHEDULE_TYPE_TEXT[tracker.scheduleType];
@@ -242,23 +233,9 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
             'Not logged yet'
           )}
         </Row>
-        {path.length > 0 && (
-          <Row term="Primary tag">
-            <span className="flex items-center gap-1.5">
-              <PrimaryTagMark icon={root?.icon ?? null} color={root?.color ?? null} />
-              {path.map((tag) => tag.name).join(' / ')}
-            </span>
-          </Row>
-        )}
-        {trackerTags.length > 0 && (
+        {tags.some(({ id }) => id === tracker.primaryTagId || tagIds.includes(id)) && (
           <Row term="Tags">
-            <ul className="flex flex-wrap gap-1">
-              {trackerTags.map((tag) => (
-                <li key={tag.id} className="rounded-lg bg-foreground/[0.06] px-2 py-0.5 text-xs">
-                  {tag.name}
-                </li>
-              ))}
-            </ul>
+            <TrackerTags tags={tags} primaryTagId={tracker.primaryTagId} secondaryTagIds={tagIds} />
           </Row>
         )}
         {tracker.durationMinutes !== null && (

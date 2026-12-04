@@ -33,15 +33,29 @@ test('a tracker is made with all it can have, then read, edited, bounced and del
   await choose(form, 'Unknown / Never');
   await form.getByRole('button', { name: /^Add details/ }).click();
 
-  await form.getByRole('button', { name: 'New primary tag' }).click();
-  await form.getByLabel('Primary tag name').fill('Home admin');
-  await choose(form, 'Teal');
-  await choose(form, 'Wallet');
-  await form.getByRole('button', { name: 'Add primary tag' }).click();
-  await expect(form.getByRole('radio', { name: 'Home admin' })).toBeChecked();
-  await form.getByRole('button', { name: 'New tag' }).click();
-  await form.getByLabel('Tag name').fill('Monthly');
-  await form.getByLabel('Tag name').press('Enter');
+  // A new tag from the primary picker starts with a color no tag holds, and is picked at once.
+  await form
+    .getByRole('group', { name: 'Primary tag' })
+    .getByRole('button', { name: 'New tag' })
+    .click();
+  const sheet = page.getByRole('dialog', { name: 'New tag' });
+  await sheet.getByLabel('Name', { exact: true }).fill('Home admin');
+  await sheet.getByRole('button', { name: 'Teal', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Wallet', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Save tag' }).click();
+  await expect(sheet).toBeHidden();
+  await expect(form.getByRole('button', { name: 'Teal: Home admin' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await form
+    .getByRole('region', { name: 'Secondary tags' })
+    .getByRole('button', { name: 'New tag' })
+    .click();
+  await sheet.getByLabel('Name', { exact: true }).fill('Monthly');
+  // Enter saves the tag, not the tracker's form beneath it.
+  await sheet.getByLabel('Name', { exact: true }).press('Enter');
+  await expect(sheet).toBeHidden();
   await expect(form.getByRole('checkbox', { name: 'Monthly' })).toBeChecked();
   await choose(form, '15 min');
 
