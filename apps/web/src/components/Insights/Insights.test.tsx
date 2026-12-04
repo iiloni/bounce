@@ -16,6 +16,10 @@ vi.mock('@/lib/collections', () => ({
   useTrackers: () => ({ trackers: data.trackers, isLoading: false }),
   useCompletions: () => ({ byTracker: data.completions, isLoading: false }),
 }));
+vi.mock('@/lib/tags', () => ({
+  useTags: () => ({ tags: [], isLoading: false }),
+  useTrackerTags: () => ({ trackerTags: [], isLoading: false }),
+}));
 vi.mock('@/lib/launchScreen', () => ({ useLaunchScreenReady: launch.ready }));
 vi.mock('@/lib/localRows', () => ({ useLocalRowsReady: () => true }));
 
@@ -74,6 +78,13 @@ it('shows Drift and Completion Rhythm, and opens a tracker from Drift', () => {
     'Completions by time of day: 1 in all',
   );
   expect(hours).toHaveTextContent('1 entry logged without a time of day is left out.');
+
+  // History lists every entry, the one made with the tracker too, and opens its tracker.
+  const history = screen.getByRole('region', { name: 'History' });
+  expect(history).toHaveTextContent('3 entries');
+  onSelectTracker.mockClear();
+  fireEvent.click(within(history).getAllByRole('button', { name: /^Air filter/ })[0]!);
+  expect(onSelectTracker).toHaveBeenCalledWith(filter.id);
 });
 
 it('says so when no entry has a time of day', () => {

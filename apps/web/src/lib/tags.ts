@@ -57,6 +57,14 @@ export function useTagDeleteImpact(id: string | null) {
   );
 }
 
+/** Every tracker's secondary tags. */
+export function useTrackerTags() {
+  const { data = noTrackerTags, isLoading } = useLiveQuery((q) =>
+    q.from({ trackerTag: trackerTagsCollection }),
+  );
+  return { trackerTags: data, isLoading };
+}
+
 function validate(tag: Tag) {
   const issue = tagWriteIssue(tag, [...tagsCollection.values()]);
   if (issue) throw new Error(issue);
