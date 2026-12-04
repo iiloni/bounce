@@ -105,6 +105,28 @@ export function onceReminder(trackerId: string, localAt: string, setOn: Calendar
   };
 }
 
+/** A `due` reminder of the user's, set at the start of `setOn`. */
+export function dueReminder(
+  trackerId: string,
+  fields: { daysBefore: number; time: string; repeatDaily?: boolean },
+  changes: Partial<Extract<Reminder, { kind: 'due' }>> = {},
+): Reminder {
+  return {
+    id: id(),
+    trackerId,
+    userId: 'user-1',
+    kind: 'due',
+    repeatDaily: false,
+    ...fields,
+    snoozedUntil: null,
+    snoozedFor: null,
+    firedAt: null,
+    createdAt: '2026-11-01T08:00:00.000Z',
+    updatedAt: '2026-11-01T08:00:00.000Z',
+    ...changes,
+  };
+}
+
 /** Completions grouped by tracker, as `useCompletions` has them. */
 export function byTracker(...rows: Completion[]) {
   const groups = new Map<string, Completion[]>();

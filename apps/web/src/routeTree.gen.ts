@@ -21,6 +21,7 @@ import { Route as AppSettingsAccountRouteImport } from './routes/_app/settings/a
 import { Route as AppSettingsAdminRouteImport } from './routes/_app/settings/admin'
 import { Route as AppSettingsAppearanceRouteImport } from './routes/_app/settings/appearance'
 import { Route as AppSettingsHomeRouteImport } from './routes/_app/settings/home'
+import { Route as AppSettingsNotificationsRouteImport } from './routes/_app/settings/notifications'
 import { Route as AppSettingsTagsRouteImport } from './routes/_app/settings/tags'
 import { Route as AppTrackersNewRouteImport } from './routes/_app/trackers_.new'
 import { Route as AppSettingsAdminIndexRouteImport } from './routes/_app/settings/admin/index'
@@ -87,6 +88,12 @@ const AppSettingsHomeRoute = AppSettingsHomeRouteImport.update({
   path: '/home',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsNotificationsRoute =
+  AppSettingsNotificationsRouteImport.update({
+    id: '/notifications',
+    path: '/notifications',
+    getParentRoute: () => AppSettingsRoute,
+  } as any)
 const AppSettingsTagsRoute = AppSettingsTagsRouteImport.update({
   id: '/tags',
   path: '/tags',
@@ -130,6 +137,7 @@ export interface FileRoutesByFullPath {
   '/settings/admin': typeof AppSettingsAdminRouteWithChildren
   '/settings/appearance': typeof AppSettingsAppearanceRoute
   '/settings/home': typeof AppSettingsHomeRoute
+  '/settings/notifications': typeof AppSettingsNotificationsRoute
   '/settings/tags': typeof AppSettingsTagsRoute
   '/trackers/new': typeof AppTrackersNewRoute
   '/settings/': typeof AppSettingsIndexRoute
@@ -147,6 +155,7 @@ export interface FileRoutesByTo {
   '/settings/account': typeof AppSettingsAccountRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
   '/settings/home': typeof AppSettingsHomeRoute
+  '/settings/notifications': typeof AppSettingsNotificationsRoute
   '/settings/tags': typeof AppSettingsTagsRoute
   '/trackers/new': typeof AppTrackersNewRoute
   '/settings': typeof AppSettingsIndexRoute
@@ -168,6 +177,7 @@ export interface FileRoutesById {
   '/_app/settings/admin': typeof AppSettingsAdminRouteWithChildren
   '/_app/settings/appearance': typeof AppSettingsAppearanceRoute
   '/_app/settings/home': typeof AppSettingsHomeRoute
+  '/_app/settings/notifications': typeof AppSettingsNotificationsRoute
   '/_app/settings/tags': typeof AppSettingsTagsRoute
   '/_app/trackers_/new': typeof AppTrackersNewRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
@@ -189,6 +199,7 @@ export interface FileRouteTypes {
     | '/settings/admin'
     | '/settings/appearance'
     | '/settings/home'
+    | '/settings/notifications'
     | '/settings/tags'
     | '/trackers/new'
     | '/settings/'
@@ -206,6 +217,7 @@ export interface FileRouteTypes {
     | '/settings/account'
     | '/settings/appearance'
     | '/settings/home'
+    | '/settings/notifications'
     | '/settings/tags'
     | '/trackers/new'
     | '/settings'
@@ -226,6 +238,7 @@ export interface FileRouteTypes {
     | '/_app/settings/admin'
     | '/_app/settings/appearance'
     | '/_app/settings/home'
+    | '/_app/settings/notifications'
     | '/_app/settings/tags'
     | '/_app/trackers_/new'
     | '/_app/settings/'
@@ -327,6 +340,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsHomeRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/notifications': {
+      id: '/_app/settings/notifications'
+      path: '/notifications'
+      fullPath: '/settings/notifications'
+      preLoaderRoute: typeof AppSettingsNotificationsRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/tags': {
       id: '/_app/settings/tags'
       path: '/tags'
@@ -392,6 +412,7 @@ interface AppSettingsRouteChildren {
   AppSettingsAdminRoute: typeof AppSettingsAdminRouteWithChildren
   AppSettingsAppearanceRoute: typeof AppSettingsAppearanceRoute
   AppSettingsHomeRoute: typeof AppSettingsHomeRoute
+  AppSettingsNotificationsRoute: typeof AppSettingsNotificationsRoute
   AppSettingsTagsRoute: typeof AppSettingsTagsRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
 }
@@ -401,6 +422,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsAdminRoute: AppSettingsAdminRouteWithChildren,
   AppSettingsAppearanceRoute: AppSettingsAppearanceRoute,
   AppSettingsHomeRoute: AppSettingsHomeRoute,
+  AppSettingsNotificationsRoute: AppSettingsNotificationsRoute,
   AppSettingsTagsRoute: AppSettingsTagsRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
 }

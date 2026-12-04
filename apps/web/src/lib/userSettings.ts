@@ -1,4 +1,11 @@
-import { DEFAULT_USER_SETTINGS, type UpdateUserSettings, type UserSettings } from '@bounce/shared';
+import {
+  DEFAULT_USER_SETTINGS,
+  type ReminderTimes,
+  type SnoozeMinutes,
+  snoozeMinutesSchema,
+  type UpdateUserSettings,
+  type UserSettings,
+} from '@bounce/shared';
 import { useLiveQuery } from '@tanstack/react-db';
 import { getSignedInUser } from './auth';
 import { userSettingsCollection, write } from './collections';
@@ -58,6 +65,22 @@ export function setShowHomeFreshness(show: boolean) {
 
 export function setSound(on: boolean) {
   return updateUserSettings({ sound: on });
+}
+
+/** How long Snooze puts a reminder off, on every device the user signs in on. */
+export function setSnoozeMinutes(minutes: SnoozeMinutes) {
+  return updateUserSettings({ snoozeMinutes: minutes });
+}
+
+/** The times the quick choices stand for, on every device the user signs in on. */
+export function setReminderTimes(times: ReminderTimes) {
+  return updateUserSettings({ reminderTimes: times });
+}
+
+/** A snooze length this device offers: the user's, or the default for one it does not. */
+export function snoozeMinutesOf(stored: number): SnoozeMinutes {
+  const parsed = snoozeMinutesSchema.safeParse(stored);
+  return parsed.success ? parsed.data : DEFAULT_USER_SETTINGS.snoozeMinutes;
 }
 
 /** Whether the user's taps play a sound, as their settings stand at the moment of a tap. */

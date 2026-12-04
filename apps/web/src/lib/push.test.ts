@@ -31,6 +31,7 @@ vi.mock('./api', () => ({
 import { renderHook } from '@testing-library/react';
 import {
   answerAccountQueries,
+  askForPushOnReminder,
   disablePush,
   dropLeftSubscription,
   enablePush,
@@ -325,6 +326,38 @@ describe('turning notifications on and off', () => {
     vi.stubGlobal('navigator', { ...navigator, userAgent: 'iPhone', standalone: false });
     await refreshPushState();
     await vi.waitFor(() => expect(result.current).toBe('needs-install'));
+  });
+});
+
+describe('asking when a reminder is first set', () => {
+  it('asks a browser that was never asked, and turns notifications on', async () => {
+    const { notification, endpoint } = browser({ permission: 'default' });
+    notification.requestPermission.mockImplementation(async () => {
+      notification.permission = 'granted';
+      return 'granted';
+    });
+    await askForPushOnReminder();
+    expect(notification.requestPermission).toHaveBeenCalledOnce();
+    expect(endpoint()).toBe('https://push.example/1');
+  });
+
+  it('leaves an answer already given alone', async () => {
+    for (const permission of ['granted', 'denied'] as const) {
+      const { notification, pushManager } = browser({ permission });
+      expect(askForPushOnReminder()).toBeNull();
+      expect(notification.requestPermission).not.toHaveBeenCalled();
+      expect(pushManager.subscribe).not.toHaveBeenCalled();
+    }
+  });
+
+  it('asks nothing where there are no notifications to give', () => {
+    const { notification } = browser({ permission: 'default' });
+    mocks.native = true;
+    expect(askForPushOnReminder()).toBeNull();
+    mocks.native = false;
+    vi.stubGlobal('navigator', { ...navigator, userAgent: 'iPhone', standalone: false });
+    expect(askForPushOnReminder()).toBeNull();
+    expect(notification.requestPermission).not.toHaveBeenCalled();
   });
 });
 

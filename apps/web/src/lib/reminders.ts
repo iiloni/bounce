@@ -5,6 +5,8 @@ import {
   type Reminder,
   updateReminderSchema,
 } from '@bounce/shared';
+import { useLiveQuery } from '@tanstack/react-db';
+import { useMemo } from 'react';
 import { uuidv7 } from 'uuidv7';
 import { getSignedInUser } from './auth';
 import { remindersCollection, write } from './collections';
@@ -115,4 +117,34 @@ export function snoozeReminder(id: string, until: Date, dueOn: CalendarDate | nu
 export function removeReminder(id: string) {
   if (!remindersCollection.has(id)) return;
   write(() => remindersCollection.delete(id));
+}
+
+/**
+ * Sets a removed reminder again, as its Undo: a new one with the same settings, since the old
+ * id is gone. A one-off is set anew, so a completion from today on cancels it again.
+ */
+export function restoreReminder(row: Reminder) {
+  if (row.kind === 'due') {
+    const { daysBefore, time, repeatDaily } = row;
+    return addDueReminder(row.trackerId, { daysBefore, time, repeatDaily });
+  }
+  return addOnceReminder(row.trackerId, row.localAt, row.timeZone);
+}
+
+const noReminders: Reminder[] = [];
+
+/** A tracker's reminders, the signed-in user's own: due ones first, each kind oldest first. */
+export function useTrackerReminders(trackerId: string) {
+  const { data, isLoading } = useLiveQuery((q) => q.from({ reminder: remindersCollection }));
+  const reminders = useMemo(() => {
+    const own = data?.filter((row) => row.trackerId === trackerId);
+    if (!own?.length) return noReminders;
+    return own.sort(
+      (a, b) =>
+        Number(a.kind === 'once') - Number(b.kind === 'once') ||
+        a.createdAt.localeCompare(b.createdAt) ||
+        a.id.localeCompare(b.id),
+    );
+  }, [data, trackerId]);
+  return { reminders, isLoading };
 }
