@@ -23,12 +23,16 @@ export function migrateTagWrites(serialized: string): string {
     return serialized;
   const tx = queued.parse(JSON.parse(serialized));
   let changed = false;
+  const legacyColorKeys: string[] = [];
   for (const mutation of tx.mutations) {
     const legacy = mutation.collectionId === 'categories';
     if (legacy) {
       mutation.collectionId = 'tags';
       mutation.globalKey =
         'KEY::tags/' + rootId(mutation.globalKey.slice('KEY::categories/'.length));
+      const writing = mutation.type === 'insert' ? mutation.modified : mutation.changes;
+      if (typeof record.safeParse(writing).data?.color === 'string')
+        legacyColorKeys.push(mutation.globalKey);
       changed = true;
     }
     for (const field of ['original', 'modified', 'changes'] as const) {
@@ -49,6 +53,8 @@ export function migrateTagWrites(serialized: string): string {
     }
   }
   if (!changed) return serialized;
+  if (legacyColorKeys.length)
+    tx.metadata = { ...record.safeParse(tx.metadata).data, legacyColorKeys };
   tx.keys = tx.mutations.map((mutation) => mutation.globalKey);
   return JSON.stringify(tx);
 }

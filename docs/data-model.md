@@ -57,7 +57,7 @@ synced.
 | Field | Who sets it | Notes |
 | --- | --- | --- |
 | `id` | Client, fixed | Keyed with `homeId`. |
-| `name` | Client | Trimmed, 1 to 100 characters. Names may repeat. |
+| `name` | Client | Trimmed, 1 to 100 characters **(default)**. Names may repeat. |
 | `parentId` | Client | Null for a root, otherwise another tag in this home. |
 | `icon`, `color` | Client | Nullable bundled icon and palette color. Only roots hold them. A non-null color is unique within the home. |
 | `position` | Client | Nullable fractional index among siblings, compared by code unit. Positioned tags come first, with name and id breaking ties. |

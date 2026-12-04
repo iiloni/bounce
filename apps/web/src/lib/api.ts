@@ -33,6 +33,14 @@ export class ApiError extends Error {
   ) {
     super(message);
   }
+
+  isRefusal(status: number, reason: string) {
+    return (
+      this.refused &&
+      this.status === status &&
+      refusalReason.safeParse(parseJson(this.message)).data?.error === reason
+    );
+  }
 }
 
 const refusal = z.object({ error: z.unknown().refine((error) => error !== undefined) });

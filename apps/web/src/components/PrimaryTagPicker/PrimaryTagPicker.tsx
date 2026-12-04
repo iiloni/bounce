@@ -1,4 +1,4 @@
-import { COLORS, type Color, TAG_ICONS, type TagIconName } from '@bounce/shared';
+import { COLORS, type Color, TAG_ICONS, type Tag, type TagIconName } from '@bounce/shared';
 import { Ban, Check, Plus } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { ChoiceGroup, pill } from '@/components/ChoiceGroup/ChoiceGroup';
@@ -45,6 +45,18 @@ export function PrimaryTagMark({
   );
 }
 
+/** useTags returns parents before their children, including during partial sync. */
+export function tagOptions(tags: readonly Tag[]) {
+  const byId = new Map<string, { name: string; root: Tag | undefined }>();
+  return tags.map((tag) => {
+    const parent = tag.parentId ? byId.get(tag.parentId) : undefined;
+    const root = tag.parentId === null ? tag : parent?.root;
+    const name = parent ? `${parent.name} / ${tag.name}` : tag.name;
+    byId.set(tag.id, { name, root });
+    return { value: tag.id, name, root };
+  });
+}
+
 const NONE = '';
 
 /**
@@ -70,15 +82,15 @@ export function PrimaryTagPicker({
       onChange={(id) => onChange(id === NONE ? null : id)}
       options={[
         { value: NONE, label: 'None', name: 'No primary tag' },
-        ...tags.map((tag) => ({
-          value: tag.id,
+        ...tagOptions(tags).map(({ value, name, root }) => ({
+          value,
           label: (
             <span className="flex min-w-0 items-center gap-1.5">
-              <PrimaryTagMark icon={tag.icon} color={tag.color} />
-              <span className="truncate">{tag.name}</span>
+              <PrimaryTagMark icon={root?.icon ?? null} color={root?.color ?? null} />
+              <span className="truncate">{name}</span>
             </span>
           ),
-          name: tag.name,
+          name,
         })),
       ]}
       after={

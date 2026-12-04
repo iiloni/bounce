@@ -353,6 +353,31 @@ describe('starting several tabs at once', () => {
       ),
     );
 
+  it('retries a failed category-cache lookup on the next collection in the same tab', async () => {
+    useSqlite();
+    const open = mocks.open.getMockImplementation();
+    let lookups = 0;
+    mocks.open.mockImplementation(async () => {
+      const database = await open?.();
+      return {
+        ...database,
+        execute: (sql: string, params?: readonly unknown[]) => {
+          if (sql.includes("name='collection_registry'") && ++lookups === 1)
+            throw new Error('Temporary SQLite lock');
+          return database.execute(sql, params);
+        },
+      };
+    });
+    const tab = await openTab();
+    const read = (collectionId: string) =>
+      tab?.persistence
+        .resolvePersistenceForCollection?.({ collectionId, mode: 'sync-present' })
+        .adapter.getStreamPosition?.(collectionId);
+    await expect(read('tags')).rejects.toThrow('Temporary SQLite lock');
+    await read('trackers');
+    expect(lookups).toBe(2);
+  });
+
   it('lets one ask all it needs before the next', async () => {
     useSqlite();
     let turns = Promise.resolve();

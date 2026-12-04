@@ -144,6 +144,8 @@ export function compareTags(a: Tag, b: Tag) {
   return a.name.localeCompare(b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
+export const TAG_COLOR_CONFLICT = 'That color is already linked to another tag';
+
 /** The same validation runs optimistically and under the home’s tree lock. */
 export function tagWriteIssue(candidate: CreateTag, tags: readonly CreateTag[]): string | null {
   if (candidate.parentId !== null) {
@@ -157,7 +159,7 @@ export function tagWriteIssue(candidate: CreateTag, tags: readonly CreateTag[]):
     candidate.color !== null &&
     tags.some((tag) => tag.id !== candidate.id && tag.color === candidate.color)
   )
-    return 'That color is already linked to another tag';
+    return TAG_COLOR_CONFLICT;
   return null;
 }
 

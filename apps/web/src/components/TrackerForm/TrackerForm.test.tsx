@@ -29,6 +29,7 @@ const TODAY = '2026-12-02';
 const KITCHEN = {
   id: 'primary-1',
   name: 'Kitchen',
+  parentId: null,
   icon: 'utensils',
   color: 'green',
   position: 'a0',
@@ -222,6 +223,30 @@ describe('a new tracker', () => {
     fireEvent.click(screen.getByRole('button', { name: /November 20, 2026/ }));
     create();
     expect(mocks.createTracker).toHaveBeenCalledWith(expect.anything(), '2026-11-20', []);
+  });
+
+  it('distinguishes same-named child tags and shows their root appearance', () => {
+    const child = { id: 'filter', name: 'Filter', parentId: KITCHEN.id, color: null, icon: null };
+    mocks.tags = [
+      KITCHEN,
+      child,
+      { ...KITCHEN, id: 'garage', name: 'Garage' },
+      { ...child, id: 'oil-filter', parentId: 'garage' },
+    ];
+    render(<TrackerForm today={TODAY} onDone={onDone} />);
+    named('Change filter');
+    next();
+    details();
+    const option = screen.getByRole('radio', { name: 'Kitchen / Filter' });
+    expect(option.closest('label')?.querySelector('[data-color="green"] svg')).toBeInTheDocument();
+    choose('Garage / Filter');
+    toggle('Kitchen / Filter');
+    create();
+    expect(mocks.createTracker).toHaveBeenCalledWith(
+      expect.objectContaining({ primaryTagId: 'oil-filter' }),
+      TODAY,
+      ['filter'],
+    );
   });
 
   it('has a primary tag, tags, a duration and an energy', () => {

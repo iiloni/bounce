@@ -19,7 +19,7 @@ Protocol 2 introduces the tag tree. Protocol 1 clients pause at the compatibilit
 On upgrade the device drops the retired category cache and fetches fresh version-2 tag and
 tracker shapes. The outbox translates queued category operations and tracker references using
 the same id mapping as the server migration. Existing flat tags become uncolored roots.
-When several categories shared a color, the first by position and id keeps it.
+When several stored categories shared a color, the first by position and id keeps it. If a queued category write requests a color already claimed when it reaches the server, it replays without the color and keeps the other fields.
 
 **Down.** The server's shape proxy (`apps/server/src/routes/shapes.ts`) chooses the table, the
 columns and the filter; a request chooses only where to resume. Each tab streams every shape,
@@ -133,4 +133,4 @@ Import `lib/collections` only from components the router loads lazily, never fro
   outbox, and the app does not open offline. Use `http://localhost:<port>` to try those.
 - Over HTTP, development polls shapes once a second, because long polls would use up the
   browser's six connections to the server. Production holds them open, so serve it over HTTP/2:
-  over HTTP/1.1 the eight shapes leave no connection, and a write waits up to 20 seconds for one.
+  over HTTP/1.1 the seven shapes leave no connection, and a write waits up to 20 seconds for one.

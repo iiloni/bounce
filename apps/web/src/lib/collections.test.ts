@@ -1,5 +1,7 @@
-import type { TxidResponse } from '@bounce/shared';
+import { TAG_COLOR_CONFLICT, type TxidResponse } from '@bounce/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { migrateTagWrites } from './tagMigration';
 
 const mocks = vi.hoisted(() => ({
   user: { id: 'user-1', name: 'Ada', email: 'ada@example.com' } as { id: string } | null,
@@ -210,6 +212,45 @@ describe('what the outbox keeps', () => {
     expect(mocks.stored.size).toBe(1);
     expect(mocks.toast).not.toHaveBeenCalled();
   });
+});
+
+it('replays both legacy categories when the first one already claimed their color', async () => {
+  mocks.send.mockRejectedValue(new TypeError('Offline'));
+  for (const [id, name] of [
+    ['1', 'Kitchen'],
+    ['2', 'Garden'],
+  ] as const) {
+    ignore(
+      collections.write(() =>
+        collections.tagsCollection.insert({ ...sampleTag(id, name), color: 'blue' }),
+      ),
+    );
+  }
+  await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+  for (const [key, current] of mocks.stored) {
+    const legacy = current
+      .replaceAll('"tags"', '"categories"')
+      .replaceAll('KEY::tags/', 'KEY::categories/');
+    mocks.stored.set(key, migrateTagWrites(legacy));
+  }
+
+  let claimed = false;
+  mocks.send
+    .mockReset()
+    .mockImplementation(async (_what: string, tag: { color: string | null }) => {
+      if (tag.color && claimed)
+        throw new errors.ApiError(409, JSON.stringify({ error: TAG_COLOR_CONFLICT }), true);
+      if (tag.color) claimed = true;
+      return done;
+    });
+  await load();
+  await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+  expect(mocks.send.mock.calls.map(([what, body]) => [what, body.color])).toEqual([
+    ['create Kitchen', 'blue'],
+    ['create Garden', 'blue'],
+    ['create Garden', null],
+  ]);
+  expect(mocks.toast).not.toHaveBeenCalled();
 });
 
 describe('what it drops', () => {

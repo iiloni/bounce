@@ -4,6 +4,7 @@ import {
   homeSchema,
   parseTimestamptz,
   reminderSchema,
+  TAG_COLOR_CONFLICT,
   type Tracker,
   type TrackerTag,
   type TxidResponse,
@@ -318,6 +319,20 @@ const SYNC_WAIT_MS = 30_000;
 /** Writes that would be lost with the page: nothing has stored them yet. */
 const unstoredWrites = new Set<string>();
 
+async function sendLegacyColor(send: NonNullable<Writer['insert']>, mutation: PendingMutation) {
+  try {
+    return await send(mutation);
+  } catch (error) {
+    if (!(error instanceof ApiError && error.isRefusal(409, TAG_COLOR_CONFLICT))) throw error;
+    // Protocol 1 allowed repeated colors. The server knows about claims from other devices.
+    return send({
+      ...mutation,
+      modified: { ...mutation.modified, color: null },
+      changes: { ...mutation.changes, color: null },
+    });
+  }
+}
+
 /**
  * Sends one queued transaction to the API, then waits until Electric streams it back so the
  * optimistic state hands over to synced rows without flicker. The outbox retries whatever
@@ -327,6 +342,7 @@ async function pushWrites({ transaction }: Parameters<OfflineConfig['mutationFns
   const waits: { collection: WritableCollection; txid: number }[] = [];
   try {
     const branch: unknown = transaction.metadata?.deleteTagBranch;
+    const legacyColors = transaction.metadata?.legacyColorKeys;
     // In the order they were made, also when a retry follows one that got halfway.
     for (const mutation of transaction.mutations) {
       const [name, collection] = writableOf(mutation);
@@ -334,7 +350,10 @@ async function pushWrites({ transaction }: Parameters<OfflineConfig['mutationFns
         continue;
       const send = writers[name][mutation.type];
       if (!send) throw reject('Nothing sends this change.');
-      const answer = await send(mutation);
+      const answer =
+        name === 'tags' && Array.isArray(legacyColors) && legacyColors.includes(mutation.globalKey)
+          ? await sendLegacyColor(send, mutation)
+          : await send(mutation);
       if (answer && answer.txid !== null) waits.push({ collection, txid: answer.txid });
     }
   } catch (error) {

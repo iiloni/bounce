@@ -84,3 +84,15 @@ it('says it is loading only before there is anything to show', () => {
   rerender(<TagList />);
   expect(screen.getByRole('status')).toHaveTextContent('Loading tags…');
 });
+
+it('can cancel a branch deletion before its descendants and assignments are removed', () => {
+  mocks.tags.push({ ...kitchen, id: 'oven', parentId: kitchen.id, name: 'Oven' });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  render(<TagList />);
+  const remove = screen.getByRole('button', { name: 'Delete Kitchen' });
+  fireEvent.click(remove);
+  expect(mocks.deleteTag).not.toHaveBeenCalled();
+  fireEvent.click(remove);
+  expect(mocks.deleteTag).toHaveBeenCalledExactlyOnceWith('kitchen');
+  confirm.mockRestore();
+});

@@ -377,6 +377,7 @@ test('an offline branch delete replays against the current tree', async ({ page,
     expectStored(page, 'trackerTags', 1),
   ]);
   const reconnect = await disconnect(context);
+  page.once('dialog', (dialog) => dialog.accept());
   await deleteTag(page, 'Kitchen');
   expect(await shownRows(page, 'tags')).toEqual([]);
   expect(await shownRows(page, 'trackerTags')).toEqual([]);

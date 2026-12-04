@@ -174,7 +174,7 @@ Snooze exists only on a reminder's notification.
   filter by them.
 
 Creating a tracker needs only a name and a schedule. Tags can be made inline.
-Deleting a branch clears its primary and secondary assignments and keeps every tracker. The tag manager shows how many trackers a deletion affects.
+Deleting a branch clears its primary and secondary assignments and keeps every tracker. The current list asks for confirmation before deleting a tag with children. The planned tag manager will show how many trackers a deletion affects.
 
 ## Views
 

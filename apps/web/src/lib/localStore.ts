@@ -379,7 +379,10 @@ function startInTurn(database: BrowserWASQLiteDatabase, name: string): BrowserWA
         migrated ??= dropCategoryCache(
           (query) => database.execute(query),
           (statement) => database.execute(statement),
-        );
+        ).catch((error: unknown) => {
+          migrated = undefined;
+          throw error;
+        });
         await migrated;
         return await database.execute(sql, params);
       } finally {

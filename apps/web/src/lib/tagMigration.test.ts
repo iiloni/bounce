@@ -47,3 +47,24 @@ it('replays independent category and flat tag ids, field patches and transaction
   });
   expect(migrateTagWrites(migrated)).toBe(migrated);
 });
+
+it('drops unsupported legacy icons while keeping the category and its other fields', () => {
+  const id = '019bd4c0-0000-7000-8000-000000000002';
+  const migrated = migrateTagWrites(
+    JSON.stringify({
+      mutations: [
+        {
+          type: 'insert',
+          collectionId: 'categories',
+          globalKey: `KEY::categories/${id}`,
+          modified: { id, name: 'Car', icon: 'unknown-legacy-icon', color: 'red' },
+        },
+      ],
+    }),
+  );
+  expect(JSON.parse(migrated)).toMatchObject({
+    mutations: [{ collectionId: 'tags', modified: { name: 'Car', icon: null, color: 'red' } }],
+    metadata: { legacyColorKeys: ['KEY::tags/f19bd4c0-0000-7000-8000-000000000002'] },
+  });
+  expect(migrateTagWrites(migrated)).toBe(migrated);
+});

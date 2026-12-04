@@ -1,4 +1,10 @@
-import { type Completion, completionOutcome, type Tracker, trackerState } from '@bounce/shared';
+import {
+  type Completion,
+  completionOutcome,
+  type Tracker,
+  tagPath,
+  trackerState,
+} from '@bounce/shared';
 import { useNavigate } from '@tanstack/react-router';
 import { CalendarDays, RotateCcw, Trash2, Undo2 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -83,7 +89,8 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
   const { tags } = useTags();
   const { tagIds } = useTrackerTagIds(tracker.id);
   const state = trackerState(tracker, completions, today);
-  const primaryTag = tags.find(({ id }) => id === tracker.primaryTagId);
+  const path = tracker.primaryTagId ? tagPath(tags, tracker.primaryTagId) : [];
+  const root = path[0]?.parentId === null ? path[0] : undefined;
   const trackerTags = tags.filter(({ id }) => tagIds.includes(id));
   const missed = missedText(state, today);
   const deleted = tracker.deletedAt !== null;
@@ -235,11 +242,11 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
             'Not logged yet'
           )}
         </Row>
-        {primaryTag && (
+        {path.length > 0 && (
           <Row term="Primary tag">
             <span className="flex items-center gap-1.5">
-              <PrimaryTagMark icon={primaryTag.icon} color={primaryTag.color} />
-              {primaryTag.name}
+              <PrimaryTagMark icon={root?.icon ?? null} color={root?.color ?? null} />
+              {path.map((tag) => tag.name).join(' / ')}
             </span>
           </Row>
         )}

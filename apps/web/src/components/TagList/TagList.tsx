@@ -12,6 +12,7 @@ import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 /** A stand-in that shows tags syncing: add, rename and delete. */
 export function TagList() {
   const { tags, isLoading } = useTags();
+  const parents = new Set(tags.map((tag) => tag.parentId));
   const awaiting = useAwaitingSync(isLoading, tags.length);
   const [name, setName] = useState('');
   const unsaved = name.trim() !== '';
@@ -32,7 +33,7 @@ export function TagList() {
         </p>
       )}
       {tags.map((tag) => (
-        <TagRow key={tag.id} tag={tag} />
+        <TagRow key={tag.id} tag={tag} hasChildren={parents.has(tag.id)} />
       ))}
       <form onSubmit={add} className="flex gap-2 p-2">
         <Input
@@ -50,7 +51,7 @@ export function TagList() {
   );
 }
 
-function TagRow({ tag }: { tag: Tag }) {
+function TagRow({ tag, hasChildren }: { tag: Tag; hasChildren: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
   const unsaved = draft !== null && draft !== tag.name;
   useEffect(() => (unsaved ? holdUpdateReload() : undefined), [unsaved]);
@@ -94,7 +95,16 @@ function TagRow({ tag }: { tag: Tag }) {
       <IconButton
         label={`Delete ${tag.name}`}
         className="size-11"
-        onClick={() => deleteTag(tag.id)}
+        onClick={() => {
+          if (
+            hasChildren &&
+            !window.confirm(
+              `Delete “${tag.name}” and all tags under it? Their assignments will be cleared from trackers.`,
+            )
+          )
+            return;
+          deleteTag(tag.id);
+        }}
       >
         <Trash2 className="size-4" aria-hidden />
       </IconButton>
