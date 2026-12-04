@@ -68,7 +68,12 @@ describe('TrackerNotes', () => {
 
   it('keeps every change as a draft, and Done saves it and forgets it', () => {
     render(<TrackerNotes tracker={tracker({ notes: [paragraph('Old')] })} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit notes' }));
+    const edit = screen.getByRole('button', { name: 'Edit notes' });
+    edit.focus();
+    fireEvent.click(edit);
+    // The focus Edit notes had never passes to Done, where a key would close the editor.
+    expect(screen.getByRole('button', { name: 'Done' })).not.toBe(edit);
+    expect(screen.getByRole('button', { name: 'Done' })).not.toHaveFocus();
     const editor = screen.getByRole('textbox', { name: 'Notes editor' });
     expect(editor).toHaveValue('Old');
     expect(editor).toHaveAttribute('data-autofocus', 'true');

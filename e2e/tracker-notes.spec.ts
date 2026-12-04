@@ -173,6 +173,7 @@ test('notes from another device show in the preview, blocks the editor lacks as 
   await expect(notes.locator('[contenteditable="true"]')).toContainText('test button', {
     timeout: APP_LOAD_TIMEOUT,
   });
+  await expect(notes.locator('[contenteditable="true"]')).toBeFocused();
   // The slash menu opens over the sheet on a phone, can be used, and Escape closes it first.
   await page.keyboard.press('ControlOrMeta+End');
   await page.keyboard.press('Enter');

@@ -158,7 +158,7 @@ export function TrackerNotes({ tracker }: { tracker: Tracker }) {
             Notes
           </h3>
           {editable && (
-            <Button variant="ghost" onClick={start}>
+            <Button key="edit" variant="ghost" onClick={start}>
               Edit notes
             </Button>
           )}
@@ -179,7 +179,11 @@ export function TrackerNotes({ tracker }: { tracker: Tracker }) {
         <h3 id={`notes-${tracker.id}`} className="text-muted-foreground text-xs">
           Notes
         </h3>
-        <Button onClick={finish}>Done</Button>
+        {/* Its own button, not Edit notes relabelled: a key pressed before the editor takes the
+            focus would otherwise land on Done and close the editor straight away. */}
+        <Button key="done" onClick={finish}>
+          Done
+        </Button>
       </div>
       {changedElsewhere && (
         <div
