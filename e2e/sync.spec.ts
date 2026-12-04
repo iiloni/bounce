@@ -73,7 +73,7 @@ test('a change is the device’s to keep before it is on screen', async ({ page,
   await page.close();
 
   const next = await context.newPage();
-  await next.goto('/settings/home');
+  await next.goto('/settings/tags');
   await expect(tag(next, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await reconnect();
   await expectTags(next, account, ['Kitchen']);
@@ -328,7 +328,7 @@ test('two devices editing one tag keep both fields, and the last edit of the sam
 
   const other = await browser.newContext({ storageState: await page.context().storageState() });
   const tablet = await other.newPage();
-  await tablet.goto('/settings/home');
+  await tablet.goto('/settings/tags');
   await expect(tag(tablet, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
 
   // The first device renames it offline. Meanwhile the other gives it a color and a name.

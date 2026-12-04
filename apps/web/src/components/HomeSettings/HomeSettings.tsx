@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
-import { TagManager } from '@/components/TagManager/TagManager';
 import { TimeZonePicker } from '@/components/TimeZonePicker/TimeZonePicker';
 import { Button } from '@/components/ui/button';
 import { useHome } from '@/lib/collections';
@@ -19,20 +18,10 @@ function zoneLabel(zone: string, at: Date) {
 }
 
 /**
- * The home's own settings: the time zone its days are counted in, and its tags. Tags do not
- * wait for the home's row, so they can be managed on a device that has not had it yet.
+ * The home's own settings: the time zone its days are counted in. Changing it changes what is
+ * due today at once, everywhere, and when reminders ring.
  */
 export function HomeSettings() {
-  return (
-    <div className="flex flex-col gap-6">
-      <TimeZoneSettings />
-      <TagManager />
-    </div>
-  );
-}
-
-/** Changing the zone changes what is due today at once, everywhere, and when reminders ring. */
-function TimeZoneSettings() {
   const { home, isLoading } = useHome();
   const [picking, setPicking] = useState(false);
   // Offsets are read once per visit: they change only with daylight saving.

@@ -174,7 +174,7 @@ Snooze exists only on a reminder's notification.
   filter by them.
 
 Creating a tracker needs only a name and a schedule. Tags can be made inline.
-Deleting a branch clears its primary and secondary assignments and keeps every tracker. Settings › Home manages
+Deleting a branch clears its primary and secondary assignments and keeps every tracker. Settings › Tags manages
 the tree, and confirms a deletion first with how many trackers it affects.
 
 ## Views

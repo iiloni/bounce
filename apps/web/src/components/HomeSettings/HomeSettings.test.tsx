@@ -12,10 +12,6 @@ vi.mock('@/lib/collections', () => ({
   useHome: () => ({ home: state.home, isLoading: state.isLoading }),
 }));
 vi.mock('@/lib/homes', () => ({ setHomeTimeZone: state.setHomeTimeZone }));
-// Its own tests cover it; here it only has to be there, also before the home is.
-vi.mock('@/components/TagManager/TagManager', () => ({
-  TagManager: () => <section aria-label="Tags" />,
-}));
 vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@/components/ManagementSurface/ManagementSurface', () => ({
   ManagementSurface: ({
@@ -82,14 +78,12 @@ it('offers the device’s zone when it is another', () => {
   expect(state.setHomeTimeZone).toHaveBeenCalledExactlyOnceWith('Europe/Berlin');
 });
 
-it('says so while the home has not reached the device, and has its tags meanwhile', () => {
+it('says so while the home has not reached the device', () => {
   state.home = undefined;
   state.isLoading = true;
-  const { rerender } = render(<HomeSettings />);
-  expect(screen.queryByRole('status')).not.toBeInTheDocument();
-  expect(screen.getByRole('region', { name: 'Tags' })).toBeInTheDocument();
+  const { container, rerender } = render(<HomeSettings />);
+  expect(container).toBeEmptyDOMElement();
   state.isLoading = false;
   rerender(<HomeSettings />);
   expect(screen.getByRole('status')).toHaveTextContent('has not reached this device');
-  expect(screen.getByRole('region', { name: 'Tags' })).toBeInTheDocument();
 });

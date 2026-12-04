@@ -15,7 +15,7 @@ import {
   tracker,
 } from './helpers';
 
-/** The tags in Settings › Home, as their paths, in the order they show. */
+/** The tags in Settings › Tags, as their paths, in the order they show. */
 const shownPaths = (page: Page) =>
   tagsSection(page)
     .getByRole('button', { name: /^Edit / })
@@ -40,7 +40,7 @@ async function menu(page: Page, name: string, item: string) {
   await expect(page.getByRole('menu')).toHaveCount(0);
 }
 
-test('tags are made, nested, colored, moved, ordered and deleted in Settings › Home', async ({
+test('tags are made, nested, colored, moved, ordered and deleted in Settings › Tags', async ({
   page,
 }) => {
   const account = await signUp(page);

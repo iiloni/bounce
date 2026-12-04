@@ -19,8 +19,8 @@ bearer tokens, registration (`open` or `closed`), invite links, user administrat
 gate and the hidden home: signup makes the account, its `homes` row and its membership in one
 transaction (`auth.ts`). The web app has sign-in and sign-up, several accounts per device at
 `/u/<n>` with the switcher, and Settings (`SettingsLayout`): Account, Appearance (the device's
-theme, `lib/theme.ts`, and Show Home Freshness %), Home (its time zone, `TimeZonePicker`, and
-its tags) and the admin's Users. A desktop lists the pages beside the open one; a phone's dock
+theme, `lib/theme.ts`, and Show Home Freshness %), Home (its time zone, `TimeZonePicker`), Tags
+(the home's tags) and the admin's Users. A desktop lists the pages beside the open one; a phone's dock
 picks between them (`SettingsTabPicker`).
 
 Seven collections sync: `homes`, whose time zone can be edited, hierarchical `tags`, `trackers`,
@@ -82,7 +82,7 @@ guides whose collapsed branches the device remembers (`useCollapsedTags`); `TagB
 with its root's color and icon and its path on hover, focus or a tap; `TrackerTags`, a tracker's
 tags with its primary first, which tracker detail shows; `ColorTagPicker`, the primary tag by its
 root's color swatch and then its children; and `TagPicker`, the secondary tags as checkboxes in
-the tree. Settings › Home has the tags (`TagManager`): create, rename, color and icon a root
+the tree. Settings › Tags, under Home, has the tags (`TagManager`): create, rename, color and icon a root
 (`TagEditor` in `TagForm`, with `ColorPicker`), move under another tag, order siblings (`moveTag`,
 `lib/tagTree.ts`) and delete a branch after a confirmation that counts the trackers it affects.
 The tracker form's pickers make a tag in place (`NewTag`). Every change is a write in `lib/tags.ts`.

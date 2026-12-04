@@ -8,7 +8,7 @@ import { useAwaitingSync } from '@/lib/syncStatus';
 
 /**
  * A stand-in for the catalog on Trackers: who is signed in, their home’s zone, and its trackers
- * with their history. Tags are managed in Settings › Home.
+ * with their history. Tags are managed in Settings › Tags.
  */
 export function HomeSummary() {
   const { home, isLoading } = useHome();

@@ -76,31 +76,35 @@ export async function expectHomeOf(page: Page, account: TestAccount) {
     .toEqual([account.timeZone]);
 }
 
-/**
- * Opens Settings › Home, where the home's time zone and its tags are, from wherever the page is
- * and without loading it again.
- */
-export async function openTags(page: Page) {
-  if (!new URL(page.url()).pathname.endsWith('/settings/home')) {
+/** Opens a page of Settings by its name in the list, from wherever the page is, without a reload. */
+async function openSettingsPage(page: Page, name: string, path: string) {
+  if (new URL(page.url()).pathname.endsWith(path)) return;
+  if (!new URL(page.url()).pathname.includes('/settings/')) {
     await page.getByRole('link', { name: 'Settings' }).click({ timeout: APP_LOAD_TIMEOUT });
     await expect(page).toHaveURL(/\/settings\//);
-    const pages = page.getByRole('navigation', { name: 'Settings pages' });
-    if (test.info().project.use.isMobile) {
-      await page.getByRole('button', { name: /^Settings page: / }).click();
-      await pages.getByRole('button', { name: 'Home', exact: true }).click();
-    } else {
-      await pages.getByRole('link', { name: 'Home', exact: true }).click();
-    }
-    await expect(page).toHaveURL(/\/settings\/home$/);
   }
+  const pages = page.getByRole('navigation', { name: 'Settings pages' });
+  if (test.info().project.use.isMobile) {
+    await page.getByRole('button', { name: /^Settings page: / }).click();
+    await pages.getByRole('button', { name, exact: true }).click();
+  } else {
+    await pages.getByRole('link', { name, exact: true }).click();
+  }
+  await expect(page).toHaveURL(new RegExp(`${path}$`));
+}
+
+/** Opens Settings › Tags, the home's tags, from wherever the page is and without a reload. */
+export async function openTags(page: Page) {
+  await openSettingsPage(page, 'Tags', '/settings/tags');
   await expect(tagsSection(page)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
 }
 
-/** The page is the account's, opened at Settings › Home with its time zone and its tags. */
+/** The page is the account's: Settings › Home shows its time zone, and then its tags are open. */
 export async function openHomeOf(page: Page, account: TestAccount) {
   await expectHomeOf(page, account);
-  await openTags(page);
+  await openSettingsPage(page, 'Home', '/settings/home');
   await expect(page.getByText(account.timeZone.replaceAll('_', ' ')).first()).toBeVisible();
+  await openTags(page);
 }
 
 /**
@@ -175,10 +179,10 @@ export async function expectTags(page: Page, account: TestAccount, names: string
     .toEqual([...names].sort());
 }
 
-/** Settings › Home's list of the home's tags. */
+/** Settings › Tags' list of the home's tags. */
 export const tagsSection = (page: Page) => page.getByRole('region', { name: 'Tags', exact: true });
 
-/** A tag in Settings › Home, which must be open (`openTags`) for its absence to mean anything. */
+/** A tag in Settings › Tags, which must be open (`openTags`) for its absence to mean anything. */
 export const tag = (page: Page, name: string) => tagsSection(page).getByText(name, { exact: true });
 
 /** The open sheet or dialog of tag management, by its title. */

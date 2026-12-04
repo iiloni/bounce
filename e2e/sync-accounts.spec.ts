@@ -168,7 +168,7 @@ test('signing out warns about unsent changes, then deletes them and the accountâ
   );
   await confirm.getByRole('button', { name: 'Cancel' }).click();
   await expect(confirm).toHaveCount(0);
-  await page.goto('/settings/home');
+  await page.goto('/settings/tags');
   await expect(tag(page, 'Unsent')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
 
   await page.goto('/settings/account');
