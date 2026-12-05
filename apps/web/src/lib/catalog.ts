@@ -199,7 +199,10 @@ export function facetCounts(
   const counted = <T>(map: Map<T, number>, key: T) => map.set(key, (map.get(key) ?? 0) + 1);
   const byTag = new Map<string, number>();
   const parents = new Map(tags.map(({ id, parentId }) => [id, parentId]));
-  for (const { tracker, tagIds } of filterEntries(entries, { ...view, tagIds: [] }, search, tags)) {
+  // Matching any, another tag adds what it reaches; matching all, it narrows what the chosen
+  // tags already leave.
+  const tagBase = view.match === 'all' ? view : { ...view, tagIds: [] };
+  for (const { tracker, tagIds } of filterEntries(entries, tagBase, search, tags)) {
     const reached = new Set<string>();
     for (const start of tracker.primaryTagId ? [tracker.primaryTagId, ...tagIds] : tagIds) {
       for (let id: string | null | undefined = start; id && !reached.has(id); id = parents.get(id))

@@ -62,7 +62,7 @@ export interface CatalogFiltersProps {
 const trackersLabel = (count: number) => `${count} ${count === 1 ? 'tracker' : 'trackers'}`;
 
 const chipBase =
-  'flex h-9 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring';
+  'flex h-11 md:h-9 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring';
 /** Throw's toggle chip, filled while it is chosen. */
 function chip(pressed: boolean) {
   return cn(
@@ -121,7 +121,7 @@ function Choice<T extends string>({
             haptics.selection();
             onChange(option.value);
           }}
-          className="relative flex h-9 min-w-0 flex-1 items-center justify-center rounded-lg px-2 font-medium text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          className="relative flex h-11 min-w-0 flex-1 items-center justify-center rounded-lg px-2 font-medium text-sm md:h-9 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         >
           <span className="truncate">{option.label}</span>
         </button>
@@ -336,7 +336,7 @@ export function TabbedFilters(props: CatalogFiltersProps) {
                 searchPosition="bottom"
                 searchAccessory={(focused) => (
                   <AnimatePresence initial={false}>
-                    {view.tagIds.length > 1 && !focused && (
+                    {chosenTags(view, tags).length > 1 && !focused && (
                       <TagMatchControl
                         match={view.match}
                         onChange={(match) => onChange({ match })}
@@ -582,7 +582,7 @@ function InlineTagsSection({ view, onChange, tags, counts }: CatalogFiltersProps
       title="Tags"
       accessory={
         <AnimatePresence initial={false}>
-          {view.tagIds.length > 1 && (
+          {chosenTags(view, tags).length > 1 && (
             <TagMatchControl compact match={view.match} onChange={(match) => onChange({ match })} />
           )}
         </AnimatePresence>
@@ -759,7 +759,7 @@ function InlineTagRow({ children, reduced }: { children: ReactNode; reduced: boo
 }
 
 const badge =
-  'glass-badge flex min-h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring';
+  'glass-badge flex min-h-11 md:min-h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring';
 
 /**
  * Throw's chips of what filters the catalog, each taking itself off, then Clear all. Empty when
@@ -833,7 +833,7 @@ export function ActiveFilters({
             <button
               type="button"
               onClick={() => take(NO_FILTERS)}
-              className="flex min-h-9 shrink-0 items-center whitespace-nowrap rounded-md px-2 font-medium text-muted-foreground text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-md px-2 font-medium md:min-h-9 text-muted-foreground text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               Clear all
             </button>

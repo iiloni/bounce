@@ -132,17 +132,24 @@ describe('counts beside each option', () => {
     expect(Object.fromEntries(counts.energy)).toEqual({});
     expect(Object.fromEntries(counts.duration)).toEqual({});
 
-    const all = facetCounts(active, view(), '', tags);
-    expect(Object.fromEntries(all.tags)).toEqual({
+    const unfiltered = facetCounts(active, view(), '', tags);
+    expect(Object.fromEntries(unfiltered.tags)).toEqual({
       car: 1,
       home: 2,
       kitchen: 1,
       filters: 1,
       quick: 1,
     });
-    expect(Object.fromEntries(all.energy)).toEqual({ low: 1, high: 1 });
-    expect(Object.fromEntries(all.duration)).toEqual({ short: 1, medium: 1 });
+    expect(Object.fromEntries(unfiltered.energy)).toEqual({ low: 1, high: 1 });
+    expect(Object.fromEntries(unfiltered.duration)).toEqual({ short: 1, medium: 1 });
     expect(facetCounts(active, view(), 'tyres', tags).tags.get('home')).toBeUndefined();
+
+    // Matching all, a tag counts what it would leave beside those already chosen.
+    const all = facetCounts(active, view({ tagIds: ['home'], match: 'all' }), '', tags);
+    expect(Object.fromEntries(all.tags)).toEqual({ home: 2, kitchen: 1, filters: 1 });
+    expect(
+      facetCounts(active, view({ tagIds: ['home', 'car'], match: 'all' }), '', tags).tags.size,
+    ).toBe(0);
   });
 });
 

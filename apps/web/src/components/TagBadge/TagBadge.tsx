@@ -156,7 +156,10 @@ export function TagBadge({
   return (
     <Tooltip open={open} onOpenChange={setOpen}>
       {onRemove ? (
-        <span data-color={root.color ?? undefined} className={cn(className, 'min-h-9 gap-0 p-0')}>
+        <span
+          data-color={root.color ?? undefined}
+          className={cn(className, 'min-h-11 gap-0 p-0 md:min-h-9')}
+        >
           {trigger}
           <button
             type="button"
@@ -166,7 +169,7 @@ export function TagBadge({
               event.stopPropagation();
               onRemove();
             }}
-            className="group relative flex size-9 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="group relative flex size-11 shrink-0 items-center md:size-9 justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <span
               aria-hidden

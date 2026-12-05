@@ -135,7 +135,7 @@ nothing and an Undo each have their own haptic (`lib/haptics.ts`) and short WebA
 (`lib/sound.ts`), played by `feel` (`lib/feedback.ts`) from the taps on Pulse and in a tracker's
 detail alone, never for a completion that syncs in. The sound follows the user's `sound` setting (Appearance's Sound), and the Android app is quiet
 on silent or vibrate (`RingerModePlugin`). Nothing reads `snoozeMinutes` or `reminderTimes` of the
-user settings yet, and there is no search. Update this section as those land, rather than describing what is planned.
+user settings yet, and there is no search beyond the catalog's. Update this section as those land, rather than describing what is planned.
 
 ## Layout
 

@@ -95,6 +95,8 @@ export const CatalogCard = memo(function CatalogCard({
   // that is not a control of its own opens it too, as a pointer expects.
   function openFromCard(event: MouseEvent<HTMLElement>) {
     if (!(event.target instanceof Element)) return;
+    // React carries clicks out of portals, such as a tag's tooltip or the menu, up to the card.
+    if (!event.currentTarget.contains(event.target)) return;
     if (event.target.closest('button, a, input, [role="menuitem"]')) return;
     if (window.getSelection()?.type === 'Range') return;
     onOpen(tracker.id);

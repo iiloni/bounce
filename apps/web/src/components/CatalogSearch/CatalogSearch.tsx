@@ -154,7 +154,7 @@ export function CatalogFilterPanel({
     onSearch('');
     onClose();
     // Focus goes back to the button that opened it.
-    document.querySelector<HTMLElement>(`[aria-controls="${FILTER_PANEL_ID}"]`)?.focus();
+    document.querySelector<HTMLElement>('[data-filter-panel-trigger]')?.focus();
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {

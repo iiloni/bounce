@@ -74,6 +74,13 @@ it('offers Any or All once more than one tag is chosen', () => {
   expect(onChange).toHaveBeenLastCalledWith({ match: 'all' });
 });
 
+it('offers no Any or All when a second chosen tag was deleted elsewhere', () => {
+  localStorage.setItem(FILTER_TAB_KEY, '"tags"');
+  tabbed(view({ tagIds: ['home', 'gone'] }));
+  expect(screen.getByRole('checkbox', { name: 'Home' })).toBeChecked();
+  expect(screen.queryByRole('button', { name: 'Any tag' })).toBeNull();
+});
+
 it('has no Tags tab without tags', () => {
   localStorage.setItem(FILTER_TAB_KEY, '"tags"');
   tabbed(view({ groupBy: 'priority', energy: ['low'] }), []);

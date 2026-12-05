@@ -67,8 +67,6 @@
   --chart-baseline: var(--border);
   --chart-empty: light-dark(oklch(0.82 0.01 85), oklch(0.4 0.012 70));
 
-  /* The calm panel of search and filters beside the catalog on a wide screen, Throw's. */
-
   /* Frosted material for floating surfaces. */
   --glass: light-dark(oklch(0.99 0.005 85 / 0.66), oklch(0.29 0.012 70 / 0.6));
   /* For surfaces that carry text over busy content: sheets, menus and tooltips. */

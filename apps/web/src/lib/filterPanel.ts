@@ -31,7 +31,7 @@ const PAGE_MAX = 1280;
  * How far a page `width` wide moves its content aside for the open panel. A page with room in its
  * gutter for the panel leaves its content where it is; one without gives up only as much width as
  * the panel needs, and its content then centres in what is left. Published as
- * `--filter-panel-shift`, which the page's fixed header follows.
+ * `--filter-panel-shift` on the page's header host, which its fixed header follows.
  */
 export function filterPanelShift(width: number) {
   return Math.round(Math.max(0, Math.min(REACH, 2 * REACH + PAGE_MAX - width)));
@@ -44,15 +44,18 @@ export function filterPanelShift(width: number) {
 export function useFilterPanelShift(page: RefObject<HTMLElement | null>) {
   const desktop = useDesktop();
   const open = filterPanelOpen.use();
-  const active = usePageSurface()?.active ?? true;
+  const surface = usePageSurface();
+  const active = surface?.active ?? true;
+  // On the page's own header host, so only its header follows, not one the pager brings in.
+  const host = surface?.headerHost ?? null;
   const width = useElementWidth(page);
   const shift = desktop && open && active ? filterPanelShift(width) : 0;
   useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.style.setProperty('--filter-panel-shift', `${shift}px`);
+    const target = host ?? document.documentElement;
+    target.style.setProperty('--filter-panel-shift', `${shift}px`);
     return () => {
-      root.style.removeProperty('--filter-panel-shift');
+      target.style.removeProperty('--filter-panel-shift');
     };
-  }, [shift]);
+  }, [shift, host]);
   return shift;
 }

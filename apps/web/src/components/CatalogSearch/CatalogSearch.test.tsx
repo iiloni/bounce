@@ -61,7 +61,7 @@ it('opens a panel of every section with the field at its foot, which Escape clea
   const onClose = vi.fn();
   const shown = props({ search: 'oven', matching: 1 });
   const trigger = document.createElement('button');
-  trigger.setAttribute('aria-controls', FILTER_PANEL_ID);
+  trigger.setAttribute('data-filter-panel-trigger', '');
   document.body.append(trigger);
   const { rerender } = render(<CatalogFilterPanel {...shown} open={false} onClose={onClose} />, {
     wrapper: TooltipProvider,

@@ -241,7 +241,8 @@ function DockFilterButton({ count }: { count: number }) {
           type="button"
           aria-label={count ? `${label}, ${count} on` : label}
           aria-expanded={open}
-          aria-controls={FILTER_PANEL_ID}
+          aria-controls={open ? FILTER_PANEL_ID : undefined}
+          data-filter-panel-trigger=""
           onClick={() => {
             haptics.toggle();
             filterPanelOpen.set(!open);

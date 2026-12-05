@@ -74,11 +74,12 @@ it('shows the filter button below New tracker only on the page that offers a pan
   try {
     const router = await open('/trackers', SideDock);
     const button = screen.getByRole('button', { name: 'Search and filter, 2 on' });
-    expect(button).toHaveAttribute('aria-controls', FILTER_PANEL_ID);
     expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(button).not.toHaveAttribute('aria-controls');
     fireEvent.click(button);
     expect(filterPanelOpen.get()).toBe(true);
     expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(button).toHaveAttribute('aria-controls', FILTER_PANEL_ID);
     fireEvent.click(button);
     expect(filterPanelOpen.get()).toBe(false);
 
