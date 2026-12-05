@@ -47,7 +47,7 @@ export async function createAccount(request: APIRequestContext, timeZone = 'UTC'
 
 export type TestAccount = Awaited<ReturnType<typeof createAccount>>;
 
-/** Opens Trackers, where a stand-in for the catalog lists the home's trackers with their history. */
+/** Opens Trackers, the catalog of the home's trackers. */
 export async function openTrackers(page: Page) {
   if (new URL(page.url()).pathname.endsWith('/trackers')) return;
   // Settings is a page of its own, without the dock: Back leaves it in one step.
@@ -347,19 +347,43 @@ export async function addTracker(page: Page, name: string, days: number, lastDon
     .toContain(name);
 }
 
-/** Completes a tracker from Trackers' stand-in. */
-export const completeTracker = (page: Page, name: string) =>
-  page.getByRole('button', { name: `Complete ${name}`, exact: true }).click();
-
-/** One-tap Bounce on a tracker's card in Pulse. */
+/** One-tap Bounce on a tracker's card, in Pulse or Trackers. */
 export const bounceTracker = (page: Page, name: string) =>
   tracker(page, name)
     .getByRole('button', { name: `Bounce ${name}`, exact: true })
     .click();
 
-/** A tracker's history as the page lists it, latest first. */
-export const trackerHistory = (page: Page, name: string) =>
-  tracker(page, name).getByRole('listitem', { includeHidden: true });
+/** A tracker's detail: beside the page where the screen splits, in a sheet on a phone. */
+export const trackerDetail = (page: Page, name: string, isMobile: boolean) =>
+  isMobile
+    ? page.getByRole('dialog', { name, exact: true })
+    : page.getByRole('complementary', { name, exact: true });
+
+/** Opens a tracker's detail from its card's name, in Pulse or Trackers. */
+export const openTrackerDetail = (page: Page, name: string) =>
+  tracker(page, name).getByRole('button', { name, exact: true }).click();
+
+/** The entries of the history in an open tracker's detail, latest first. */
+export const historyEntries = (detail: Locator) =>
+  detail
+    .getByRole('region', { name: 'History' })
+    .getByRole('list', { name: 'Entries' })
+    .getByRole('listitem');
+
+/** Deletes a tracker from its card's menu in Trackers. */
+export async function deleteTrackerFromCard(page: Page, name: string) {
+  await tracker(page, name)
+    .getByRole('button', { name: `More for ${name}`, exact: true })
+    .click();
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+}
+
+/** Restores a deleted tracker from the catalog's Deleted section, opening it first. */
+export async function restoreTrackerFromCatalog(page: Page, name: string) {
+  const deleted = page.getByRole('button', { name: /^Deleted/ });
+  if ((await deleted.getAttribute('aria-expanded')) === 'false') await deleted.click();
+  await page.getByRole('button', { name: `Restore ${name}`, exact: true }).click();
+}
 
 /**
  * Waits until a collection's rows are in the device's database. A streamed row is shown before

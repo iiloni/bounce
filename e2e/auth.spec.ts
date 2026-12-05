@@ -1,14 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
-import {
-  APP_LOAD_TIMEOUT,
-  endSession,
-  expectHomeOf,
-  freshEmail,
-  openTrackers,
-  signIn,
-  signUp,
-} from './helpers';
+import { APP_LOAD_TIMEOUT, endSession, expectHomeOf, freshEmail, signIn, signUp } from './helpers';
 
 test.describe('a device in Kathmandu', () => {
   test.use({ timezoneId: 'Asia/Kathmandu' });
@@ -24,9 +16,12 @@ test.describe('a device in Kathmandu', () => {
     await expect(page.getByRole('button', { name: 'Account: Ada' })).toBeVisible({
       timeout: APP_LOAD_TIMEOUT,
     });
-    await openTrackers(page);
-    // Browsers still report the zone by its old name, which names the same one.
-    await expect(page.getByText(/^Time zone: Asia\/(Kathmandu|Katmandu)$/)).toBeVisible();
+    // Settings › Home names it. Browsers still report the zone by its old name, which names the
+    // same one.
+    await page.goto('/settings/home');
+    await expect(page.getByText(/^Asia\/Kath?mandu \(GMT\+5:45\)$/)).toBeVisible({
+      timeout: APP_LOAD_TIMEOUT,
+    });
   });
 });
 

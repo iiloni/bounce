@@ -97,7 +97,8 @@ export function PageHeader({ title }: { title: string }) {
   const header = (
     <motion.header
       data-page-header=""
-      className="fixed top-0 right-[var(--detail-pane,0px)] left-[var(--dock-inline-space)] z-30 pt-[var(--safe-top)]"
+      // A page's open search and filter panel moves its header aside with it (`lib/filterPanel.ts`).
+      className="fixed top-0 right-[var(--detail-pane,0px)] left-[calc(var(--dock-inline-space)+var(--filter-panel-shift,0px))] z-30 pt-[var(--safe-top)] transition-[left] duration-500 ease-[var(--ease-emphasized)]"
       style={{ x: pageSurface?.x }}
     >
       <motion.div

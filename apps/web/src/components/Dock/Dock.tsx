@@ -1,5 +1,12 @@
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import { Activity, ChartColumn, ChevronLeft, ListChecks, Plus } from 'lucide-react';
+import {
+  Activity,
+  ChartColumn,
+  ChevronLeft,
+  ListChecks,
+  Plus,
+  SlidersHorizontal,
+} from 'lucide-react';
 import {
   AnimatePresence,
   animate,
@@ -10,6 +17,7 @@ import {
   useTransform,
 } from 'motion/react';
 import { type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Hint } from '@/components/Hint/Hint';
 import {
   SettingsTabPicker,
   SettingsTabSelector,
@@ -23,6 +31,7 @@ import {
   TAB_PATHS,
   type TabPath,
 } from '@/lib/dockState';
+import { FILTER_PANEL_ID, filterPanel, filterPanelOpen } from '@/lib/filterPanel';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { isSettingsPath, type SettingsPath, settingsPageFor, useAdminAccess } from '@/lib/settings';
@@ -180,17 +189,19 @@ export function Dock() {
 /**
  * The same dock for a desktop, stood on its side at the left edge: the tabs one above another,
  * each named under its icon, and the button below them. A desktop has width to spare and height
- * to keep, so it stays where it is while the page scrolls.
+ * to keep, so it stays where it is while the page scrolls. A page with a search and filter panel
+ * (`lib/filterPanel.ts`) adds a button for it below.
  */
 export function SideDock() {
   const { tab, back, create } = useDockState();
+  const panel = filterPanel.use();
   return (
     <div
       data-side-dock=""
       className="pointer-events-none fixed inset-y-0 left-[var(--side-dock-left)] z-40 flex w-[var(--side-dock-width)] flex-col justify-center pt-[var(--safe-top)] pb-[var(--safe-bottom)]"
     >
       <motion.div
-        className="pointer-events-auto flex flex-col"
+        className="pointer-events-auto relative flex flex-col"
         initial={{ opacity: 0, x: -24 }}
         animate={{ opacity: 1, x: 0 }}
         transition={{ ...springs.smooth, bounce: 0 }}
@@ -203,8 +214,58 @@ export function SideDock() {
           <Tabs active={tab} swipePosition={null} vertical />
         </div>
         <DockActionButton back={tab === null} onBack={back} onCreate={create} vertical />
+        <AnimatePresence initial={false}>
+          {panel && panel.page === tab && <DockFilterButton key="filters" count={panel.count} />}
+        </AnimatePresence>
       </motion.div>
     </div>
+  );
+}
+
+/** Opens and closes the page's search and filter panel, with how many filters are on. */
+function DockFilterButton({ count }: { count: number }) {
+  const open = filterPanelOpen.use();
+  const label = 'Search and filter';
+  return (
+    // Hangs below New tracker outside the dock's layout: the dock stays centred where it was, so
+    // its tabs never move under the pointer as a page offers or takes away its panel.
+    <motion.div
+      className="absolute top-full left-0 mt-3 origin-top"
+      initial={{ opacity: 0, scale: 0.4 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.4 }}
+      transition={springs.smooth}
+    >
+      <Hint label={count ? `${label} (${count} on)` : label} side="right">
+        <motion.button
+          type="button"
+          aria-label={count ? `${label}, ${count} on` : label}
+          aria-expanded={open}
+          aria-controls={open ? FILTER_PANEL_ID : undefined}
+          data-filter-panel-trigger=""
+          onClick={() => {
+            haptics.toggle();
+            filterPanelOpen.set(!open);
+          }}
+          whileTap={{ scale: 0.88 }}
+          transition={springs.snappy}
+          className={cn(
+            'glass relative flex size-[var(--side-dock-width)] items-center justify-center rounded-[var(--dock-radius)] outline-none transition-colors duration-300 focus-visible:ring-2 focus-visible:ring-ring/70',
+            open || count ? 'text-brand' : 'text-foreground',
+          )}
+        >
+          <SlidersHorizontal className="size-7" strokeWidth={2.25} aria-hidden />
+          {count > 0 && (
+            <span
+              aria-hidden
+              className="absolute top-2 right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 font-semibold text-[0.625rem] text-brand-foreground tabular-nums"
+            >
+              {count}
+            </span>
+          )}
+        </motion.button>
+      </Hint>
+    </motion.div>
   );
 }
 
