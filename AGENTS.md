@@ -91,14 +91,16 @@ the device and cleared with its data. Each group is a gallery of Catch's warm ca
 each in its primary tag's root color as Throw's are: one column on a phone, two or three as the
 page's width allows, by container queries, so it reflows when the detail opens beside. A card has the name, the status and the due-line meter, the
 schedule and last date, its tags, duration and energy, one-tap Bounce with its Undo toast, and a
-menu with Log past date, Details and Delete; a tap on the card opens its detail. Cards can be
-selected together (`lib/catalogSelection.ts`): a card's corner checkbox, which a mouse finds on
-hover, Ctrl or Cmd and Shift for a range, Ctrl or Cmd+A, or on a phone a long-press and then taps;
-Escape, Back or leaving the page lets them go. A selection outlives a search that hides some of it
-but never holds a deleted tracker. Its floating bar (`BulkActions`, which takes the phone's search
-bar's place) sets their primary and secondary tags, priority, escalation and lead time from sheets
-whose Apply is one write, and deletes them, each with Undo (`editTrackers`, `undoBulkEdit`,
-`deleteTrackers` in `lib/trackers.ts`). Deleted trackers are in a collapsed Deleted section
+menu with Log past date, Details and Delete; a tap on the card opens its detail. Cards are
+selected together as Catch's notes are (`lib/catalogSelection.ts`): Catch's corner check
+(`SelectCheck`), which a mouse finds on hover, and border mark a selected card; Ctrl or Cmd and
+Shift for a range, Ctrl or Cmd+A, or on a phone a long-press and then taps. Escape, Back or leaving
+the page lets them go. A selection outlives a search that hides some of it but never holds a
+deleted tracker. While selecting, the page header's corners (`HeaderSelection`, Catch's) turn into
+the count and the actions (`SelectionToolbar` in `BulkActions`): Select all, Tags and Priority &
+timing, sheets whose Apply sets primary and secondary tags, priority, escalation and lead time in
+one write, and Delete, each with Undo (`editTrackers`, `undoBulkEdit`, `deleteTrackers` in
+`lib/trackers.ts`). Deleted trackers are in a collapsed Deleted section
 (`Trash`), to open, restore or remove for good after a confirmation, one at a time or chosen
 together.
 

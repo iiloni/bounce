@@ -42,7 +42,7 @@ export interface CatalogSearchProps extends CatalogFiltersProps {
 }
 
 /** Portals fixed UI beside the page's header, so it moves with the page as the pager turns. */
-export function OnPageSurface({ children }: { children: ReactNode }) {
+function OnPageSurface({ children }: { children: ReactNode }) {
   const surface = usePageSurface();
   if (!surface) return children;
   return surface.headerHost && createPortal(children, surface.headerHost);

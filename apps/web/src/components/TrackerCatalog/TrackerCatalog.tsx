@@ -3,7 +3,7 @@ import { CalendarDays, Flag, ListChecks, SearchX, Tag as TagMark, Timer } from '
 import { useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { BulkActions } from '@/components/BulkActions/BulkActions';
+import { SelectionToolbar } from '@/components/BulkActions/BulkActions';
 import { CatalogCard } from '@/components/CatalogCard/CatalogCard';
 import { CatalogFilterPanel, CatalogSearchBar } from '@/components/CatalogSearch/CatalogSearch';
 import { CompletionNote } from '@/components/CompletionNote/CompletionNote';
@@ -12,6 +12,7 @@ import {
   CompletionSheet,
 } from '@/components/CompletionSheet/CompletionSheet';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
+import type { HeaderSelection } from '@/components/PageHeader/PageHeader';
 import { TagIcon } from '@/components/TagIcon/TagIcon';
 import { Count, Trash } from '@/components/Trash/Trash';
 import { Button } from '@/components/ui/button';
@@ -50,13 +51,20 @@ import { cn } from '@/lib/utils';
 export interface TrackerCatalogProps {
   /** Opens a tracker's detail from its card. */
   onSelectTracker: (trackerId: string) => void;
+  /**
+   * Puts the catalog in its page, whose header shows what is selected and what can be done with
+   * it, as Catch's does. Without it the catalog stands alone.
+   */
+  frame?: (content: ReactNode, selection: HeaderSelection | null) => ReactNode;
 }
+
+const unframed = (content: ReactNode) => content;
 
 /**
  * The Trackers catalog: every tracker, for management, as a gallery of cards in groups, with
  * search, filters and the deleted ones to restore. It follows the home's date as it changes.
  */
-export function TrackerCatalog({ onSelectTracker }: TrackerCatalogProps) {
+export function TrackerCatalog({ onSelectTracker, frame = unframed }: TrackerCatalogProps) {
   const { home, isLoading: homeLoading } = useHome();
   const { trackers, isLoading } = useTrackers();
   const awaitingHome = useAwaitingSync(homeLoading, home ? 1 : 0);
@@ -68,14 +76,22 @@ export function TrackerCatalog({ onSelectTracker }: TrackerCatalogProps) {
       !awaitingTrackers,
   );
   if (!home || awaitingTrackers) {
-    return awaitingHome || awaitingTrackers ? (
-      <p role="status" className="px-1 text-muted-foreground">
-        Loading trackers…
-      </p>
-    ) : null;
+    return frame(
+      awaitingHome || awaitingTrackers ? (
+        <p role="status" className="px-1 text-muted-foreground">
+          Loading trackers…
+        </p>
+      ) : null,
+      null,
+    );
   }
   return (
-    <CatalogContent zone={home.timeZone} trackers={trackers} onSelectTracker={onSelectTracker} />
+    <CatalogContent
+      zone={home.timeZone}
+      trackers={trackers}
+      onSelectTracker={onSelectTracker}
+      frame={frame}
+    />
   );
 }
 
@@ -86,7 +102,8 @@ function CatalogContent({
   zone,
   trackers,
   onSelectTracker,
-}: TrackerCatalogProps & { zone: string; trackers: Tracker[] }) {
+  frame,
+}: Required<TrackerCatalogProps> & { zone: string; trackers: Tracker[] }) {
   const { byTracker: completions } = useCompletions();
   const { byTracker: tagIds } = useTagIdsByTracker();
   const { tags } = useTags();
@@ -222,20 +239,29 @@ function CatalogContent({
     onSearch: setSearch,
     matching: search.trim() !== '' || filtered ? shown.length : null,
   };
-  return (
+  const header: HeaderSelection | null = selecting
+    ? {
+        count: selection.ids.size,
+        hidden: selection.hidden,
+        onClose: selection.onClear,
+        actions: (
+          <SelectionToolbar
+            trackers={selection.trackers}
+            tagIds={tagIds}
+            tags={tags}
+            canSelectAll={selection.canSelectAll}
+            onSelectAll={selection.onSelectAll}
+            onDone={selection.onClear}
+          />
+        ),
+      }
+    : null;
+  const content = (
     <div
       className={cn(
         '@container flex w-full flex-col gap-6',
         // On a phone the last card scrolls clear of the floating bar, and of what filters it.
-        selecting
-          ? desktop
-            ? 'pb-24'
-            : 'pb-36'
-          : searchable && !desktop
-            ? filtered
-              ? 'pb-40'
-              : 'pb-24'
-            : 'pb-4',
+        searchable && !desktop ? (filtered ? 'pb-40' : 'pb-24') : 'pb-4',
       )}
     >
       {body}
@@ -245,20 +271,7 @@ function CatalogContent({
           onSelectTracker={onSelectTracker}
         />
       )}
-      {selecting && (
-        <BulkActions
-          trackers={selection.trackers}
-          tagIds={tagIds}
-          tags={tags}
-          hidden={selection.hidden}
-          canSelectAll={selection.canSelectAll}
-          onSelectAll={selection.onSelectAll}
-          onClear={selection.onClear}
-          desktop={desktop}
-        />
-      )}
       {searchable &&
-        // On a phone the selection's bar takes the search bar's place until it is let go.
         (desktop ? (
           <CatalogFilterPanel
             {...searchProps}
@@ -266,12 +279,13 @@ function CatalogContent({
             onClose={() => filterPanelOpen.set(false)}
           />
         ) : (
-          !selecting && <CatalogSearchBar {...searchProps} />
+          <CatalogSearchBar {...searchProps} />
         ))}
       <CompletionNote completionId={noteFor} onClose={closeNote} />
       <CompletionSheet request={logging} onClose={closeLog} onLogged={logged} />
     </div>
   );
+  return frame(content, header);
 }
 
 /** Whether a key press is someone typing, or meant for an open dialog, rather than the page. */

@@ -1,20 +1,18 @@
 import type { Escalation, Priority, Tag, Tracker } from '@bounce/shared';
-import { Flag, Tag as TagMark, Trash2, X } from 'lucide-react';
-import { motion, useTransform } from 'motion/react';
-import { type ComponentType, type ReactNode, useId, useMemo, useState } from 'react';
+import { CheckCheck, Flag, type LucideIcon, Tags, Trash2 } from 'lucide-react';
+import { motion } from 'motion/react';
+import { type ComponentProps, type ReactNode, useId, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { OnPageSurface } from '@/components/CatalogSearch/CatalogSearch';
 import { type Choice, ChoiceGroup } from '@/components/ChoiceGroup/ChoiceGroup';
 import { ColorTagPicker } from '@/components/ColorTagPicker/ColorTagPicker';
-import { IconButton } from '@/components/IconButton/IconButton';
+import { Hint } from '@/components/Hint/Hint';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { TagPicker } from '@/components/TagPicker/TagPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { MIXED, sharedValue } from '@/lib/catalogSelection';
-import { dockScrollProgress } from '@/lib/dockScroll';
 import { haptics } from '@/lib/haptics';
-import { usePageSurface } from '@/lib/pageSurface';
+import { springs } from '@/lib/motion';
 import {
   type BulkEdit,
   deleteTrackers,
@@ -39,38 +37,27 @@ export interface BulkActionsProps {
   /** Each tracker's secondary tags. */
   tagIds: ReadonlyMap<string, readonly string[]>;
   tags: readonly Tag[];
-  /** How many of them a search or filter hides. */
-  hidden: number;
   /** Whether some trackers shown are not selected yet. */
   canSelectAll: boolean;
   onSelectAll: () => void;
-  onClear: () => void;
-  desktop: boolean;
+  /** Ends selecting, after an action that is done with the selection. */
+  onDone: () => void;
 }
 
 /**
- * Throw's bulk actions for the catalog's selection, on Bounce's floating glass: how many are
- * selected, Select all and Clear, and what can change for all of them at once. Tags and Priority
- * & timing open a sheet whose Apply is one write with Undo; Delete deletes them at once, with Undo.
- * On a phone it takes the search bar's place above the dock; on a desktop it floats at the foot of
- * the page.
+ * Actions for the selected trackers, in the page header's toolbar as Catch's `SelectionToolbar`
+ * has them: Select all, then Tags and Priority & timing, which open a sheet whose Apply is one
+ * write with Undo, and Delete, which deletes them at once, with Undo, and ends selecting.
  */
-export function BulkActions(props: BulkActionsProps) {
-  const { trackers, hidden, canSelectAll, onSelectAll, onClear, desktop } = props;
-  const surface = usePageSurface();
+export function SelectionToolbar(props: BulkActionsProps) {
+  const { trackers, canSelectAll, onSelectAll, onDone } = props;
   const [panel, setPanel] = useState<Panel | null>(null);
-  const ids = trackers.map((tracker) => tracker.id);
-  // On a phone it follows the dock as it slides away, as the search bar does.
-  const y = useTransform(() => {
-    const progress = desktop ? 0 : dockScrollProgress.get();
-    return progress === 0 ? 0 : `calc(${progress} * (var(--dock-height) + 0.5rem))`;
-  });
 
   function onDelete() {
-    const deleted = deleteTrackers(ids);
+    const deleted = deleteTrackers(trackers.map((tracker) => tracker.id));
     if (deleted.length === 0) return;
     haptics.warning();
-    onClear();
+    onDone();
     const only = deleted.length === 1 ? trackers.find(({ id }) => id === deleted[0]) : undefined;
     toast(only ? `${only.name} deleted.` : `${plural(deleted.length)} deleted.`, {
       id: 'bulk-delete',
@@ -85,88 +72,50 @@ export function BulkActions(props: BulkActionsProps) {
   }
 
   return (
-    <OnPageSurface>
-      <motion.div
-        data-bulk-actions=""
-        style={{ x: surface?.x, y }}
-        className={cn(
-          'pointer-events-none fixed z-30 flex justify-center',
-          desktop
-            ? 'right-[calc(var(--detail-pane,0px)+1rem)] bottom-[calc(var(--safe-bottom)+1rem)] left-[calc(var(--side-dock-left)+var(--side-dock-width)+1rem)]'
-            : 'inset-x-0 bottom-[calc(var(--dock-bottom)+var(--dock-height)+0.5rem)] pr-[calc(var(--detail-pane,0px)+max(0.75rem,var(--safe-right)))] pl-[max(0.75rem,var(--safe-left))]',
-        )}
-      >
-        <motion.section
-          aria-label="Selected trackers"
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          className={cn(
-            'glass pointer-events-auto flex w-full flex-wrap items-center gap-1 rounded-[var(--dock-radius)] p-1.5 shadow-[0_10px_30px_-10px_var(--glass-shadow)]',
-            desktop ? 'max-w-2xl' : 'max-w-md',
-          )}
-        >
-          <IconButton label="Clear selection" onClick={onClear}>
-            <X />
-          </IconButton>
-          <p
-            role="status"
-            className="flex min-w-0 flex-1 flex-col px-1 font-semibold text-sm leading-tight"
-          >
-            <span>{trackers.length} selected</span>
-            {hidden > 0 && (
-              <span className="font-normal text-muted-foreground text-xs">
-                {hidden} hidden by search or filters
-              </span>
-            )}
-          </p>
-          {canSelectAll && (
-            <Button variant="ghost" className="rounded-full" onClick={onSelectAll}>
-              Select all
-            </Button>
-          )}
-          <div
-            className={cn(
-              'grid grid-cols-3 gap-1',
-              desktop ? 'ml-1 border-foreground/10 border-l pl-1' : 'w-full',
-            )}
-          >
-            <Action icon={TagMark} label="Tags" onClick={() => setPanel('tags')} />
-            <Action icon={Flag} label="Priority" onClick={() => setPanel('timing')} />
-            <Action icon={Trash2} label="Delete" destructive onClick={onDelete} />
-          </div>
-        </motion.section>
-      </motion.div>
+    <div role="toolbar" aria-label="Selected trackers" className="flex items-center">
+      {canSelectAll && <ToolbarButton label="Select all" icon={CheckCheck} onClick={onSelectAll} />}
+      <ToolbarButton
+        label="Tags"
+        icon={Tags}
+        onClick={() => {
+          haptics.toggle();
+          setPanel('tags');
+        }}
+      />
+      <ToolbarButton
+        label="Priority & timing"
+        icon={Flag}
+        onClick={() => {
+          haptics.toggle();
+          setPanel('timing');
+        }}
+      />
+      <ToolbarButton label="Delete" icon={Trash2} onClick={onDelete} />
       <BulkSheets {...props} panel={panel} onClose={() => setPanel(null)} />
-    </OnPageSurface>
+    </div>
   );
 }
 
-function Action({
-  icon: Icon,
-  label,
-  destructive = false,
-  onClick,
-}: {
-  icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
+type ToolbarButtonProps = Omit<ComponentProps<typeof motion.button>, 'children'> & {
   label: string;
-  destructive?: boolean;
-  onClick: () => void;
-}) {
+  icon: LucideIcon;
+};
+
+/** Catch's header toolbar button, as tall as the header's other controls. */
+function ToolbarButton({ label, icon: Icon, ...props }: ToolbarButtonProps) {
   return (
-    <button
-      type="button"
-      onClick={() => {
-        haptics.toggle();
-        onClick();
-      }}
-      className={cn(
-        'flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 font-medium text-sm outline-none transition-colors hover:bg-foreground/[0.07] focus-visible:ring-2 focus-visible:ring-ring/70',
-        destructive && 'text-destructive',
-      )}
-    >
-      <Icon className="size-4 shrink-0" aria-hidden />
-      {label}
-    </button>
+    <Hint label={label} side="bottom">
+      <motion.button
+        type="button"
+        aria-label={label}
+        whileTap={{ scale: 0.88 }}
+        transition={springs.snappy}
+        className="flex size-11 cursor-pointer items-center justify-center rounded-full outline-none hover:bg-foreground/[0.06] focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        {...props}
+      >
+        <Icon className="size-5" aria-hidden />
+      </motion.button>
+    </Hint>
   );
 }
 

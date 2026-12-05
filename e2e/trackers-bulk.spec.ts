@@ -32,7 +32,11 @@ async function seedHome(page: Page) {
   await expectStored(page, 'trackerTags', 1);
 }
 
-const bar = (page: Page) => page.getByRole('region', { name: 'Selected trackers' });
+/** The selection's actions, in the page header's toolbar. */
+const bar = (page: Page) => page.getByRole('toolbar', { name: 'Selected trackers' });
+/** The header's count of what is selected. */
+const count = (page: Page, selected: number) =>
+  page.getByRole('status', { name: new RegExp(`^${selected} selected`) });
 const toast = (page: Page, text: string) =>
   page.locator('[data-sonner-toast]').filter({ hasText: text });
 const selectedCards = (page: Page) =>
@@ -50,21 +54,22 @@ const byName = async (page: Page) =>
 
 /**
  * Selects the catalog's first three cards, Tyres, Bed sheets and Descale kettle: on a desktop
- * with a card's checkbox and Shift on another, on a phone with a long-press and then taps.
+ * with the check a card's corner offers on hover and Shift on another, on a phone with a long-press and then taps.
  */
 async function selectThree(page: Page, isMobile: boolean) {
   if (isMobile) {
     // On its status, away from its controls.
     await tracker(page, 'Tyres').locator('p').first().click({ delay: 700 });
-    await expect(bar(page)).toContainText('1 selected');
+    await expect(count(page, 1)).toBeVisible();
     await tracker(page, 'Bed sheets').click();
     await tracker(page, 'Descale kettle').click();
   } else {
-    await tracker(page, 'Tyres').getByRole('checkbox', { name: 'Select Tyres' }).click();
+    await tracker(page, 'Tyres').hover();
+    await tracker(page, 'Tyres').getByRole('button', { name: 'Select Tyres' }).click();
     await tracker(page, 'Descale kettle').click({ modifiers: ['Shift'] });
   }
   await expect.poll(() => selectedCards(page)).toEqual(['Tyres', 'Bed sheets', 'Descale kettle']);
-  await expect(bar(page)).toContainText('3 selected');
+  await expect(count(page, 3)).toBeVisible();
 }
 
 test('edits and deletes several trackers together offline, each with Undo', async ({
@@ -78,7 +83,7 @@ test('edits and deletes several trackers together offline, each with Undo', asyn
   const reconnect = await disconnect(context);
 
   await selectThree(page, isMobile);
-  await bar(page).getByRole('button', { name: 'Priority' }).click();
+  await bar(page).getByRole('button', { name: 'Priority & timing' }).click();
   const timing = page.getByRole('dialog', { name: 'Priority & timing of 3 trackers' });
   await timing.locator('label').filter({ hasText: /^Low$/ }).click();
   await timing.getByRole('button', { name: 'Apply to 3 trackers' }).click();
@@ -88,7 +93,7 @@ test('edits and deletes several trackers together offline, each with Undo', asyn
   await expect.poll(() => priorities(page)).toEqual(['high', 'normal', 'normal', 'normal']);
 
   // The selection stays for the next change.
-  await expect(bar(page)).toContainText('3 selected');
+  await expect(count(page, 3)).toBeVisible();
   await bar(page).getByRole('button', { name: 'Tags' }).click();
   const tags = page.getByRole('dialog', { name: 'Tags of 3 trackers' });
   await tags.getByRole('button', { name: /: Car$/ }).click();
@@ -163,9 +168,9 @@ test('selects every card with Ctrl+A and lets them go with Escape', async ({ pag
   await openTrackers(page);
   await seedHome(page);
   await tracker(page, 'Rent').click({ modifiers: ['ControlOrMeta'] });
-  await expect(bar(page)).toContainText('1 selected');
+  await expect(count(page, 1)).toBeVisible();
   await page.keyboard.press('ControlOrMeta+a');
-  await expect(bar(page)).toContainText('4 selected');
+  await expect(count(page, 4)).toBeVisible();
   await expect(bar(page).getByRole('button', { name: 'Select all' })).toBeHidden();
   await page.keyboard.press('Escape');
   await expect(bar(page)).toBeHidden();

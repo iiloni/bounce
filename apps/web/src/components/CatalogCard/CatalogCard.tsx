@@ -20,6 +20,7 @@ import { motion } from 'motion/react';
 import { type MouseEvent, memo, useMemo } from 'react';
 import { DueLineMeter } from '@/components/DueLineMeter/DueLineMeter';
 import { IconButton } from '@/components/IconButton/IconButton';
+import { SelectCheck } from '@/components/SelectCheck/SelectCheck';
 import { TrackerTags } from '@/components/TrackerTags/TrackerTags';
 import {
   DropdownMenu,
@@ -146,27 +147,19 @@ export const CatalogCard = memo(function CatalogCard({
       }}
       {...(onSelect ? press : {})}
       className={cn(
-        'group relative flex h-full min-w-0 cursor-pointer flex-col gap-3 rounded-2xl border p-4 text-card-foreground shadow-[0_1px_2px_oklch(0_0_0/0.06)] transition-shadow hover:shadow-md',
+        'group/cell relative flex h-full min-w-0 cursor-pointer flex-col gap-3 rounded-2xl border p-4 text-card-foreground shadow-[0_1px_2px_oklch(0_0_0/0.06)] transition-shadow hover:shadow-md',
         color ? 'border-transparent bg-tint' : 'border-border/70 bg-card',
         open && 'ring-2 ring-brand ring-inset',
-        selected && 'outline-[3px] outline-brand outline-offset-2',
-        selecting && 'select-none',
+        onSelect && 'select-none [-webkit-touch-callout:none]',
       )}
     >
-      {onSelect && (
-        <SelectToggle
-          name={tracker.name}
-          selected={selected}
-          shown={selecting}
-          onToggle={(range) => onSelect(tracker.id, range)}
-        />
-      )}
       <div className="flex items-start gap-2">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <h3 className="break-words font-semibold text-base leading-snug">
             <button
               type="button"
               onClick={activate}
+              aria-pressed={selecting ? selected : undefined}
               className="-mx-1 cursor-pointer rounded-md px-1 text-left outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
               {tracker.name}
@@ -243,63 +236,24 @@ export const CatalogCard = memo(function CatalogCard({
           <span aria-hidden>Bounce</span>
         </motion.button>
       </div>
+      {/* Catch's and Throw's mark of a selected card: a border in the text's color, and a check. */}
+      <motion.span
+        aria-hidden
+        className="-inset-px pointer-events-none absolute rounded-2xl border-2 border-foreground"
+        initial={false}
+        animate={{ opacity: selected ? 1 : 0 }}
+        transition={{ duration: 0.15 }}
+      />
+      {onSelect && (
+        <SelectCheck
+          name={tracker.name}
+          selected={selecting ? selected : undefined}
+          onSelect={(range) => onSelect(tracker.id, range)}
+        />
+      )}
     </article>
   );
 }, sameCard);
-
-/**
- * The card's checkbox, on its corner. While selecting it is on every card; otherwise a mouse
- * finds it on hover and the keyboard on focus, and a touch screen selects with a long-press.
- */
-function SelectToggle({
-  name,
-  selected,
-  shown,
-  onToggle,
-}: {
-  name: string;
-  selected: boolean;
-  shown: boolean;
-  onToggle: (range: boolean) => void;
-}) {
-  return (
-    // biome-ignore lint/a11y/useSemanticElements: a button, so Shift reaches its click for a range.
-    <button
-      type="button"
-      role="checkbox"
-      aria-checked={selected}
-      aria-label={`Select ${name}`}
-      {...{ [OWN_PRESS]: '' }}
-      onClick={(event) => {
-        event.stopPropagation();
-        if (event.shiftKey) window.getSelection()?.removeAllRanges();
-        onToggle(event.shiftKey);
-      }}
-      onMouseDown={(event) => {
-        if (event.shiftKey) event.preventDefault();
-      }}
-      className={cn(
-        'absolute -top-3 -left-3 z-10 size-11 cursor-pointer items-center justify-center rounded-full outline-none',
-        shown
-          ? 'flex'
-          : 'hidden opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 pointer-fine:flex',
-        'focus-visible:[&>span]:ring-[3px] focus-visible:[&>span]:ring-ring/50',
-      )}
-    >
-      <span
-        aria-hidden
-        className={cn(
-          'flex size-6 items-center justify-center rounded-full border-2 shadow-sm transition-colors',
-          selected
-            ? 'border-brand bg-brand text-brand-foreground'
-            : 'border-foreground/30 bg-card text-transparent',
-        )}
-      >
-        <Check className="size-3.5" strokeWidth={3} />
-      </span>
-    </button>
-  );
-}
 
 function CardMenu({
   tracker,

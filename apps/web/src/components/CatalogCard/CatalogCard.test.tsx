@@ -104,7 +104,7 @@ it('offers Log past date, Details and Delete from its menu', async () => {
 it('selects from its checkbox, a modified click or a long-press, and opens otherwise', () => {
   const onSelect = vi.fn();
   const { card, onOpen, tracker } = show({ onSelect });
-  fireEvent.click(within(card).getByRole('checkbox', { name: 'Select Bed sheets' }));
+  fireEvent.click(within(card).getByRole('button', { name: 'Select Bed sheets' }));
   expect(onSelect).toHaveBeenLastCalledWith(tracker.id, false);
   fireEvent.click(card, { shiftKey: true });
   expect(onSelect).toHaveBeenLastCalledWith(tracker.id, true);
@@ -121,8 +121,10 @@ it('while selecting, a tap selects, and Bounce and its menu step aside', () => {
   const onSelect = vi.fn();
   const { card, onOpen, tracker } = show({ onSelect, selecting: true, selected: true });
   expect(card).toHaveAttribute('data-selected');
-  expect(within(card).getByRole('checkbox', { name: 'Select Bed sheets' })).toBeChecked();
-  fireEvent.click(within(card).getByRole('button', { name: 'Bed sheets' }));
+  expect(within(card).queryByRole('button', { name: 'Select Bed sheets' })).toBeNull();
+  const name = within(card).getByRole('button', { name: 'Bed sheets' });
+  expect(name).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(name);
   expect(onSelect).toHaveBeenCalledWith(tracker.id, false);
   expect(onOpen).not.toHaveBeenCalled();
   expect(within(card).getByRole('button', { name: 'Bounce Bed sheets' })).toHaveClass('invisible');
@@ -133,5 +135,8 @@ it('while selecting, a tap selects, and Bounce and its menu step aside', () => {
 
 it('cannot be selected without onSelect', () => {
   const { card } = show();
-  expect(within(card).queryByRole('checkbox')).toBeNull();
+  expect(within(card).queryByRole('button', { name: 'Select Bed sheets' })).toBeNull();
+  expect(within(card).getByRole('button', { name: 'Bed sheets' })).not.toHaveAttribute(
+    'aria-pressed',
+  );
 });
