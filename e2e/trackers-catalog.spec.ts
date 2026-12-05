@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import {
   APP_LOAD_TIMEOUT,
   bounceTracker,
@@ -25,19 +25,36 @@ const groups = (page: Page) =>
 
 const search = (page: Page) => page.getByRole('searchbox', { name: 'Search trackers' });
 
-type Section = 'Group' | 'Tag' | 'Energy' | 'Duration';
 /**
- * The grouping and filters, at `section`: the column beside a wide gallery, or on a phone the
- * card the floating bar's button raises, turned to the section's tab.
+ * Opens the search: on a desktop the panel the dock's Search and filter button opens beside it;
+ * a phone's floats above its dock all along.
  */
-async function filters(page: Page, section: Section) {
+async function openSearch(page: Page, isMobile: boolean) {
+  if (isMobile) return page.locator('[data-catalog-search]');
+  const button = page.getByRole('button', { name: /^Search and filter/ });
+  if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
+  return page.locator('#filter-panel');
+}
+
+type Section = 'Group' | 'Tags' | 'Energy' | 'Duration';
+/**
+ * The grouping and filters, at `section`: the desktop's panel, which has every section at once,
+ * or on a phone the card the floating bar's button raises, turned to the section's tab.
+ */
+async function filters(page: Page, section: Section, isMobile: boolean) {
+  if (!isMobile) return openSearch(page, isMobile);
   const button = page.getByRole('button', { name: /^Group and filter/ });
-  if (!(await button.isVisible())) return page.locator('[data-catalog-sidebar]');
   if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
   const card = page.getByRole('region', { name: 'Group and filter' });
   await card.getByRole('tab', { name: section }).click();
   return card;
 }
+
+/** A tag's filter: a checkbox in a phone's tree, a toggle in the desktop's panel. */
+const tagFilter = (within: Locator, path: string, isMobile: boolean) =>
+  isMobile
+    ? within.getByRole('checkbox', { name: path, exact: true })
+    : within.getByRole('button', { name: new RegExp(`^${path}, \\d+ trackers?$`) });
 
 /** A home with a small tree of tags and trackers across it, made on the device. */
 async function seedHome(page: Page) {
@@ -100,6 +117,18 @@ test('groups and filters the catalog, remembered over a reload and offline', asy
     ]);
   const reconnect = await disconnect(context);
 
+  await openSearch(page, isMobile);
+  if (!isMobile) {
+    // The panel stands between the dock and the gallery, which moves aside only as it must.
+    await expect
+      .poll(async () => {
+        const panel = await page.locator('#filter-panel').boundingBox();
+        const card = await page.getByRole('article').first().boundingBox();
+        return panel && card && card.x - (panel.x + panel.width);
+      })
+      .toBeGreaterThanOrEqual(0);
+    await expect(search(page)).toBeFocused();
+  }
   await search(page).fill('KETTLE');
   await expect.poll(() => groups(page)).toEqual([['Home1', ['Descale kettle']]]);
   await search(page).fill('nothing like it');
@@ -107,19 +136,31 @@ test('groups and filters the catalog, remembered over a reload and offline', asy
   await page.getByRole('button', { name: 'Show all trackers' }).click();
   await expect(search(page)).toHaveValue('');
 
-  await (await filters(page, 'Group'))
-    .locator('label')
-    .filter({ hasText: /^Schedule$/ })
+  await (await filters(page, 'Group', isMobile))
+    .getByRole('button', { name: 'Schedule', exact: true })
     .click();
-  // The tag keeps its branch, as a primary or a secondary tag.
-  await (await filters(page, 'Tag')).getByRole('radio', { name: 'Home / Kitchen' }).check();
+  // A tag keeps its branch, as a primary or a secondary tag.
+  await tagFilter(await filters(page, 'Tags', isMobile), 'Home / Kitchen', isMobile).click();
   await expect
     .poll(() => groups(page))
     .toEqual([
       ['Bounce timer1', ['Descale kettle']],
       ['Fixed calendar1', ['Rent']],
     ]);
-  await (await filters(page, 'Duration')).locator('label').filter({ hasText: 'Over 1 h' }).click();
+  // Several tags keep what reaches any of them, or with All, each of them.
+  const tagsSection = await filters(page, 'Tags', isMobile);
+  await tagFilter(tagsSection, 'Quick', isMobile).click();
+  await expect
+    .poll(() => groups(page))
+    .toEqual([
+      ['Bounce timer1', ['Descale kettle']],
+      ['Fixed calendar1', ['Rent']],
+    ]);
+  await tagsSection.getByRole('button', { name: 'All tags' }).click();
+  await expect.poll(() => groups(page)).toEqual([['Fixed calendar1', ['Rent']]]);
+  await (await filters(page, 'Duration', isMobile))
+    .getByRole('button', { name: /^Over 1 h, / })
+    .click();
   await expect.poll(() => groups(page)).toEqual([['Fixed calendar1', ['Rent']]]);
   await expect(search(page)).toHaveAccessibleDescription('1 tracker matches');
   if (isMobile) {
@@ -127,28 +168,40 @@ test('groups and filters the catalog, remembered over a reload and offline', asy
     await page.getByRole('heading', { name: /^Fixed calendar/ }).click();
     await expect(page.getByRole('region', { name: 'Group and filter' })).toHaveCount(0);
   }
-  const chips = page.getByRole('list', { name: 'Filters' });
+  const chips = page.getByRole('group', { name: 'Active filters' });
+  await expect(chips).toContainText('All of');
   await expect(chips.getByRole('button', { name: 'Home / Kitchen', exact: true })).toBeVisible();
 
   await page.reload();
   await expect
     .poll(() => groups(page), { timeout: APP_LOAD_TIMEOUT })
     .toEqual([['Fixed calendar1', ['Rent']]]);
-  await chips.getByRole('button', { name: 'Remove Over 1 h' }).click();
+  if (!isMobile)
+    await expect(page.getByRole('button', { name: 'Search and filter, 3 on' })).toBeVisible();
+  await openSearch(page, isMobile);
+  await chips.getByRole('button', { name: 'Remove Quick' }).click();
+  await expect.poll(() => groups(page)).toEqual([['Fixed calendar1', ['Rent']]]);
+  await chips.getByRole('button', { name: 'Remove Over 1 h filter' }).click();
   await expect
     .poll(() => groups(page))
     .toEqual([
       ['Bounce timer1', ['Descale kettle']],
       ['Fixed calendar1', ['Rent']],
     ]);
-  await chips.getByRole('button', { name: 'Clear filters' }).click();
-  await expect(chips).toHaveCount(0);
+  await chips.getByRole('button', { name: 'Clear all' }).click();
+  await expect(chips.getByRole('button')).toHaveCount(0);
   await expect
     .poll(() => groups(page))
     .toEqual([
       ['Bounce timer3', ['Bed sheets', 'Descale kettle', 'Tyres']],
       ['Fixed calendar1', ['Rent']],
     ]);
+  if (!isMobile) {
+    // Escape takes the panel away, and focus back to the dock.
+    await search(page).press('Escape');
+    await expect(page.locator('#filter-panel')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Search and filter' })).toBeFocused();
+  }
   await reconnect();
 });
 
@@ -160,6 +213,7 @@ test('a card bounces in one tap with Undo, shows its tags’ paths and opens its
   await openTrackers(page);
   await expect(page.getByRole('heading', { name: 'No trackers yet' })).toBeVisible();
   await expect(search(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Search and filter/ })).toHaveCount(0);
   await seedHome(page);
 
   const card = tracker(page, 'Descale kettle');
@@ -191,6 +245,31 @@ test('a card bounces in one tap with Undo, shows its tags’ paths and opens its
   }
   await openTrackerDetail(page, 'Rent');
   await expect(trackerDetail(page, 'Rent', isMobile)).toBeVisible();
+});
+
+test('the desktop dock offers Search and filter on Trackers alone, without moving its tabs', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'A phone’s search floats above its dock.');
+  await signUp(page);
+  await page.evaluate(async () => {
+    const { createTracker } = await import(/* @vite-ignore */ '/src/lib/trackers.ts');
+    createTracker(
+      { name: 'Bins', scheduleType: 'relative', schedule: { every: 7, unit: 'day' } },
+      null,
+    );
+  });
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  const button = page.getByRole('button', { name: /^Search and filter/ });
+  const top = async () => (await nav.boundingBox())?.y;
+  const resting = await top();
+  await openTrackers(page);
+  await expect(button).toBeVisible();
+  expect(await top()).toBe(resting);
+  await nav.getByRole('link', { name: 'Insights' }).click();
+  await expect(button).toHaveCount(0);
+  expect(await top()).toBe(resting);
 });
 
 /** The distinct left edges of the cards of a group: one per column. */
@@ -233,7 +312,10 @@ test('the gallery is one column on a phone and reflows on a desktop as the detai
   expect(await scrollsSideways(page)).toBe(false);
 });
 
-test('two hundred trackers show at once and stay quick to search and bounce', async ({ page }) => {
+test('two hundred trackers show at once and stay quick to search and bounce', async ({
+  page,
+  isMobile,
+}) => {
   await signUp(page);
   await openTrackers(page);
   await page.evaluate(async () => {
@@ -256,6 +338,7 @@ test('two hundred trackers show at once and stay quick to search and bounce', as
   });
   await expect(page.getByRole('article')).toHaveCount(200, { timeout: APP_LOAD_TIMEOUT });
 
+  await openSearch(page, isMobile);
   const started = Date.now();
   await search(page).fill('Chore 1');
   await expect(page.getByRole('article')).toHaveCount(100);

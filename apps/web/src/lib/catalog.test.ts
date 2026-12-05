@@ -7,6 +7,8 @@ import {
   catalogViewSchema,
   DEFAULT_CATALOG_VIEW,
   durationBand,
+  facetCounts,
+  filterCount,
   filterEntries,
   folded,
   groupEntries,
@@ -67,21 +69,38 @@ describe('filtering', () => {
   });
 
   it('keeps a tag’s whole subtree, primary or secondary', () => {
-    expect(names(filterEntries(active, view({ tagId: 'home' }), '', tags))).toEqual([
+    expect(names(filterEntries(active, view({ tagIds: ['home'] }), '', tags))).toEqual([
       'Bed sheets',
       'Café cartridge',
     ]);
-    expect(names(filterEntries(active, view({ tagId: 'kitchen' }), '', tags))).toEqual([
+    expect(names(filterEntries(active, view({ tagIds: ['kitchen'] }), '', tags))).toEqual([
       'Café cartridge',
     ]);
-    expect(names(filterEntries(active, view({ tagId: 'quick' }), '', tags))).toEqual(['Rent']);
+    expect(names(filterEntries(active, view({ tagIds: ['quick'] }), '', tags))).toEqual(['Rent']);
+  });
+
+  it('keeps what reaches any chosen tag, or each of them when matching all', () => {
+    const both = { tagIds: ['home', 'kitchen'] };
+    expect(names(filterEntries(active, view(both), '', tags))).toEqual([
+      'Bed sheets',
+      'Café cartridge',
+    ]);
+    expect(names(filterEntries(active, view({ ...both, match: 'all' }), '', tags))).toEqual([
+      'Café cartridge',
+    ]);
+    expect(
+      filterEntries(active, view({ tagIds: ['car', 'quick'], match: 'all' }), '', tags),
+    ).toEqual([]);
   });
 
   it('filters nothing by a tag that is gone', () => {
-    const missing = view({ tagId: 'deleted-elsewhere' });
+    const missing = view({ tagIds: ['deleted-elsewhere'] });
     expect(filterEntries(active, missing, '', tags)).toHaveLength(4);
     expect(isFiltered(missing, tags)).toBe(false);
-    expect(isFiltered(view({ tagId: 'home' }), tags)).toBe(true);
+    expect(isFiltered(view({ tagIds: ['home'] }), tags)).toBe(true);
+    expect(
+      filterCount(view({ tagIds: ['gone', 'car'], energy: ['low'], duration: ['short'] }), tags),
+    ).toBe(3);
   });
 
   it('by energy and duration bands, leaving out trackers without them', () => {
@@ -101,6 +120,29 @@ describe('filtering', () => {
     );
     expect(isFiltered(view({ duration: ['long'] }), tags)).toBe(true);
     expect(isFiltered(view(), tags)).toBe(false);
+  });
+});
+
+describe('counts beside each option', () => {
+  it('count what each would leave with the other filters as they are', () => {
+    const counts = facetCounts(active, view({ energy: ['low'], tagIds: ['car'] }), '', tags);
+    // Tags are counted with Low energy on, and a tracker under each tag above its own.
+    expect(Object.fromEntries(counts.tags)).toEqual({ home: 1 });
+    // Energy is counted with Car on: Tyres has none.
+    expect(Object.fromEntries(counts.energy)).toEqual({});
+    expect(Object.fromEntries(counts.duration)).toEqual({});
+
+    const all = facetCounts(active, view(), '', tags);
+    expect(Object.fromEntries(all.tags)).toEqual({
+      car: 1,
+      home: 2,
+      kitchen: 1,
+      filters: 1,
+      quick: 1,
+    });
+    expect(Object.fromEntries(all.energy)).toEqual({ low: 1, high: 1 });
+    expect(Object.fromEntries(all.duration)).toEqual({ short: 1, medium: 1 });
+    expect(facetCounts(active, view(), 'tyres', tags).tags.get('home')).toBeUndefined();
   });
 });
 
@@ -148,7 +190,19 @@ describe('the stored view', () => {
       DEFAULT_CATALOG_VIEW,
     );
     expect(
+      catalogViewSchema.parse({ groupBy: 'priority', tagIds: ['home'], match: 'some' }),
+    ).toEqual({ ...DEFAULT_CATALOG_VIEW, groupBy: 'priority', tagIds: ['home'] });
+  });
+
+  it('reads the one tag a view kept before several could be chosen', () => {
+    expect(
       catalogViewSchema.parse({ groupBy: 'priority', tagId: 'home', duration: ['short'] }),
-    ).toEqual({ groupBy: 'priority', tagId: 'home', energy: [], duration: ['short'] });
+    ).toEqual({
+      ...DEFAULT_CATALOG_VIEW,
+      groupBy: 'priority',
+      tagIds: ['home'],
+      duration: ['short'],
+    });
+    expect(catalogViewSchema.parse({ tagId: null })).toEqual(DEFAULT_CATALOG_VIEW);
   });
 });

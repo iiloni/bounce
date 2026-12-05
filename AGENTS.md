@@ -78,12 +78,15 @@ the meter resets (`placeHeld`), then moves it on.
 
 Trackers is the catalog (`components/TrackerCatalog`, worked out by `lib/catalog.ts`): every
 tracker once, grouped by its primary tag's root (those without one under No primary tag), Schedule
-Type or Priority, filtered by a tag's whole subtree, primary or secondary, by Energy and by
-Duration bands, and searched by name. Search and filters are Throw's (`CatalogSearch`, sections in
-`CatalogFilters`): on a page wide enough, a column beside the gallery with every section and the
-search field at its foot; otherwise a glass field and filter button floating at the catalog's
-foot, above a phone's dock, whose button raises a card of tabbed sections (`SegmentedTabs`), with
-the active filters to take off above the field. The grouping and filters are kept per account on
+Type or Priority, filtered by tags (any or all of them, each with its whole subtree, primary or
+secondary), by Energy and by Duration bands, each option with how many it would leave, and
+searched by name. Search and filters are Throw's (`CatalogSearch`, sections in `CatalogFilters`):
+on a desktop, a Search and filter button below the side dock's New tracker opens a full-height
+glass panel beside the dock with every section, the active filters and the search field at its
+foot; the page gives up only the width its gutter lacks (`lib/filterPanel.ts`, which other pages
+can offer too). On a phone, a glass field and filter button float at the catalog's foot, above the
+dock, whose button raises a card of tabbed sections (`SegmentedTabs`), with the active filters to
+take off above the field. The grouping and filters are kept per account on
 the device and cleared with its data. Each group is a gallery of Catch's warm cards (`CatalogCard`),
 each in its primary tag's root color as Throw's are: one column on a phone, two or three as the
 page's width allows, by container queries, so it reflows when the detail opens beside. A card has the name, the status and the due-line meter, the

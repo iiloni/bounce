@@ -39,22 +39,46 @@ export function durationBand(minutes: number): DurationBand {
   return 'long';
 }
 
+export const TAG_MATCHES = ['any', 'all'] as const;
+export type TagMatch = (typeof TAG_MATCHES)[number];
+
 /** How the catalog is grouped and filtered. Search is left out: it is for the moment. */
-export const catalogViewSchema = z.object({
-  groupBy: z.enum(GROUPINGS).catch('tag'),
-  /** A tag whose whole subtree, as a primary or secondary tag, a tracker must have one of. */
-  tagId: z.string().nullable().catch(null),
-  energy: z.array(energySchema).catch([]),
-  duration: z.array(z.enum(DURATION_BANDS)).catch([]),
-});
+export const catalogViewSchema = z.preprocess(
+  // A view kept before several tags could be chosen named its one tag as `tagId`.
+  (stored) => {
+    if (typeof stored !== 'object' || stored === null || 'tagIds' in stored) return stored;
+    const { tagId, ...rest } = stored as { tagId?: unknown };
+    return typeof tagId === 'string' ? { ...rest, tagIds: [tagId] } : rest;
+  },
+  z.object({
+    groupBy: z.enum(GROUPINGS).catch('tag'),
+    /**
+     * Tags whose whole subtree, as a primary or secondary tag, a tracker must reach: any one of
+     * them, or each of them, by `match`.
+     */
+    tagIds: z.array(z.string()).catch([]),
+    match: z.enum(TAG_MATCHES).catch('any'),
+    energy: z.array(energySchema).catch([]),
+    duration: z.array(z.enum(DURATION_BANDS)).catch([]),
+  }),
+);
 export type CatalogView = z.infer<typeof catalogViewSchema>;
 
 export const DEFAULT_CATALOG_VIEW: CatalogView = {
   groupBy: 'tag',
-  tagId: null,
+  tagIds: [],
+  match: 'any',
   energy: [],
   duration: [],
 };
+
+/** Taking every filter off, the grouping aside. */
+export const NO_FILTERS = {
+  tagIds: [],
+  match: 'any',
+  energy: [],
+  duration: [],
+} as const satisfies Partial<CatalogView>;
 
 /**
  * Where a device keeps an account's view. Named after the account because it names its tags;
@@ -109,19 +133,26 @@ export function folded(text: string) {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase();
 }
 
+/** The chosen tags that still exist; one deleted on another device filters nothing. */
+export function chosenTags(view: CatalogView, tags: readonly Pick<Tag, 'id'>[]) {
+  const ids = new Set(tags.map(({ id }) => id));
+  return view.tagIds.filter((id) => ids.has(id));
+}
+
+/** How many filters are on, for a count beside the filter button. The grouping is not one. */
+export function filterCount(view: CatalogView, tags: readonly Pick<Tag, 'id'>[]) {
+  return chosenTags(view, tags).length + view.energy.length + view.duration.length;
+}
+
 /** Whether the view filters anything out, search aside. */
 export function isFiltered(view: CatalogView, tags: readonly Pick<Tag, 'id'>[]) {
-  return (
-    (view.tagId !== null && tags.some(({ id }) => id === view.tagId)) ||
-    view.energy.length > 0 ||
-    view.duration.length > 0
-  );
+  return filterCount(view, tags) > 0;
 }
 
 /**
- * What a view and a search keep. A tag filter keeps a tracker whose primary or any secondary tag
- * is anywhere in the chosen tag's subtree; one whose tag is gone, as after deleting it on
- * another device, filters nothing.
+ * What a view and a search keep. A tag keeps a tracker whose primary or any secondary tag is
+ * anywhere in its subtree; with several, a tracker must reach any one of them or, matching all,
+ * each of them.
  */
 export function filterEntries(
   entries: readonly CatalogEntry[],
@@ -130,20 +161,17 @@ export function filterEntries(
   tags: readonly Pick<Tag, 'id' | 'parentId'>[],
 ): CatalogEntry[] {
   const query = folded(search.trim());
-  const subtree =
-    view.tagId !== null && tags.some(({ id }) => id === view.tagId)
-      ? tagSubtreeIds(tags, view.tagId)
-      : null;
+  const subtrees = chosenTags(view, tags).map((id) => tagSubtreeIds(tags, id));
   const energy = new Set<Energy>(view.energy);
   const duration = new Set<DurationBand>(view.duration);
   return entries.filter(({ tracker, tagIds }) => {
     if (query && !folded(tracker.name).includes(query)) return false;
-    if (
-      subtree &&
-      !(tracker.primaryTagId && subtree.has(tracker.primaryTagId)) &&
-      !tagIds.some((id) => subtree.has(id))
-    )
-      return false;
+    if (subtrees.length) {
+      const reaches = (subtree: ReadonlySet<string>) =>
+        (tracker.primaryTagId !== null && subtree.has(tracker.primaryTagId)) ||
+        tagIds.some((id) => subtree.has(id));
+      if (view.match === 'all' ? !subtrees.every(reaches) : !subtrees.some(reaches)) return false;
+    }
     if (energy.size && (tracker.energy === null || !energy.has(tracker.energy))) return false;
     if (
       duration.size &&
@@ -152,6 +180,40 @@ export function filterEntries(
       return false;
     return true;
   });
+}
+
+/** How many trackers each filter's option would leave, with the other filters as they are. */
+export interface FacetCounts {
+  /** By tag, counting a tracker once under each tag its tags sit beneath. */
+  tags: ReadonlyMap<string, number>;
+  energy: ReadonlyMap<Energy, number>;
+  duration: ReadonlyMap<DurationBand, number>;
+}
+
+export function facetCounts(
+  entries: readonly CatalogEntry[],
+  view: CatalogView,
+  search: string,
+  tags: readonly Pick<Tag, 'id' | 'parentId'>[],
+): FacetCounts {
+  const counted = <T>(map: Map<T, number>, key: T) => map.set(key, (map.get(key) ?? 0) + 1);
+  const byTag = new Map<string, number>();
+  const parents = new Map(tags.map(({ id, parentId }) => [id, parentId]));
+  for (const { tracker, tagIds } of filterEntries(entries, { ...view, tagIds: [] }, search, tags)) {
+    const reached = new Set<string>();
+    for (const start of tracker.primaryTagId ? [tracker.primaryTagId, ...tagIds] : tagIds) {
+      for (let id: string | null | undefined = start; id && !reached.has(id); id = parents.get(id))
+        reached.add(id);
+    }
+    for (const id of reached) if (parents.has(id)) counted(byTag, id);
+  }
+  const energy = new Map<Energy, number>();
+  for (const { tracker } of filterEntries(entries, { ...view, energy: [] }, search, tags))
+    if (tracker.energy !== null) counted(energy, tracker.energy);
+  const duration = new Map<DurationBand, number>();
+  for (const { tracker } of filterEntries(entries, { ...view, duration: [] }, search, tags))
+    if (tracker.durationMinutes !== null) counted(duration, durationBand(tracker.durationMinutes));
+  return { tags: byTag, energy, duration };
 }
 
 export type CatalogGroup =

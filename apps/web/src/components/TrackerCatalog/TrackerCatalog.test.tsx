@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { catalogViewKey } from '@/lib/catalog';
+import { filterPanel, filterPanelOpen } from '@/lib/filterPanel';
 import { closeDetail, showDetail } from '@/lib/splitView';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { makeTag } from '@/test/tags';
@@ -156,22 +157,30 @@ it('groups and filters from the card above its search, remembers both, and clear
   fireEvent.click(trigger);
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
   const card = screen.getByRole('region', { name: 'Group and filter' });
-  fireEvent.click(within(card).getByRole('radio', { name: 'Priority' }));
+  fireEvent.click(within(card).getByRole('button', { name: 'Priority' }));
   expect(groups()).toEqual([
     ['High priority1', ['Cartridge']],
     ['Normal priority3', ['Bed sheets', 'Rent', 'Tyres']],
   ]);
-  // A tag keeps its whole branch, primary or secondary.
-  fireEvent.click(within(card).getByRole('tab', { name: 'Tag' }));
-  fireEvent.click(within(card).getByRole('radio', { name: 'Kitchen' }));
+  // A tag keeps its whole branch, primary or secondary; with several, any of them.
+  fireEvent.click(within(card).getByRole('tab', { name: 'Tags' }));
+  fireEvent.click(within(card).getByRole('checkbox', { name: 'Kitchen' }));
   expect(groups()).toEqual([
     ['High priority1', ['Cartridge']],
     ['Normal priority1', ['Rent']],
   ]);
+  fireEvent.click(within(card).getByRole('checkbox', { name: 'Car' }));
+  expect(groups()).toEqual([
+    ['High priority1', ['Cartridge']],
+    ['Normal priority2', ['Rent', 'Tyres']],
+  ]);
+  fireEvent.click(within(card).getByRole('button', { name: 'All tags' }));
+  expect(screen.getByRole('heading', { name: 'No trackers match' })).toBeInTheDocument();
+  fireEvent.click(within(card).getByRole('checkbox', { name: 'Car' }));
   fireEvent.click(within(card).getByRole('tab', { name: 'Duration' }));
-  fireEvent.click(within(card).getByRole('checkbox', { name: 'Up to 15 min' }));
+  fireEvent.click(within(card).getByRole('button', { name: /^Up to 15 min/ }));
   expect(groups()).toEqual([['High priority1', ['Cartridge']]]);
-  expect(screen.getByText('1 shown')).toBeInTheDocument();
+  expect(screen.getByText('1 matching')).toBeInTheDocument();
   // A press anywhere else puts the card away.
   fireEvent.pointerDown(document.body);
   expect(screen.getByRole('button', { name: 'Group and filter, 2 on' })).toHaveAttribute(
@@ -180,7 +189,8 @@ it('groups and filters from the card above its search, remembers both, and clear
   );
   expect(JSON.parse(localStorage.getItem(catalogViewKey('user-1')) ?? '{}')).toEqual({
     groupBy: 'priority',
-    tagId: 'kitchen',
+    tagIds: ['kitchen'],
+    match: 'all',
     energy: [],
     duration: ['short'],
   });
@@ -188,11 +198,11 @@ it('groups and filters from the card above its search, remembers both, and clear
   unmount();
   show();
   expect(groups()).toEqual([['High priority1', ['Cartridge']]]);
-  const active = screen.getByRole('list', { name: 'Filters' });
-  fireEvent.click(within(active).getByRole('button', { name: 'Remove Up to 15 min' }));
+  const active = screen.getByRole('group', { name: 'Active filters' });
+  fireEvent.click(within(active).getByRole('button', { name: 'Remove Up to 15 min filter' }));
   expect(groups()).toHaveLength(2);
-  fireEvent.click(within(active).getByRole('button', { name: 'Clear filters' }));
-  expect(screen.queryByRole('list', { name: 'Filters' })).toBeNull();
+  fireEvent.click(within(active).getByRole('button', { name: 'Clear all' }));
+  expect(within(active).queryByRole('button')).toBeNull();
   expect(groups()).toHaveLength(2);
 });
 
@@ -208,35 +218,44 @@ it('closes the filter card with Escape, then clears the search', () => {
   expect(search()).toHaveValue('');
 });
 
-it('stands search and filters in a column beside the gallery when there is room', () => {
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      disconnect() {}
-    },
+it('offers the dock a search and filter panel on a desktop, which takes its search as it closes', () => {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: true,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  localStorage.setItem(
+    catalogViewKey('user-1'),
+    JSON.stringify({ groupBy: 'tag', tagIds: ['car', 'gone'], energy: ['low'], duration: [] }),
   );
-  const measure = vi
-    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-    .mockReturnValue(new DOMRect(0, 0, 1000, 800));
-  try {
-    show();
-    expect(screen.queryByRole('button', { name: /Group and filter/ })).toBeNull();
-    expect(screen.queryByRole('tab')).toBeNull();
-    fireEvent.click(screen.getByRole('radio', { name: 'Priority' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Up to 15 min' }));
-    expect(groups()).toEqual([['High priority1', ['Cartridge']]]);
-    fireEvent.change(search(), { target: { value: 'nothing' } });
-    expect(screen.getByRole('heading', { name: 'No trackers match' })).toBeInTheDocument();
-  } finally {
-    measure.mockRestore();
-    vi.unstubAllGlobals();
-  }
+  const { unmount } = show();
+  // Nothing floats over the gallery; the dock's button opens the panel.
+  expect(screen.queryByRole('button', { name: /Group and filter/ })).toBeNull();
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(filterPanel.get()).toEqual({ page: '/trackers', count: 2 });
+
+  act(() => filterPanelOpen.set(true));
+  fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
+  expect(filterPanel.get()).toEqual({ page: '/trackers', count: 0 });
+  fireEvent.click(screen.getByRole('button', { name: 'Priority' }));
+  fireEvent.change(search(), { target: { value: 'tyr' } });
+  expect(groups()).toEqual([['Normal priority1', ['Tyres']]]);
+
+  act(() => filterPanelOpen.set(false));
+  expect(groups()).toHaveLength(2);
+  act(() => filterPanelOpen.set(true));
+  expect(search()).toHaveValue('');
+
+  // Leaving the page takes its panel with it.
+  unmount();
+  expect(filterPanel.get()).toBeNull();
+  expect(filterPanelOpen.get()).toBe(false);
 });
 
 it('offers to clear filters that leave nothing', () => {
   localStorage.setItem(
     catalogViewKey('user-1'),
+    // A view kept before several tags could be chosen.
     JSON.stringify({ groupBy: 'tag', tagId: 'car', energy: ['high'], duration: [] }),
   );
   show();

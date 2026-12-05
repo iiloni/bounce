@@ -1,21 +1,28 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { type CatalogView, DEFAULT_CATALOG_VIEW } from '@/lib/catalog';
-import { makeTag } from '@/test/tags';
 import {
-  ActiveFilters,
-  FILTER_TAB_KEY,
-  filterCount,
-  SidebarFilters,
-  TabbedFilters,
-} from './CatalogFilters';
+  type CatalogView,
+  DEFAULT_CATALOG_VIEW,
+  type FacetCounts,
+  NO_FILTERS,
+} from '@/lib/catalog';
+import { makeTag } from '@/test/tags';
+import { ActiveFilters, FILTER_TAB_KEY, SidebarFilters, TabbedFilters } from './CatalogFilters';
 
 const tags = [
   makeTag('home', 'Home', null, { color: 'teal' }),
   makeTag('kitchen', 'Kitchen', 'home'),
 ];
 const view = (changes: Partial<CatalogView> = {}) => ({ ...DEFAULT_CATALOG_VIEW, ...changes });
+const counts: FacetCounts = {
+  tags: new Map([
+    ['home', 3],
+    ['kitchen', 1],
+  ]),
+  energy: new Map([['high', 2]]),
+  duration: new Map([['short', 1]]),
+};
 
 beforeEach(() => {
   localStorage.clear();
@@ -28,78 +35,112 @@ beforeEach(() => {
 
 function tabbed(current: CatalogView, shownTags = tags) {
   const onChange = vi.fn();
-  render(<TabbedFilters view={current} onChange={onChange} tags={shownTags} />, {
+  render(<TabbedFilters view={current} onChange={onChange} tags={shownTags} counts={counts} />, {
     wrapper: TooltipProvider,
   });
   return { onChange };
 }
 
 it('shows one section at a time over its tabs, and remembers the last one open', () => {
-  const { onChange } = tabbed(view());
+  const { onChange } = tabbed(view({ tagIds: ['home'] }));
   expect(screen.getByRole('tab', { name: 'Group' })).toHaveAttribute('aria-selected', 'true');
-  expect(screen.getByRole('radio', { name: 'Tag' })).toBeChecked();
-  fireEvent.click(screen.getByRole('radio', { name: 'Schedule type' }));
+  expect(screen.getByRole('button', { name: 'Tag' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
   expect(onChange).toHaveBeenLastCalledWith({ groupBy: 'scheduleType' });
 
-  fireEvent.click(screen.getByRole('tab', { name: 'Tag' }));
-  expect(screen.getByRole('radio', { name: 'Any tag' })).toBeChecked();
-  fireEvent.click(screen.getByRole('radio', { name: 'Home / Kitchen' }));
-  expect(onChange).toHaveBeenLastCalledWith({ tagId: 'kitchen' });
+  // Tags are checkboxes: several can be chosen.
+  fireEvent.click(screen.getByRole('tab', { name: 'Tags' }));
+  expect(screen.getByRole('checkbox', { name: 'Home' })).toBeChecked();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Home / Kitchen' }));
+  expect(onChange).toHaveBeenLastCalledWith({ tagIds: ['home', 'kitchen'] });
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Home' }));
+  expect(onChange).toHaveBeenLastCalledWith({ tagIds: [] });
 
   fireEvent.click(screen.getByRole('tab', { name: 'Energy' }));
-  fireEvent.click(screen.getByRole('checkbox', { name: 'High' }));
+  fireEvent.click(screen.getByRole('button', { name: 'High energy, 2 trackers' }));
   expect(onChange).toHaveBeenLastCalledWith({ energy: ['high'] });
 
   fireEvent.click(screen.getByRole('tab', { name: 'Duration' }));
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Over 1 h' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Over 1 h, 0 trackers' }));
   expect(onChange).toHaveBeenLastCalledWith({ duration: ['long'] });
   expect(localStorage.getItem(FILTER_TAB_KEY)).toBe('"duration"');
 });
 
-it('marks the tabs whose sections narrow the catalog, and has no Tag tab without tags', () => {
-  localStorage.setItem(FILTER_TAB_KEY, '"tag"');
-  tabbed(view({ groupBy: 'priority', energy: ['low'] }), []);
-  // The remembered Tag section is gone with the tags, so Group opens.
-  expect(screen.getByRole('tab', { name: 'Group' })).toHaveAttribute('aria-selected', 'true');
-  expect(screen.queryByRole('tab', { name: 'Tag' })).toBeNull();
-  expect(screen.getByRole('radio', { name: 'Priority' })).toBeChecked();
-  expect(filterCount(view({ tagId: 'gone', energy: ['low'], duration: ['short'] }), tags)).toBe(2);
+it('offers Any or All once more than one tag is chosen', () => {
+  localStorage.setItem(FILTER_TAB_KEY, '"tags"');
+  const { onChange } = tabbed(view({ tagIds: ['home', 'kitchen'] }));
+  expect(screen.getByRole('button', { name: 'Any tag' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'All tags' }));
+  expect(onChange).toHaveBeenLastCalledWith({ match: 'all' });
 });
 
-it('lays every section out at once beside the gallery', () => {
+it('has no Tags tab without tags', () => {
+  localStorage.setItem(FILTER_TAB_KEY, '"tags"');
+  tabbed(view({ groupBy: 'priority', energy: ['low'] }), []);
+  // The remembered Tags section is gone with the tags, so Group opens.
+  expect(screen.getByRole('tab', { name: 'Group' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.queryByRole('tab', { name: 'Tags' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Priority' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByRole('button', { name: 'Any tag' })).toBeNull();
+});
+
+it('lays every section out at once for the panel, with the tags as toggles', () => {
   const onChange = vi.fn();
-  render(<SidebarFilters view={view({ duration: ['short'] })} onChange={onChange} tags={tags} />, {
-    wrapper: TooltipProvider,
-  });
+  render(
+    <SidebarFilters
+      view={view({ duration: ['short'], tagIds: ['kitchen'] })}
+      onChange={onChange}
+      tags={tags}
+      counts={counts}
+    />,
+    { wrapper: TooltipProvider },
+  );
   expect(screen.queryByRole('tab')).toBeNull();
-  expect(screen.getByRole('group', { name: 'Group by' })).toBeInTheDocument();
-  expect(screen.getByRole('group', { name: 'Tag' })).toBeInTheDocument();
-  expect(screen.getByRole('checkbox', { name: 'Up to 15 min' })).toBeChecked();
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Low' }));
+  for (const heading of ['Group by', 'Energy', 'Duration', 'Tags'])
+    expect(screen.getByRole('heading', { name: heading })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Up to 15 min, 1 tracker' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Low energy, 0 trackers' }));
   expect(onChange).toHaveBeenLastCalledWith({ energy: ['low'] });
+  expect(screen.getByRole('button', { name: 'Home / Kitchen, 1 tracker' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Home, 3 trackers' }));
+  expect(onChange).toHaveBeenLastCalledWith({ tagIds: ['kitchen', 'home'] });
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse Home' }));
+  expect(screen.queryByRole('button', { name: /Home \/ Kitchen/ })).toBeNull();
 });
 
 it('lists what filters the catalog, each to take off, and nothing when nothing does', () => {
   const onChange = vi.fn();
   const { rerender } = render(
     <ActiveFilters
-      view={view({ tagId: 'kitchen', energy: ['low', 'high'], duration: ['short'] })}
+      view={view({
+        tagIds: ['kitchen', 'home'],
+        match: 'all',
+        energy: ['low', 'high'],
+        duration: ['short'],
+      })}
       tags={tags}
       onChange={onChange}
     />,
     { wrapper: TooltipProvider },
   );
-  const list = screen.getByRole('list', { name: 'Filters' });
-  fireEvent.click(within(list).getByRole('button', { name: 'Remove Home / Kitchen' }));
-  expect(onChange).toHaveBeenLastCalledWith({ tagId: null });
-  fireEvent.click(within(list).getByRole('button', { name: 'Remove Low energy' }));
+  const chips = screen.getByRole('group', { name: 'Active filters' });
+  expect(within(chips).getByText('All of')).toBeInTheDocument();
+  fireEvent.click(within(chips).getByRole('button', { name: 'Remove Home / Kitchen' }));
+  expect(onChange).toHaveBeenLastCalledWith({ tagIds: ['home'] });
+  fireEvent.click(within(chips).getByRole('button', { name: 'Remove Low energy filter' }));
   expect(onChange).toHaveBeenLastCalledWith({ energy: ['high'] });
-  fireEvent.click(within(list).getByRole('button', { name: 'Remove Up to 15 min' }));
+  fireEvent.click(within(chips).getByRole('button', { name: 'Remove Up to 15 min filter' }));
   expect(onChange).toHaveBeenLastCalledWith({ duration: [] });
-  fireEvent.click(within(list).getByRole('button', { name: 'Clear filters' }));
-  expect(onChange).toHaveBeenLastCalledWith({ tagId: null, energy: [], duration: [] });
+  fireEvent.click(within(chips).getByRole('button', { name: 'Clear all' }));
+  expect(onChange).toHaveBeenLastCalledWith(NO_FILTERS);
 
   // A tag deleted elsewhere filters nothing, so it is not listed.
-  rerender(<ActiveFilters view={view({ tagId: 'gone' })} tags={tags} onChange={onChange} />);
-  expect(screen.queryByRole('list', { name: 'Filters' })).toBeNull();
+  rerender(<ActiveFilters view={view({ tagIds: ['gone'] })} tags={tags} onChange={onChange} />);
+  expect(screen.queryByRole('button')).toBeNull();
 });

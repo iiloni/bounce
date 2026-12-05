@@ -10,20 +10,10 @@ import {
   Timer,
 } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
-import {
-  type ReactNode,
-  type RefObject,
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { CatalogCard } from '@/components/CatalogCard/CatalogCard';
-import { CatalogSearchBar, CatalogSidebar } from '@/components/CatalogSearch/CatalogSearch';
+import { CatalogFilterPanel, CatalogSearchBar } from '@/components/CatalogSearch/CatalogSearch';
 import { CompletionNote } from '@/components/CompletionNote/CompletionNote';
 import {
   type CompletionRequest,
@@ -37,18 +27,24 @@ import {
   type CatalogEntry,
   type CatalogGroup,
   catalogEntries,
+  facetCounts,
+  filterCount,
   filterEntries,
   groupEntries,
   isFiltered,
+  NO_FILTERS,
   useCatalogView,
 } from '@/lib/catalog';
 import { useToday } from '@/lib/clock';
 import { useCompletions, useHome, useTrackers } from '@/lib/collections';
 import { outcomeOf, removeCompletion } from '@/lib/completions';
+import { filterPanel, filterPanelOpen } from '@/lib/filterPanel';
 import { haptics } from '@/lib/haptics';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
 import { useLocalRowsReady } from '@/lib/localRows';
+import { useDesktop } from '@/lib/media';
 import { resetHoldMs } from '@/lib/meter';
+import { usePageSurface } from '@/lib/pageSurface';
 import { shortDate } from '@/lib/pulse';
 import { detailPane } from '@/lib/splitView';
 import { useAwaitingSync } from '@/lib/syncStatus';
@@ -102,8 +98,7 @@ function CatalogContent({
   const today = useToday(zone);
   const [view, changeView] = useCatalogView();
   const [search, setSearch] = useState('');
-  const root = useRef<HTMLDivElement>(null);
-  const docked = useWidth(root) >= SIDEBAR_MIN;
+  const desktop = useDesktop();
   const detailKey = detailPane.use()?.key;
   const openId = detailKey?.startsWith(DETAIL_PREFIX)
     ? detailKey.slice(DETAIL_PREFIX.length)
@@ -125,11 +120,22 @@ function CatalogContent({
     () => groupEntries(shown, view.groupBy, tags),
     [shown, view.groupBy, tags],
   );
+  const counts = useMemo(
+    () => facetCounts(active, view, search, tags),
+    [active, view, search, tags],
+  );
   const filtered = isFiltered(view, tags);
   const clear = () => {
     setSearch('');
-    changeView({ tagId: null, energy: [], duration: [] });
+    changeView(NO_FILTERS);
   };
+  // Nothing to search or filter until there are trackers.
+  const searchable = trackers.length > 0;
+  const panelOpen = useFilterPanel(desktop && searchable, filterCount(view, tags));
+  // Closing the desktop's panel takes its search away with it; the filters stay, counted.
+  useEffect(() => {
+    if (desktop && !panelOpen) setSearch('');
+  }, [desktop, panelOpen]);
 
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const closeNote = useCallback(() => setNoteFor(null), []);
@@ -207,28 +213,33 @@ function CatalogContent({
     view,
     onChange: changeView,
     tags,
+    counts,
     search,
     onSearch: setSearch,
     matching: search.trim() !== '' || filtered ? shown.length : null,
   };
-  // Nothing to search or filter until there are trackers.
-  const searchable = trackers.length > 0;
   return (
-    <div ref={root} className="flex w-full items-start gap-6">
-      {searchable && docked && <CatalogSidebar {...searchProps} />}
-      <div
-        className={cn(
-          '@container flex min-w-0 flex-1 flex-col gap-6',
-          // The last card scrolls clear of the floating bar, and of what filters the catalog.
-          searchable && !docked ? (filtered ? 'pb-36' : 'pb-24') : 'pb-4',
-        )}
-      >
-        {body}
-        {shownDeleted.length > 0 && (
-          <DeletedSection entries={shownDeleted} onSelectTracker={onSelectTracker} />
-        )}
-      </div>
-      {searchable && !docked && <CatalogSearchBar {...searchProps} />}
+    <div
+      className={cn(
+        '@container flex w-full flex-col gap-6',
+        // On a phone the last card scrolls clear of the floating bar, and of what filters it.
+        searchable && !desktop ? (filtered ? 'pb-40' : 'pb-24') : 'pb-4',
+      )}
+    >
+      {body}
+      {shownDeleted.length > 0 && (
+        <DeletedSection entries={shownDeleted} onSelectTracker={onSelectTracker} />
+      )}
+      {searchable &&
+        (desktop ? (
+          <CatalogFilterPanel
+            {...searchProps}
+            open={panelOpen}
+            onClose={() => filterPanelOpen.set(false)}
+          />
+        ) : (
+          <CatalogSearchBar {...searchProps} />
+        ))}
       <CompletionNote completionId={noteFor} onClose={closeNote} />
       <CompletionSheet request={logging} onClose={closeLog} onLogged={logged} />
     </div>
@@ -236,25 +247,24 @@ function CatalogContent({
 }
 
 /**
- * The catalog's width from which search and filters stand in a column beside the gallery
- * rather than floating at its foot: room for the column and two columns of cards.
+ * Offers the dock the catalog's search and filter panel while `offered`, with how many filters
+ * are on, and says whether it is open. Leaving the page, or stopping the offer, closes it.
  */
-const SIDEBAR_MIN = 840;
-
-/** An element's width as it changes; 0 until it is measured. */
-function useWidth(element: RefObject<HTMLElement | null>) {
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const target = element.current;
-    if (!target || typeof ResizeObserver === 'undefined') return;
-    setWidth(target.getBoundingClientRect().width);
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(entry.contentRect.width);
-    });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [element]);
-  return width;
+function useFilterPanel(offered: boolean, count: number) {
+  const active = usePageSurface()?.active ?? true;
+  const shown = offered && active;
+  const open = filterPanelOpen.use();
+  useEffect(() => {
+    if (!shown) return;
+    return () => {
+      filterPanel.set(null);
+      filterPanelOpen.set(false);
+    };
+  }, [shown]);
+  useEffect(() => {
+    if (shown) filterPanel.set({ page: '/trackers', count });
+  }, [shown, count]);
+  return shown && open;
 }
 
 const noResets: ReadonlySet<string> = new Set();

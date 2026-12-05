@@ -1,113 +1,285 @@
-import { type Energy, energySchema, type Tag } from '@bounce/shared';
-import { Clock, Layers, type LucideIcon, Tags, X, Zap } from 'lucide-react';
+import { energySchema, type Tag } from '@bounce/shared';
+import {
+  Check,
+  ChevronRight,
+  Clock,
+  Layers,
+  type LucideIcon,
+  Search,
+  Tags,
+  X,
+  Zap,
+} from 'lucide-react';
 import { AnimatePresence, animate, motion, useIsPresent, useReducedMotion } from 'motion/react';
-import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  forwardRef,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { z } from 'zod';
-import { ChoiceGroup, ChoiceToggles } from '@/components/ChoiceGroup/ChoiceGroup';
-import { Hint } from '@/components/Hint/Hint';
 import { SegmentedTabs } from '@/components/SegmentedTabs/SegmentedTabs';
 import { TagBadge } from '@/components/TagBadge/TagBadge';
 import { TagIcon } from '@/components/TagIcon/TagIcon';
 import { TagTree } from '@/components/TagTree/TagTree';
-import { Button } from '@/components/ui/button';
+import { useCollapsedTags } from '@/components/TagTree/useCollapsedTags';
 import {
   type CatalogView,
+  chosenTags,
   DEFAULT_CATALOG_VIEW,
   DURATION_BAND_NAMES,
   DURATION_BANDS,
-  type DurationBand,
+  type FacetCounts,
   type Grouping,
+  NO_FILTERS,
+  type TagMatch,
 } from '@/lib/catalog';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { usePersistentState } from '@/lib/storage';
+import { indexTagTree } from '@/lib/tagTree';
 import { ENERGY_NAMES } from '@/lib/trackerText';
 import { cn } from '@/lib/utils';
 
-const GROUPING_CHOICES: { value: Grouping; label: string; name: string }[] = [
-  { value: 'tag', label: 'Tag', name: 'Tag' },
-  { value: 'scheduleType', label: 'Schedule', name: 'Schedule type' },
-  { value: 'priority', label: 'Priority', name: 'Priority' },
+const GROUPINGS: { value: Grouping; label: string }[] = [
+  { value: 'tag', label: 'Tag' },
+  { value: 'scheduleType', label: 'Schedule' },
+  { value: 'priority', label: 'Priority' },
 ];
-
-const ENERGY_CHOICES = energySchema.options.map((value) => ({
-  value,
-  label: ENERGY_NAMES[value],
-}));
-
-const DURATION_CHOICES = DURATION_BANDS.map((value) => ({
-  value,
-  label: DURATION_BAND_NAMES[value],
-}));
 
 export interface CatalogFiltersProps {
   view: CatalogView;
   onChange: (changes: Partial<CatalogView>) => void;
   /** The home's tags in tree order. */
   tags: readonly Tag[];
+  /** How many trackers each option would leave. */
+  counts: FacetCounts;
 }
 
-/** Whether the tag the view keeps still exists, and so filters anything. */
-const tagChosen = (view: CatalogView, tags: readonly Tag[]) =>
-  view.tagId !== null && tags.some(({ id }) => id === view.tagId);
+const trackersLabel = (count: number) => `${count} ${count === 1 ? 'tracker' : 'trackers'}`;
 
-/** How many filters are on, for the filter button's count. The grouping is not a filter. */
-export function filterCount(view: CatalogView, tags: readonly Tag[]) {
-  return Number(tagChosen(view, tags)) + view.energy.length + view.duration.length;
+const chipBase =
+  'flex h-9 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring';
+/** Throw's toggle chip, filled while it is chosen. */
+function chip(pressed: boolean) {
+  return cn(
+    chipBase,
+    pressed
+      ? 'bg-foreground text-background'
+      : 'bg-foreground/[0.06] text-foreground/80 hover:bg-foreground/[0.1]',
+  );
 }
 
-function GroupControls({
-  view,
+/** `values` with `value` turned on or off, in `order`. */
+function toggled<T>(values: readonly T[], value: T, order: readonly T[]) {
+  const on = !values.includes(value);
+  return order.filter((each) => (each === value ? on : values.includes(each)));
+}
+
+/**
+ * A few mutually exclusive choices, with Throw's pill sliding under the chosen one. The pill
+ * springs its own offset rather than a shared layout animation, so it stays put while the card
+ * around it moves or resizes.
+ */
+function Choice<T extends string>({
+  label,
+  value,
+  options,
   onChange,
-  hideLegend,
-}: CatalogFiltersProps & { hideLegend?: boolean }) {
+}: {
+  label: string;
+  value: T;
+  options: readonly { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  const reduced = useReducedMotion();
+  const index = Math.max(
+    0,
+    options.findIndex((option) => option.value === value),
+  );
   return (
-    <ChoiceGroup
-      legend="Group by"
-      hideLegend={hideLegend}
-      name="catalog-group"
+    <fieldset className="relative flex rounded-xl bg-foreground/[0.05] p-1">
+      <legend className="sr-only">{label}</legend>
+      <motion.span
+        aria-hidden
+        className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-lg bg-background shadow-sm"
+        style={{ width: `calc((100% - 0.5rem) / ${options.length})` }}
+        initial={false}
+        animate={{ x: `${index * 100}%` }}
+        transition={reduced ? { duration: 0 } : springs.snappy}
+      />
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          aria-pressed={value === option.value}
+          onClick={() => {
+            if (value === option.value) return;
+            haptics.selection();
+            onChange(option.value);
+          }}
+          className="relative flex h-9 min-w-0 flex-1 items-center justify-center rounded-lg px-2 font-medium text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        >
+          <span className="truncate">{option.label}</span>
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
+function GroupControls({ view, onChange }: Pick<CatalogFiltersProps, 'view' | 'onChange'>) {
+  return (
+    <Choice
+      label="Group by"
       value={view.groupBy}
-      options={GROUPING_CHOICES}
+      options={GROUPINGS}
       onChange={(groupBy) => onChange({ groupBy })}
     />
   );
 }
 
-function EnergyControls({
-  view,
-  onChange,
-  hideLegend,
-}: CatalogFiltersProps & { hideLegend?: boolean }) {
+function EnergyControls({ view, onChange, counts }: CatalogFiltersProps) {
   return (
-    <ChoiceToggles<Energy>
-      legend="Energy"
-      hideLegend={hideLegend}
-      values={view.energy}
-      options={ENERGY_CHOICES}
-      onChange={(energy) => onChange({ energy })}
-    />
+    <div className="flex flex-wrap gap-1.5">
+      {energySchema.options.map((energy) => {
+        const on = view.energy.includes(energy);
+        const count = counts.energy.get(energy) ?? 0;
+        return (
+          <button
+            key={energy}
+            type="button"
+            aria-label={`${ENERGY_NAMES[energy]} energy, ${trackersLabel(count)}`}
+            aria-pressed={on}
+            onClick={() => {
+              haptics.selection();
+              onChange({ energy: toggled(view.energy, energy, energySchema.options) });
+            }}
+            className={chip(on)}
+          >
+            {ENERGY_NAMES[energy]}
+            <span className="text-xs tabular-nums opacity-60">{count}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
-function DurationControls({
-  view,
-  onChange,
-  hideLegend,
-}: CatalogFiltersProps & { hideLegend?: boolean }) {
+function DurationControls({ view, onChange, counts }: CatalogFiltersProps) {
   return (
-    <ChoiceToggles<DurationBand>
-      legend="Duration"
-      hideLegend={hideLegend}
-      values={view.duration}
-      options={DURATION_CHOICES}
-      onChange={(duration) => onChange({ duration })}
-    />
+    <div className="flex flex-wrap gap-1.5">
+      {DURATION_BANDS.map((band) => {
+        const on = view.duration.includes(band);
+        const count = counts.duration.get(band) ?? 0;
+        return (
+          <button
+            key={band}
+            type="button"
+            aria-label={`${DURATION_BAND_NAMES[band]}, ${trackersLabel(count)}`}
+            aria-pressed={on}
+            onClick={() => {
+              haptics.selection();
+              onChange({ duration: toggled(view.duration, band, DURATION_BANDS) });
+            }}
+            className={chip(on)}
+          >
+            {DURATION_BAND_NAMES[band]}
+            <span className="text-xs tabular-nums opacity-60">{count}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
-const filterTabSchema = z.enum(['group', 'tag', 'energy', 'duration']);
+function toggleTag(view: CatalogView, onChange: CatalogFiltersProps['onChange'], id: string) {
+  haptics.selection();
+  onChange({
+    tagIds: view.tagIds.includes(id)
+      ? view.tagIds.filter((each) => each !== id)
+      : [...view.tagIds, id],
+  });
+}
+
+/** Throw's Any / All toggle, once more than one tag is chosen. */
+function TagMatchControl({
+  match,
+  onChange,
+  compact = false,
+}: {
+  match: TagMatch;
+  onChange: (match: TagMatch) => void;
+  compact?: boolean;
+}) {
+  const isPresent = useIsPresent();
+  const reduced = useReducedMotion();
+  return (
+    <motion.div
+      inert={!isPresent}
+      aria-hidden={!isPresent}
+      className="shrink-0 overflow-hidden"
+      initial={{ width: 0, opacity: 0 }}
+      animate={{ width: 'auto', opacity: 1 }}
+      exit={{ width: 0, opacity: 0 }}
+      transition={reduced ? { duration: 0 } : springs.smooth}
+    >
+      <fieldset className={cn('flex items-center justify-end', compact ? 'h-7' : 'ml-2 h-11 w-26')}>
+        <legend className="sr-only">Match tags</legend>
+        <div
+          className={cn(
+            'relative flex',
+            compact ? 'rounded-lg bg-foreground/[0.06] p-0.5' : 'px-1',
+          )}
+        >
+          {!compact && (
+            <span
+              aria-hidden
+              className="absolute inset-x-0 inset-y-0.5 rounded-xl bg-foreground/5"
+            />
+          )}
+          <motion.span
+            aria-hidden
+            className={cn(
+              'pointer-events-none absolute',
+              compact
+                ? 'inset-y-0.5 left-0.5 w-10 rounded-md bg-background shadow-sm'
+                : 'inset-y-1 left-1 w-12 rounded-lg bg-foreground/[0.08] shadow-[inset_0_1px_0_var(--glass-highlight)]',
+            )}
+            initial={false}
+            animate={{ x: match === 'all' ? '100%' : '0%' }}
+            transition={reduced ? { duration: 0 } : springs.snappy}
+          />
+          {(['any', 'all'] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-label={value === 'any' ? 'Any tag' : 'All tags'}
+              aria-pressed={match === value}
+              onPointerDown={compact ? undefined : (event) => event.preventDefault()}
+              onClick={() => {
+                haptics.selection();
+                onChange(value);
+              }}
+              className={cn(
+                'relative flex items-center justify-center font-medium text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+                compact ? 'h-6 w-10 rounded-md' : 'h-11 w-12 rounded-lg px-2',
+              )}
+            >
+              <span className="relative">{value === 'any' ? 'Any' : 'All'}</span>
+            </button>
+          ))}
+        </div>
+      </fieldset>
+    </motion.div>
+  );
+}
+
+const filterTabSchema = z.enum(['group', 'tags', 'energy', 'duration']);
 type FilterTab = z.infer<typeof filterTabSchema>;
-const TAB_ORDER: FilterTab[] = ['group', 'tag', 'energy', 'duration'];
+const TAB_ORDER: FilterTab[] = ['group', 'tags', 'energy', 'duration'];
 /** The device remembers the section last open, as Throw's board does. */
 export const FILTER_TAB_KEY = 'bounce-catalog-filter-tab';
 
@@ -124,16 +296,18 @@ function TabIcon({ icon: Icon, active }: { icon: LucideIcon; active: boolean }) 
 }
 
 /**
- * The grouping and filters one section at a time, over Catch's tabs at the foot of the card
- * that rises above the search field: Group, Tag, Energy and Duration. Each choice applies at
- * once.
+ * The grouping and filters one section at a time over Throw's tabs at the foot of the card that
+ * rises above a phone's search field: Group, Tags, Energy and Duration. Each choice applies at
+ * once; the section last open is remembered on the device.
  */
-export function TabbedFilters({ view, onChange, tags }: CatalogFiltersProps) {
+export function TabbedFilters(props: CatalogFiltersProps) {
+  const { view, onChange, tags, counts } = props;
   const ids = useId();
   const [chosenTab, setTab] = usePersistentState(FILTER_TAB_KEY, filterTabSchema, 'group');
-  // A home without tags has no Tag section.
-  const tab = chosenTab === 'tag' && tags.length === 0 ? 'group' : chosenTab;
+  // A home without tags has no Tags section.
+  const tab = chosenTab === 'tags' && tags.length === 0 ? 'group' : chosenTab;
   const [direction, setDirection] = useState(1);
+  const selected = new Set(view.tagIds);
   function selectTab(next: FilterTab | null) {
     if (!next || next === tab) return;
     haptics.selection();
@@ -142,7 +316,6 @@ export function TabbedFilters({ view, onChange, tags }: CatalogFiltersProps) {
   }
   const tabId = (value: FilterTab) => `${ids}-${value}-tab`;
   const viewId = (value: FilterTab) => `${ids}-${value}`;
-  const props = { view, onChange, tags, hideLegend: true };
   return (
     <div className="flex min-h-0 flex-col gap-2">
       <FilterTabContents tab={tab}>
@@ -152,22 +325,50 @@ export function TabbedFilters({ view, onChange, tags }: CatalogFiltersProps) {
             id={viewId(tab)}
             labelledBy={tabId(tab)}
             direction={direction}
-            scroll={tab !== 'tag'}
+            scroll={tab !== 'tags'}
           >
-            <div className="p-1">
-              {tab === 'group' && <GroupControls {...props} />}
-              {tab === 'tag' && (
-                <TagFilter
-                  tags={tags}
-                  value={view.tagId}
-                  onChange={(tagId) => onChange({ tagId })}
-                  hideLegend
-                  treeClassName="max-h-[clamp(6rem,calc(var(--catalog-filter-view-max,24rem)-7rem),18rem)]"
-                />
-              )}
-              {tab === 'energy' && <EnergyControls {...props} />}
-              {tab === 'duration' && <DurationControls {...props} />}
-            </div>
+            {tab === 'group' && <GroupControls view={view} onChange={onChange} />}
+            {tab === 'energy' && <EnergyControls {...props} />}
+            {tab === 'duration' && <DurationControls {...props} />}
+            {tab === 'tags' && (
+              <TagTree
+                tags={tags}
+                searchPosition="bottom"
+                searchAccessory={(focused) => (
+                  <AnimatePresence initial={false}>
+                    {view.tagIds.length > 1 && !focused && (
+                      <TagMatchControl
+                        match={view.match}
+                        onChange={(match) => onChange({ match })}
+                      />
+                    )}
+                  </AnimatePresence>
+                )}
+                // The tree scrolls; its search stays put below it.
+                className="max-h-[clamp(6rem,calc(var(--catalog-filter-view-max,24rem)-3.5rem),20rem)]"
+                renderTag={(tag, path) => (
+                  <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-xl px-2 hover:bg-foreground/5">
+                    <span
+                      data-color={path[0]?.color ?? undefined}
+                      className={path[0]?.color ? 'text-tint-accent' : 'text-muted-foreground'}
+                    >
+                      <TagIcon name={path[0]?.icon} className="size-4" />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-sm">{tag.name}</span>
+                    <span className="text-muted-foreground text-xs tabular-nums">
+                      {counts.tags.get(tag.id) ?? 0}
+                    </span>
+                    <input
+                      type="checkbox"
+                      aria-label={path.map((item) => item.name).join(' / ')}
+                      checked={selected.has(tag.id)}
+                      onChange={() => toggleTag(view, onChange, tag.id)}
+                      className="size-4 shrink-0 accent-brand"
+                    />
+                  </label>
+                )}
+              />
+            )}
           </FilterTabView>
         </AnimatePresence>
       </FilterTabContents>
@@ -184,11 +385,11 @@ export function TabbedFilters({ view, onChange, tags }: CatalogFiltersProps) {
             icon: <TabIcon icon={Layers} active={view.groupBy !== DEFAULT_CATALOG_VIEW.groupBy} />,
           },
           {
-            value: 'tag',
-            id: tabId('tag'),
-            controls: viewId('tag'),
-            label: 'Tag',
-            icon: <TabIcon icon={Tags} active={tagChosen(view, tags)} />,
+            value: 'tags',
+            id: tabId('tags'),
+            controls: viewId('tags'),
+            label: 'Tags',
+            icon: <TabIcon icon={Tags} active={chosenTags(view, tags).length > 0} />,
             hidden: tags.length === 0,
           },
           {
@@ -278,7 +479,7 @@ function FilterTabView({
   id: string;
   labelledBy: string;
   direction: number;
-  /** Whether the section scrolls as a whole; the tag section scrolls only its tree. */
+  /** Whether the section scrolls as a whole; the tags section scrolls only its tree. */
   scroll: boolean;
 }) {
   const isPresent = useIsPresent();
@@ -311,168 +512,357 @@ function FilterTabView({
   );
 }
 
-/**
- * Every section at once, for the column beside the gallery on a wide screen, where there is
- * room for them all and no card to open.
- */
-export function SidebarFilters({ view, onChange, tags }: CatalogFiltersProps) {
-  const props = { view, onChange, tags };
+/** One quiet section of the panel's controls, Throw's. */
+function FilterSection({
+  title,
+  accessory,
+  children,
+}: {
+  title: string;
+  accessory?: ReactNode;
+  children: ReactNode;
+}) {
+  const headingId = useId();
   return (
-    <div className="flex flex-col gap-5">
-      <GroupControls {...props} />
-      {tags.length > 0 && (
-        <TagFilter
-          tags={tags}
-          value={view.tagId}
-          onChange={(tagId) => onChange({ tagId })}
-          treeClassName="max-h-[min(20rem,40dvh)]"
-        />
-      )}
-      <EnergyControls {...props} />
-      <DurationControls {...props} />
+    <section aria-labelledby={headingId} className="flex flex-col gap-2">
+      <div className="flex min-h-7 items-center justify-between gap-2 px-1">
+        <h2 id={headingId} className="font-medium text-muted-foreground text-xs tracking-[0.01em]">
+          {title}
+        </h2>
+        {accessory}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * Every section at once, for the desktop's panel, as Throw's search sidebar has them: Group by,
+ * Energy, Duration and the tags, which flow in the panel's own scroller rather than a nested one.
+ */
+export function SidebarFilters(props: CatalogFiltersProps) {
+  const { view, onChange, tags } = props;
+  return (
+    <div className="flex flex-col gap-6">
+      <FilterSection title="Group by">
+        <GroupControls view={view} onChange={onChange} />
+      </FilterSection>
+      <FilterSection title="Energy">
+        <EnergyControls {...props} />
+      </FilterSection>
+      <FilterSection title="Duration">
+        <DurationControls {...props} />
+      </FilterSection>
+      {tags.length > 0 && <InlineTagsSection {...props} />}
     </div>
   );
 }
 
-/** One tag, whose whole branch the catalog keeps, picked from the tree. */
-function TagFilter({
-  tags,
-  value,
-  onChange,
-  hideLegend = false,
-  treeClassName,
-}: {
-  tags: readonly Tag[];
-  value: string | null;
-  onChange: (tagId: string | null) => void;
-  hideLegend?: boolean;
-  treeClassName?: string;
-}) {
-  const choose = (tagId: string | null) => {
-    haptics.selection();
-    onChange(tagId);
-  };
+/** Show a quiet Find tags field once a home has this many tags. */
+const INLINE_TAG_SEARCH_MIN = 9;
+
+/**
+ * Throw's calm inline tag tree: full-width toggle pills in their roots' colors, a collapsible
+ * hierarchy, how many trackers each would leave, and Any / All in the heading once more than one
+ * is chosen.
+ */
+function InlineTagsSection({ view, onChange, tags, counts }: CatalogFiltersProps) {
+  const [collapsed, toggleCollapsed] = useCollapsedTags();
+  const [search, setSearch] = useState('');
+  const reduced = useReducedMotion();
+  const query = search.trim().toLowerCase();
+  const index = useMemo(() => indexTagTree(tags), [tags]);
+  const hasHierarchy = useMemo(() => tags.some((tag) => tag.parentId !== null), [tags]);
+  const selected = new Set(view.tagIds);
+  const rows = index.visibleRows(query, collapsed);
+  const visibleIds = new Set(rows.map(({ tag }) => tag.id));
+
   return (
-    <fieldset className="flex min-w-0 flex-col">
-      <legend className={cn('mb-1.5 text-muted-foreground text-xs', hideLegend && 'sr-only')}>
-        Tag
-      </legend>
-      {/* Its radio lines up with the tree's, whose scrollbar keeps a gutter. */}
-      <label className={cn(row, 'mr-3')}>
-        <span className="min-w-0 flex-1 text-sm">Any tag</span>
-        <input
-          type="radio"
-          name="catalog-tag"
-          checked={value === null}
-          onChange={() => choose(null)}
-          className="size-4 shrink-0 accent-brand"
-        />
-      </label>
-      <TagTree
-        tags={tags}
-        searchPosition="bottom"
-        className={cn('min-h-0', treeClassName)}
-        renderTag={(tag, path) => {
-          const label = path.map((item) => item.name).join(' / ');
-          const root = path[0] ?? tag;
-          return (
-            <label className={cn(row, 'flex-1')}>
-              <span
-                data-color={root.color ?? undefined}
-                className={root.color ? 'text-tint-accent' : 'text-muted-foreground'}
-              >
-                <TagIcon name={root.icon} className="size-4" />
-              </span>
-              <Hint label={label} whenTruncated>
-                <span className="min-w-0 flex-1 truncate text-sm">{tag.name}</span>
-              </Hint>
-              <input
-                type="radio"
-                name="catalog-tag"
-                aria-label={label}
-                checked={value === tag.id}
-                onChange={() => choose(tag.id)}
-                className="size-4 shrink-0 accent-brand"
-              />
-            </label>
-          );
-        }}
-      />
-    </fieldset>
+    <FilterSection
+      title="Tags"
+      accessory={
+        <AnimatePresence initial={false}>
+          {view.tagIds.length > 1 && (
+            <TagMatchControl compact match={view.match} onChange={(match) => onChange({ match })} />
+          )}
+        </AnimatePresence>
+      }
+    >
+      {tags.length >= INLINE_TAG_SEARCH_MIN && (
+        <div className="relative flex items-center">
+          <Search
+            className="pointer-events-none absolute left-3 size-3.5 text-muted-foreground"
+            aria-hidden
+          />
+          <input
+            type="search"
+            aria-label="Find tags"
+            placeholder="Find tags"
+            autoComplete="off"
+            spellCheck={false}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || !search) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setSearch('');
+            }}
+            className="h-9 w-full rounded-xl border border-foreground/[0.08] bg-foreground/[0.04] pr-8 pl-8.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden"
+          />
+          {search && (
+            <button
+              type="button"
+              aria-label="Clear tag search"
+              onClick={() => setSearch('')}
+              className="absolute right-1.5 flex size-6 items-center justify-center rounded-lg text-muted-foreground outline-none hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X className="size-3.5" aria-hidden />
+            </button>
+          )}
+        </div>
+      )}
+      <div className="flex flex-col gap-0.5">
+        <AnimatePresence initial={false}>
+          {rows.map(({ tag, depth }) => {
+            const path = index.pathFor(tag.id);
+            const hasChildren = index.hasChildren(tag.id);
+            const expanded = !!query || !collapsed.has(tag.id);
+            const on = selected.has(tag.id);
+            const rootColor = path[0]?.color ?? null;
+            const count = counts.tags.get(tag.id) ?? 0;
+            const pathLabel = path.map((item) => item.name).join(' / ');
+            return (
+              <InlineTagRow key={tag.id} reduced={!!reduced}>
+                <div
+                  className="relative flex items-center gap-0.5"
+                  style={hasHierarchy ? { paddingLeft: `${Math.min(depth, 6) * 14}px` } : undefined}
+                >
+                  {hasHierarchy && (
+                    <span aria-hidden className="pointer-events-none absolute inset-0">
+                      {path
+                        .slice(0, Math.min(path.length - 1, 6))
+                        .map((ancestor, level) =>
+                          visibleIds.has(ancestor.id) ? (
+                            <span
+                              key={ancestor.id}
+                              className="absolute inset-y-0 border-foreground/12 border-l"
+                              style={{ left: `${13 + level * 14}px` }}
+                            />
+                          ) : null,
+                        )}
+                    </span>
+                  )}
+                  {hasHierarchy &&
+                    (hasChildren ? (
+                      <button
+                        type="button"
+                        aria-label={`${expanded ? 'Collapse' : 'Expand'} ${tag.name}`}
+                        aria-expanded={expanded}
+                        disabled={!!query}
+                        onClick={() => toggleCollapsed(tag.id)}
+                        className="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+                      >
+                        <motion.span
+                          className="flex size-3.5 items-center justify-center"
+                          initial={false}
+                          animate={{ rotate: expanded ? 90 : 0 }}
+                          transition={reduced ? { duration: 0 } : springs.snappy}
+                        >
+                          <ChevronRight className="size-3.5" />
+                        </motion.span>
+                      </button>
+                    ) : (
+                      <span className="w-7 shrink-0" aria-hidden />
+                    ))}
+                  <button
+                    type="button"
+                    data-color={rootColor ?? undefined}
+                    aria-label={`${pathLabel}, ${trackersLabel(count)}`}
+                    aria-pressed={on}
+                    onClick={() => toggleTag(view, onChange, tag.id)}
+                    className={cn(
+                      'flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+                      on
+                        ? rootColor
+                          ? 'bg-tint font-medium text-foreground shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--tint-accent)_40%,transparent)]'
+                          : 'bg-foreground font-medium text-background'
+                        : 'text-foreground/85 hover:bg-foreground/[0.06]',
+                    )}
+                  >
+                    <TagIcon
+                      name={path[0]?.icon}
+                      className={cn(
+                        'size-4 shrink-0',
+                        on && !rootColor
+                          ? 'text-background/80'
+                          : rootColor
+                            ? 'text-tint-accent'
+                            : 'text-muted-foreground',
+                      )}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{tag.name}</span>
+                    <span
+                      className={cn(
+                        'shrink-0 text-xs tabular-nums',
+                        on
+                          ? rootColor
+                            ? 'text-foreground/70'
+                            : 'text-background/70'
+                          : 'text-muted-foreground',
+                      )}
+                    >
+                      {count}
+                    </span>
+                    {on && (
+                      <Check
+                        className={cn(
+                          'size-3.5 shrink-0',
+                          rootColor ? 'text-tint-accent' : 'text-background/85',
+                        )}
+                        aria-hidden
+                      />
+                    )}
+                  </button>
+                </div>
+              </InlineTagRow>
+            );
+          })}
+          {rows.length === 0 && (
+            <InlineTagRow key="empty" reduced={!!reduced}>
+              <p className="px-2.5 py-2 text-muted-foreground text-xs">No matching tags</p>
+            </InlineTagRow>
+          )}
+        </AnimatePresence>
+      </div>
+    </FilterSection>
   );
 }
 
-const row =
-  'flex min-h-11 min-w-0 cursor-pointer items-center gap-2 rounded-xl px-2 hover:bg-foreground/5 has-focus-visible:ring-2 has-focus-visible:ring-ring';
+function InlineTagRow({ children, reduced }: { children: ReactNode; reduced: boolean }) {
+  const isPresent = useIsPresent();
+  return (
+    <motion.div
+      className="overflow-hidden"
+      inert={!isPresent}
+      aria-hidden={!isPresent}
+      initial={{ height: 0, opacity: 0 }}
+      animate={{ height: 'auto', opacity: 1 }}
+      exit={{ height: 0, opacity: 0 }}
+      transition={
+        reduced ? { duration: 0 } : { height: springs.smooth, opacity: { duration: 0.16 } }
+      }
+    >
+      {children}
+    </motion.div>
+  );
+}
+
+const badge =
+  'glass-badge flex min-h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring';
 
 /**
- * What the catalog is filtered by, each with a way to take it off, and Clear for all of them.
- * Nothing when it is not filtered. `nowrap` keeps them to one line that scrolls sideways, for
- * the floating bar.
+ * Throw's chips of what filters the catalog, each taking itself off, then Clear all. Empty when
+ * nothing does.
  */
 export function ActiveFilters({
   view,
   tags,
   onChange,
-  nowrap = false,
-}: CatalogFiltersProps & { nowrap?: boolean }) {
-  const tag = view.tagId === null ? undefined : tags.find(({ id }) => id === view.tagId);
-  if (!tag && !view.energy.length && !view.duration.length) return null;
+}: Pick<CatalogFiltersProps, 'view' | 'tags' | 'onChange'>) {
+  const chosen = chosenTags(view, tags);
+  const any = chosen.length > 0 || view.energy.length > 0 || view.duration.length > 0;
+  function take(changes: Partial<CatalogView>) {
+    haptics.selection();
+    onChange(changes);
+  }
   return (
-    <ul
-      aria-label="Filters"
-      className={cn(
-        'flex items-center gap-1.5',
-        nowrap ? 'flex-nowrap overflow-x-auto [scrollbar-width:none] [&>li]:shrink-0' : 'flex-wrap',
-      )}
-    >
-      {tag && (
-        <li className="flex">
-          <TagBadge tag={tag} tags={tags} onRemove={() => onChange({ tagId: null })} />
-        </li>
-      )}
-      {view.energy.map((energy) => (
-        <Chip
-          key={energy}
-          label={`${ENERGY_NAMES[energy]} energy`}
-          onRemove={() => onChange({ energy: view.energy.filter((each) => each !== energy) })}
-        />
-      ))}
-      {view.duration.map((band) => (
-        <Chip
-          key={band}
-          label={DURATION_BAND_NAMES[band]}
-          onRemove={() => onChange({ duration: view.duration.filter((each) => each !== band) })}
-        />
-      ))}
-      <li>
-        <Button
-          variant="ghost"
-          className="text-muted-foreground"
-          onClick={() => {
-            haptics.selection();
-            onChange({ tagId: null, energy: [], duration: [] });
-          }}
-        >
-          Clear filters
-        </Button>
-      </li>
-    </ul>
+    <fieldset aria-label="Active filters" className="flex min-w-0 flex-wrap items-center gap-2">
+      <AnimatePresence initial={false} mode="popLayout">
+        {chosen.length > 1 && (
+          <FilterChip key="match">
+            <span className="px-0.5 text-muted-foreground text-xs">
+              {view.match === 'all' ? 'All of' : 'Any of'}
+            </span>
+          </FilterChip>
+        )}
+        {chosen.map((id) => {
+          const tag = tags.find((each) => each.id === id);
+          return (
+            tag && (
+              <FilterChip key={`tag:${id}`}>
+                <TagBadge
+                  tag={tag}
+                  tags={tags}
+                  onRemove={() => take({ tagIds: view.tagIds.filter((each) => each !== id) })}
+                />
+              </FilterChip>
+            )
+          );
+        })}
+        {view.energy.map((energy) => (
+          <FilterChip key={`energy:${energy}`}>
+            <button
+              type="button"
+              aria-label={`Remove ${ENERGY_NAMES[energy]} energy filter`}
+              onClick={() => take({ energy: view.energy.filter((each) => each !== energy) })}
+              className={badge}
+            >
+              <Zap className="size-3.5" aria-hidden />
+              {ENERGY_NAMES[energy]} energy
+              <X className="size-3.5" aria-hidden />
+            </button>
+          </FilterChip>
+        ))}
+        {view.duration.map((band) => (
+          <FilterChip key={`duration:${band}`}>
+            <button
+              type="button"
+              aria-label={`Remove ${DURATION_BAND_NAMES[band]} filter`}
+              onClick={() => take({ duration: view.duration.filter((each) => each !== band) })}
+              className={badge}
+            >
+              <Clock className="size-3.5" aria-hidden />
+              {DURATION_BAND_NAMES[band]}
+              <X className="size-3.5" aria-hidden />
+            </button>
+          </FilterChip>
+        ))}
+        {any && (
+          <FilterChip key="clear">
+            <button
+              type="button"
+              onClick={() => take(NO_FILTERS)}
+              className="flex min-h-9 shrink-0 items-center whitespace-nowrap rounded-md px-2 font-medium text-muted-foreground text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Clear all
+            </button>
+          </FilterChip>
+        )}
+      </AnimatePresence>
+    </fieldset>
   );
 }
 
-function Chip({ label, onRemove }: { label: string; onRemove: () => void }) {
+const FilterChip = forwardRef<HTMLSpanElement, { children: ReactNode }>(function FilterChip(
+  { children },
+  ref,
+) {
+  const isPresent = useIsPresent();
+  const reduced = useReducedMotion();
   return (
-    <li className="glass-badge flex min-h-9 items-center rounded-md pl-2.5 text-xs font-medium whitespace-nowrap">
-      {label}
-      <button
-        type="button"
-        aria-label={`Remove ${label}`}
-        onClick={onRemove}
-        className="flex size-9 shrink-0 items-center justify-center rounded-md outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <X className="size-3.5" aria-hidden />
-      </button>
-    </li>
+    <motion.span
+      ref={ref}
+      layout={reduced ? false : 'position'}
+      inert={!isPresent}
+      aria-hidden={!isPresent || undefined}
+      className="inline-flex max-w-full shrink-0 whitespace-nowrap"
+      initial={{ opacity: 0, scale: 0.95 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.95 }}
+      transition={reduced ? { duration: 0 } : springs.smooth}
+    >
+      {children}
+    </motion.span>
   );
-}
+});
