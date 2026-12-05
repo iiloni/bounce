@@ -29,6 +29,7 @@ import { cn } from '@/lib/utils';
 import { type DockPanel, TrackerDock } from './TrackerDock';
 import { TrackerFacts } from './TrackerFacts';
 import { TrackerTitle } from './TrackerTitle';
+import { VIEW_CARD } from './viewSection';
 
 /**
  * Opens a tracker's view over the page it is opened from (`lib/trackerView.ts`). Opening another
@@ -214,8 +215,8 @@ function TrackerBody({
   const deleted = tracker.deletedAt !== null;
 
   return (
-    <div className="mx-auto grid w-full max-w-5xl gap-8 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-x-12">
-      <div className="flex flex-col gap-3 lg:col-start-1">
+    <div className="mx-auto grid w-full max-w-5xl content-start items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-x-8 lg:gap-y-5">
+      <div className="flex flex-col gap-3 pb-4 lg:col-start-1 lg:pb-3">
         <TrackerTitle tracker={tracker} />
         {deleted ? (
           <p role="status" className="rounded-xl bg-foreground/[0.05] px-3 py-2 text-sm">
@@ -241,7 +242,7 @@ function TrackerBody({
         )}
       </div>
 
-      <div className="flex flex-col gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
+      <div className="flex flex-col gap-4 lg:col-start-2 lg:row-span-3 lg:row-start-1 lg:gap-5">
         <TrackerFacts
           tracker={tracker}
           state={state}
@@ -264,7 +265,7 @@ function TrackerBody({
         <TrackerNotes key={tracker.id} tracker={tracker} />
       </Section>
 
-      <Section className="lg:col-start-1">
+      <Section className={cn(VIEW_CARD, 'lg:col-start-1')}>
         <CompletionHistory
           completions={completions}
           today={today}

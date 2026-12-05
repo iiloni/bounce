@@ -22,6 +22,7 @@ import {
   scheduleText,
 } from '@/lib/trackerText';
 import { cn } from '@/lib/utils';
+import { VIEW_CARD, VIEW_HEADING } from './viewSection';
 
 /**
  * A tracker's details in its view, each changed where it is: a tap on the schedule, its duration
@@ -57,6 +58,7 @@ export function TrackerFacts({
       (tracker.schedule.earlyDays !== null || tracker.schedule.lateDays !== null) &&
       'Windows set',
   ].filter(Boolean);
+  const headingId = useId();
   const hasTags = tags.some(({ id }) => id === tracker.primaryTagId || tagIds.includes(id));
 
   const section = (name: TrackerSection, value: ReactNode) => (
@@ -81,72 +83,81 @@ export function TrackerFacts({
   );
 
   return (
-    <section aria-label="Details" className="flex flex-col divide-y divide-border/70 text-sm">
-      {section(
-        'schedule',
-        <span className="flex items-start gap-2">
-          <TypeIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="flex flex-col">
-            <span>{scheduleText(tracker)}</span>
-            <span className="text-muted-foreground text-xs">
-              {type.name}. {type.explained}
+    <section aria-labelledby={headingId} className={cn(VIEW_CARD, 'flex flex-col')}>
+      <h2 id={headingId} className={cn(VIEW_HEADING, 'flex min-h-11 items-center')}>
+        Details
+      </h2>
+      <div className="flex flex-col divide-y divide-border/70 text-sm">
+        {section(
+          'schedule',
+          <span className="flex items-start gap-2">
+            <TypeIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="flex flex-col">
+              <span>{scheduleText(tracker)}</span>
+              <span className="text-muted-foreground text-xs">
+                {type.name}. {type.explained}
+              </span>
             </span>
-          </span>
-        </span>,
-      )}
-      {state.dueOn && (
-        <Row term="Due">
-          <time dateTime={state.dueOn}>{fullDate(state.dueOn)}</time>
-        </Row>
-      )}
-      <Row term="Last done">
-        {state.lastCompletedOn ? (
-          <time dateTime={state.lastCompletedOn}>{fullDate(state.lastCompletedOn)}</time>
-        ) : (
-          'Not logged yet'
+          </span>,
         )}
-      </Row>
-      {(hasTags || editable) && (
-        <Row
-          term="Tags"
-          action={
-            editable && (
-              <IconButton
-                label="Edit tags"
-                className="-my-1 size-11 shrink-0"
-                onClick={() => {
-                  haptics.toggle();
-                  onEditTags();
-                }}
-              >
-                <Tags aria-hidden />
-              </IconButton>
-            )
-          }
-        >
-          {hasTags ? (
-            <TrackerTags tags={tags} primaryTagId={tracker.primaryTagId} secondaryTagIds={tagIds} />
+        {state.dueOn && (
+          <Row term="Due">
+            <time dateTime={state.dueOn}>{fullDate(state.dueOn)}</time>
+          </Row>
+        )}
+        <Row term="Last done">
+          {state.lastCompletedOn ? (
+            <time dateTime={state.lastCompletedOn}>{fullDate(state.lastCompletedOn)}</time>
           ) : (
-            <span className="text-muted-foreground">None</span>
+            'Not logged yet'
           )}
         </Row>
-      )}
-      {section(
-        'effort',
-        effort.length > 0 ? (
-          effort.join(' · ')
-        ) : (
-          <span className="text-muted-foreground">Not set</span>
-        ),
-      )}
-      {section(
-        'timing',
-        timing.length > 0 ? (
-          timing.join(' · ')
-        ) : (
-          <span className="text-muted-foreground">Defaults</span>
-        ),
-      )}
+        {(hasTags || editable) && (
+          <Row
+            term="Tags"
+            action={
+              editable && (
+                <IconButton
+                  label="Edit tags"
+                  className="-my-1 size-11 shrink-0"
+                  onClick={() => {
+                    haptics.toggle();
+                    onEditTags();
+                  }}
+                >
+                  <Tags aria-hidden />
+                </IconButton>
+              )
+            }
+          >
+            {hasTags ? (
+              <TrackerTags
+                tags={tags}
+                primaryTagId={tracker.primaryTagId}
+                secondaryTagIds={tagIds}
+              />
+            ) : (
+              <span className="text-muted-foreground">None</span>
+            )}
+          </Row>
+        )}
+        {section(
+          'effort',
+          effort.length > 0 ? (
+            effort.join(' · ')
+          ) : (
+            <span className="text-muted-foreground">Not set</span>
+          ),
+        )}
+        {section(
+          'timing',
+          timing.length > 0 ? (
+            timing.join(' · ')
+          ) : (
+            <span className="text-muted-foreground">Defaults</span>
+          ),
+        )}
+      </div>
     </section>
   );
 }

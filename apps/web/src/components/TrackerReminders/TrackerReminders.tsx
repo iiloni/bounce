@@ -4,12 +4,14 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { ReminderChip } from '@/components/ReminderChip/ReminderChip';
 import { ReminderPanel } from '@/components/ReminderPanel/ReminderPanel';
+import { VIEW_CARD, VIEW_HEADING } from '@/components/TrackerDetail/viewSection';
 import { Button } from '@/components/ui/button';
 import { useMinute, useToday } from '@/lib/clock';
 import { useHome } from '@/lib/collections';
 import { haptics } from '@/lib/haptics';
 import { enablePush, type PushState, usePushState } from '@/lib/push';
 import { restoreReminder, useTrackerReminders } from '@/lib/reminders';
+import { cn } from '@/lib/utils';
 
 /** Why this device will not ring, for each state it cannot, while the user has reminders. */
 const QUIET: Partial<Record<PushState, string>> = {
@@ -52,7 +54,8 @@ export function TrackerReminders({
   const { reminders } = useTrackerReminders(props.tracker.id);
   if (!context || reminders.length === 0) return null;
   return (
-    <section aria-label="Tracker reminders" className="flex flex-col gap-2">
+    <section aria-label="Tracker reminders" className={cn(VIEW_CARD, 'flex flex-col gap-2')}>
+      <h2 className={cn(VIEW_HEADING, 'flex min-h-11 items-center')}>Reminders</h2>
       <ul className="flex flex-col gap-2">
         {reminders.map((reminder) => (
           <li key={reminder.id}>

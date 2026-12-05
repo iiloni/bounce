@@ -7,12 +7,14 @@ import { DescriptionPreview } from '@/components/DescriptionEditor/DescriptionPr
 import type { EditorControls } from '@/components/DescriptionEditor/editorControls';
 import { LazyDescriptionEditor } from '@/components/DescriptionEditor/LazyDescriptionEditor';
 import { FormattingBar } from '@/components/FormattingBar/FormattingBar';
+import { VIEW_CARD, VIEW_HEADING } from '@/components/TrackerDetail/viewSection';
 import { Button } from '@/components/ui/button';
 import { trackersCollection } from '@/lib/collections';
 import { haptics } from '@/lib/haptics';
 import { type NoteDraft, readNoteDraft, storeNoteDraft, useNoteDraft } from '@/lib/noteDrafts';
 import { hasNotes, type NoteBlock, notesBlocks, sameNotes } from '@/lib/notes';
 import { saveNotes } from '@/lib/trackers';
+import { cn } from '@/lib/utils';
 
 type Session = { key: string; document: NoteBlock[]; base: unknown };
 
@@ -145,36 +147,44 @@ export function TrackerNotes({ tracker }: { tracker: Tracker }) {
   if (!editing) {
     if (!shown) {
       return editable ? (
-        <button
-          type="button"
-          aria-label="Add notes"
-          aria-describedby={`notes-hint-${tracker.id}`}
-          onClick={start}
-          className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-border border-dashed px-4 py-3 text-left text-muted-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.03] focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        >
-          <NotebookPen className="size-5 shrink-0" aria-hidden />
-          <span className="flex flex-col">
-            <span className="font-medium text-foreground">Add notes</span>
-            <span id={`notes-hint-${tracker.id}`} className="text-xs">
-              How it is done, what it takes, where things are.
+        <section aria-labelledby={`notes-${tracker.id}`} className={cn(VIEW_CARD, 'flex flex-col')}>
+          <h2 id={`notes-${tracker.id}`} className={cn(VIEW_HEADING, 'flex min-h-11 items-center')}>
+            Notes
+          </h2>
+          <button
+            type="button"
+            aria-label="Add notes"
+            aria-describedby={`notes-hint-${tracker.id}`}
+            onClick={start}
+            className="-mx-2 flex min-h-11 w-[calc(100%+1rem)] items-center gap-3 rounded-xl px-2 py-2 text-left text-muted-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.04] focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            <NotebookPen className="size-5 shrink-0" aria-hidden />
+            <span className="flex flex-col">
+              <span className="font-medium text-foreground">Add notes</span>
+              <span id={`notes-hint-${tracker.id}`} className="text-xs">
+                How it is done, what it takes, where things are.
+              </span>
             </span>
-          </span>
-        </button>
+          </button>
+        </section>
       ) : null;
     }
     return (
-      <section aria-labelledby={`notes-${tracker.id}`} className="flex flex-col gap-1">
+      <section
+        aria-labelledby={`notes-${tracker.id}`}
+        className={cn(VIEW_CARD, 'flex flex-col gap-1')}
+      >
         <div className="flex min-h-11 items-center justify-between gap-2">
-          <h3 id={`notes-${tracker.id}`} className="font-semibold text-base">
+          <h2 id={`notes-${tracker.id}`} className={VIEW_HEADING}>
             Notes
-          </h3>
+          </h2>
           {editable && (
-            <Button key="edit" variant="ghost" onClick={start}>
+            <Button key="edit" variant="ghost" className="-mr-2" onClick={start}>
               Edit notes
             </Button>
           )}
         </div>
-        <div className="rounded-2xl bg-foreground/[0.03] px-4 py-3">
+        <div className="pb-1">
           <DescriptionPreview blocks={blocks} />
         </div>
       </section>
@@ -185,13 +195,13 @@ export function TrackerNotes({ tracker }: { tracker: Tracker }) {
     <section
       ref={section}
       aria-labelledby={`notes-${tracker.id}`}
-      className="flex flex-col gap-2"
+      className={cn(VIEW_CARD, 'flex flex-col gap-2')}
       onKeyDown={keyDown}
     >
       <div className="flex min-h-11 items-center justify-between gap-2">
-        <h3 id={`notes-${tracker.id}`} className="font-semibold text-base">
+        <h2 id={`notes-${tracker.id}`} className={VIEW_HEADING}>
           Notes
-        </h3>
+        </h2>
         {/* Its own button, not Edit notes relabelled: a key pressed before the editor takes the
             focus would otherwise land on Done and close the editor straight away. */}
         <Button key="done" onClick={finish}>
@@ -217,7 +227,7 @@ export function TrackerNotes({ tracker }: { tracker: Tracker }) {
         </p>
       )}
       <FormattingBar controls={controls} />
-      <div className="rounded-2xl border border-border bg-foreground/[0.02] px-4 py-3 focus-within:border-ring">
+      <div className="rounded-2xl border border-border bg-background/60 px-4 py-3 focus-within:border-ring">
         <LazyDescriptionEditor
           key={session.key}
           initialContent={session.document}
