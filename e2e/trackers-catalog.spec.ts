@@ -24,7 +24,20 @@ const groups = (page: Page) =>
     );
 
 const search = (page: Page) => page.getByRole('searchbox', { name: 'Search trackers' });
-const filtersSheet = (page: Page) => page.getByRole('dialog', { name: 'Group and filter' });
+
+type Section = 'Group' | 'Tag' | 'Energy' | 'Duration';
+/**
+ * The grouping and filters, at `section`: the column beside a wide gallery, or on a phone the
+ * card the floating bar's button raises, turned to the section's tab.
+ */
+async function filters(page: Page, section: Section) {
+  const button = page.getByRole('button', { name: /^Group and filter/ });
+  if (!(await button.isVisible())) return page.locator('[data-catalog-sidebar]');
+  if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
+  const card = page.getByRole('region', { name: 'Group and filter' });
+  await card.getByRole('tab', { name: section }).click();
+  return card;
+}
 
 /** A home with a small tree of tags and trackers across it, made on the device. */
 async function seedHome(page: Page) {
@@ -70,6 +83,7 @@ async function seedHome(page: Page) {
 test('groups and filters the catalog, remembered over a reload and offline', async ({
   page,
   context,
+  isMobile,
 }) => {
   await signUp(page);
   await openTrackers(page);
@@ -93,37 +107,42 @@ test('groups and filters the catalog, remembered over a reload and offline', asy
   await page.getByRole('button', { name: 'Show all trackers' }).click();
   await expect(search(page)).toHaveValue('');
 
-  await page.getByRole('button', { name: 'Group and filter', exact: true }).click();
-  const sheet = filtersSheet(page);
-  await sheet.locator('label').filter({ hasText: 'Schedule type' }).click();
+  await (await filters(page, 'Group'))
+    .locator('label')
+    .filter({ hasText: /^Schedule$/ })
+    .click();
   // The tag keeps its branch, as a primary or a secondary tag.
-  await sheet.getByRole('radio', { name: 'Home / Kitchen' }).check();
+  await (await filters(page, 'Tag')).getByRole('radio', { name: 'Home / Kitchen' }).check();
   await expect
     .poll(() => groups(page))
     .toEqual([
       ['Bounce timer1', ['Descale kettle']],
       ['Fixed calendar1', ['Rent']],
     ]);
-  await sheet.locator('label').filter({ hasText: 'Over 1 h' }).click();
-  await sheet.getByRole('button', { name: 'Done' }).click();
-  await expect(sheet).toBeHidden();
+  await (await filters(page, 'Duration')).locator('label').filter({ hasText: 'Over 1 h' }).click();
   await expect.poll(() => groups(page)).toEqual([['Fixed calendar1', ['Rent']]]);
-  const filters = page.getByRole('list', { name: 'Filters' });
-  await expect(filters.getByRole('button', { name: 'Home / Kitchen', exact: true })).toBeVisible();
+  await expect(search(page)).toHaveAccessibleDescription('1 tracker matches');
+  if (isMobile) {
+    // A press on the gallery puts the card away.
+    await page.getByRole('heading', { name: /^Fixed calendar/ }).click();
+    await expect(page.getByRole('region', { name: 'Group and filter' })).toHaveCount(0);
+  }
+  const chips = page.getByRole('list', { name: 'Filters' });
+  await expect(chips.getByRole('button', { name: 'Home / Kitchen', exact: true })).toBeVisible();
 
   await page.reload();
   await expect
     .poll(() => groups(page), { timeout: APP_LOAD_TIMEOUT })
     .toEqual([['Fixed calendar1', ['Rent']]]);
-  await filters.getByRole('button', { name: 'Remove Over 1 h' }).click();
+  await chips.getByRole('button', { name: 'Remove Over 1 h' }).click();
   await expect
     .poll(() => groups(page))
     .toEqual([
       ['Bounce timer1', ['Descale kettle']],
       ['Fixed calendar1', ['Rent']],
     ]);
-  await filters.getByRole('button', { name: 'Clear filters' }).click();
-  await expect(filters).toHaveCount(0);
+  await chips.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(chips).toHaveCount(0);
   await expect
     .poll(() => groups(page))
     .toEqual([

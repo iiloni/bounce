@@ -5,25 +5,31 @@ import {
   Flag,
   ListChecks,
   RotateCcw,
-  Search,
   SearchX,
-  SlidersHorizontal,
   Tag as TagMark,
   Timer,
-  X,
 } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { toast } from 'sonner';
 import { CatalogCard } from '@/components/CatalogCard/CatalogCard';
-import { ActiveFilters, CatalogFilters } from '@/components/CatalogFilters/CatalogFilters';
+import { CatalogSearchBar, CatalogSidebar } from '@/components/CatalogSearch/CatalogSearch';
 import { CompletionNote } from '@/components/CompletionNote/CompletionNote';
 import {
   type CompletionRequest,
   CompletionSheet,
 } from '@/components/CompletionSheet/CompletionSheet';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
-import { IconButton } from '@/components/IconButton/IconButton';
 import { TagIcon } from '@/components/TagIcon/TagIcon';
 import { Button } from '@/components/ui/button';
 import { BOUNCE_TOAST_MS, bounce } from '@/lib/bounce';
@@ -96,7 +102,8 @@ function CatalogContent({
   const today = useToday(zone);
   const [view, changeView] = useCatalogView();
   const [search, setSearch] = useState('');
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const docked = useWidth(root) >= SIDEBAR_MIN;
   const detailKey = detailPane.use()?.key;
   const openId = detailKey?.startsWith(DETAIL_PREFIX)
     ? detailKey.slice(DETAIL_PREFIX.length)
@@ -196,42 +203,58 @@ function CatalogContent({
     ));
   }
 
+  const searchProps = {
+    view,
+    onChange: changeView,
+    tags,
+    search,
+    onSearch: setSearch,
+    matching: search.trim() !== '' || filtered ? shown.length : null,
+  };
+  // Nothing to search or filter until there are trackers.
+  const searchable = trackers.length > 0;
   return (
-    <div className="@container flex w-full flex-col gap-6 pb-4">
-      {trackers.length > 0 && (
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <SearchField value={search} onChange={setSearch} />
-            <FiltersButton
-              count={
-                (view.tagId !== null && tags.some(({ id }) => id === view.tagId) ? 1 : 0) +
-                view.energy.length +
-                view.duration.length
-              }
-              onClick={() => {
-                haptics.selection();
-                setFiltersOpen(true);
-              }}
-            />
-          </div>
-          <ActiveFilters view={view} tags={tags} onChange={changeView} />
-        </div>
-      )}
-      {body}
-      {shownDeleted.length > 0 && (
-        <DeletedSection entries={shownDeleted} onSelectTracker={onSelectTracker} />
-      )}
-      <CatalogFilters
-        open={filtersOpen}
-        onClose={() => setFiltersOpen(false)}
-        view={view}
-        onChange={changeView}
-        tags={tags}
-      />
+    <div ref={root} className="flex w-full items-start gap-6">
+      {searchable && docked && <CatalogSidebar {...searchProps} />}
+      <div
+        className={cn(
+          '@container flex min-w-0 flex-1 flex-col gap-6',
+          // The last card scrolls clear of the floating bar, and of what filters the catalog.
+          searchable && !docked ? (filtered ? 'pb-36' : 'pb-24') : 'pb-4',
+        )}
+      >
+        {body}
+        {shownDeleted.length > 0 && (
+          <DeletedSection entries={shownDeleted} onSelectTracker={onSelectTracker} />
+        )}
+      </div>
+      {searchable && !docked && <CatalogSearchBar {...searchProps} />}
       <CompletionNote completionId={noteFor} onClose={closeNote} />
       <CompletionSheet request={logging} onClose={closeLog} onLogged={logged} />
     </div>
   );
+}
+
+/**
+ * The catalog's width from which search and filters stand in a column beside the gallery
+ * rather than floating at its foot: room for the column and two columns of cards.
+ */
+const SIDEBAR_MIN = 840;
+
+/** An element's width as it changes; 0 until it is measured. */
+function useWidth(element: RefObject<HTMLElement | null>) {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const target = element.current;
+    if (!target || typeof ResizeObserver === 'undefined') return;
+    setWidth(target.getBoundingClientRect().width);
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setWidth(entry.contentRect.width);
+    });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [element]);
+  return width;
 }
 
 const noResets: ReadonlySet<string> = new Set();
@@ -271,61 +294,6 @@ function useResets(onAddNote: (completionId: string) => void) {
     [onAddNote, reduced],
   );
   return { resetting, onBounce };
-}
-
-function SearchField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const field = useRef<HTMLInputElement>(null);
-  return (
-    <div className="relative flex min-w-0 flex-1 items-center">
-      <Search
-        className="pointer-events-none absolute left-3 size-4 text-muted-foreground"
-        aria-hidden
-      />
-      <input
-        ref={field}
-        type="search"
-        aria-label="Search trackers"
-        placeholder="Search trackers"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && value) {
-            event.preventDefault();
-            onChange('');
-          }
-        }}
-        className="h-11 min-w-0 flex-1 rounded-xl border border-border bg-card pr-11 pl-9 text-base outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring md:text-sm [&::-webkit-search-cancel-button]:hidden"
-      />
-      {value && (
-        <IconButton
-          label="Clear search"
-          className="absolute right-0 size-11 text-muted-foreground"
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => {
-            onChange('');
-            field.current?.focus();
-          }}
-        >
-          <X className="size-4" />
-        </IconButton>
-      )}
-    </div>
-  );
-}
-
-function FiltersButton({ count, onClick }: { count: number; onClick: () => void }) {
-  return (
-    <Button
-      variant="outline"
-      onClick={onClick}
-      aria-label={count ? `Group and filter, ${count} on` : 'Group and filter'}
-      className="rounded-xl bg-card"
-    >
-      <SlidersHorizontal aria-hidden />
-      <span className="hidden @md:inline">Group and filter</span>
-      {count > 0 && <Count value={count} />}
-    </Button>
-  );
 }
 
 function Count({ value }: { value: number }) {

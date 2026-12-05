@@ -3,7 +3,13 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { type CatalogView, DEFAULT_CATALOG_VIEW } from '@/lib/catalog';
 import { makeTag } from '@/test/tags';
-import { ActiveFilters, CatalogFilters } from './CatalogFilters';
+import {
+  ActiveFilters,
+  FILTER_TAB_KEY,
+  filterCount,
+  SidebarFilters,
+  TabbedFilters,
+} from './CatalogFilters';
 
 const tags = [
   makeTag('home', 'Home', null, { color: 'teal' }),
@@ -20,38 +26,57 @@ beforeEach(() => {
   }));
 });
 
-function sheet(current: CatalogView, shownTags = tags) {
+function tabbed(current: CatalogView, shownTags = tags) {
   const onChange = vi.fn();
-  render(
-    <CatalogFilters open onClose={vi.fn()} view={current} onChange={onChange} tags={shownTags} />,
-    { wrapper: TooltipProvider },
-  );
-  return { onChange, dialog: screen.getByRole('dialog', { name: 'Group and filter' }) };
+  render(<TabbedFilters view={current} onChange={onChange} tags={shownTags} />, {
+    wrapper: TooltipProvider,
+  });
+  return { onChange };
 }
 
-it('picks a grouping, a tag by its path, energies and durations', () => {
-  const { onChange, dialog } = sheet(view());
-  expect(within(dialog).getByRole('radio', { name: 'Tag' })).toBeChecked();
-  expect(within(dialog).getByRole('radio', { name: 'Any tag' })).toBeChecked();
-  // Nothing to reset yet.
-  expect(within(dialog).queryByRole('button', { name: 'Reset' })).toBeNull();
-
-  fireEvent.click(within(dialog).getByRole('radio', { name: 'Schedule type' }));
+it('shows one section at a time over its tabs, and remembers the last one open', () => {
+  const { onChange } = tabbed(view());
+  expect(screen.getByRole('tab', { name: 'Group' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('radio', { name: 'Tag' })).toBeChecked();
+  fireEvent.click(screen.getByRole('radio', { name: 'Schedule type' }));
   expect(onChange).toHaveBeenLastCalledWith({ groupBy: 'scheduleType' });
-  fireEvent.click(within(dialog).getByRole('radio', { name: 'Home / Kitchen' }));
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Tag' }));
+  expect(screen.getByRole('radio', { name: 'Any tag' })).toBeChecked();
+  fireEvent.click(screen.getByRole('radio', { name: 'Home / Kitchen' }));
   expect(onChange).toHaveBeenLastCalledWith({ tagId: 'kitchen' });
-  fireEvent.click(within(dialog).getByRole('checkbox', { name: 'High' }));
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Energy' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'High' }));
   expect(onChange).toHaveBeenLastCalledWith({ energy: ['high'] });
-  fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Over 1 h' }));
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Duration' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Over 1 h' }));
   expect(onChange).toHaveBeenLastCalledWith({ duration: ['long'] });
+  expect(localStorage.getItem(FILTER_TAB_KEY)).toBe('"duration"');
 });
 
-it('resets everything at once, and leaves the tag out when the home has none', () => {
-  const { onChange, dialog } = sheet(view({ groupBy: 'priority', energy: ['low'] }), []);
-  expect(within(dialog).queryByRole('radio', { name: 'Any tag' })).toBeNull();
-  expect(within(dialog).getByRole('checkbox', { name: 'Low' })).toBeChecked();
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Reset' }));
-  expect(onChange).toHaveBeenLastCalledWith(DEFAULT_CATALOG_VIEW);
+it('marks the tabs whose sections narrow the catalog, and has no Tag tab without tags', () => {
+  localStorage.setItem(FILTER_TAB_KEY, '"tag"');
+  tabbed(view({ groupBy: 'priority', energy: ['low'] }), []);
+  // The remembered Tag section is gone with the tags, so Group opens.
+  expect(screen.getByRole('tab', { name: 'Group' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.queryByRole('tab', { name: 'Tag' })).toBeNull();
+  expect(screen.getByRole('radio', { name: 'Priority' })).toBeChecked();
+  expect(filterCount(view({ tagId: 'gone', energy: ['low'], duration: ['short'] }), tags)).toBe(2);
+});
+
+it('lays every section out at once beside the gallery', () => {
+  const onChange = vi.fn();
+  render(<SidebarFilters view={view({ duration: ['short'] })} onChange={onChange} tags={tags} />, {
+    wrapper: TooltipProvider,
+  });
+  expect(screen.queryByRole('tab')).toBeNull();
+  expect(screen.getByRole('group', { name: 'Group by' })).toBeInTheDocument();
+  expect(screen.getByRole('group', { name: 'Tag' })).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: 'Up to 15 min' })).toBeChecked();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Low' }));
+  expect(onChange).toHaveBeenLastCalledWith({ energy: ['low'] });
 });
 
 it('lists what filters the catalog, each to take off, and nothing when nothing does', () => {

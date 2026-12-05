@@ -1,8 +1,11 @@
 import { type Energy, energySchema, type Tag } from '@bounce/shared';
-import { X } from 'lucide-react';
+import { Clock, Layers, type LucideIcon, Tags, X, Zap } from 'lucide-react';
+import { AnimatePresence, animate, motion, useIsPresent, useReducedMotion } from 'motion/react';
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
+import { z } from 'zod';
 import { ChoiceGroup, ChoiceToggles } from '@/components/ChoiceGroup/ChoiceGroup';
 import { Hint } from '@/components/Hint/Hint';
-import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
+import { SegmentedTabs } from '@/components/SegmentedTabs/SegmentedTabs';
 import { TagBadge } from '@/components/TagBadge/TagBadge';
 import { TagIcon } from '@/components/TagIcon/TagIcon';
 import { TagTree } from '@/components/TagTree/TagTree';
@@ -16,13 +19,15 @@ import {
   type Grouping,
 } from '@/lib/catalog';
 import { haptics } from '@/lib/haptics';
+import { springs } from '@/lib/motion';
+import { usePersistentState } from '@/lib/storage';
 import { ENERGY_NAMES } from '@/lib/trackerText';
 import { cn } from '@/lib/utils';
 
-const GROUPING_CHOICES: { value: Grouping; label: string }[] = [
-  { value: 'tag', label: 'Tag' },
-  { value: 'scheduleType', label: 'Schedule type' },
-  { value: 'priority', label: 'Priority' },
+const GROUPING_CHOICES: { value: Grouping; label: string; name: string }[] = [
+  { value: 'tag', label: 'Tag', name: 'Tag' },
+  { value: 'scheduleType', label: 'Schedule', name: 'Schedule type' },
+  { value: 'priority', label: 'Priority', name: 'Priority' },
 ];
 
 const ENERGY_CHOICES = energySchema.options.map((value) => ({
@@ -35,70 +40,297 @@ const DURATION_CHOICES = DURATION_BANDS.map((value) => ({
   label: DURATION_BAND_NAMES[value],
 }));
 
-/** The catalog's grouping and filters, in a sheet on a phone and a dialog on a desktop. */
-export function CatalogFilters({
-  open,
-  onClose,
-  view,
-  onChange,
-  tags,
-}: {
-  open: boolean;
-  onClose: () => void;
+export interface CatalogFiltersProps {
   view: CatalogView;
   onChange: (changes: Partial<CatalogView>) => void;
   /** The home's tags in tree order. */
   tags: readonly Tag[];
-}) {
-  const changed =
-    view.groupBy !== DEFAULT_CATALOG_VIEW.groupBy ||
-    view.tagId !== null ||
-    view.energy.length > 0 ||
-    view.duration.length > 0;
+}
+
+/** Whether the tag the view keeps still exists, and so filters anything. */
+const tagChosen = (view: CatalogView, tags: readonly Tag[]) =>
+  view.tagId !== null && tags.some(({ id }) => id === view.tagId);
+
+/** How many filters are on, for the filter button's count. The grouping is not a filter. */
+export function filterCount(view: CatalogView, tags: readonly Tag[]) {
+  return Number(tagChosen(view, tags)) + view.energy.length + view.duration.length;
+}
+
+function GroupControls({
+  view,
+  onChange,
+  hideLegend,
+}: CatalogFiltersProps & { hideLegend?: boolean }) {
   return (
-    <ManagementSurface open={open} title="Group and filter" onClose={onClose}>
-      <div className="flex flex-col gap-5">
-        <ChoiceGroup
-          legend="Group by"
-          name="catalog-group"
-          value={view.groupBy}
-          options={GROUPING_CHOICES}
-          onChange={(groupBy) => onChange({ groupBy })}
-        />
-        {tags.length > 0 && (
-          <TagFilter tags={tags} value={view.tagId} onChange={(tagId) => onChange({ tagId })} />
-        )}
-        <ChoiceToggles<Energy>
-          legend="Energy"
-          values={view.energy}
-          options={ENERGY_CHOICES}
-          onChange={(energy) => onChange({ energy })}
-        />
-        <ChoiceToggles<DurationBand>
-          legend="Duration"
-          values={view.duration}
-          options={DURATION_CHOICES}
-          onChange={(duration) => onChange({ duration })}
-        />
-        <div className="flex gap-2">
-          {changed && (
-            <Button
-              variant="ghost"
-              className="flex-1"
-              onClick={() => {
-                haptics.selection();
-                onChange(DEFAULT_CATALOG_VIEW);
-              }}
-            >
-              Reset
-            </Button>
-          )}
-          <Button className="flex-1" onClick={onClose}>
-            Done
-          </Button>
-        </div>
+    <ChoiceGroup
+      legend="Group by"
+      hideLegend={hideLegend}
+      name="catalog-group"
+      value={view.groupBy}
+      options={GROUPING_CHOICES}
+      onChange={(groupBy) => onChange({ groupBy })}
+    />
+  );
+}
+
+function EnergyControls({
+  view,
+  onChange,
+  hideLegend,
+}: CatalogFiltersProps & { hideLegend?: boolean }) {
+  return (
+    <ChoiceToggles<Energy>
+      legend="Energy"
+      hideLegend={hideLegend}
+      values={view.energy}
+      options={ENERGY_CHOICES}
+      onChange={(energy) => onChange({ energy })}
+    />
+  );
+}
+
+function DurationControls({
+  view,
+  onChange,
+  hideLegend,
+}: CatalogFiltersProps & { hideLegend?: boolean }) {
+  return (
+    <ChoiceToggles<DurationBand>
+      legend="Duration"
+      hideLegend={hideLegend}
+      values={view.duration}
+      options={DURATION_CHOICES}
+      onChange={(duration) => onChange({ duration })}
+    />
+  );
+}
+
+const filterTabSchema = z.enum(['group', 'tag', 'energy', 'duration']);
+type FilterTab = z.infer<typeof filterTabSchema>;
+const TAB_ORDER: FilterTab[] = ['group', 'tag', 'energy', 'duration'];
+/** The device remembers the section last open, as Throw's board does. */
+export const FILTER_TAB_KEY = 'bounce-catalog-filter-tab';
+
+/** A tab's icon, with a dot while what it holds narrows or groups the catalog. */
+function TabIcon({ icon: Icon, active }: { icon: LucideIcon; active: boolean }) {
+  return (
+    <span className="relative">
+      <Icon className="size-4" aria-hidden />
+      {active && (
+        <span aria-hidden className="absolute -top-0.5 -right-1 size-1.5 rounded-full bg-brand" />
+      )}
+    </span>
+  );
+}
+
+/**
+ * The grouping and filters one section at a time, over Catch's tabs at the foot of the card
+ * that rises above the search field: Group, Tag, Energy and Duration. Each choice applies at
+ * once.
+ */
+export function TabbedFilters({ view, onChange, tags }: CatalogFiltersProps) {
+  const ids = useId();
+  const [chosenTab, setTab] = usePersistentState(FILTER_TAB_KEY, filterTabSchema, 'group');
+  // A home without tags has no Tag section.
+  const tab = chosenTab === 'tag' && tags.length === 0 ? 'group' : chosenTab;
+  const [direction, setDirection] = useState(1);
+  function selectTab(next: FilterTab | null) {
+    if (!next || next === tab) return;
+    haptics.selection();
+    setDirection(TAB_ORDER.indexOf(next) > TAB_ORDER.indexOf(tab) ? 1 : -1);
+    setTab(next);
+  }
+  const tabId = (value: FilterTab) => `${ids}-${value}-tab`;
+  const viewId = (value: FilterTab) => `${ids}-${value}`;
+  const props = { view, onChange, tags, hideLegend: true };
+  return (
+    <div className="flex min-h-0 flex-col gap-2">
+      <FilterTabContents tab={tab}>
+        <AnimatePresence initial={false} custom={direction}>
+          <FilterTabView
+            key={tab}
+            id={viewId(tab)}
+            labelledBy={tabId(tab)}
+            direction={direction}
+            scroll={tab !== 'tag'}
+          >
+            <div className="p-1">
+              {tab === 'group' && <GroupControls {...props} />}
+              {tab === 'tag' && (
+                <TagFilter
+                  tags={tags}
+                  value={view.tagId}
+                  onChange={(tagId) => onChange({ tagId })}
+                  hideLegend
+                  treeClassName="max-h-[clamp(6rem,calc(var(--catalog-filter-view-max,24rem)-7rem),18rem)]"
+                />
+              )}
+              {tab === 'energy' && <EnergyControls {...props} />}
+              {tab === 'duration' && <DurationControls {...props} />}
+            </div>
+          </FilterTabView>
+        </AnimatePresence>
+      </FilterTabContents>
+      <SegmentedTabs<FilterTab>
+        label="Filter type"
+        value={tab}
+        onValueChange={selectTab}
+        options={[
+          {
+            value: 'group',
+            id: tabId('group'),
+            controls: viewId('group'),
+            label: 'Group',
+            icon: <TabIcon icon={Layers} active={view.groupBy !== DEFAULT_CATALOG_VIEW.groupBy} />,
+          },
+          {
+            value: 'tag',
+            id: tabId('tag'),
+            controls: viewId('tag'),
+            label: 'Tag',
+            icon: <TabIcon icon={Tags} active={tagChosen(view, tags)} />,
+            hidden: tags.length === 0,
+          },
+          {
+            value: 'energy',
+            id: tabId('energy'),
+            controls: viewId('energy'),
+            label: 'Energy',
+            icon: <TabIcon icon={Zap} active={view.energy.length > 0} />,
+          },
+          {
+            value: 'duration',
+            id: tabId('duration'),
+            controls: viewId('duration'),
+            label: 'Duration',
+            icon: <TabIcon icon={Clock} active={view.duration.length > 0} />,
+          },
+        ]}
+      />
+    </div>
+  );
+}
+
+/**
+ * Throw's filter tab surface: it springs between the sections' heights as the tab changes, and
+ * otherwise follows its content (a branch of the tag tree opening) without animating.
+ */
+function FilterTabContents({ children, tab }: { children: ReactNode; tab: FilterTab }) {
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const previousHeight = useRef(0);
+  const reducedMotion = useReducedMotion();
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (!content) return;
+    const measure = () => {
+      previousHeight.current = content.offsetHeight;
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a tab change is the resize trigger
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    const content = contentRef.current;
+    if (!surface || !content) return;
+    const from = surface.style.height
+      ? surface.getBoundingClientRect().height
+      : previousHeight.current;
+    const to = content.offsetHeight;
+    previousHeight.current = to;
+    if (!from || from === to || reducedMotion) {
+      surface.style.removeProperty('height');
+      return;
+    }
+    let cancelled = false;
+    // No bounce: the surface clips, so dipping below the new height would cut off the top.
+    const animation = animate(surface, { height: [from, to] }, springs.pane);
+    void animation.then(() => {
+      if (!cancelled) surface.style.removeProperty('height');
+    });
+    return () => {
+      cancelled = true;
+      animation.stop();
+    };
+  }, [tab, reducedMotion]);
+  return (
+    <div ref={surfaceRef} className="flex min-h-0 flex-col justify-end overflow-hidden">
+      <div ref={contentRef} className="relative shrink-0">
+        {children}
       </div>
-    </ManagementSurface>
+    </div>
+  );
+}
+
+/** One section, sliding in from the side of its tab while the last one slides out. */
+function FilterTabView({
+  children,
+  id,
+  labelledBy,
+  direction,
+  scroll,
+}: {
+  children: ReactNode;
+  id: string;
+  labelledBy: string;
+  direction: number;
+  /** Whether the section scrolls as a whole; the tag section scrolls only its tree. */
+  scroll: boolean;
+}) {
+  const isPresent = useIsPresent();
+  const reducedMotion = useReducedMotion();
+  return (
+    <motion.section
+      id={id}
+      role="tabpanel"
+      aria-labelledby={labelledBy}
+      inert={!isPresent}
+      aria-hidden={!isPresent}
+      custom={direction}
+      variants={{
+        enter: (travel: number) => ({ x: reducedMotion ? 0 : travel * 40, opacity: 0 }),
+        shown: { x: 0, opacity: 1 },
+        leave: (travel: number) => ({ x: reducedMotion ? 0 : -travel * 40, opacity: 0 }),
+      }}
+      initial="enter"
+      animate="shown"
+      exit="leave"
+      transition={reducedMotion ? { duration: 0 } : springs.smooth}
+      className={cn(
+        'flex max-h-[var(--catalog-filter-view-max,24rem)] flex-col',
+        scroll ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden',
+        !isPresent && 'absolute inset-x-0 bottom-0',
+      )}
+    >
+      {children}
+    </motion.section>
+  );
+}
+
+/**
+ * Every section at once, for the column beside the gallery on a wide screen, where there is
+ * room for them all and no card to open.
+ */
+export function SidebarFilters({ view, onChange, tags }: CatalogFiltersProps) {
+  const props = { view, onChange, tags };
+  return (
+    <div className="flex flex-col gap-5">
+      <GroupControls {...props} />
+      {tags.length > 0 && (
+        <TagFilter
+          tags={tags}
+          value={view.tagId}
+          onChange={(tagId) => onChange({ tagId })}
+          treeClassName="max-h-[min(20rem,40dvh)]"
+        />
+      )}
+      <EnergyControls {...props} />
+      <DurationControls {...props} />
+    </div>
   );
 }
 
@@ -107,10 +339,14 @@ function TagFilter({
   tags,
   value,
   onChange,
+  hideLegend = false,
+  treeClassName,
 }: {
   tags: readonly Tag[];
   value: string | null;
   onChange: (tagId: string | null) => void;
+  hideLegend?: boolean;
+  treeClassName?: string;
 }) {
   const choose = (tagId: string | null) => {
     haptics.selection();
@@ -118,7 +354,9 @@ function TagFilter({
   };
   return (
     <fieldset className="flex min-w-0 flex-col">
-      <legend className="mb-1.5 text-muted-foreground text-xs">Tag</legend>
+      <legend className={cn('mb-1.5 text-muted-foreground text-xs', hideLegend && 'sr-only')}>
+        Tag
+      </legend>
       {/* Its radio lines up with the tree's, whose scrollbar keeps a gutter. */}
       <label className={cn(row, 'mr-3')}>
         <span className="min-w-0 flex-1 text-sm">Any tag</span>
@@ -133,7 +371,7 @@ function TagFilter({
       <TagTree
         tags={tags}
         searchPosition="bottom"
-        className="max-h-[min(16rem,40dvh)] min-h-0"
+        className={cn('min-h-0', treeClassName)}
         renderTag={(tag, path) => {
           const label = path.map((item) => item.name).join(' / ');
           const root = path[0] ?? tag;
@@ -169,21 +407,25 @@ const row =
 
 /**
  * What the catalog is filtered by, each with a way to take it off, and Clear for all of them.
- * Nothing when it is not filtered.
+ * Nothing when it is not filtered. `nowrap` keeps them to one line that scrolls sideways, for
+ * the floating bar.
  */
 export function ActiveFilters({
   view,
   tags,
   onChange,
-}: {
-  view: CatalogView;
-  tags: readonly Tag[];
-  onChange: (changes: Partial<CatalogView>) => void;
-}) {
+  nowrap = false,
+}: CatalogFiltersProps & { nowrap?: boolean }) {
   const tag = view.tagId === null ? undefined : tags.find(({ id }) => id === view.tagId);
   if (!tag && !view.energy.length && !view.duration.length) return null;
   return (
-    <ul aria-label="Filters" className="flex flex-wrap items-center gap-1.5">
+    <ul
+      aria-label="Filters"
+      className={cn(
+        'flex items-center gap-1.5',
+        nowrap ? 'flex-nowrap overflow-x-auto [scrollbar-width:none] [&>li]:shrink-0' : 'flex-wrap',
+      )}
+    >
       {tag && (
         <li className="flex">
           <TagBadge tag={tag} tags={tags} onRemove={() => onChange({ tagId: null })} />
@@ -207,7 +449,10 @@ export function ActiveFilters({
         <Button
           variant="ghost"
           className="text-muted-foreground"
-          onClick={() => onChange({ tagId: null, energy: [], duration: [] })}
+          onClick={() => {
+            haptics.selection();
+            onChange({ tagId: null, energy: [], duration: [] });
+          }}
         >
           Clear filters
         </Button>
@@ -218,7 +463,7 @@ export function ActiveFilters({
 
 function Chip({ label, onRemove }: { label: string; onRemove: () => void }) {
   return (
-    <li className="flex min-h-9 items-center rounded-md bg-foreground/[0.06] pl-2.5 text-xs font-medium">
+    <li className="glass-badge flex min-h-9 items-center rounded-md pl-2.5 text-xs font-medium whitespace-nowrap">
       {label}
       <button
         type="button"

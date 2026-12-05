@@ -1,5 +1,5 @@
 import { trackerState } from '@bounce/shared';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { makeTag } from '@/test/tags';
@@ -49,6 +49,16 @@ it('shows the status, meter, schedule, tags and effort of a tracker', () => {
   const effort = within(card).getByRole('list', { name: 'Effort' });
   expect(within(effort).getByText('Takes 20 min')).toHaveClass('sr-only');
   expect(within(effort).getByText('Low energy')).toHaveClass('sr-only');
+});
+
+it('takes the color of its primary tag’s root, and stays plain without one', () => {
+  const { card } = show();
+  expect(card).toHaveAttribute('data-color', 'teal');
+  expect(card).toHaveClass('bg-tint');
+  cleanup();
+  const plain = show({ tracker: relativeTracker('Bins', 7), tagIds: ['quick'] }).card;
+  expect(plain).not.toHaveAttribute('data-color');
+  expect(plain).toHaveClass('bg-card');
 });
 
 it('leaves effort out when a tracker has none, and says when an earlier date was missed', () => {

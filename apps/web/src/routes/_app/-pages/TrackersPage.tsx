@@ -5,7 +5,7 @@ import { openTrackerDetail } from '@/components/TrackerDetail/TrackerDetail';
 /** The catalog of every tracker, for management: grouped, filtered and searched. */
 export default function TrackersPage() {
   return (
-    <Page title="Trackers" wide>
+    <Page title="Trackers" gallery>
       <TrackerCatalog onSelectTracker={openTrackerDetail} />
     </Page>
   );

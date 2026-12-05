@@ -1,4 +1,10 @@
-import type { CalendarDate, Tag, Tracker, TrackerState } from '@bounce/shared';
+import {
+  type CalendarDate,
+  type Tag,
+  type Tracker,
+  type TrackerState,
+  tagPath,
+} from '@bounce/shared';
 import {
   CalendarDays,
   Check,
@@ -11,7 +17,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { type MouseEvent, memo } from 'react';
+import { type MouseEvent, memo, useMemo } from 'react';
 import { DueLineMeter } from '@/components/DueLineMeter/DueLineMeter';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { TrackerTags } from '@/components/TrackerTags/TrackerTags';
@@ -45,9 +51,10 @@ export interface CatalogCardProps {
 }
 
 /**
- * A tracker in the Trackers catalog: Catch's warm card, with the tracker's name, tags, a bold plain
- * status and the due-line meter, its schedule and last date, its duration and energy, and one-tap
- * Bounce. A tap on the card opens its detail.
+ * A tracker in the Trackers catalog: Catch's warm card, in the color of its primary tag's root as
+ * Throw's cards are, with the tracker's name, tags, a bold plain status and the due-line meter,
+ * its schedule and last date, its duration and energy, and one-tap Bounce. A tap on the card
+ * opens its detail.
  */
 export const CatalogCard = memo(function CatalogCard({
   tracker,
@@ -63,6 +70,10 @@ export const CatalogCard = memo(function CatalogCard({
   onDelete,
 }: CatalogCardProps) {
   const missed = missedText(state, today);
+  const color = useMemo(
+    () => (tracker.primaryTagId ? (tagPath(tags, tracker.primaryTagId)[0]?.color ?? null) : null),
+    [tags, tracker.primaryTagId],
+  );
   const calendar = tracker.scheduleType === 'fixed_calendar';
   const ScheduleMark = calendar ? CalendarDays : Timer;
   const chips = [
@@ -94,9 +105,11 @@ export const CatalogCard = memo(function CatalogCard({
     <article
       aria-label={tracker.name}
       data-status={state.status}
+      data-color={color ?? undefined}
       onClick={openFromCard}
       className={cn(
-        'flex h-full min-w-0 cursor-pointer flex-col gap-3 rounded-2xl border border-border/70 bg-card p-4 text-card-foreground shadow-[0_1px_2px_oklch(0_0_0/0.06)] transition-shadow hover:shadow-md',
+        'flex h-full min-w-0 cursor-pointer flex-col gap-3 rounded-2xl border p-4 text-card-foreground shadow-[0_1px_2px_oklch(0_0_0/0.06)] transition-shadow hover:shadow-md',
+        color ? 'border-transparent bg-tint' : 'border-border/70 bg-card',
         open && 'ring-2 ring-brand ring-inset',
       )}
     >
@@ -125,7 +138,7 @@ export const CatalogCard = memo(function CatalogCard({
         priority={tracker.priority}
         resetting={resetting}
       />
-      <div className="flex min-w-0 flex-col gap-1 text-muted-foreground text-sm">
+      <div className="flex min-w-0 flex-col gap-1 text-foreground/65 text-sm">
         <p className="flex min-w-0 items-start gap-1.5">
           <ScheduleMark className="mt-[0.1875rem] size-3.5 shrink-0" aria-hidden />
           <span className="sr-only">
@@ -148,7 +161,7 @@ export const CatalogCard = memo(function CatalogCard({
             {chips.map(({ key, icon: Icon, text, name }) => (
               <li
                 key={key}
-                className="flex items-center gap-1 rounded-md bg-foreground/[0.05] px-2 py-1 text-muted-foreground text-xs"
+                className="flex items-center gap-1 rounded-md bg-foreground/[0.06] px-2 py-1 text-foreground/65 text-xs"
               >
                 <Icon className="size-3 shrink-0" aria-hidden />
                 <span aria-hidden>{text}</span>
@@ -165,7 +178,7 @@ export const CatalogCard = memo(function CatalogCard({
           onClick={() => onBounce(tracker)}
           whileTap={{ scale: 0.92 }}
           transition={springs.snappy}
-          className="flex h-11 min-w-11 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-full bg-secondary px-4 font-semibold text-secondary-foreground text-sm outline-none transition-colors hover:bg-secondary/80 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className="flex h-11 min-w-11 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-full bg-foreground/[0.07] px-4 font-semibold text-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.11] focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
           <Check className="size-4" strokeWidth={2.5} aria-hidden />
           <span aria-hidden>Bounce</span>

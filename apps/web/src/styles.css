@@ -67,6 +67,9 @@
   --chart-baseline: var(--border);
   --chart-empty: light-dark(oklch(0.82 0.01 85), oklch(0.4 0.012 70));
 
+  /* The calm panel of search and filters beside the catalog on a wide screen, Throw's. */
+  --search-surface: light-dark(oklch(0.935 0.009 85), oklch(0.3 0.012 70));
+
   /* Frosted material for floating surfaces. */
   --glass: light-dark(oklch(0.99 0.005 85 / 0.66), oklch(0.29 0.012 70 / 0.6));
   /* For surfaces that carry text over busy content: sheets, menus and tooltips. */
@@ -174,6 +177,7 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-brand: var(--brand);
+  --color-search-surface: var(--search-surface);
   --color-brand-foreground: var(--brand-foreground);
   --color-tint: var(--tint);
   --color-tint-accent: var(--tint-accent);
