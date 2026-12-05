@@ -8,6 +8,7 @@ import {
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { openTrackerId } from '@/lib/trackerView';
 import { AppShell } from './AppShell';
 
 vi.mock('@/lib/collections', () => ({}));
@@ -17,6 +18,8 @@ vi.mock('@/components/AccountSwitcher/SignOutAccountHost', () => ({
 vi.mock('@/components/WebUpdatePrompt/WebUpdatePrompt', () => ({
   WebUpdatePrompt: () => <p>Update offered</p>,
 }));
+// The tracker view has its own tests; here only whether one is open matters.
+vi.mock('@/components/TrackerDetail/TrackerDetail', () => ({ TrackerDetailHost: () => null }));
 // The pager's own tests cover it; here it shows whatever route is open.
 vi.mock('@/components/MainPagePager/MainPagePager', () => ({
   MainPagePager: ({ children }: { children: React.ReactNode }) => children,
@@ -41,6 +44,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  openTrackerId.set(null);
   vi.unstubAllGlobals();
 });
 
@@ -121,4 +125,26 @@ it('moves between pages with the dock’s tabs from the keyboard', async () => {
   const dock = within(screen.getByRole('navigation', { name: 'Main' }));
   fireEvent.keyDown(dock.getByRole('link', { name: 'Trackers' }), { key: 'Enter' });
   await vi.waitFor(() => expect(router.state.location.pathname).toBe('/trackers'));
+});
+
+it('gives an open tracker the page, and the open page’s tab closes it', async () => {
+  desktop = false;
+  await open('/trackers');
+  act(() => openTrackerId.set('tracker-1'));
+  // The tracker's own dock takes the phone's place, and the page beneath takes no input.
+  expect(document.querySelector('[data-dock]')).not.toBeInTheDocument();
+  expect(document.querySelector('[data-page-column]')).toHaveAttribute('inert');
+  act(() => openTrackerId.set(null));
+  expect(document.querySelector('[data-dock]')).toBeInTheDocument();
+  expect(document.querySelector('[data-page-column]')).not.toHaveAttribute('inert');
+});
+
+it('keeps the desktop’s side dock beside an open tracker, whose tab closes it', async () => {
+  desktop = true;
+  const router = await open('/trackers');
+  act(() => openTrackerId.set('tracker-1'));
+  const dock = within(screen.getByRole('navigation', { name: 'Main' }));
+  fireEvent.keyDown(dock.getByRole('link', { name: 'Trackers' }), { key: 'Enter' });
+  expect(openTrackerId.get()).toBeNull();
+  expect(router.state.location.pathname).toBe('/trackers');
 });

@@ -6,6 +6,7 @@ import {
   newDraft,
   type ScheduleDraft,
   scheduleOf,
+  trackerEdit,
   wrongPart,
 } from './trackerDraft';
 
@@ -223,5 +224,68 @@ describe('an edit', () => {
       ordinal: 2,
       ordinalWeekday: 1,
     });
+  });
+});
+
+describe('an edit', () => {
+  const rent = tracker({
+    scheduleType: 'fixed_calendar',
+    schedule: {
+      frequency: 'monthly',
+      interval: 1,
+      anchor: '2025-01-01',
+      startsOn: '2025-01-02',
+      earlyDays: null,
+      lateDays: 5,
+      monthDays: [1],
+    },
+  });
+  const initial = draftOf(rent, ['tag-1', 'tag-2'], TODAY);
+
+  it('changes nothing when nothing changed', () => {
+    expect(trackerEdit(rent, initial, initial, TODAY)).toEqual({
+      changes: {},
+      schedule: undefined,
+      tags: { added: [], removed: [] },
+    });
+  });
+
+  it('carries only the fields that changed, so another device’s changes stay', () => {
+    const edited = { ...initial, name: ' Rent and bills ', energy: 'high' as const, leadDays: '' };
+    expect(trackerEdit(rent, initial, edited, TODAY)).toEqual({
+      changes: { name: 'Rent and bills', energy: 'high', leadDays: null },
+      schedule: undefined,
+      tags: { added: [], removed: [] },
+    });
+  });
+
+  it('carries the schedule only when it changed, keeping the rule’s own anchor', () => {
+    const edited = { ...initial, schedule: { ...initial.schedule, lateDays: '7' } };
+    expect(trackerEdit(rent, initial, edited, TODAY)?.schedule).toEqual({
+      scheduleType: 'fixed_calendar',
+      schedule: { ...rent.schedule, lateDays: 7 },
+    });
+    const relative = { ...initial, schedule: { ...initial.schedule, mode: 'relative' as const } };
+    expect(trackerEdit(rent, initial, relative, TODAY)?.schedule).toEqual({
+      scheduleType: 'relative',
+      schedule: { every: 1, unit: 'week' },
+    });
+  });
+
+  it('adds and takes away only the tags that changed', () => {
+    const edited = { ...initial, tagIds: ['tag-2', 'tag-3'] };
+    expect(trackerEdit(rent, initial, edited, TODAY)?.tags).toEqual({
+      added: ['tag-3'],
+      removed: ['tag-1'],
+    });
+  });
+
+  it('is null while the draft is wrong', () => {
+    expect(trackerEdit(rent, initial, { ...initial, name: '  ' }, TODAY)).toBeNull();
+    expect(trackerEdit(rent, initial, { ...initial, durationMinutes: '0' }, TODAY)).toBeNull();
+    const late = { ...initial, schedule: { ...initial.schedule, lateDays: '1000' } };
+    expect(trackerEdit(rent, initial, late, TODAY)).toBeNull();
+    const none = { ...initial, schedule: { ...initial.schedule, monthDays: [] } };
+    expect(trackerEdit(rent, initial, none, TODAY)).toBeNull();
   });
 });

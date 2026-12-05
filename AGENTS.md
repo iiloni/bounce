@@ -48,32 +48,39 @@ app.
 
 The app shell is Catch's (ADR 0008): a floating dock and a swipe pager (`MainPagePager`) between
 Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of
-a desktop (`SideDock`), and on a desktop a detail pane beside the page (`lib/splitView.ts`), which
-is a sheet on a phone. The dock has New tracker, which opens the tracker form (`TrackerForm`) on a
+a desktop (`SideDock`). The dock has New tracker, which opens the tracker form (`TrackerForm`) on a
 page of its own, `/trackers/new`, one step at a time: a name, a schedule of either type and Last
 Done, then optional details, which are a primary tag and secondary tags that can be made in place, Duration and
-Energy, and the Timing & Severity panel. Tracker detail (`openTrackerDetail`), opened from a
-tracker's name, shows its status and dates, bounces it with Undo, edits it with the same form, on
-cards, on `/trackers/<id>/edit`, and deletes or restores it; it has a slot for the due-line meter.
-Its notes (`TrackerNotes`) are drawn by `DescriptionPreview`, with Add notes when there are none, and
+Energy, and the Timing & Severity panel. Tracker detail (`openTrackerDetail`, `TrackerDetailHost`),
+opened from a tracker's name, is a full view over the page, Catch's open note: the whole screen on
+a phone and the page column beside the side dock on a desktop. It is in the address as `?tracker=<id>`
+on any page (`lib/trackerView.ts`), so Back, Escape, Close or the page's own tab close it, a reload
+keeps it and a notification's link opens it; the page below keeps its scroll and is inert. It shows
+the name, changed where it stands (`TrackerTitle`), the status, dates and due-line meter, and the
+details (`TrackerFacts`), whose schedule, duration and energy, and Timing & Severity each open their
+fields in place (`TrackerSectionForm`, the new tracker form's fields; `/trackers/<id>/edit` redirects
+to the view). Its own dock (`TrackerDock`, Catch's note toolbar), which takes the phone's while it is
+open, has Tags, Reminders and Log past date, each growing a panel upward out of the dock, and Bounce
+where the main dock keeps New tracker; Delete is at its top right, and a deleted tracker's dock only
+restores it. What it does offers Undo in a toast. Its notes (`TrackerNotes`) are drawn by `DescriptionPreview`, with Add notes when there are none, and
 edited in Throw's BlockNote editor narrowed to text (`DescriptionEditor`: headings, paragraphs,
 lists, checklists, bold, italic, underline, strikethrough and links; no code blocks, so no Shiki),
 whose chunk `LazyDescriptionEditor` loads only once editing starts, with `FormattingBar` above it.
 `lib/notes.ts` reads any stored notes, plain text and unknown blocks included, into what both
 draw. Each change is a draft on the device (`lib/noteDrafts.ts`) until Done, Escape or closing the
-tracker saves the notes alone (`saveNotes`); a draft left by a reload opens again. The build fails if a
+tracker saves the notes alone (`saveNotes`); a draft left by a reload opens again, with its tracker. The build fails if a
 file outgrows what the service worker precaches (`vite.config.ts`), so notes edit offline. Its history (`CompletionHistory`) is a month calendar of the
 days done and a log of each entry with its target, drift in words and note. Log past date and an
-entry's correction share one sheet (`CompletionSheet`): a date, an optional time of day and a note,
-and the entry's removal, whose Undo restores it (`restoreCompletion`). Undo in the detail is a line
-beside what made it, since the sheet is modal on a phone. Pulse, the default page (`components/Pulse`), is the radar:
+entry's correction share one form (`CompletionForm`): a date, an optional time of day and a note,
+and the entry's removal, whose Undo restores it (`restoreCompletion`). The view's dock shows it in a
+panel, and the cards' menus in a sheet (`CompletionSheet`). Pulse, the default page (`components/Pulse`), is the radar:
 Home Freshness %, Needs Bounce ranked by `compareNeedsBounce`, Coming Up and a collapsed Fresh, as
 cards with one-tap Bounce, an Undo toast and Add note (`lib/bounce.ts`; its words are in
 `lib/pulse.ts`), and Log past date from a card's menu or a long-press (`useLongPress`,
 `lib/longPress.ts`), also with an Undo toast. Home Freshness % is hidden when the user turns off Show Home Freshness %.
 `lib/clock.ts` gives Pulse the home's date, read on a tick, when the app comes back and at the
 home's midnight. Each card shows the due-line meter (`components/DueLineMeter`, its geometry,
-motion and words in `lib/meter.ts`), which the catalog's cards share and tracker detail can use as it is. After a
+motion and words in `lib/meter.ts`), which the catalog's cards and tracker detail share. After a
 completion that satisfies an occurrence, Pulse holds the card in place, with its new state, while
 the meter resets (`placeHeld`), then moves it on.
 
@@ -90,7 +97,7 @@ dock, whose button raises a card of tabbed sections (`SegmentedTabs`), with the 
 take off above the field. The grouping and filters are kept per account on
 the device and cleared with its data. Each group is a gallery of Catch's warm cards (`CatalogCard`),
 each in its primary tag's root color as Throw's are: one column on a phone, two or three as the
-page's width allows, by container queries, so it reflows when the detail opens beside. A card has the name, the status and the due-line meter, the
+page's width allows, by container queries. A card has the name, the status and the due-line meter, the
 schedule and last date, its tags, duration and energy, one-tap Bounce with its Undo toast, and a
 menu with Log past date, Details and Delete; a tap on the card opens its detail. Deleted trackers
 are in a collapsed Deleted section, to open or restore. There is no multi-select or permanent
@@ -119,15 +126,15 @@ Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` kee
 browser subscriptions, and `lib/push.ts` subscribes the device for every account signed in on it and
 takes an account off as it signs out. The service worker shows a message, and a tap opens its account on its tracker's detail, Bounce
 one tap away: a new window at `/?account=<id>&tracker=<id>` (`lib/notificationLink.ts`), or a
-message to a window already showing the account. `lib/trackerLinks.ts` takes the link from the
-address before the router reads it, and `_app.tsx` opens the detail. Settings › Notifications
+message to a window already showing the account. The link is the view's own address, which the
+router reads; `lib/trackerLinks.ts` hears the message, and `_app.tsx` opens the detail. Settings › Notifications
 (`NotificationSettings`) turns notifications on and sends a test. The Android app has no Web Push and
 does not offer it.
 
 Reminders (ADR 0007) have `/api/reminders`, with snooze, and operations in the web app's
-`lib/reminders.ts`. Tracker detail lists a tracker's reminders (`TrackerReminders`, each a
-`ReminderChip` saying what it is set to and when it rings next) and sets, changes, snoozes and
-removes them, with Undo, in a sheet (`ReminderPanel`): before each due date (days before, a quick
+`lib/reminders.ts`. Tracker detail lists a tracker's reminders under its details (`TrackerReminders`,
+each a `ReminderChip` saying what it is set to and when it rings next) and sets, changes, snoozes
+and removes them, with Undo, in its dock's Reminders panel (`RemindersPanel`, `ReminderPanel`): before each due date (days before, a quick
 time or one on the dial, `TimePicker`, and Every day until done), or just once (Today, Tomorrow or
 a custom day). None is on by default. Setting the first one asks for notification permission
 (`askForPushOnReminder` in `lib/push.ts`) in a browser never asked; a device that will not ring

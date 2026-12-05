@@ -9,13 +9,10 @@ import {
   signUp,
   syncStatus,
   tracker,
+  trackerDetail,
 } from './helpers';
 
-/** A tracker's detail: beside the page where the screen splits, in a sheet on a phone. */
-const detail = (page: Page, name: string, isMobile: boolean) =>
-  isMobile
-    ? page.getByRole('dialog', { name, exact: true })
-    : page.getByRole('complementary', { name, exact: true });
+const detail = trackerDetail;
 
 const openDetail = (page: Page, name: string) =>
   tracker(page, name).getByRole('button', { name, exact: true }).click();
@@ -34,7 +31,6 @@ function watchEditorLoad(page: Page) {
 test('notes are written offline with formatting, links and a checklist, kept over a reload, and sync', async ({
   page,
   context,
-  isMobile,
 }) => {
   const account = await signUp(page);
   await addTracker(page, 'Water filter', 180);
@@ -42,7 +38,7 @@ test('notes are written offline with formatting, links and a checklist, kept ove
   const editorLoads = watchEditorLoad(page);
 
   await openDetail(page, 'Water filter');
-  const shown = detail(page, 'Water filter', isMobile);
+  const shown = detail(page, 'Water filter');
   await expect(shown.getByRole('button', { name: 'Add notes' })).toBeVisible();
   // Opening a tracker never loads the editor.
   expect(editorLoads).toEqual([]);
@@ -97,16 +93,15 @@ test('notes are written offline with formatting, links and a checklist, kept ove
     'https://example.com/xwf',
   );
 
-  // A reload while editing offline keeps the draft, and the detail opens on it again.
+  // A reload while editing offline keeps the tracker open, and the draft in its notes.
   await page.reload();
-  await openDetail(page, 'Water filter');
-  const again = detail(page, 'Water filter', isMobile).getByRole('region', { name: 'Notes' });
+  const again = detail(page, 'Water filter').getByRole('region', { name: 'Notes' });
   await expect(again.locator('[contenteditable="true"]')).toContainText('Order a spare', {
     timeout: APP_LOAD_TIMEOUT,
   });
   await again.getByRole('button', { name: 'Done' }).click();
 
-  const preview = detail(page, 'Water filter', isMobile).getByRole('region', { name: 'Notes' });
+  const preview = detail(page, 'Water filter').getByRole('region', { name: 'Notes' });
   await expect(preview.locator('[contenteditable]')).toHaveCount(0);
   await expect(preview.getByRole('heading', { name: 'Cartridge' })).toBeVisible();
   await expect(preview.getByText('XWF', { exact: true })).toHaveClass(/font-bold/);
@@ -115,10 +110,8 @@ test('notes are written offline with formatting, links and a checklist, kept ove
     'href',
     'https://example.com/xwf',
   );
-  // A phone's sheet covers the indicator.
-  if (isMobile) {
-    await detail(page, 'Water filter', isMobile).getByRole('button', { name: 'Close' }).click();
-  }
+  // The view covers the page's header and its indicator.
+  await detail(page, 'Water filter').getByRole('button', { name: 'Close' }).click();
   await expect(syncStatus(page)).toContainText('Offline');
 
   await reconnect();
@@ -141,7 +134,6 @@ test('notes are written offline with formatting, links and a checklist, kept ove
 
 test('notes from another device show in the preview, blocks the editor lacks as text', async ({
   page,
-  isMobile,
 }) => {
   const account = await signUp(page);
   await addTracker(page, 'Smoke alarm', 365);
@@ -163,7 +155,7 @@ test('notes from another device show in the preview, blocks the editor lacks as 
   expect(response.ok()).toBe(true);
 
   await openDetail(page, 'Smoke alarm');
-  const notes = detail(page, 'Smoke alarm', isMobile).getByRole('region', { name: 'Notes' });
+  const notes = detail(page, 'Smoke alarm').getByRole('region', { name: 'Notes' });
   await expect(notes).toContainText('Battery 9V', { timeout: SYNC_TIMEOUT });
   await expect(notes).toContainText('test button');
   expect(editorLoads).toEqual([]);
@@ -191,5 +183,5 @@ test('notes from another device show in the preview, blocks the editor lacks as 
   await page.keyboard.press('Escape');
   await expect(notes.locator('[contenteditable]')).toHaveCount(0);
   await expect(notes.getByText('Press test').locator('..')).toContainText('1.');
-  await expect(detail(page, 'Smoke alarm', isMobile)).toBeVisible();
+  await expect(detail(page, 'Smoke alarm')).toBeVisible();
 });

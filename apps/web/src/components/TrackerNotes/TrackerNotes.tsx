@@ -118,9 +118,9 @@ export function TrackerNotes({ tracker }: { tracker: Tracker }) {
     }
   }
 
-  // Escape leaves the editor, or first its slash menu, and never the tracker's pane. A phone's
-  // sheet hears it on the document before anything in it, unless it is prevented there; and
-  // ProseMirror ignores a prevented key, so the menu is closed here (`keyDown`).
+  // Escape leaves the editor, or first its slash menu, and never the tracker's view, which hears
+  // it on the document unless it is prevented there; and ProseMirror ignores a prevented key,
+  // so the menu is closed here (`keyDown`).
   const section = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!editing) return;
@@ -145,16 +145,27 @@ export function TrackerNotes({ tracker }: { tracker: Tracker }) {
   if (!editing) {
     if (!shown) {
       return editable ? (
-        <Button variant="outline" className="self-start" onClick={start}>
-          <NotebookPen aria-hidden />
-          Add notes
-        </Button>
+        <button
+          type="button"
+          aria-label="Add notes"
+          aria-describedby={`notes-hint-${tracker.id}`}
+          onClick={start}
+          className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-border border-dashed px-4 py-3 text-left text-muted-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.03] focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          <NotebookPen className="size-5 shrink-0" aria-hidden />
+          <span className="flex flex-col">
+            <span className="font-medium text-foreground">Add notes</span>
+            <span id={`notes-hint-${tracker.id}`} className="text-xs">
+              How it is done, what it takes, where things are.
+            </span>
+          </span>
+        </button>
       ) : null;
     }
     return (
       <section aria-labelledby={`notes-${tracker.id}`} className="flex flex-col gap-1">
         <div className="flex min-h-11 items-center justify-between gap-2">
-          <h3 id={`notes-${tracker.id}`} className="text-muted-foreground text-xs">
+          <h3 id={`notes-${tracker.id}`} className="font-semibold text-base">
             Notes
           </h3>
           {editable && (
@@ -163,7 +174,9 @@ export function TrackerNotes({ tracker }: { tracker: Tracker }) {
             </Button>
           )}
         </div>
-        <DescriptionPreview blocks={blocks} />
+        <div className="rounded-2xl bg-foreground/[0.03] px-4 py-3">
+          <DescriptionPreview blocks={blocks} />
+        </div>
       </section>
     );
   }
@@ -176,7 +189,7 @@ export function TrackerNotes({ tracker }: { tracker: Tracker }) {
       onKeyDown={keyDown}
     >
       <div className="flex min-h-11 items-center justify-between gap-2">
-        <h3 id={`notes-${tracker.id}`} className="text-muted-foreground text-xs">
+        <h3 id={`notes-${tracker.id}`} className="font-semibold text-base">
           Notes
         </h3>
         {/* Its own button, not Edit notes relabelled: a key pressed before the editor takes the
@@ -204,7 +217,7 @@ export function TrackerNotes({ tracker }: { tracker: Tracker }) {
         </p>
       )}
       <FormattingBar controls={controls} />
-      <div className="rounded-2xl border border-border px-3 py-2 focus-within:border-ring">
+      <div className="rounded-2xl border border-border bg-foreground/[0.02] px-4 py-3 focus-within:border-ring">
         <LazyDescriptionEditor
           key={session.key}
           initialContent={session.document}

@@ -207,7 +207,6 @@ test('groups and filters the catalog, remembered over a reload and offline', asy
 
 test('a card bounces in one tap with Undo, shows its tags’ paths and opens its detail', async ({
   page,
-  isMobile,
 }) => {
   await signUp(page);
   await openTrackers(page);
@@ -235,16 +234,12 @@ test('a card bounces in one tap with Undo, shows its tags’ paths and opens its
 
   // Anywhere on the card but its controls opens it, as its name does.
   await card.getByText('Not logged yet').first().click();
-  const detail = trackerDetail(page, 'Descale kettle', isMobile);
+  const detail = trackerDetail(page, 'Descale kettle');
   await expect(detail).toBeVisible();
-  if (isMobile) {
-    await page.keyboard.press('Escape');
-    await expect(detail).toBeHidden();
-  } else {
-    await expect(card).toHaveClass(/ring-2/);
-  }
+  await page.keyboard.press('Escape');
+  await expect(detail).toBeHidden();
   await openTrackerDetail(page, 'Rent');
-  await expect(trackerDetail(page, 'Rent', isMobile)).toBeVisible();
+  await expect(trackerDetail(page, 'Rent')).toBeVisible();
 });
 
 test('the desktop dock offers Search and filter on Trackers alone, without moving its tabs', async ({
@@ -283,7 +278,7 @@ const columns = (page: Page) =>
 const scrollsSideways = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 
-test('the gallery is one column on a phone and reflows on a desktop as the detail opens', async ({
+test('the gallery is one column on a phone and reflows on a desktop', async ({
   page,
   isMobile,
 }) => {
@@ -303,12 +298,9 @@ test('the gallery is one column on a phone and reflows on a desktop as the detai
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect.poll(() => columns(page)).toBe(3);
-  await openTrackerDetail(page, 'Bins');
-  await expect(trackerDetail(page, 'Bins', false)).toBeVisible();
-  await expect.poll(() => columns(page)).toBeLessThan(3);
   expect(await scrollsSideways(page)).toBe(false);
   await page.setViewportSize({ width: 1024, height: 768 });
-  await expect.poll(() => columns(page)).toBe(1);
+  await expect.poll(() => columns(page)).toBeLessThan(3);
   expect(await scrollsSideways(page)).toBe(false);
 });
 

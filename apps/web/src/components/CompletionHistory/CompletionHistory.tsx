@@ -5,7 +5,7 @@ import {
   orderCompletions,
 } from '@bounce/shared';
 import { History } from 'lucide-react';
-import { type ReactNode, useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { HistoryCalendar } from '@/components/HistoryCalendar/HistoryCalendar';
 import { Button } from '@/components/ui/button';
 import { formatTime } from '@/lib/clock';
@@ -20,10 +20,9 @@ interface Props {
   today: CalendarDate;
   /** The tracker's due date, which the calendar rings. */
   dueOn: CalendarDate | null;
-  onLogPast: () => void;
+  /** Offers Log past date beside the heading, where nothing else does. */
+  onLogPast?: () => void;
   onEdit: (completionId: string) => void;
-  /** What a change here did, with Undo, under the heading. */
-  notice?: ReactNode;
 }
 
 interface Entry {
@@ -35,7 +34,7 @@ interface Entry {
  * A tracker's own history: a month calendar of the days it was done, and the log of each entry
  * with its target and how it stood to it, newest first. An entry opens to be corrected.
  */
-export function CompletionHistory({ completions, today, dueOn, onLogPast, onEdit, notice }: Props) {
+export function CompletionHistory({ completions, today, dueOn, onLogPast, onEdit }: Props) {
   const entries = useMemo<Entry[]>(
     () =>
       orderCompletions(
@@ -55,13 +54,12 @@ export function CompletionHistory({ completions, today, dueOn, onLogPast, onEdit
         <h3 id={heading} className="flex-1 font-semibold text-base">
           History
         </h3>
-        <Button variant="outline" className="h-11" onClick={onLogPast}>
-          <History aria-hidden />
-          Log past date
-        </Button>
-      </div>
-      <div aria-live="polite" className="empty:hidden">
-        {notice}
+        {onLogPast && (
+          <Button variant="outline" className="h-11" onClick={onLogPast}>
+            <History aria-hidden />
+            Log past date
+          </Button>
+        )}
       </div>
 
       <Calendar entries={entries} today={today} dueOn={dueOn} onEdit={onEdit} />

@@ -1,12 +1,11 @@
-import { createFileRoute } from '@tanstack/react-router';
-import { EditTrackerPage } from '@/components/TrackerFormPage/TrackerFormPage';
+import { createFileRoute, redirect } from '@tanstack/react-router';
 
+/**
+ * A tracker is changed in its view now (ADR 0008). An old link to its edit form opens the view
+ * on the catalog instead.
+ */
 export const Route = createFileRoute('/_app/trackers_/$trackerId/edit')({
-  component: EditPage,
-  staticData: { holdsLaunchScreen: true },
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/trackers', search: { tracker: params.trackerId }, replace: true });
+  },
 });
-
-function EditPage() {
-  const { trackerId } = Route.useParams();
-  return <EditTrackerPage key={trackerId} trackerId={trackerId} />;
-}

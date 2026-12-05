@@ -14,7 +14,7 @@ import {
   weekdayOf,
   weekdayOrdinalOf,
 } from '@bounce/shared';
-import type { TrackerChanges } from '@/lib/trackers';
+import type { TrackerChanges, TrackerEdit } from '@/lib/trackers';
 
 /**
  * What the tracker form holds while it is filled in, and the tracker it makes. Numbers are
@@ -256,4 +256,34 @@ export function wrongPart(
   if (calendar && override(lateDays, 0, 999) === undefined) return 'timing';
   if (override(draft.durationMinutes, 1, 1440) === undefined) return 'effort';
   return scheduleOf(draft.schedule, today, editing) ? null : 'schedule';
+}
+
+/**
+ * What saving a draft of `tracker`, opened as `initial`, changes, or null while the draft is
+ * wrong. Only what the draft changed, so a change another device made meanwhile stays.
+ */
+export function trackerEdit(
+  tracker: Tracker,
+  initial: TrackerDraft,
+  draft: TrackerDraft,
+  today: CalendarDate,
+): TrackerEdit | null {
+  const fields = fieldsOf(draft);
+  const schedule = scheduleOf(draft.schedule, today, tracker);
+  if (!fields || !schedule) return null;
+  const before = fieldsOf(initial) ?? {};
+  return {
+    changes: Object.fromEntries(
+      Object.entries(fields).filter(
+        ([field, value]) =>
+          JSON.stringify(before[field as keyof typeof before]) !== JSON.stringify(value),
+      ),
+    ),
+    schedule:
+      JSON.stringify(draft.schedule) !== JSON.stringify(initial.schedule) ? schedule : undefined,
+    tags: {
+      added: draft.tagIds.filter((id) => !initial.tagIds.includes(id)),
+      removed: initial.tagIds.filter((id) => !draft.tagIds.includes(id)),
+    },
+  };
 }

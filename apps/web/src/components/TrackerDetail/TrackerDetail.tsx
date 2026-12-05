@@ -1,301 +1,283 @@
-import { type Completion, completionOutcome, type Tracker, trackerState } from '@bounce/shared';
-import { useNavigate } from '@tanstack/react-router';
-import { CalendarDays, RotateCcw, Trash2, Undo2 } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type Completion, type Tracker, trackerState } from '@bounce/shared';
+import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
+import { ChevronLeft, Trash2 } from 'lucide-react';
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { CompletionHistory } from '@/components/CompletionHistory/CompletionHistory';
-import {
-  type CompletionRequest,
-  CompletionSheet,
-} from '@/components/CompletionSheet/CompletionSheet';
+import { DueLineMeter } from '@/components/DueLineMeter/DueLineMeter';
+import { IconButton } from '@/components/IconButton/IconButton';
 import { TrackerNotes } from '@/components/TrackerNotes/TrackerNotes';
 import { TrackerReminders } from '@/components/TrackerReminders/TrackerReminders';
-import { TrackerTags } from '@/components/TrackerTags/TrackerTags';
-import { Button } from '@/components/ui/button';
-import {
-  completionsCollection,
-  trackersCollection,
-  useCompletions,
-  useTrackers,
-} from '@/lib/collections';
-import { complete, type Removal, removeCompletion, restoreCompletion } from '@/lib/completions';
-import { feel } from '@/lib/feedback';
+import { useBackHandler } from '@/lib/backButton';
+import { useCompletions, useTrackers } from '@/lib/collections';
 import { haptics } from '@/lib/haptics';
-import { closeDetail, detailPane, showDetail } from '@/lib/splitView';
-import { useTags, useTrackerTagIds } from '@/lib/tags';
+import { springs } from '@/lib/motion';
 import { deleteTracker, restoreTracker } from '@/lib/trackers';
+import { missedText, statusText, timingText } from '@/lib/trackerText';
 import {
-  durationText,
-  ENERGY_NAMES,
-  ESCALATION_NAMES,
-  fullDate,
-  missedText,
-  PRIORITY_NAMES,
-  SCHEDULE_TYPE_TEXT,
-  scheduleText,
-  shortDate,
-  statusText,
-  timingText,
-} from '@/lib/trackerText';
+  closeTracker,
+  connectTrackerView,
+  openTracker,
+  openTrackerId,
+  otherDialogOpen,
+  trackerOpener,
+  trackerPushed,
+} from '@/lib/trackerView';
 import { useToday } from '@/lib/useToday';
-
-const detailKey = (trackerId: string) => `tracker:${trackerId}`;
+import { cn } from '@/lib/utils';
+import { type DockPanel, TrackerDock } from './TrackerDock';
+import { TrackerFacts } from './TrackerFacts';
+import { TrackerTitle } from './TrackerTitle';
 
 /**
- * Opens a tracker's detail: in the pane beside the page where the screen splits, and in a sheet
- * on a phone (`DetailPane`). Opening another replaces it.
+ * Opens a tracker's view over the page it is opened from (`lib/trackerView.ts`). Opening another
+ * replaces it.
  */
 export function openTrackerDetail(trackerId: string) {
-  showDetail({
-    key: detailKey(trackerId),
-    title: trackersCollection.get(trackerId)?.name ?? 'Tracker',
-    content: <TrackerDetail trackerId={trackerId} />,
-  });
+  openTracker(trackerId);
+}
+
+/**
+ * Where a tracker opens: a view of its own over the page, full screen on a phone and beside the
+ * side dock on a desktop, as a Catch note or a Throw task opens (ADR 0008). It is in the address,
+ * so Back closes it, a reload keeps it and a notification's link opens it. Rendered once, by the
+ * shell.
+ */
+export function TrackerDetailHost() {
+  const navigate = useNavigate();
+  const router = useRouter();
+  const { tracker: trackerId } = useSearch({ from: '/_app' });
+  useLayoutEffect(() => openTrackerId.set(trackerId ?? null), [trackerId]);
+  // Before the view's own effects, which close a tracker that is gone through it.
+  useLayoutEffect(
+    () =>
+      connectTrackerView(
+        (tracker, { replace, resetScroll }) =>
+          void navigate({
+            to: '.',
+            search: (previous) => ({ ...previous, tracker }),
+            replace,
+            resetScroll,
+          }),
+        () => router.history.back(),
+      ),
+    [navigate, router],
+  );
+  return (
+    <AnimatePresence>
+      {trackerId && <TrackerSurface key={trackerId} trackerId={trackerId} />}
+    </AnimatePresence>
+  );
+}
+
+function TrackerSurface({ trackerId }: { trackerId: string }) {
+  const { trackers, isLoading } = useTrackers();
+  const tracker = trackers.find(({ id }) => id === trackerId);
+  const isPresent = useIsPresent();
+  const reduced = useReducedMotion();
+  const surface = useRef<HTMLDivElement>(null);
+  const [panel, setPanel] = useState<DockPanel | null>(null);
+
+  // Removed for good, here or elsewhere, or never here: there is nothing to show.
+  const gone = !isLoading && !tracker;
+  useEffect(() => {
+    if (gone && isPresent && openTrackerId.get() === trackerId) closeTracker();
+  }, [gone, isPresent, trackerId]);
+
+  // Focus moves into the view, and back to what opened it when it closes.
+  useEffect(() => {
+    const opener = trackerOpener();
+    surface.current?.focus({ preventScroll: true });
+    return () => {
+      // Not when another tracker took its place, whose view keeps the focus.
+      if (openTrackerId.get() !== null || !opener?.isConnected) return;
+      // The page below is live again a frame after the view lets go of it.
+      requestAnimationFrame(() => opener.focus({ preventScroll: true }));
+    };
+  }, []);
+
+  // Escape closes the view, unless something in it or over it took the key first: a sheet, a
+  // menu, the notes' editor, a group of fields being changed, or a panel of the dock.
+  useEffect(() => {
+    if (!isPresent) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      if (otherDialogOpen()) return;
+      closeTracker();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isPresent]);
+
+  // Opened without an entry in history, by a reload or a notification: Android's Back closes it
+  // rather than leaving the app.
+  useBackHandler(isPresent && !trackerPushed(), closeTracker);
+
+  const remove = useCallback((target: Tracker) => {
+    haptics.warning();
+    deleteTracker(target.id);
+    closeTracker();
+    toast(`${target.name} deleted.`, {
+      action: { label: 'Undo', onClick: () => restoreTracker(target.id) },
+    });
+  }, []);
+
+  return (
+    <motion.div
+      ref={surface}
+      role="dialog"
+      aria-label={tracker?.name ?? 'Tracker'}
+      data-tracker-view=""
+      tabIndex={-1}
+      className="fixed inset-0 z-40 flex flex-col bg-background outline-none"
+      style={{ pointerEvents: isPresent ? undefined : 'none' }}
+      inert={!isPresent}
+      initial={{ opacity: 0, y: reduced ? 0 : 24 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: reduced ? 0 : 24, transition: { duration: reduced ? 0.15 : 0.18 } }}
+      transition={reduced ? { duration: 0.15 } : { ...springs.smooth, bounce: 0 }}
+    >
+      <ViewHeader tracker={tracker} onDelete={remove} />
+      <div
+        data-tracker-scroll=""
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-[calc(var(--safe-top)+4.5rem)] pr-[max(1rem,var(--safe-right))] pb-[calc(var(--dock-space)+1rem)] pl-[max(1rem,var(--safe-left))] md:pr-8 md:pl-[calc(var(--dock-inline-space)+1rem)]"
+      >
+        {tracker && <TrackerBody tracker={tracker} onPanel={setPanel} />}
+      </div>
+      {tracker && isPresent && <TrackerDock tracker={tracker} panel={panel} onPanel={setPanel} />}
+    </motion.div>
+  );
+}
+
+/** Close at the top left and Delete at the top right, on glass over the scrolling view. */
+function ViewHeader({
+  tracker,
+  onDelete,
+}: {
+  tracker: Tracker | undefined;
+  onDelete: (tracker: Tracker) => void;
+}) {
+  return (
+    <header className="pointer-events-none absolute inset-x-0 top-0 z-10 pt-[calc(var(--safe-top)+0.5rem)] pr-[max(0.75rem,var(--safe-right))] pl-[max(0.75rem,var(--safe-left))] md:pr-6 md:pl-[calc(var(--dock-inline-space)+0.25rem)]">
+      <div
+        aria-hidden
+        className="page-top-blur absolute inset-x-0 top-0 h-[calc(var(--safe-top)+5rem)]"
+      />
+      <div className="relative mx-auto flex max-w-5xl items-center justify-between gap-2">
+        <div className="glass pointer-events-auto flex rounded-[var(--dock-radius)] p-1">
+          <IconButton
+            label="Close"
+            onClick={() => {
+              haptics.selection();
+              closeTracker();
+            }}
+            className="size-11 rounded-[calc(var(--dock-radius)-0.25rem)] [&_svg]:size-6"
+          >
+            <ChevronLeft />
+          </IconButton>
+        </div>
+        {tracker && tracker.deletedAt === null && (
+          <div className="glass pointer-events-auto flex rounded-[var(--dock-radius)] p-1">
+            <IconButton
+              label="Delete tracker"
+              onClick={() => onDelete(tracker)}
+              className="size-11 rounded-[calc(var(--dock-radius)-0.25rem)] text-destructive hover:text-destructive [&_svg]:size-6"
+            >
+              <Trash2 />
+            </IconButton>
+          </div>
+        )}
+      </div>
+    </header>
+  );
 }
 
 const none: Completion[] = [];
 
-/** A tracker's detail. Its edit form is a page of its own. */
-export function TrackerDetail({ trackerId }: { trackerId: string }) {
-  const { trackers, isLoading } = useTrackers();
-  const tracker = trackers.find(({ id }) => id === trackerId);
-
-  // The title follows a rename, also one from another device.
-  const name = tracker?.name;
-  useEffect(() => {
-    const shown = detailPane.get();
-    if (name !== undefined && shown?.key === detailKey(trackerId) && shown.title !== name) {
-      detailPane.set({ ...shown, title: name });
-    }
-  }, [name, trackerId]);
-  // Removed for good, here or elsewhere: there is nothing left to show.
-  const gone = !isLoading && !tracker;
-  useEffect(() => {
-    if (gone && detailPane.get()?.key === detailKey(trackerId)) closeDetail();
-  }, [gone, trackerId]);
-
-  return tracker ? <TrackerView tracker={tracker} /> : null;
-}
-
-function TrackerView({ tracker }: { tracker: Tracker }) {
-  const navigate = useNavigate();
+/**
+ * What the view shows of a tracker, read and changed in place: its name, where it stands and
+ * its meter; its details, tags and reminders; its notes; and its history. On a wide screen the
+ * details and reminders stand in a column beside the rest.
+ */
+function TrackerBody({
+  tracker,
+  onPanel,
+}: {
+  tracker: Tracker;
+  onPanel: (panel: DockPanel | null) => void;
+}) {
   const today = useToday();
   const completions = useCompletions().byTracker.get(tracker.id) ?? none;
-  const { tags } = useTags();
-  const { tagIds } = useTrackerTagIds(tracker.id);
   const state = trackerState(tracker, completions, today);
   const missed = missedText(state, today);
   const deleted = tracker.deletedAt !== null;
-  const type = SCHEDULE_TYPE_TEXT[tracker.scheduleType];
-  const TypeIcon = tracker.scheduleType === 'relative' ? RotateCcw : CalendarDays;
-  const timing = [
-    tracker.leadDays !== null && `Lead time ${tracker.leadDays}d`,
-    tracker.escalation !== 'standard' && `${ESCALATION_NAMES[tracker.escalation]} escalation`,
-    tracker.priority !== 'normal' && `${PRIORITY_NAMES[tracker.priority]} priority`,
-  ].filter(Boolean);
-
-  // The last change's outcome, with Undo, in the detail rather than a toast: a sheet on a phone is
-  // modal, and a toast outside it could be neither read nor reached.
-  const [last, setLast] = useState<{
-    message: string;
-    undo: () => void;
-    /** Beside what made it: Bounce at the top, or the history. */
-    where: 'top' | 'history';
-  } | null>(null);
-  const [sheet, setSheet] = useState<CompletionRequest | null>(null);
-  const undoRemoval = (id: string) => () => removeCompletion(id);
-
-  function bounce() {
-    const id = complete(tracker.id);
-    if (id === null) return;
-    const rows = [...completionsCollection.values()]
-      .filter(({ trackerId }) => trackerId === tracker.id)
-      .map((row) => ({ ...row, completedAt: new Date(row.completedAt) }));
-    const outcome = completionOutcome(tracker, rows, id, today);
-    feel(outcome.kind === 'satisfiesNothing' ? 'logged' : 'bounce');
-    const message =
-      outcome.kind === 'satisfiesNothing' && outcome.nextDueOn
-        ? `Logged. ${shortDate(outcome.nextDueOn, today)} is still due.`
-        : `${tracker.name} bounced.`;
-    setLast({
-      message,
-      // Quiet when there was nothing left to undo, such as a completion another device removed.
-      undo: () => {
-        if (removeCompletion(id)) feel('undo');
-      },
-      where: 'top',
-    });
-  }
-
-  function undo() {
-    last?.undo();
-    setLast(null);
-  }
-
-  function logged(id: string, on: string) {
-    setLast({
-      message: `Logged ${shortDate(on, today)}.`,
-      undo: undoRemoval(id),
-      where: 'history',
-    });
-  }
-
-  function removed(removal: Removal) {
-    setLast({
-      message: `Removed the entry for ${shortDate(removal.completion.completedOn, today)}.`,
-      undo: () => restoreCompletion(removal),
-      where: 'history',
-    });
-  }
-
-  function edit() {
-    haptics.selection();
-    closeDetail();
-    void navigate({ to: '/trackers/$trackerId/edit', params: { trackerId: tracker.id } });
-  }
-
-  function remove() {
-    haptics.warning();
-    deleteTracker(tracker.id);
-    closeDetail();
-    toast(`${tracker.name} deleted.`, {
-      action: { label: 'Undo', onClick: () => restoreTracker(tracker.id) },
-    });
-  }
 
   return (
-    <div className="flex flex-col gap-5 pb-1">
-      {deleted ? (
-        <p role="status" className="rounded-xl bg-foreground/[0.05] px-3 py-2 text-sm">
-          Deleted. It keeps its history and counts nowhere until it is restored.
-        </p>
-      ) : (
-        <div className="flex flex-col gap-1">
-          <p className="font-display font-semibold text-2xl tracking-[-0.01em]">
-            {statusText(state, today)}
-          </p>
-          <p className="text-muted-foreground text-sm tabular-nums">
-            {timingText(tracker, state, today)}
-          </p>
-          {missed && <p className="text-sm">{missed}</p>}
-          {/* Where the due-line meter goes, once there is one. */}
-          <div data-due-meter="" className="mt-2 h-2" aria-hidden />
-        </div>
-      )}
-
-      <div className="flex gap-2">
+    <div className="mx-auto grid w-full max-w-5xl gap-8 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-x-12">
+      <div className="flex flex-col gap-3 lg:col-start-1">
+        <TrackerTitle tracker={tracker} />
         {deleted ? (
-          <Button
-            className="flex-1"
-            onClick={() => {
-              haptics.success();
-              restoreTracker(tracker.id);
-            }}
-          >
-            <Undo2 aria-hidden />
-            Restore
-          </Button>
+          <p role="status" className="rounded-xl bg-foreground/[0.05] px-3 py-2 text-sm">
+            Deleted. It keeps its history and counts nowhere until it is restored.
+          </p>
         ) : (
-          <>
-            <Button className="flex-1" onClick={bounce}>
-              Bounce
-            </Button>
-            <Button variant="outline" className="flex-1" onClick={edit}>
-              Edit
-            </Button>
-          </>
+          <div className="flex flex-col gap-1">
+            <p className="font-display font-semibold text-xl tracking-[-0.01em]">
+              {statusText(state, today)}
+            </p>
+            <p className="text-muted-foreground text-sm tabular-nums">
+              {timingText(tracker, state, today)}
+            </p>
+            {missed && <p className="text-sm">{missed}</p>}
+            <DueLineMeter
+              className="mt-3"
+              status={state.status}
+              lead={state.lead}
+              severity={state.severity}
+              priority={tracker.priority}
+            />
+          </div>
         )}
       </div>
-      <div aria-live="polite" className="-mt-3 empty:hidden">
-        {last?.where === 'top' && <UndoNotice message={last.message} onUndo={undo} />}
+
+      <div className="flex flex-col gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
+        <TrackerFacts
+          tracker={tracker}
+          state={state}
+          today={today}
+          onEditTags={() => onPanel({ kind: 'tags' })}
+        />
+        {!deleted && (
+          <TrackerReminders
+            tracker={tracker}
+            completions={completions}
+            dueOn={state.dueOn}
+            onOpen={(reminderId) =>
+              onPanel({ kind: 'reminders', request: { kind: 'edit', reminderId } })
+            }
+          />
+        )}
       </div>
 
-      <dl className="flex flex-col divide-y divide-border/70 text-sm">
-        <Row term="Schedule">
-          <span className="flex items-start gap-2">
-            <TypeIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="flex flex-col">
-              <span>{scheduleText(tracker)}</span>
-              <span className="text-muted-foreground text-xs">
-                {type.name}. {type.explained}
-              </span>
-            </span>
-          </span>
-        </Row>
-        {state.dueOn && (
-          <Row term="Due">
-            <time dateTime={state.dueOn}>{fullDate(state.dueOn)}</time>
-          </Row>
-        )}
-        <Row term="Last done">
-          {state.lastCompletedOn ? (
-            <time dateTime={state.lastCompletedOn}>{fullDate(state.lastCompletedOn)}</time>
-          ) : (
-            'Not logged yet'
-          )}
-        </Row>
-        {tags.some(({ id }) => id === tracker.primaryTagId || tagIds.includes(id)) && (
-          <Row term="Tags">
-            <TrackerTags tags={tags} primaryTagId={tracker.primaryTagId} secondaryTagIds={tagIds} />
-          </Row>
-        )}
-        {tracker.durationMinutes !== null && (
-          <Row term="Duration">{durationText(tracker.durationMinutes)}</Row>
-        )}
-        {tracker.energy !== null && <Row term="Energy">{ENERGY_NAMES[tracker.energy]}</Row>}
-        {timing.length > 0 && <Row term="Timing">{timing.join(' · ')}</Row>}
-      </dl>
+      <Section className="lg:col-start-1">
+        <TrackerNotes key={tracker.id} tracker={tracker} />
+      </Section>
 
-      {!deleted && (
-        <TrackerReminders tracker={tracker} completions={completions} dueOn={state.dueOn} />
-      )}
-
-      <TrackerNotes key={tracker.id} tracker={tracker} />
-
-      <CompletionHistory
-        completions={completions}
-        today={today}
-        dueOn={deleted ? null : state.dueOn}
-        onLogPast={() => {
-          haptics.selection();
-          setSheet({ kind: 'log', trackerId: tracker.id, trackerName: tracker.name });
-        }}
-        onEdit={(completionId) => setSheet({ kind: 'edit', completionId })}
-        notice={last?.where === 'history' && <UndoNotice message={last.message} onUndo={undo} />}
-      />
-      <CompletionSheet
-        request={sheet}
-        onClose={() => setSheet(null)}
-        onLogged={logged}
-        onRemoved={removed}
-      />
-
-      {!deleted && (
-        <Button variant="ghost" className="self-start text-destructive" onClick={remove}>
-          <Trash2 aria-hidden />
-          Delete tracker
-        </Button>
-      )}
+      <Section className="lg:col-start-1">
+        <CompletionHistory
+          completions={completions}
+          today={today}
+          dueOn={deleted ? null : state.dueOn}
+          onEdit={(completionId) =>
+            onPanel({ kind: 'entry', request: { kind: 'edit', completionId } })
+          }
+        />
+      </Section>
     </div>
   );
 }
 
-function UndoNotice({ message, onUndo }: { message: string; onUndo: () => void }) {
-  return (
-    <div className="flex min-h-11 items-center gap-2 rounded-xl bg-foreground/[0.05] pl-3 text-sm">
-      <p className="min-w-0 flex-1">{message}</p>
-      <Button variant="ghost" onClick={onUndo}>
-        Undo
-      </Button>
-    </div>
-  );
-}
-
-function Row({ term, children }: { term: string; children: ReactNode }) {
-  return (
-    <div className="flex min-h-11 items-start gap-3 py-2.5">
-      <dt className="w-24 shrink-0 text-muted-foreground">{term}</dt>
-      <dd className="min-w-0 flex-1">{children}</dd>
-    </div>
-  );
+function Section({ className, children }: { className?: string; children: ReactNode }) {
+  return <div className={cn('flex min-w-0 flex-col', className)}>{children}</div>;
 }

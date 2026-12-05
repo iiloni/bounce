@@ -1,11 +1,12 @@
 # 0008: The app shell
 
-Status: accepted (2026-12-02)
+Status: accepted (2026-12-02); amended (2026-12-05) to open a tracker in a full view rather than
+a detail pane or a sheet
 
 ## Context
 
-Phones need a floating dock and a swipe pager, and desktops a split pane, with Pulse, Trackers
-and Insights as the main pages. Catch has the dock and the pager (its ADR 0003), Throw a
+Phones need a floating dock and a swipe pager, with Pulse, Trackers and Insights as the main
+pages, and a tracker needs somewhere to open. Catch has the dock and the pager (its ADR 0003), Throw a
 navigation rail and its page motion (its ADR 0013). Bounce ports them rather than designing its
 own, so the three apps move alike and a fix in one carries to the others as a small patch.
 
@@ -38,22 +39,38 @@ indicator, Settings and the account are in one place everywhere. Moving between 
 slides them on the pager's spring, as on a phone, without swiping. Catch keeps its dock at the
 bottom on desktops; this one is a candidate to port back if it serves well.
 
-**A detail pane for tracker detail.** Where the screen is at least 672 × 480 px a detail opens
-in a pane beside the page (`lib/splitView.ts`, Catch's split view without its note expansion),
-and rises in a sheet over the page elsewhere. Fixed UI leaves `--detail-pane` free. Tracker
-detail opens one (`openTrackerDetail`). The sheet is modal, so what a tap there can undo is offered
-in the detail rather than in a toast outside it.
+**A tracker opens in a view of its own.** A tracker opens over the page it was opened from, as
+a Catch note or a Throw task does: the whole screen on a phone, and the page column beside the side
+dock on a desktop, with the side dock still live (`TrackerDetailHost`). It replaced a pane beside
+the page on wide screens and a modal sheet on phones (`DetailPane`, `lib/splitView.ts`): the sheet
+was modal, so Undo had to live inside it, and a sheet for Log past date or a reminder opened over a
+sheet; the pane halved the page and the detail both. The view is the same on every screen.
 
-**The tracker form is a page.** New tracker opens `/trackers/new`, and a detail's Edit closes the
-detail for `/trackers/<id>/edit`; both show the tracker form (`TrackerForm`,
-`TrackerFormPage`). The form has too much in it for a sheet over the page: a schedule, Last Done,
-primary and secondary tag creation, effort and the Timing & Severity panel. A page gives it the screen,
-scrolls like any other, and is in the URL, so Back and the dock's Back leave it. Saving or
-cancelling goes back where the form was opened from, and an edit then shows the tracker's detail
-again. Making a tracker asks one thing a step: what it is, how often, and when it was last done,
-which is enough to make it; an optional last step holds the rest. Steps are not in the URL, so on
-Android the back gesture goes back a step (`useBackHandler`). An edit is usually for one field, so
-it shows everything at once, grouped on cards: Basics, Organize, Effort, and Timing & Severity.
+It lives in the address as the `tracker` search parameter of whichever page is open
+(`lib/trackerView.ts`, Catch's `useOpenNote`). Opening pushes one history entry and opening another
+replaces it, so Back, Android's back gesture, Escape, Close and the page's own tab in the dock all
+close it in one step; a reload keeps it, and a notification's link, which already named the
+tracker there, is the view's address. The page below stays mounted, keeps its scroll
+(`keepScrollAcrossTrackers`), and is inert while the view is open; the pager does not swipe.
+
+The view reads and changes the tracker in one place. Its name is changed where it stands; its
+schedule, duration and energy, and Timing & Severity each open their fields in place, with Save and
+Cancel, from the same fields as the new tracker form (`TrackerSectionForm`), so `/trackers/<id>/edit`
+only redirects to the view. Its actions are on a dock of its own (`TrackerDock`), Catch's note
+toolbar: Tags, Reminders and Log past date on one glass bar, each growing a panel upward out of the
+dock rather than a sheet over the view, and Bounce where the main dock keeps New tracker. On a phone
+it takes the main dock's place while the view is open. Delete is at the top right, as Catch's trash
+is. The view is not modal, so what a tap can undo is offered in a toast, as everywhere else.
+
+**The new tracker form is a page.** New tracker opens `/trackers/new`, which shows the tracker form
+(`TrackerForm`, `TrackerFormPage`). The form has too much in it for a sheet over the page: a
+schedule, Last Done, primary and secondary tag creation, effort and the Timing & Severity panel. A
+page gives it the screen, scrolls like any other, and is in the URL, so Back and the dock's Back
+leave it. Saving or cancelling goes back where the form was opened from. Making a tracker asks one
+thing a step: what it is, how often, and when it was last done, which is enough to make it; an
+optional last step holds the rest. Steps are not in the URL, so on Android the back gesture goes back
+a step (`useBackHandler`). The tracker's view could make one as well, an empty view that asks for a
+name first; that is left for when the form is revisited.
 
 **Motion.** Other navigations use view transitions with `forward` and `back` types
 (`lib/pageTransition.ts`), clipped beside the desktop's dock; both docks stay live through them. A
@@ -66,6 +83,9 @@ and the dock jump.
 - A fourth main page means a fourth tab, a place in `TAB_PATHS` and `PAGE_ORDER`, and a page view in
   `routes/_app/-pages`.
 - Pages must not put a transform or filter on an ancestor of their fixed header or the dock.
-- The split has no resize handle yet; Catch's `SplitHandle` is there to port when needed.
+- A tracker's view has no morph from its card yet, as Catch's note has; it fades and rises in.
+- The catalog still marks the open tracker's card through what is left of `lib/splitView.ts`, and
+  the page header and catalog search still leave `--detail-pane` free, which is now always 0. They
+  move to `lib/trackerView.ts` when those files next change.
 - The desktop's dock fits three tabs and a button in about 300 px of height. Many more main pages
   would need it to scroll or a rail after all.

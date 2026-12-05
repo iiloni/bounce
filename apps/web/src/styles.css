@@ -109,11 +109,6 @@
   --side-dock-left: calc(var(--safe-left) + 1rem);
   /* Where the page column starts: beside the desktop's dock, and at the edge on a phone. */
   --dock-inline-space: 0px;
-  /*
-   * How much of the screen the detail pane beside the page covers (0 without one, and on
-   * phones). Fixed UI over the page leaves it free (`lib/splitView.ts`).
-   */
-  --detail-pane: 0px;
 }
 
 /* `useDesktop`'s width (`lib/media.ts`). */

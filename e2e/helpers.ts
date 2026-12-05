@@ -353,11 +353,13 @@ export const bounceTracker = (page: Page, name: string) =>
     .getByRole('button', { name: `Bounce ${name}`, exact: true })
     .click();
 
-/** A tracker's detail: beside the page where the screen splits, in a sheet on a phone. */
-export const trackerDetail = (page: Page, name: string, isMobile: boolean) =>
-  isMobile
-    ? page.getByRole('dialog', { name, exact: true })
-    : page.getByRole('complementary', { name, exact: true });
+/** A tracker's view: full screen on a phone, beside the side dock on a desktop. */
+export const trackerDetail = (page: Page, name: string) =>
+  page.getByRole('dialog', { name, exact: true });
+
+/** A panel the open tracker's dock has grown: Tags, Reminders, Log past date or Edit entry. */
+export const dockPanel = (detail: Locator, name: string) =>
+  detail.getByRole('region', { name, exact: true });
 
 /** Opens a tracker's detail from its card's name, in Pulse or Trackers. */
 export const openTrackerDetail = (page: Page, name: string) =>
