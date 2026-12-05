@@ -87,12 +87,42 @@ it('draws an overdue card’s meter past its due line, its tone set by the card�
 
 it('opens the tracker from its name only when something can open it', () => {
   const sheets = relativeTracker('Bed sheets', 14);
-  show(sheets, ['2026-11-16']);
+  const { card } = show(sheets, ['2026-11-16']);
   expect(screen.queryByRole('button', { name: 'Bed sheets' })).not.toBeInTheDocument();
+  expect(card).not.toHaveClass('cursor-pointer');
   const onSelectTracker = vi.fn();
-  show(relativeTracker('Vacuum', 7), [TODAY], 'fresh', { onSelectTracker });
+  const vacuum = relativeTracker('Vacuum', 7);
+  show(vacuum, [TODAY], 'fresh', { onSelectTracker });
   fireEvent.click(screen.getByRole('button', { name: 'Vacuum' }));
-  expect(onSelectTracker).toHaveBeenCalledOnce();
+  expect(onSelectTracker).toHaveBeenCalledExactlyOnceWith(vacuum.id);
+});
+
+it('opens from a tap anywhere on the card but its own controls', () => {
+  const onSelectTracker = vi.fn();
+  const sheets = relativeTracker('Bed sheets', 14);
+  const { card, onBounce } = show(sheets, ['2026-11-16'], 'needsBounce', { onSelectTracker });
+  fireEvent.click(screen.getByText('17d / 14d · Last Nov 16'));
+  expect(onSelectTracker).toHaveBeenCalledExactlyOnceWith(sheets.id);
+  fireEvent.click(card.querySelector('[data-meter]')!);
+  expect(onSelectTracker).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Bounce Bed sheets' }));
+  expect(onBounce).toHaveBeenCalledOnce();
+  expect(onSelectTracker).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the dates, a miss and a reminder on one quiet line below the meter', () => {
+  const rent = monthlyTracker('Rent', [1], '2026-10-01');
+  const { card } = show(rent, ['2026-10-01'], 'needsBounce', {
+    reminder: 'Reminder Sat 5:00 PM',
+  });
+  const meter = card.querySelector('[data-meter]')!;
+  const dates = screen.getByText('Monthly on the 1st · Due Dec 1');
+  const line = dates.closest('p')!.parentElement!;
+  expect(line).toHaveTextContent(/Due Dec 1.*Missed Nov 1.*Reminder Sat 5:00 PM/);
+  expect(meter.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // The name and status share their row with Bounce alone.
+  const bounce = screen.getByRole('button', { name: 'Bounce Rent' });
+  expect(bounce.parentElement).toHaveTextContent(/^Rent.*Bounce$/);
 });
 
 it('logs a past date on a long-press, but not on a slide, a scroll or a held Bounce', () => {
@@ -137,4 +167,22 @@ it('logs a past date on a long-press, but not on a slide, a scroll or a held Bou
 it('has a menu only when there is something in it', () => {
   show(relativeTracker('Bed sheets', 14), ['2026-11-16']);
   expect(screen.queryByRole('button', { name: 'More for Bed sheets' })).not.toBeInTheDocument();
+});
+
+it('logs a past date from its menu, which only a mouse or keyboard has', () => {
+  const onLogPast = vi.fn();
+  const onSelectTracker = vi.fn();
+  const sheets = relativeTracker('Bed sheets', 14);
+  show(sheets, ['2026-11-16'], 'needsBounce', { onLogPast, onSelectTracker });
+  const more = screen.getByRole('button', { name: 'More for Bed sheets' });
+  expect(more).toHaveClass(
+    'pointer-coarse:hidden',
+    'opacity-0',
+    'group-focus-within/card:opacity-100',
+  );
+  fireEvent.keyDown(more, { key: 'Enter' });
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Log past date' }));
+  expect(onLogPast).toHaveBeenCalledWith(sheets);
+  // A pick in the menu, which React carries up to the card, does not open the tracker as well.
+  expect(onSelectTracker).not.toHaveBeenCalled();
 });
