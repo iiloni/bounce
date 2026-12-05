@@ -4,6 +4,7 @@ import type { PluginListenerHandle } from '@capacitor/core';
 import { Capacitor } from '@capacitor/core';
 import { useEffect, useSyncExternalStore } from 'react';
 import { z } from 'zod';
+import { readPreference, usePersistentState } from './storage';
 import { createStore } from './store';
 
 /*
@@ -19,19 +20,15 @@ const SYSTEM_KEY = 'bounce-system-clock';
 
 /**
  * How this device writes times of day. A page cannot read the system's 12 or 24 hour switch,
- * only what the browser's language defaults to, so the choice is the user's. Until a setting
- * offers it, it is Automatic.
+ * only what the browser's language defaults to, so the choice is the user's (Appearance's Time
+ * format). The Android app can read the switch, and Automatic follows it there.
  */
-function storedPreference(): ClockPreference {
-  try {
-    const parsed = clockPreferenceSchema.safeParse(
-      JSON.parse(localStorage.getItem(CLOCK_KEY) ?? ''),
-    );
-    return parsed.success ? parsed.data : 'auto';
-  } catch {
-    return 'auto';
-  }
+export function useClockPreference() {
+  return usePersistentState(CLOCK_KEY, clockPreferenceSchema, 'auto');
 }
+
+const storedPreference = (): ClockPreference =>
+  readPreference(CLOCK_KEY, clockPreferenceSchema, 'auto');
 
 function storedSystem(): boolean | null {
   try {
@@ -53,6 +50,19 @@ export function setSystemHour12(hour12: boolean) {
     // Storage is full or unavailable; the value still holds for this launch.
   }
   systemHour12.set(hour12);
+}
+
+const localeHour12 = () =>
+  new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 === true;
+
+/**
+ * Whether hours run 1 to 12 with AM and PM. A component that writes times calls it to redraw
+ * when the setting changes.
+ */
+export function useHour12() {
+  const [preference] = useClockPreference();
+  const system = systemHour12.use();
+  return preference === 'auto' ? (system ?? localeHour12()) : preference === '12';
 }
 
 const formats = new Map<string, Intl.DateTimeFormat>();
@@ -82,6 +92,12 @@ function formatter(timeZone?: string) {
  * in `timeZone`, such as the home's.
  */
 export const formatTime = (date: Date, timeZone?: string) => formatter(timeZone).format(date);
+
+/** A time of day (`HH:MM`) as the clock setting writes it: "8:00 AM" or "08:00". */
+export function formatTimeOfDay(time: string) {
+  const [hour = 0, minute = 0] = time.split(':').map(Number);
+  return formatter('UTC').format(Date.UTC(2000, 0, 1, hour, minute));
+}
 
 /*
  * The clock pages read the date from. What a tracker shows changes with the date, and nothing

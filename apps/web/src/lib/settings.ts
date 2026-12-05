@@ -1,4 +1,5 @@
 import {
+  Bell,
   CircleUser,
   DatabaseBackup,
   House,
@@ -32,6 +33,7 @@ export function useAdminAccess() {
 export const SETTINGS_PAGES = [
   { path: '/settings/appearance', label: 'Appearance', icon: Palette, section: 'You' },
   { path: '/settings/account', label: 'Account', icon: CircleUser, section: 'You' },
+  { path: '/settings/notifications', label: 'Notifications', icon: Bell, section: 'You' },
   { path: '/settings/home', label: 'Home', icon: House, section: 'Home' },
   { path: '/settings/tags', label: 'Tags', icon: Tags, section: 'Home' },
   { path: '/settings/admin/users', label: 'Users', icon: Users, section: 'Admin' },

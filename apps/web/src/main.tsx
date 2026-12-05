@@ -8,11 +8,14 @@ import { onAccountNumberChange, pageAccountGone, routerRewrite } from './lib/aut
 import { finishSignOuts } from './lib/localData';
 import { loadPage } from './lib/pageLoad';
 import { pageTransition } from './lib/pageTransition';
+import { takeTrackerLink } from './lib/trackerLinks';
 import { initializeWebUpdates } from './lib/webUpdates';
 import { routeTree } from './routeTree.gen';
 import './styles.css';
 
 document.documentElement.dataset.platform = Capacitor.getPlatform();
+// Before the router reads the address: a notification's link opens its tracker once.
+takeTrackerLink();
 
 const router = createRouter({
   routeTree,

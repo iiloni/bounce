@@ -15,6 +15,7 @@ vi.mock('@/lib/userSettings', () => ({
 }));
 vi.mock('@/lib/sound', () => ({ playSound: settings.playSound }));
 
+import { CLOCK_KEY } from '@/lib/clock';
 import { THEME_KEY } from '@/lib/theme';
 import { AppearanceSettings } from './AppearanceSettings';
 
@@ -83,4 +84,12 @@ it('offers the app icon on dev and preview builds, and not on stable', () => {
   vi.stubEnv('BOUNCE_CHANNEL', 'stable');
   render(<AppearanceSettings />);
   expect(screen.queryByRole('region', { name: 'App icon' })).toBeNull();
+});
+
+it('writes times as the device’s chosen time format', () => {
+  render(<AppearanceSettings />);
+  expect(screen.getByRole('button', { name: 'Automatic' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', { name: '24 hour' }));
+  expect(screen.getByRole('button', { name: '24 hour' })).toHaveAttribute('aria-pressed', 'true');
+  expect(JSON.parse(localStorage.getItem(CLOCK_KEY) ?? '')).toBe('24');
 });

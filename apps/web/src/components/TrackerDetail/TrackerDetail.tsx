@@ -9,6 +9,7 @@ import {
   CompletionSheet,
 } from '@/components/CompletionSheet/CompletionSheet';
 import { TrackerNotes } from '@/components/TrackerNotes/TrackerNotes';
+import { TrackerReminders } from '@/components/TrackerReminders/TrackerReminders';
 import { TrackerTags } from '@/components/TrackerTags/TrackerTags';
 import { Button } from '@/components/ui/button';
 import {
@@ -244,6 +245,10 @@ function TrackerView({ tracker }: { tracker: Tracker }) {
         {tracker.energy !== null && <Row term="Energy">{ENERGY_NAMES[tracker.energy]}</Row>}
         {timing.length > 0 && <Row term="Timing">{timing.join(' · ')}</Row>}
       </dl>
+
+      {!deleted && (
+        <TrackerReminders tracker={tracker} completions={completions} dueOn={state.dueOn} />
+      )}
 
       <TrackerNotes key={tracker.id} tracker={tracker} />
 

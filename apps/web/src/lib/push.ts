@@ -190,6 +190,19 @@ export async function enablePush() {
   });
 }
 
+/**
+ * Called from the tap that sets a reminder (docs/spec.md, Reminders): permission is asked for
+ * then, the first time, and never at launch. A browser that was already asked keeps its answer:
+ * granted with notifications turned off here was the user's choice, and denied is theirs too.
+ * Returns null when nothing was asked.
+ */
+export function askForPushOnReminder(): Promise<void> | null {
+  if (!supported() || (isIos() && !isInstalled())) return null;
+  if (Notification.permission !== 'default') return null;
+  // Synchronously within the tap, which `enablePush` keeps by asking before anything awaits.
+  return enablePush();
+}
+
 const forgetEnabled = () => {
   for (const { user } of getAccounts()) localStorage.removeItem(pushEnabledKey(user.id));
 };

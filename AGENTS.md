@@ -18,9 +18,10 @@ The stack, CI, accounts and offline sync, ported from Throw. The server has Bett
 bearer tokens, registration (`open` or `closed`), invite links, user administration, the protocol
 gate and the hidden home: signup makes the account, its `homes` row and its membership in one
 transaction (`auth.ts`). The web app has sign-in and sign-up, several accounts per device at
-`/u/<n>` with the switcher, and Settings (`SettingsLayout`): Account, Appearance (the device's
-theme, `lib/theme.ts`, and Show Home Freshness %), Home (its time zone, `TimeZonePicker`), Tags
-(the home's tags) and the admin's Users. A desktop lists the pages beside the open one; a phone's dock
+`/u/<n>` with the switcher, and Settings (`SettingsLayout`): Appearance (the device's
+theme, `lib/theme.ts`, its time format, `ClockPicker` and `useClockPreference` in `lib/clock.ts`,
+and Show Home Freshness %), Account, Notifications (the device's notifications and the reminder
+preferences), Home (its time zone, `TimeZonePicker`), Tags (the home's tags) and the admin's Users. A desktop lists the pages beside the open one; a phone's dock
 picks between them (`SettingsTabPicker`).
 
 Seven collections sync: `homes`, whose time zone can be edited, hierarchical `tags`, `trackers`,
@@ -116,12 +117,25 @@ tracker detail's history shares. Insights leaves out deleted trackers.
 
 Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` keeps each user's
 browser subscriptions, and `lib/push.ts` subscribes the device for every account signed in on it and
-takes an account off as it signs out. The service worker shows a message and opens its account.
-The account page can turn notifications on and send a test. The Android app has no Web Push and
+takes an account off as it signs out. The service worker shows a message, and a tap opens its account on its tracker's detail, Bounce
+one tap away: a new window at `/?account=<id>&tracker=<id>` (`lib/notificationLink.ts`), or a
+message to a window already showing the account. `lib/trackerLinks.ts` takes the link from the
+address before the router reads it, and `_app.tsx` opens the detail. Settings › Notifications
+(`NotificationSettings`) turns notifications on and sends a test. The Android app has no Web Push and
 does not offer it.
 
 Reminders (ADR 0007) have `/api/reminders`, with snooze, and operations in the web app's
-`lib/reminders.ts`, but no screen. The server keeps when each rings next as `fire_at`, never
+`lib/reminders.ts`. Tracker detail lists a tracker's reminders (`TrackerReminders`, each a
+`ReminderChip` saying what it is set to and when it rings next) and sets, changes, snoozes and
+removes them, with Undo, in a sheet (`ReminderPanel`): before each due date (days before, a quick
+time or one on the dial, `TimePicker`, and Every day until done), or just once (Today, Tomorrow or
+a custom day). None is on by default. Setting the first one asks for notification permission
+(`askForPushOnReminder` in `lib/push.ts`) in a browser never asked; a device that will not ring
+says so quietly under the list. When one rings next, and its words, are in `lib/reminderText.ts`,
+from the engine, in the home's zone; Pulse's quiet "Reminder Tue 5:00 PM" line uses it too.
+Settings › Notifications sets the user's snooze length (`SnoozePicker`, `snoozeMinutes`) and quick
+times (`reminderTimes`, `ReminderSettings`), which go with the account through
+`lib/userSettings.ts`. The server keeps when each rings next as `fire_at`, never
 synced, and recomputes it (`lib/reminders.ts`) in the transaction of every write it depends on,
 under the tracker's lock. `apps/server/src/reminders` is the scheduler, which rings them through
 Web Push.
@@ -138,8 +152,7 @@ The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of 
 nothing and an Undo each have their own haptic (`lib/haptics.ts`) and short WebAudio sound
 (`lib/sound.ts`), played by `feel` (`lib/feedback.ts`) from the taps on Pulse and in a tracker's
 detail alone, never for a completion that syncs in. The sound follows the user's `sound` setting (Appearance's Sound), and the Android app is quiet
-on silent or vibrate (`RingerModePlugin`). Nothing reads `snoozeMinutes` or `reminderTimes` of the
-user settings yet, and there is no search beyond the catalog's. Update this section as those land, rather than describing what is planned.
+on silent or vibrate (`RingerModePlugin`). There is no search beyond the catalog's. Update this section as those land, rather than describing what is planned.
 
 ## Layout
 

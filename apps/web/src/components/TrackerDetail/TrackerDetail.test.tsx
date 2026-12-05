@@ -61,6 +61,11 @@ vi.mock('@/components/CompletionSheet/CompletionSheet', () => ({
       </div>
     ),
 }));
+vi.mock('@/components/TrackerReminders/TrackerReminders', () => ({
+  TrackerReminders: ({ dueOn }: { dueOn: string | null }) => (
+    <section aria-label="Reminders">{dueOn}</section>
+  ),
+}));
 vi.mock('@/lib/trackers', () => ({
   deleteTracker: mocks.deleteTracker,
   restoreTracker: mocks.restoreTracker,
@@ -138,6 +143,8 @@ it('leads with the status, paired with elapsed time and the last date', () => {
   expect(screen.getByText('Bedroom')).toBeInTheDocument();
   expect(screen.getByText('Weekend')).toBeInTheDocument();
   expect(screen.getByText('20 min')).toBeInTheDocument();
+  // Its reminders follow the due date it shows.
+  expect(screen.getByRole('region', { name: 'Reminders' })).toHaveTextContent('2026-11-28');
   expect(screen.getByText('Low')).toBeInTheDocument();
   expect(screen.getByText('Steep escalation')).toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Notes' })).toHaveTextContent('Spare set in the hall');
@@ -212,6 +219,8 @@ it('deletes with Undo, and offers a deleted one back', () => {
   mocks.trackers = [{ ...sheets, deletedAt: '2026-12-02T12:00:00.000Z' }];
   rerender(<TrackerDetail trackerId="tracker-1" />);
   expect(screen.queryByRole('button', { name: 'Bounce' })).not.toBeInTheDocument();
+  // A deleted tracker rings nothing, so it offers no reminders.
+  expect(screen.queryByRole('region', { name: 'Reminders' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
   expect(mocks.restoreTracker).toHaveBeenCalledTimes(2);
 });

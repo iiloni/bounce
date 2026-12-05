@@ -5,7 +5,6 @@ import {
   daysBetween,
   type FixedCalendarSchedule,
   homeFreshness,
-  nextReminderRing,
   PRIORITY_WEIGHT,
   type RelativeSchedule,
   type Reminder,
@@ -14,6 +13,7 @@ import {
   trackerState,
   weekdayOf,
 } from '@bounce/shared';
+import { engineReminder, reminderRing } from './reminderText';
 
 /** What Pulse reads of trackers, and the words it says about them (docs/spec.md, Pulse). */
 
@@ -145,30 +145,14 @@ export function pendingOnceReminders(
     if (reminder.kind !== 'once') continue;
     const tracker = trackers.get(reminder.trackerId);
     if (!tracker) continue;
-    let ring: Date | null = null;
-    try {
-      ring =
-        nextReminderRing(
-          {
-            ...reminder,
-            snoozedUntil: reminder.snoozedUntil ? new Date(reminder.snoozedUntil) : null,
-            firedAt: reminder.firedAt ? new Date(reminder.firedAt) : null,
-            setAt: new Date(reminder.setAt),
-          },
-          {
-            tracker,
-            deleted: tracker.deletedAt !== null,
-            completions: (completions.get(tracker.id) ?? none).map((row) => ({
-              ...row,
-              createdAt: new Date(row.createdAt),
-            })),
-            timeZone: zone,
-          },
-          now,
-        )?.at ?? null;
-    } catch {
-      // A zone this device does not know: the line is left out rather than the page.
-    }
+    const ring =
+      reminderRing(
+        engineReminder(reminder),
+        tracker,
+        completions.get(tracker.id) ?? none,
+        zone,
+        now,
+      )?.at ?? null;
     const earlier = rings.get(tracker.id);
     if (ring && (!earlier || ring < earlier)) rings.set(tracker.id, ring);
   }
