@@ -15,9 +15,14 @@ export default function TrackersPage() {
       className="w-full transition-[padding-left] duration-500 ease-[var(--ease-emphasized)]"
       style={{ paddingLeft: shift }}
     >
-      <Page title="Trackers" gallery>
-        <TrackerCatalog onSelectTracker={openTrackerDetail} />
-      </Page>
+      <TrackerCatalog
+        onSelectTracker={openTrackerDetail}
+        frame={(content, selection) => (
+          <Page title="Trackers" gallery selection={selection}>
+            {content}
+          </Page>
+        )}
+      />
     </div>
   );
 }
