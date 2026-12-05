@@ -14,6 +14,7 @@ import {
   signUp,
   syncStatus,
   tracker,
+  trackerDetail,
 } from './helpers';
 
 /** The zone of the tests' homes, where midnight is hours away. */
@@ -217,6 +218,48 @@ test('one tap bounces a tracker offline, raises Home Freshness, and Undo restore
   await reconnect();
   await expect(syncStatus(page)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
 });
+
+test('a tap on a card opens its detail, and its menu is for a mouse or keyboard alone', async ({
+  page,
+  isMobile,
+}) => {
+  await signUp(page, ZONE);
+  await addTracker(page, 'Bed sheets', 14, daysAgo(20));
+  await addOnceReminderTomorrow(page, 'Bed sheets');
+  const card = tracker(page, 'Bed sheets');
+  await expect(card).toContainText(/Reminder tomorrow /);
+  const more = card.getByRole('button', { name: 'More for Bed sheets', exact: true });
+  if (isMobile) {
+    await expect(more).toHaveCount(0);
+  } else {
+    // Out of sight until the card is hovered or focus enters it.
+    await expect(more).toHaveCSS('opacity', '0');
+    await card.hover();
+    await expect(more).toHaveCSS('opacity', '1');
+    await page.mouse.move(0, 0);
+    await expect(more).toHaveCSS('opacity', '0');
+    await more.focus();
+    await expect(more).toHaveCSS('opacity', '1');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('menuitem', { name: 'Log past date' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  }
+  await card.getByText(`20d / 14d · Last ${written(daysAgo(20))}`).click();
+  await expect(trackerDetail(page, 'Bed sheets', isMobile)).toBeVisible();
+});
+
+/** Sets a one-off reminder for tomorrow evening through the app's own operation. */
+async function addOnceReminderTomorrow(page: Page, name: string) {
+  const id = (await shownRows(page, 'trackers')).find((row) => row.name === name)?.id;
+  await page.evaluate(
+    async ({ id, at }) => {
+      const { addOnceReminder } = await import(/* @vite-ignore */ '/src/lib/reminders.ts');
+      addOnceReminder(id, at);
+    },
+    { id: id ?? '', at: `${addDays(today(), 1)}T18:00` },
+  );
+}
 
 test('a tap before a calendar tracker’s window is logged, and says which date is still due', async ({
   page,

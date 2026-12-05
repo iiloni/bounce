@@ -219,3 +219,10 @@ it('logs a past date from a card’s menu, with Undo', () => {
   action.onClick();
   expect(removeCompletion).toHaveBeenCalledWith('completion-past');
 });
+
+it('opens a tracker’s detail from a tap on its card', () => {
+  const onSelectTracker = vi.fn();
+  render(<Pulse onSelectTracker={onSelectTracker} />);
+  fireEvent.click(within(screen.getByRole('article', { name: 'Fridge' })).getByText('Due in 3d'));
+  expect(onSelectTracker).toHaveBeenCalledExactlyOnceWith(fridge.id);
+});
