@@ -1,17 +1,9 @@
 import type { CalendarDate, Tracker } from '@bounce/shared';
-import {
-  CalendarDays,
-  ChevronDown,
-  Flag,
-  ListChecks,
-  RotateCcw,
-  SearchX,
-  Tag as TagMark,
-  Timer,
-} from 'lucide-react';
+import { CalendarDays, Flag, ListChecks, SearchX, Tag as TagMark, Timer } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { BulkActions } from '@/components/BulkActions/BulkActions';
 import { CatalogCard } from '@/components/CatalogCard/CatalogCard';
 import { CatalogFilterPanel, CatalogSearchBar } from '@/components/CatalogSearch/CatalogSearch';
 import { CompletionNote } from '@/components/CompletionNote/CompletionNote';
@@ -21,7 +13,9 @@ import {
 } from '@/components/CompletionSheet/CompletionSheet';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { TagIcon } from '@/components/TagIcon/TagIcon';
+import { Count, Trash } from '@/components/Trash/Trash';
 import { Button } from '@/components/ui/button';
+import { useBackHandler } from '@/lib/backButton';
 import { BOUNCE_TOAST_MS, bounce } from '@/lib/bounce';
 import {
   type CatalogEntry,
@@ -35,6 +29,7 @@ import {
   NO_FILTERS,
   useCatalogView,
 } from '@/lib/catalog';
+import { keepPresent, NO_SELECTION, selectAll, selectRange, toggle } from '@/lib/catalogSelection';
 import { useToday } from '@/lib/clock';
 import { useCompletions, useHome, useTrackers } from '@/lib/collections';
 import { outcomeOf, removeCompletion } from '@/lib/completions';
@@ -124,7 +119,13 @@ function CatalogContent({
     () => facetCounts(active, view, search, tags),
     [active, view, search, tags],
   );
+  const order = useMemo(
+    () => groups.flatMap((group) => group.entries.map(({ tracker }) => tracker.id)),
+    [groups],
+  );
+  const selection = useSelection(active, order);
   const filtered = isFiltered(view, tags);
+  const selecting = selection.ids.size > 0;
   const clear = () => {
     setSearch('');
     changeView(NO_FILTERS);
@@ -202,6 +203,9 @@ function CatalogContent({
               onOpen={onSelectTracker}
               onLogPast={onLogPast}
               onDelete={onDelete}
+              selecting={selecting}
+              selected={selection.ids.has(tracker.id)}
+              onSelect={selection.onSelect}
             />
           </li>
         ))}
@@ -223,14 +227,38 @@ function CatalogContent({
       className={cn(
         '@container flex w-full flex-col gap-6',
         // On a phone the last card scrolls clear of the floating bar, and of what filters it.
-        searchable && !desktop ? (filtered ? 'pb-40' : 'pb-24') : 'pb-4',
+        selecting
+          ? desktop
+            ? 'pb-24'
+            : 'pb-36'
+          : searchable && !desktop
+            ? filtered
+              ? 'pb-40'
+              : 'pb-24'
+            : 'pb-4',
       )}
     >
       {body}
       {shownDeleted.length > 0 && (
-        <DeletedSection entries={shownDeleted} onSelectTracker={onSelectTracker} />
+        <Trash
+          trackers={shownDeleted.map(({ tracker }) => tracker)}
+          onSelectTracker={onSelectTracker}
+        />
+      )}
+      {selecting && (
+        <BulkActions
+          trackers={selection.trackers}
+          tagIds={tagIds}
+          tags={tags}
+          hidden={selection.hidden}
+          canSelectAll={selection.canSelectAll}
+          onSelectAll={selection.onSelectAll}
+          onClear={selection.onClear}
+          desktop={desktop}
+        />
       )}
       {searchable &&
+        // On a phone the selection's bar takes the search bar's place until it is let go.
         (desktop ? (
           <CatalogFilterPanel
             {...searchProps}
@@ -238,12 +266,91 @@ function CatalogContent({
             onClose={() => filterPanelOpen.set(false)}
           />
         ) : (
-          <CatalogSearchBar {...searchProps} />
+          !selecting && <CatalogSearchBar {...searchProps} />
         ))}
       <CompletionNote completionId={noteFor} onClose={closeNote} />
       <CompletionSheet request={logging} onClose={closeLog} onLogged={logged} />
     </div>
   );
+}
+
+/** Whether a key press is someone typing, or meant for an open dialog, rather than the page. */
+function forSomethingElse(event: KeyboardEvent) {
+  const target = event.target;
+  return (
+    event.defaultPrevented ||
+    (target instanceof HTMLElement &&
+      (target.isContentEditable || target.closest('input, textarea, select, [role="dialog"]'))) ||
+    document.querySelector('[role="dialog"], [role="menu"]') !== null
+  );
+}
+
+/**
+ * The catalog's multi-select (`lib/catalogSelection.ts`) over the trackers not deleted, in the
+ * order the cards are shown. Ctrl or Cmd+A selects every card shown, and Escape, Android's Back
+ * or leaving the page lets them all go.
+ */
+function useSelection(active: readonly CatalogEntry[], order: readonly string[]) {
+  const pageActive = usePageSurface()?.active ?? true;
+  const [state, setState] = useState(NO_SELECTION);
+  const present = useMemo(() => new Set(active.map(({ tracker }) => tracker.id)), [active]);
+  // Deleted, or gone, is never selected.
+  const selection = keepPresent(state, present);
+  const orderRef = useRef(order);
+  orderRef.current = order;
+  const presentRef = useRef(present);
+  presentRef.current = present;
+
+  const onSelect = useCallback((id: string, range: boolean) => {
+    haptics.selection();
+    setState((current) => {
+      const kept = keepPresent(current, presentRef.current);
+      return range ? selectRange(kept, orderRef.current, id) : toggle(kept, id);
+    });
+  }, []);
+  const onSelectAll = useCallback(() => {
+    haptics.selection();
+    setState((current) => selectAll(keepPresent(current, presentRef.current), orderRef.current));
+  }, []);
+  const onClear = useCallback(() => setState(NO_SELECTION), []);
+  const selecting = selection.ids.size > 0;
+  useBackHandler(selecting, onClear);
+  useEffect(() => {
+    if (!pageActive) setState(NO_SELECTION);
+  }, [pageActive]);
+  useEffect(() => {
+    if (!pageActive) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (forSomethingElse(event)) return;
+      if (event.key === 'Escape' && selecting) {
+        event.preventDefault();
+        onClear();
+      } else if (
+        event.key.toLowerCase() === 'a' &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        orderRef.current.length > 0
+      ) {
+        event.preventDefault();
+        onSelectAll();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pageActive, selecting, onClear, onSelectAll]);
+
+  const byId = useMemo(() => new Map(active.map(({ tracker }) => [tracker.id, tracker])), [active]);
+  const trackers = [...selection.ids].flatMap((id) => byId.get(id) ?? []);
+  const shown = new Set(order);
+  return {
+    ids: selection.ids,
+    trackers,
+    hidden: trackers.filter(({ id }) => !shown.has(id)).length,
+    canSelectAll: order.some((id) => !selection.ids.has(id)),
+    onSelect,
+    onSelectAll,
+    onClear,
+  };
 }
 
 /**
@@ -306,14 +413,6 @@ function useResets(onAddNote: (completionId: string) => void) {
   return { resetting, onBounce };
 }
 
-function Count({ value }: { value: number }) {
-  return (
-    <span className="min-w-6 rounded-full bg-foreground/[0.07] px-2 py-0.5 text-center font-semibold text-muted-foreground text-xs tabular-nums">
-      {value}
-    </span>
-  );
-}
-
 function GroupMark({ group }: { group: CatalogGroup }) {
   const mark = 'size-4 shrink-0';
   switch (group.kind) {
@@ -353,66 +452,6 @@ function GroupSection({ group, children }: { group: CatalogGroup; children: Reac
         <Count value={group.entries.length} />
       </h2>
       <ul className="grid grid-cols-1 gap-3 @xl:grid-cols-2 @4xl:grid-cols-3">{children}</ul>
-    </section>
-  );
-}
-
-/** Deleted trackers, collapsed behind a calm bar with their count, each to open or restore. */
-function DeletedSection({
-  entries,
-  onSelectTracker,
-}: {
-  entries: CatalogEntry[];
-  onSelectTracker: (trackerId: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  return (
-    <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-3">
-      <h2 id={`${id}-heading`}>
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={id}
-          onClick={() => setOpen(!open)}
-          className="flex min-h-12 w-full cursor-pointer items-center gap-2 rounded-2xl bg-foreground/[0.04] px-4 text-left font-display font-semibold text-base text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        >
-          <span className="flex-1">Deleted</span>
-          <Count value={entries.length} />
-          <ChevronDown
-            className={cn('size-4 transition-transform', open && 'rotate-180')}
-            aria-hidden
-          />
-        </button>
-      </h2>
-      <div id={id} hidden={!open}>
-        {open && (
-          <ul className="flex flex-col divide-y divide-border/70 rounded-2xl border border-border/70 border-dashed">
-            {entries.map(({ tracker }) => (
-              <li key={tracker.id} className="flex min-h-14 items-center gap-1 py-1 pr-2 pl-4">
-                <button
-                  type="button"
-                  onClick={() => onSelectTracker(tracker.id)}
-                  className="min-h-11 min-w-0 flex-1 cursor-pointer break-words text-left text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                >
-                  {tracker.name}
-                </button>
-                <Button
-                  variant="ghost"
-                  aria-label={`Restore ${tracker.name}`}
-                  onClick={() => {
-                    haptics.success();
-                    restoreTracker(tracker.id);
-                  }}
-                >
-                  <RotateCcw aria-hidden />
-                  Restore
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
     </section>
   );
 }

@@ -62,8 +62,13 @@ const { createTag, deleteTag, updateTag, setSecondaryTag } = await import('./tag
 const {
   createTracker,
   deleteTracker,
+  deleteTrackers,
   editTracker,
+  editTrackers,
   removeTracker,
+  removeTrackers,
+  restoreTrackers,
+  undoBulkEdit,
   rescheduleTracker,
   restoreTracker,
   saveNotes,
@@ -254,6 +259,106 @@ describe('an edit of a tracker', () => {
     expect([...completionsCollection.values()].some(({ trackerId }) => trackerId === id)).toBe(
       true,
     );
+  });
+});
+
+describe('a bulk edit', () => {
+  const kinds = () =>
+    mocks.writes.map((each) => each.map(({ collection, type }) => [collection, type]));
+
+  it('changes only what differs on each tracker, in one write, and its Undo puts each back', () => {
+    const shared = createTag('Shared');
+    const extra = createTag('Extra');
+    const a = createTracker({ ...days, name: 'A', priority: 'high', leadDays: 3 }, null, [shared]);
+    const b = createTracker({ ...days, name: 'B', escalation: 'steep' }, null);
+    mocks.writes = [];
+    const undo = editTrackers([a, b, b, 'gone'], {
+      changes: { priority: 'high', leadDays: null, primaryTagId: extra },
+      tags: { added: [shared], removed: [extra] },
+    });
+    expect(kinds()).toEqual([
+      [
+        ['trackers', 'update'],
+        ['trackers', 'update'],
+        ['trackerTags', 'insert'],
+      ],
+    ]);
+    expect(mocks.writes[0]![0]!.changes).toEqual({ leadDays: null, primaryTagId: extra });
+    expect(mocks.writes[0]![1]!.changes).toEqual({ priority: 'high', primaryTagId: extra });
+    expect(trackerTagsCollection.has(`${b}:${shared}`)).toBe(true);
+    expect(undo).toEqual({
+      fields: [
+        { id: a, was: { leadDays: 3, primaryTagId: null } },
+        { id: b, was: { priority: 'normal', primaryTagId: null } },
+      ],
+      added: [{ trackerId: b, tagId: shared }],
+      removed: [],
+    });
+
+    mocks.writes = [];
+    expect(undoBulkEdit(undo!)).toBe(true);
+    expect(trackersCollection.get(a)).toMatchObject({
+      priority: 'high',
+      leadDays: 3,
+      primaryTagId: null,
+    });
+    expect(trackersCollection.get(b)).toMatchObject({ priority: 'normal', escalation: 'steep' });
+    expect(trackerTagsCollection.has(`${a}:${shared}`)).toBe(true);
+    expect(trackerTagsCollection.has(`${b}:${shared}`)).toBe(false);
+    expect(kinds()).toEqual([
+      [
+        ['trackers', 'update'],
+        ['trackers', 'update'],
+        ['trackerTags', 'delete'],
+      ],
+    ]);
+    mocks.writes = [];
+    expect(undoBulkEdit(undo!)).toBe(false);
+    expect(mocks.writes).toEqual([]);
+  });
+
+  it('takes secondary tags away and puts them back, unless the tag is gone', () => {
+    const kept = createTag('Kept');
+    const gone = createTag('Gone');
+    const a = createTracker({ ...days, name: 'A' }, null, [kept, gone]);
+    const undo = editTrackers([a], { tags: { added: [], removed: [kept, gone] } })!;
+    expect(undo.removed).toHaveLength(2);
+    deleteTag(gone);
+    undoBulkEdit(undo);
+    expect(trackerTagsCollection.has(`${a}:${kept}`)).toBe(true);
+    expect(trackerTagsCollection.has(`${a}:${gone}`)).toBe(false);
+  });
+
+  it('writes nothing when nothing differs', () => {
+    const a = createTracker({ ...days, name: 'A' }, null);
+    mocks.writes = [];
+    expect(editTrackers([a], { changes: { priority: 'normal' } })).toBeNull();
+    expect(editTrackers([], { changes: { priority: 'high' } })).toBeNull();
+    expect(mocks.writes).toEqual([]);
+  });
+
+  it('deletes, restores and removes for good only the trackers it applies to, in one write each', () => {
+    const a = createTracker({ ...days, name: 'A' }, null);
+    const b = createTracker({ ...days, name: 'B' }, null);
+    deleteTracker(b);
+    mocks.writes = [];
+    expect(deleteTrackers([a, b, 'gone'])).toEqual([a]);
+    expect(trackersCollection.get(a)!.deletedAt).toBe('2026-11-30T20:00:00.000Z');
+    expect(restoreTrackers([a, b])).toEqual([a, b]);
+    expect(removeTrackers([a, b])).toEqual([]);
+    expect(deleteTrackers([a])).toEqual([a]);
+    expect(removeTrackers([a, b])).toEqual([a]);
+    expect(trackersCollection.has(a)).toBe(false);
+    expect(trackersCollection.has(b)).toBe(true);
+    expect(kinds()).toEqual([
+      [['trackers', 'update']],
+      [
+        ['trackers', 'update'],
+        ['trackers', 'update'],
+      ],
+      [['trackers', 'update']],
+      [['trackers', 'delete']],
+    ]);
   });
 });
 
