@@ -46,13 +46,45 @@ async function chartCounts(page: Page, table: string) {
   return counts;
 }
 
+/** Adds a tag through the API, top-level unless given a parent. */
+async function seedTag(page: Page, account: TestAccount, name: string, parentId: string | null) {
+  const id = crypto.randomUUID();
+  const response = await page.request.post('/api/tags', {
+    headers: account.headers,
+    data: { id, name, parentId, icon: null, color: null, position: null },
+  });
+  expect(response.status(), await response.text()).toBe(201);
+  return id;
+}
+
+const history = (page: Page) => page.getByRole('region', { name: 'History' });
+
+/** The trackers of History's entries as the log shows them, newest first. */
+const historyEntries = (page: Page) =>
+  history(page)
+    .locator('[data-entry]')
+    .evaluateAll((entries) => entries.map((entry) => entry.getAttribute('data-entry')));
+
+/** Picks an option of one of History's filters. */
+async function filterHistory(page: Page, filter: 'Tag' | 'Tracker', option: string) {
+  await history(page)
+    .getByRole('group', { name: 'Filters' })
+    .getByRole('button', { name: new RegExp(`^${filter}`) })
+    .click();
+  await page
+    .getByRole('dialog', { name: `Filter by ${filter.toLowerCase()}` })
+    .getByRole('button', { name: option, exact: true })
+    .click();
+}
+
 /** Adds a tracker every `every` days through the API, done as each entry says. */
 async function seedTracker(
   page: Page,
   account: TestAccount,
   name: string,
   every: number,
-  entries: { on: string; at?: string; initial?: boolean }[],
+  entries: { on: string; at?: string; initial?: boolean; note?: string }[],
+  { primaryTagId = null, tagIds = [] }: { primaryTagId?: string | null; tagIds?: string[] } = {},
 ) {
   const id = crypto.randomUUID();
   const post = async (path: string, data: object) => {
@@ -63,7 +95,7 @@ async function seedTracker(
     id,
     name,
     notes: [],
-    primaryTagId: null,
+    primaryTagId,
     scheduleType: 'relative',
     schedule: { every, unit: 'day' },
     leadDays: null,
@@ -72,7 +104,8 @@ async function seedTracker(
     durationMinutes: null,
     energy: null,
   });
-  for (const { on, at, initial = false } of entries) {
+  for (const tagId of tagIds) await post(`trackers/${id}/tags`, { tagId });
+  for (const { on, at, initial = false, note = null } of entries) {
     await post(`trackers/${id}/completions`, {
       id: crypto.randomUUID(),
       completedAt: at ?? `${on}T12:00:00.000Z`,
@@ -80,7 +113,7 @@ async function seedTracker(
       completedOn: on,
       zone: 'UTC',
       initial,
-      note: null,
+      note,
     });
   }
   return id;
@@ -153,6 +186,77 @@ test('Drift ranks trackers by average lateness and Completion Rhythm counts the 
   await expect(detail(page, 'Air filter', isMobile)).toBeVisible();
 });
 
+test('History logs every entry across trackers, by tag subtree, tracker and day', async ({
+  page,
+  isMobile,
+}) => {
+  const account = await signUp(page, 'UTC');
+  const home = await seedTag(page, account, 'Home', null);
+  const kitchen = await seedTag(page, account, 'Kitchen', home);
+  const garden = await seedTag(page, account, 'Garden', null);
+  await seedTracker(
+    page,
+    account,
+    'Bed sheets',
+    14,
+    [{ on: '2026-10-18', at: '2026-10-18T18:30:00.000Z', note: 'Flannel ones' }],
+    { primaryTagId: home },
+  );
+  // Under Garden first, and under Home through Kitchen, a secondary tag in its subtree.
+  await seedTracker(
+    page,
+    account,
+    'Fridge coils',
+    180,
+    [{ on: '2026-10-18', at: '2026-10-18T09:15:00.000Z' }],
+    { primaryTagId: garden, tagIds: [kitchen] },
+  );
+  await seedTracker(page, account, 'Lawn', 7, [{ on: '2026-10-11' }, { on: '2026-10-25' }], {
+    primaryTagId: garden,
+  });
+  const gutters = await seedTracker(page, account, 'Gutters', 90, [{ on: '2026-10-20' }], {
+    primaryTagId: home,
+  });
+  const deleted = await page.request.patch(`/api/trackers/${gutters}`, {
+    headers: account.headers,
+    data: { deleted: true },
+  });
+  expect(deleted.ok()).toBeTruthy();
+  await expectStored(page, 'completions', 5);
+  await expectStored(page, 'trackerTags', 1);
+
+  await openInsights(page);
+  // Newest first, and deleted trackers are left out.
+  await expect
+    .poll(() => historyEntries(page))
+    .toEqual(['Lawn', 'Bed sheets', 'Fridge coils', 'Lawn']);
+  await expect(history(page).getByText('4 entries', { exact: true })).toBeVisible();
+  await expect(history(page).getByRole('button', { name: /^Bed sheets/ })).toContainText(
+    'Flannel ones',
+  );
+  // The calendar opens on the month of the newest entry.
+  const calendar = history(page).getByRole('region', { name: 'Calendar' });
+  await expect(calendar).toContainText('October 2026');
+
+  await filterHistory(page, 'Tag', 'Home');
+  await expect.poll(() => historyEntries(page)).toEqual(['Bed sheets', 'Fridge coils']);
+  await filterHistory(page, 'Tracker', 'Fridge coils');
+  await expect.poll(() => historyEntries(page)).toEqual(['Fridge coils']);
+  await history(page).getByRole('button', { name: 'Clear filters' }).click();
+  await expect.poll(() => historyEntries(page)).toHaveLength(4);
+
+  const day = calendar.locator('[data-date="2026-10-18"]');
+  await day.click();
+  await expect(day).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => historyEntries(page)).toEqual(['Bed sheets', 'Fridge coils']);
+  await expect(history(page)).toContainText('2 entries on Sunday, October 18, 2026');
+
+  await history(page)
+    .getByRole('button', { name: /^Fridge coils/ })
+    .click();
+  await expect(detail(page, 'Fridge coils', isMobile)).toBeVisible();
+});
+
 test('Insights are worked out on the device, offline', async ({ page, context }) => {
   await signUp(page, ZONE);
   await addTracker(page, 'Bed sheets', 14, daysAgo(20));
@@ -166,5 +270,7 @@ test('Insights are worked out on the device, offline', async ({ page, context })
   await expect(
     page.getByRole('img', { name: 'Completions by time of day: 1 in all' }),
   ).toBeVisible();
+  // History has the Bounce, and the Last Done entered with the tracker.
+  await expect.poll(() => historyEntries(page)).toEqual(['Bed sheets', 'Bed sheets']);
   await reconnect();
 });

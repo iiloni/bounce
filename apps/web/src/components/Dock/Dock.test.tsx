@@ -8,6 +8,7 @@ import {
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { pageSwipePosition } from '@/lib/dockState';
+import { FILTER_PANEL_ID, filterPanel, filterPanelOpen } from '@/lib/filterPanel';
 import { Dock, SideDock } from './Dock';
 
 beforeEach(() => {
@@ -66,6 +67,33 @@ it('stands on its side for a desktop, naming each page under its icon', async ()
   await vi.waitFor(() => expect(router.state.location.pathname).toBe('/trackers'));
   fireEvent.click(screen.getByRole('button', { name: 'New tracker' }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe('/trackers/new'));
+});
+
+it('shows the filter button below New tracker only on the page that offers a panel', async () => {
+  filterPanel.set({ page: '/trackers', count: 2 });
+  try {
+    const router = await open('/trackers', SideDock);
+    const button = screen.getByRole('button', { name: 'Search and filter, 2 on' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(button).not.toHaveAttribute('aria-controls');
+    fireEvent.click(button);
+    expect(filterPanelOpen.get()).toBe(true);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(button).toHaveAttribute('aria-controls', FILTER_PANEL_ID);
+    fireEvent.click(button);
+    expect(filterPanelOpen.get()).toBe(false);
+
+    fireEvent.keyDown(screen.getByRole('link', { name: 'Insights' }), { key: 'Enter' });
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe('/insights'));
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^Search and filter/ })).toBeNull(),
+    );
+  } finally {
+    act(() => {
+      filterPanel.set(null);
+      filterPanelOpen.set(false);
+    });
+  }
 });
 
 it('picks the tab under a finger dragged down the desktop dock', async () => {

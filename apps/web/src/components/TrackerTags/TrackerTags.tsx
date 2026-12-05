@@ -15,17 +15,18 @@ export const TrackerTags = memo(function TrackerTags({
   tags,
   primaryTagId,
   secondaryTagIds,
-  interactive = true,
+  interactive,
   card = false,
   className,
 }: {
   tags: readonly BadgeTag[];
   primaryTagId: string | null;
   secondaryTagIds: readonly string[];
+  /** Whether a tap shows a badge's path. By default everywhere but on a card. */
   interactive?: boolean;
   /**
-   * On a card: not a landmark of its own, not interactive, without blur on the opaque card,
-   * and at most `CARD_BADGES` badges with a count of the rest.
+   * On a card: not a landmark of its own, without blur on the opaque card, and at most
+   * `CARD_BADGES` badges with a count of the rest.
    */
   card?: boolean;
   className?: string;
@@ -48,7 +49,7 @@ export const TrackerTags = memo(function TrackerTags({
           tag={tag}
           tags={tags}
           primary={tag === primary}
-          interactive={interactive && !card}
+          interactive={interactive ?? !card}
           flat={card}
         />
       ))}

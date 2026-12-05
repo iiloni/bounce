@@ -44,6 +44,23 @@ export function useTrackerTagIds(trackerId: string) {
 
 const noTrackerTags: TrackerTag[] = [];
 
+/** Every tracker's secondary tag ids, from one query, for a list of many trackers. */
+export function useTagIdsByTracker() {
+  const { data = noTrackerTags, isLoading } = useLiveQuery((q) =>
+    q.from({ trackerTag: trackerTagsCollection }),
+  );
+  const byTracker = useMemo(() => {
+    const groups = new Map<string, string[]>();
+    for (const { trackerId, tagId } of data) {
+      const group = groups.get(trackerId);
+      if (group) group.push(tagId);
+      else groups.set(trackerId, [tagId]);
+    }
+    return groups;
+  }, [data]);
+  return { byTracker, isLoading };
+}
+
 /** How many trackers lose a tag when it and its branch are deleted, each counted once. */
 export function useTagDeleteImpact(id: string | null) {
   const { trackers } = useTrackers();
@@ -55,6 +72,14 @@ export function useTagDeleteImpact(id: string | null) {
     () => (id ? trackersAffectedByTagDelete(tags, trackers, trackerTags, id) : 0),
     [id, tags, trackers, trackerTags],
   );
+}
+
+/** Every tracker's secondary tags. */
+export function useTrackerTags() {
+  const { data = noTrackerTags, isLoading } = useLiveQuery((q) =>
+    q.from({ trackerTag: trackerTagsCollection }),
+  );
+  return { trackerTags: data, isLoading };
 }
 
 function validate(tag: Tag) {

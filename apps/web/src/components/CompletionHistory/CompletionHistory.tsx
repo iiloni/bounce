@@ -1,22 +1,16 @@
 import {
-  addDays,
-  addMonths,
   type CalendarDate,
   type Completion,
   completionDrift,
-  daysInMonth,
-  monthStart,
   orderCompletions,
-  partsOf,
-  weekdayOf,
 } from '@bounce/shared';
-import { ChevronLeft, ChevronRight, History } from 'lucide-react';
+import { History } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
+import { HistoryCalendar } from '@/components/HistoryCalendar/HistoryCalendar';
 import { Button } from '@/components/ui/button';
 import { formatTime } from '@/lib/clock';
 import { haptics } from '@/lib/haptics';
-import { driftText, fullDate, shortDate, WEEKDAYS_SHORT } from '@/lib/trackerText';
-import { cn } from '@/lib/utils';
+import { driftText, fullDate, shortDate } from '@/lib/trackerText';
 
 /** Entries shown before Show all, so a long history does not bury the rest of the detail. */
 export const HISTORY_PAGE = 10;
@@ -70,7 +64,7 @@ export function CompletionHistory({ completions, today, dueOn, onLogPast, onEdit
         {notice}
       </div>
 
-      <HistoryCalendar entries={entries} today={today} dueOn={dueOn} onEdit={onEdit} />
+      <Calendar entries={entries} today={today} dueOn={dueOn} onEdit={onEdit} />
 
       {entries.length === 0 ? (
         <p className="text-muted-foreground text-sm">Nothing logged yet.</p>
@@ -137,14 +131,8 @@ function HistoryEntry({
   );
 }
 
-const monthName = new Intl.DateTimeFormat(undefined, {
-  month: 'long',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
-
-/** The days of a month that have entries, each opening its latest one. */
-function HistoryCalendar({
+/** The days of the tracker's entries, each opening its latest one. */
+function Calendar({
   entries,
   today,
   dueOn,
@@ -155,109 +143,25 @@ function HistoryCalendar({
   dueOn: CalendarDate | null;
   onEdit: (completionId: string) => void;
 }) {
-  const [month, setMonth] = useState(() => monthStart(today));
-  const latest = useMemo(() => {
-    const byDate = new Map<CalendarDate, Completion>();
+  const { latest, counts } = useMemo(() => {
+    const latest = new Map<CalendarDate, Completion>();
+    const counts = new Map<CalendarDate, number>();
     // Newest first, so the first seen on a date is its latest.
     for (const { row } of entries) {
-      if (!byDate.has(row.completedOn)) byDate.set(row.completedOn, row);
+      if (!latest.has(row.completedOn)) latest.set(row.completedOn, row);
+      counts.set(row.completedOn, (counts.get(row.completedOn) ?? 0) + 1);
     }
-    return byDate;
+    return { latest, counts };
   }, [entries]);
-  const { year, month: monthNumber } = partsOf(month);
-  const length = daysInMonth(year, monthNumber);
-  const first = weekdayOf(month);
-  const move = (by: number) => {
-    haptics.selection();
-    setMonth(addMonths(month, by));
-  };
-  const arrow =
-    'flex size-11 items-center justify-center rounded-xl outline-none hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset disabled:opacity-30';
-
   return (
-    <section aria-label="Calendar" className="flex flex-col gap-1">
-      <div className="flex items-center">
-        <button
-          type="button"
-          aria-label="Previous month"
-          onClick={() => move(-1)}
-          className={arrow}
-        >
-          <ChevronLeft className="size-5" aria-hidden />
-        </button>
-        <p aria-live="polite" className="flex-1 text-center font-medium text-sm">
-          {monthName.format(new Date(`${month}T00:00:00Z`))}
-        </p>
-        <button
-          type="button"
-          aria-label="Next month"
-          disabled={month >= monthStart(today)}
-          onClick={() => move(1)}
-          className={arrow}
-        >
-          <ChevronRight className="size-5" aria-hidden />
-        </button>
-      </div>
-      <div aria-hidden className="grid grid-cols-7 text-center text-muted-foreground text-xs">
-        {WEEKDAYS_SHORT.map((name, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: weekday names may repeat in a language.
-          <span key={index} className="py-1">
-            {name}
-          </span>
-        ))}
-      </div>
-      <div className="grid grid-cols-7 gap-y-0.5">
-        {Array.from({ length }, (_, index) => {
-          const day = index + 1;
-          const date = addDays(month, index);
-          const entry = latest.get(date);
-          const due = date === dueOn;
-          const style = day === 1 ? { gridColumnStart: first + 1 } : undefined;
-          const label = [fullDate(date), entry && 'done', due && 'due'].filter(Boolean).join(', ');
-          const cell = cn(
-            'mx-auto flex size-11 items-center justify-center rounded-full text-sm tabular-nums',
-            due && 'ring-1 ring-foreground/40 ring-inset',
-            date === today && 'font-semibold',
-          );
-          return entry ? (
-            <button
-              key={date}
-              type="button"
-              data-date={date}
-              data-done=""
-              aria-label={label}
-              style={style}
-              onClick={() => {
-                haptics.selection();
-                onEdit(entry.id);
-              }}
-              className={cn(
-                cell,
-                'cursor-pointer bg-primary font-medium text-primary-foreground outline-none hover:bg-primary/90 focus-visible:ring-[3px] focus-visible:ring-ring/50',
-              )}
-            >
-              {day}
-            </button>
-          ) : (
-            <span
-              key={date}
-              data-date={date}
-              aria-hidden={due ? undefined : true}
-              style={style}
-              className={cn(cell, date > today && 'text-muted-foreground/60')}
-            >
-              {due ? (
-                <>
-                  <span aria-hidden>{day}</span>
-                  <span className="sr-only">{label}</span>
-                </>
-              ) : (
-                day
-              )}
-            </span>
-          );
-        })}
-      </div>
-    </section>
+    <HistoryCalendar
+      counts={counts}
+      today={today}
+      dueOn={dueOn}
+      onSelectDay={(date) => {
+        const entry = latest.get(date);
+        if (entry) onEdit(entry.id);
+      }}
+    />
   );
 }

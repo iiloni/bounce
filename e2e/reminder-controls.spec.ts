@@ -1,23 +1,16 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import { expect, type Locator, test } from '@playwright/test';
 import {
   APP_LOAD_TIMEOUT,
   addTracker,
   choose,
   expectAgreement,
+  openTrackerDetail,
   serverRows,
   shownRows,
   signUp,
   tracker,
+  trackerDetail,
 } from './helpers';
-
-/** A tracker's detail: beside the page where the screen splits, in a sheet on a phone. */
-const detail = (page: Page, name: string, isMobile: boolean) =>
-  isMobile
-    ? page.getByRole('dialog', { name, exact: true })
-    : page.getByRole('complementary', { name, exact: true });
-
-const openDetail = (page: Page, name: string) =>
-  tracker(page, name).getByRole('button', { name, exact: true }).click();
 
 /** A date some days before today, on the UTC home's calendar. */
 const daysAgo = (days: number) =>
@@ -37,8 +30,8 @@ test('reminders are set, changed, removed and put back from a tracker’s detail
   const account = await signUp(page);
   // Every 7 days, last done 10 days ago: due, so its card is in Needs Bounce.
   await addTracker(page, 'Bed sheets', 7, daysAgo(10));
-  await openDetail(page, 'Bed sheets');
-  const shown = detail(page, 'Bed sheets', isMobile);
+  await openTrackerDetail(page, 'Bed sheets');
+  const shown = trackerDetail(page, 'Bed sheets', isMobile);
 
   // None is set until the user sets one.
   await expect(shown.getByRole('region', { name: 'Reminders' })).toHaveCount(0);
@@ -87,7 +80,7 @@ test('reminders are set, changed, removed and put back from a tracker’s detail
   await expect(tracker(page, 'Bed sheets')).toContainText(/Reminder tomorrow /);
 
   // Removed with Undo, in the detail.
-  await openDetail(page, 'Bed sheets');
+  await openTrackerDetail(page, 'Bed sheets');
   await once.click();
   await editing.getByRole('button', { name: 'Remove reminder' }).click();
   await expect(once).toHaveCount(0);
@@ -128,7 +121,7 @@ test('the snooze length and quick times are the account’s', async ({ page }) =
   // A reminder offers the user's times.
   await page.goto('/');
   await addTracker(page, 'Gutters', 7, daysAgo(10));
-  await openDetail(page, 'Gutters');
+  await openTrackerDetail(page, 'Gutters');
   await page.getByRole('button', { name: 'Add reminder' }).click();
   await expect(
     page
@@ -148,7 +141,7 @@ test('a reminder’s notification opens its tracker, with Bounce one tap away', 
 
   // As the service worker opens it, for this account.
   await page.goto(`/?account=${encodeURIComponent(account.user.id)}&tracker=${id}`);
-  const shown = detail(page, 'Water filter', isMobile);
+  const shown = trackerDetail(page, 'Water filter', isMobile);
   await expect(shown).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   // The link is a moment's: the address no longer opens it.
   await expect(page).toHaveURL((url) => !url.searchParams.has('tracker'));
