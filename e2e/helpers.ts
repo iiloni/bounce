@@ -407,10 +407,19 @@ export async function expectStored(page: Page, collection: Collection, count: nu
  * Cuts a browser off from the API, not from the app's own files: the development server has no
  * service worker to open the app without them. `scripts/production-offline.mjs` covers that.
  * Returns what connects it again.
+ *
+ * That keeps the route and lets requests through. Removing it would turn Chromium's request
+ * interception off, which strands the requests a loading page has made meanwhile: a page that
+ * had just navigated never gets its modules, and stays blank.
  */
 export async function disconnect(context: BrowserContext, url: string | RegExp = '**/api/**') {
-  await context.route(url, (route) => route.abort('connectionrefused'));
-  return () => context.unroute(url);
+  let connected = false;
+  await context.route(url, (route) =>
+    connected ? route.fallback() : route.abort('connectionrefused'),
+  );
+  return async () => {
+    connected = true;
+  };
 }
 
 /** The writes a browser sends, as `POST Kitchen` with the token it sent them with. */
