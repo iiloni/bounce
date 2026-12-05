@@ -1,24 +1,39 @@
-import type { Completion, Tracker } from '@bounce/shared';
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { closeDetail, detailPane } from '@/lib/splitView';
-import { openTrackerDetail, TrackerDetail } from './TrackerDetail';
+import type { Completion, Reminder, Tracker } from '@bounce/shared';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { closeTracker, openTrackerId } from '@/lib/trackerView';
+import { openTrackerDetail, TrackerDetailHost } from './TrackerDetail';
+
+// Panels and fields change at once: jsdom runs no exit animation for AnimatePresence to wait on.
+vi.mock('motion/react', async (original) => ({
+  ...(await original<typeof import('motion/react')>()),
+  AnimatePresence: ({ children }: { children: ReactNode }) => children,
+}));
 
 const mocks = vi.hoisted(() => ({
+  search: {} as { tracker?: string },
+  navigate: vi.fn(),
+  back: vi.fn(),
   trackers: [] as object[],
   completions: [] as object[],
-  complete: vi.fn(),
-  removeCompletion: vi.fn(),
-  restoreCompletion: vi.fn(),
+  reminders: [] as object[],
+  bounce: vi.fn(),
+  editTracker: vi.fn(),
   deleteTracker: vi.fn(),
   restoreTracker: vi.fn(),
+  removeCompletion: vi.fn(),
+  restoreCompletion: vi.fn(),
   toast: vi.fn(),
-  navigate: vi.fn(),
-  feel: vi.fn(),
 }));
-vi.mock('@/lib/feedback', () => ({ feel: mocks.feel }));
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate }));
-vi.mock('sonner', () => ({ toast: mocks.toast }));
+vi.mock('@tanstack/react-router', () => ({
+  useSearch: () => mocks.search,
+  useNavigate: () => mocks.navigate,
+  useRouter: () => ({ history: { back: mocks.back } }),
+}));
+vi.mock('sonner', () => ({ toast: Object.assign(mocks.toast, { error: vi.fn() }) }));
+vi.mock('@/lib/bounce', () => ({ bounce: mocks.bounce }));
 vi.mock('@/lib/collections', () => ({
   useTrackers: () => ({ trackers: mocks.trackers, isLoading: false }),
   useCompletions: () => ({
@@ -32,43 +47,17 @@ vi.mock('@/lib/collections', () => ({
   completionsCollection: { values: () => mocks.completions },
 }));
 vi.mock('@/lib/completions', () => ({
-  complete: mocks.complete,
   removeCompletion: mocks.removeCompletion,
   restoreCompletion: mocks.restoreCompletion,
 }));
-vi.mock('@/components/CompletionSheet/CompletionSheet', () => ({
-  CompletionSheet: ({
-    request,
-    onLogged,
-    onRemoved,
-  }: {
-    request: { kind: string; completionId?: string } | null;
-    onLogged: (id: string, on: string) => void;
-    onRemoved: (removal: object) => void;
-  }) =>
-    request && (
-      <div role="dialog" aria-label={request.kind}>
-        {request.completionId}
-        <button type="button" onClick={() => onLogged('completion-past', '2026-11-30')}>
-          Log it
-        </button>
-        <button
-          type="button"
-          onClick={() => onRemoved({ completion: { completedOn: '2026-11-14' }, removed: {} })}
-        >
-          Remove entry
-        </button>
-      </div>
-    ),
-}));
-vi.mock('@/components/TrackerReminders/TrackerReminders', () => ({
-  TrackerReminders: ({ dueOn }: { dueOn: string | null }) => (
-    <section aria-label="Reminders">{dueOn}</section>
-  ),
-}));
 vi.mock('@/lib/trackers', () => ({
+  editTracker: mocks.editTracker,
   deleteTracker: mocks.deleteTracker,
   restoreTracker: mocks.restoreTracker,
+  saveNotes: vi.fn(),
+}));
+vi.mock('@/lib/reminders', () => ({
+  useTrackerReminders: () => ({ reminders: mocks.reminders, isLoading: false }),
 }));
 vi.mock('@/lib/tags', () => ({
   useTags: () => ({
@@ -79,7 +68,51 @@ vi.mock('@/lib/tags', () => ({
     isLoading: false,
   }),
   useTrackerTagIds: () => ({ tagIds: ['tag-1'], isLoading: false }),
+  setPrimaryTag: vi.fn(),
+  setSecondaryTag: vi.fn(),
   createTag: vi.fn(),
+}));
+// The tag pickers, the entry form and the reminders have their own tests; here they say what
+// they were opened on.
+vi.mock('@/components/TrackerForm/TrackerForm', async (original) => ({
+  ...(await original<typeof import('@/components/TrackerForm/TrackerForm')>()),
+  TagFields: () => <p>Tag pickers</p>,
+}));
+vi.mock('@/components/CompletionSheet/CompletionSheet', () => ({
+  CompletionForm: ({
+    request,
+    onClose,
+  }: {
+    request: { kind: string; completionId?: string };
+    onClose: () => void;
+  }) => (
+    <div>
+      Entry form: {request.kind} {request.completionId}
+      <button type="button" onClick={onClose}>
+        Close entry
+      </button>
+    </div>
+  ),
+}));
+vi.mock('@/components/TrackerReminders/TrackerReminders', () => ({
+  TrackerReminders: ({
+    dueOn,
+    onOpen,
+  }: {
+    dueOn: string | null;
+    onOpen: (reminderId: string) => void;
+  }) => (
+    <section aria-label="Tracker reminders">
+      {dueOn}
+      <button type="button" onClick={() => onOpen('reminder-1')}>
+        Open reminder
+      </button>
+    </section>
+  ),
+  RemindersPanel: ({ request }: { request: { kind: string; reminderId?: string } | null }) => (
+    <p>Reminders panel: {request ? `${request.kind} ${request.reminderId ?? ''}` : 'list'}</p>
+  ),
+  PanelHeading: ({ title }: { title: string }) => <h2>{title}</h2>,
 }));
 
 const sheets = {
@@ -115,10 +148,35 @@ const done = (on: string, changes: Partial<Completion> = {}): Completion => ({
   ...changes,
 });
 
+const host = () => (
+  <TooltipProvider>
+    <TrackerDetailHost />
+  </TooltipProvider>
+);
+
+/** The view, opened by the address as a reload or a notification opens it. */
+function show(id = 'tracker-1') {
+  mocks.search = { tracker: id };
+  return render(host());
+}
+
+const view = () => screen.getByRole('dialog', { name: 'Bed sheets' });
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+const pressEscape = (target: Element | Document = document) =>
+  fireEvent.keyDown(target, { key: 'Escape' });
+
+/** Where the router was asked to go: the tracker the search names, and how. */
+function navigated() {
+  const [{ search, replace }] = mocks.navigate.mock.lastCall!;
+  return { tracker: search({ page: 'kept' }), replace };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.search = {};
   mocks.trackers = [sheets];
   mocks.completions = [done('2026-11-14', { initial: true })];
+  mocks.reminders = [];
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener: () => {},
@@ -128,139 +186,233 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
 });
 afterEach(() => {
-  act(closeDetail);
+  act(closeTracker);
+  openTrackerId.set(null);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-it('leads with the status, paired with elapsed time and the last date', () => {
-  render(<TrackerDetail trackerId="tracker-1" />);
-  expect(screen.getByText('4d overdue')).toBeInTheDocument();
-  expect(screen.getByText('18d / 14d · Last Nov 14')).toBeInTheDocument();
-  expect(screen.getByText('Every 14 days')).toBeInTheDocument();
-  expect(screen.getByText(/Bounce timer\. Resets from when you finish/)).toBeInTheDocument();
-  expect(screen.getByText('Saturday, November 28, 2026')).toBeInTheDocument();
-  expect(screen.getByText('Bedroom')).toBeInTheDocument();
-  expect(screen.getByText('Weekend')).toBeInTheDocument();
-  expect(screen.getByText('20 min')).toBeInTheDocument();
-  // Its reminders follow the due date it shows.
-  expect(screen.getByRole('region', { name: 'Reminders' })).toHaveTextContent('2026-11-28');
-  expect(screen.getByText('Low')).toBeInTheDocument();
-  expect(screen.getByText('Steep escalation')).toBeInTheDocument();
-  expect(screen.getByRole('region', { name: 'Notes' })).toHaveTextContent('Spare set in the hall');
-});
-
-it('bounces in one tap, with Undo', () => {
-  mocks.complete.mockImplementation(() => {
-    mocks.completions = [...mocks.completions, done('2026-12-02', { dueOn: '2026-11-28' })];
-    return 'completion-2026-12-02';
+describe('the tracker view', () => {
+  it('shows nothing while no tracker is open', () => {
+    render(host());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(openTrackerId.get()).toBeNull();
   });
-  render(<TrackerDetail trackerId="tracker-1" />);
-  fireEvent.click(screen.getByRole('button', { name: 'Bounce' }));
-  expect(mocks.complete).toHaveBeenCalledWith('tracker-1');
-  expect(screen.getByText('Bed sheets bounced.')).toBeInTheDocument();
-  // Felt and heard as on Pulse.
-  expect(mocks.feel.mock.calls).toEqual([['bounce']]);
-  mocks.removeCompletion.mockReturnValueOnce({});
-  fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-  expect(mocks.removeCompletion).toHaveBeenCalledWith('completion-2026-12-02');
-  expect(screen.queryByText('Bed sheets bounced.')).not.toBeInTheDocument();
-  expect(mocks.feel.mock.calls).toEqual([['bounce'], ['undo']]);
-});
 
-it('says which date is still due when a tap satisfies nothing', () => {
-  const rent = {
-    ...sheets,
-    name: 'Rent',
-    scheduleType: 'fixed_calendar',
-    schedule: {
-      frequency: 'monthly',
-      interval: 1,
-      anchor: '2026-01-01',
-      startsOn: '2026-11-01',
-      earlyDays: null,
-      lateDays: null,
-      monthDays: [1],
-    },
-  } as Tracker;
-  mocks.trackers = [rent];
-  mocks.completions = [done('2026-12-01', { dueOn: '2026-12-01' })];
-  mocks.complete.mockImplementation(() => {
-    mocks.completions = [...mocks.completions, done('2026-12-02')];
-    return 'completion-2026-12-02';
+  it('is a view named after the tracker, with its status, details, notes and history', () => {
+    show();
+    expect(openTrackerId.get()).toBe('tracker-1');
+    const dialog = view();
+    expect(dialog).toHaveFocus();
+    expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveValue('Bed sheets');
+    expect(screen.getByText('4d overdue')).toBeInTheDocument();
+    expect(screen.getByText('18d / 14d · Last Nov 14')).toBeInTheDocument();
+
+    const details = screen.getByRole('region', { name: 'Details' });
+    expect(details).toHaveTextContent('Every 14 days');
+    expect(details).toHaveTextContent('Saturday, November 28, 2026');
+    expect(details).toHaveTextContent('Bedroom');
+    expect(details).toHaveTextContent('Weekend');
+    expect(details).toHaveTextContent('20 min · Low energy');
+    expect(details).toHaveTextContent('Steep escalation');
+    // Its reminders follow the due date it shows.
+    expect(screen.getByRole('region', { name: 'Tracker reminders' })).toHaveTextContent(
+      '2026-11-28',
+    );
+    expect(screen.getByRole('region', { name: 'Notes' })).toHaveTextContent(
+      'Spare set in the hall',
+    );
+    expect(screen.getByRole('region', { name: 'History' })).toHaveTextContent(
+      'Last done, entered with the tracker',
+    );
+    expect(screen.getByRole('toolbar', { name: 'Tracker actions' })).toBeInTheDocument();
   });
-  render(<TrackerDetail trackerId="tracker-1" />);
-  expect(screen.getByText('Every month on the 1st · Next Jan 1, 2027')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Bounce' }));
-  expect(screen.getByText('Logged. Jan 1, 2027 is still due.')).toBeInTheDocument();
-  expect(mocks.feel.mock.calls).toEqual([['logged']]);
-});
 
-it('closes for its edit page', () => {
-  act(() => openTrackerDetail('tracker-1'));
-  render(<TrackerDetail trackerId="tracker-1" />);
-  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-  expect(detailPane.get()).toBeNull();
-  expect(mocks.navigate).toHaveBeenCalledWith({
-    to: '/trackers/$trackerId/edit',
-    params: { trackerId: 'tracker-1' },
+  it('opens from anywhere through the router, and Close goes back the way it came', () => {
+    const { rerender } = render(host());
+    act(() => openTrackerDetail('tracker-1'));
+    expect(navigated()).toEqual({
+      tracker: { page: 'kept', tracker: 'tracker-1' },
+      replace: false,
+    });
+    mocks.search = { tracker: 'tracker-1' };
+    rerender(host());
+    press('Close');
+    expect(mocks.back).toHaveBeenCalledOnce();
+    expect(openTrackerId.get()).toBeNull();
+  });
+
+  it('closes a view the address opened by replacing its entry', () => {
+    show();
+    press('Close');
+    expect(mocks.back).not.toHaveBeenCalled();
+    expect(navigated()).toEqual({ tracker: { page: 'kept', tracker: undefined }, replace: true });
+  });
+
+  it('closes on Escape, unless something in it took the key first', () => {
+    show();
+    const event = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    event.preventDefault();
+    document.dispatchEvent(event);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    pressEscape();
+    expect(mocks.navigate).toHaveBeenCalledOnce();
+    expect(navigated().tracker).toEqual({ page: 'kept', tracker: undefined });
+  });
+
+  it('closes once its tracker is gone', () => {
+    const { rerender } = show();
+    mocks.trackers = [];
+    rerender(host());
+    expect(navigated()).toEqual({ tracker: { page: 'kept', tracker: undefined }, replace: true });
+  });
+
+  it('closes a tracker that is not here as the shell first opens it', () => {
+    mocks.trackers = [];
+    show();
+    expect(navigated()).toEqual({ tracker: { page: 'kept', tracker: undefined }, replace: true });
+  });
+
+  it('deletes the tracker, closes, and offers it back', () => {
+    show();
+    press('Delete tracker');
+    expect(mocks.deleteTracker).toHaveBeenCalledWith('tracker-1');
+    expect(openTrackerId.get()).toBeNull();
+    expect(mocks.navigate).toHaveBeenCalledOnce();
+    const [message, { action }] = mocks.toast.mock.lastCall!;
+    expect(message).toBe('Bed sheets deleted.');
+    expect(action.label).toBe('Undo');
+    action.onClick();
+    expect(mocks.restoreTracker).toHaveBeenCalledWith('tracker-1');
+  });
+
+  it('shows a deleted tracker as deleted, with Restore its only action', () => {
+    mocks.trackers = [{ ...sheets, deletedAt: '2026-12-02T12:00:00.000Z' }];
+    show();
+    expect(screen.getByRole('status')).toHaveTextContent(/^Deleted\./);
+    expect(screen.getByRole('heading', { level: 1, name: 'Bed sheets' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete tracker' })).toBeNull();
+    expect(screen.queryByRole('toolbar', { name: 'Tracker actions' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Bounce' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit schedule' })).toBeNull();
+    // A deleted tracker rings nothing, so it shows no reminders.
+    expect(screen.queryByRole('region', { name: 'Tracker reminders' })).toBeNull();
+    press('Restore');
+    expect(mocks.restoreTracker).toHaveBeenCalledWith('tracker-1');
+  });
+
+  it('renames the tracker from its title', () => {
+    show();
+    const name = screen.getByRole('textbox', { name: 'Name' });
+    fireEvent.focus(name);
+    fireEvent.change(name, { target: { value: '  Sheets ' } });
+    fireEvent.blur(name);
+    expect(mocks.editTracker).toHaveBeenCalledWith('tracker-1', { changes: { name: 'Sheets' } });
+
+    // Escape puts the name back, and leaves the tracker open.
+    mocks.editTracker.mockClear();
+    fireEvent.focus(name);
+    fireEvent.change(name, { target: { value: 'Something else' } });
+    pressEscape(name);
+    expect(name).toHaveValue('Bed sheets');
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.editTracker).not.toHaveBeenCalled();
+  });
+
+  it('opens a detail’s fields in place, which Escape puts away without closing the view', () => {
+    show();
+    press('Edit schedule');
+    const form = screen.getByRole('form', { name: 'Edit schedule' });
+    expect(screen.queryByRole('button', { name: 'Edit schedule' })).toBeNull();
+    pressEscape(within(form).getByLabelText('Every'));
+    expect(screen.queryByRole('form', { name: 'Edit schedule' })).toBeNull();
+    expect(view()).toBeInTheDocument();
+    expect(mocks.navigate).not.toHaveBeenCalled();
+
+    press('Edit duration and energy');
+    expect(screen.getByRole('form', { name: 'Edit duration and energy' })).toBeInTheDocument();
+    press('Cancel');
+    press('Edit timing & severity');
+    expect(screen.getByRole('form', { name: 'Edit timing & severity' })).toBeInTheDocument();
   });
 });
 
-it('deletes with Undo, and offers a deleted one back', () => {
-  const { rerender } = render(<TrackerDetail trackerId="tracker-1" />);
-  fireEvent.click(screen.getByRole('button', { name: 'Delete tracker' }));
-  expect(mocks.deleteTracker).toHaveBeenCalledWith('tracker-1');
-  const [message, { action }] = mocks.toast.mock.lastCall!;
-  expect(message).toBe('Bed sheets deleted.');
-  action.onClick();
-  expect(mocks.restoreTracker).toHaveBeenCalledWith('tracker-1');
+describe('the tracker’s dock', () => {
+  it('bounces in one tap, and its note opens the entry', () => {
+    show();
+    press('Bounce');
+    expect(mocks.bounce).toHaveBeenCalledWith(sheets, { onAddNote: expect.any(Function) });
+    const [, { onAddNote }] = mocks.bounce.mock.lastCall!;
+    act(() => onAddNote('completion-new'));
+    expect(screen.getByRole('region', { name: 'Edit entry' })).toHaveTextContent(
+      'Entry form: edit completion-new',
+    );
+  });
 
-  mocks.trackers = [{ ...sheets, deletedAt: '2026-12-02T12:00:00.000Z' }];
-  rerender(<TrackerDetail trackerId="tracker-1" />);
-  expect(screen.queryByRole('button', { name: 'Bounce' })).not.toBeInTheDocument();
-  // A deleted tracker rings nothing, so it offers no reminders.
-  expect(screen.queryByRole('region', { name: 'Reminders' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
-  expect(mocks.restoreTracker).toHaveBeenCalledTimes(2);
-});
+  it('grows each action’s panel, one at a time, and Escape folds it without closing the view', () => {
+    show();
+    const action = (name: string) => screen.getByRole('button', { name });
 
-it('opens as the detail, named after the tracker as it is renamed, and closes once it is gone', () => {
-  act(() => openTrackerDetail('tracker-1'));
-  expect(detailPane.get()).toMatchObject({ key: 'tracker:tracker-1', title: 'Bed sheets' });
-  mocks.trackers = [{ ...sheets, name: 'Sheets' }];
-  const { rerender } = render(<div>{detailPane.get()!.content}</div>);
-  rerender(<TrackerDetail trackerId="tracker-1" />);
-  expect(detailPane.get()?.title).toBe('Sheets');
-  mocks.trackers = [];
-  rerender(<TrackerDetail trackerId="tracker-1" />);
-  expect(detailPane.get()).toBeNull();
-});
+    press('Tags');
+    expect(action('Tags')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('region', { name: 'Tags' })).toHaveTextContent('Tag pickers');
 
-it('shows its history, logs a past date and corrects an entry, each with Undo', () => {
-  mocks.completions = [
-    done('2026-11-14', { initial: true }),
-    done('2026-11-30', { dueOn: '2026-11-28', note: 'Spare set' }),
-  ];
-  render(<TrackerDetail trackerId="tracker-1" />);
-  const history = screen.getByRole('region', { name: 'History' });
-  expect(history).toHaveTextContent('Due Nov 28 · 2 days after due');
-  expect(history).toHaveTextContent('Spare set');
-  expect(history).toHaveTextContent('Last done, entered with the tracker');
+    // With none set, the bell adds one.
+    press('Add reminder');
+    expect(action('Tags')).toHaveAttribute('aria-expanded', 'false');
+    expect(action('Add reminder')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByRole('region', { name: 'Tags' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Reminders' })).toHaveTextContent(
+      'Reminders panel: list',
+    );
 
-  fireEvent.click(screen.getByRole('button', { name: 'Log past date' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Log it' }));
-  expect(screen.getByText('Logged Nov 30.')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-  expect(mocks.removeCompletion).toHaveBeenCalledWith('completion-past');
+    press('Log past date');
+    expect(screen.getByRole('region', { name: 'Log past date' })).toHaveTextContent(
+      'Entry form: log',
+    );
+    press('Close entry');
+    expect(screen.queryByRole('region', { name: 'Log past date' })).toBeNull();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Entry for Saturday, November 14, 2026' }));
-  expect(screen.getByRole('dialog', { name: 'edit' })).toHaveTextContent('completion-2026-11-14');
-  fireEvent.click(screen.getByRole('button', { name: 'Remove entry' }));
-  expect(screen.getByText('Removed the entry for Nov 14.')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-  expect(mocks.restoreCompletion).toHaveBeenCalledWith({
-    completion: { completedOn: '2026-11-14' },
-    removed: {},
+    press('Log past date');
+    // A second press folds it.
+    press('Log past date');
+    expect(action('Log past date')).toHaveAttribute('aria-expanded', 'false');
+
+    press('Tags');
+    pressEscape();
+    expect(screen.queryByRole('region', { name: 'Tags' })).toBeNull();
+    expect(view()).toBeInTheDocument();
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it('folds a panel on a tap outside the dock', () => {
+    show();
+    press('Tags');
+    fireEvent.pointerDown(screen.getByRole('region', { name: 'Notes' }));
+    expect(screen.queryByRole('region', { name: 'Tags' })).toBeNull();
+  });
+
+  it('names the bell Reminders once one is set', () => {
+    mocks.reminders = [{ id: 'reminder-1' } as Reminder];
+    show();
+    press('Reminders');
+    expect(screen.getByRole('region', { name: 'Reminders' })).toBeInTheDocument();
+  });
+
+  it('opens the panels from the view: Edit tags, a reminder and a history entry', () => {
+    show();
+    press('Edit tags');
+    expect(screen.getByRole('region', { name: 'Tags' })).toBeInTheDocument();
+
+    press('Open reminder');
+    expect(screen.getByRole('region', { name: 'Reminders' })).toHaveTextContent(
+      'Reminders panel: edit reminder-1',
+    );
+
+    press('Entry for Saturday, November 14, 2026');
+    expect(screen.getByRole('region', { name: 'Edit entry' })).toHaveTextContent(
+      'Entry form: edit completion-2026-11-14',
+    );
   });
 });

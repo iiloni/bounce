@@ -5,7 +5,6 @@ import {
   FIRST_CALENDAR_DATE,
   isSameRule,
   occurrenceAfter,
-  type Tracker,
   type TrackerSchedule,
 } from '@bounce/shared';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -30,7 +29,7 @@ import { useBackHandler } from '@/lib/backButton';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { useTags } from '@/lib/tags';
-import { createTracker, editTracker } from '@/lib/trackers';
+import { createTracker } from '@/lib/trackers';
 import {
   durationText,
   ENERGY_NAMES,
@@ -47,7 +46,6 @@ import {
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 import { cn } from '@/lib/utils';
 import {
-  draftOf,
   type Frequency,
   fieldsOf,
   type LastDone,
@@ -100,21 +98,16 @@ const NEEDED = 3;
 const STEP_SETTLE_MS = 400;
 
 /**
- * A tracker's form, to make one or to change one. Only a name and a schedule are needed; the
- * rest has the spec's defaults. A new tracker's form goes one step at a time; an edit's shows
- * the same groups together, each on its own card.
+ * The new tracker form. Only a name and a schedule are needed; the rest has the spec's
+ * defaults. It goes one step at a time. A tracker is changed in its view instead, a group of
+ * these fields at a time (`TrackerSectionForm`).
  */
 export function TrackerForm({
-  tracker,
-  tagIds = [],
   today,
   nameRef,
   onDone,
   onCancel,
 }: {
-  /** The tracker being changed. Without one, the form makes a tracker. */
-  tracker?: Tracker;
-  tagIds?: string[];
   today: CalendarDate;
   nameRef?: RefObject<HTMLInputElement | null>;
   /** After it was saved, with the tracker's id. */
@@ -123,18 +116,14 @@ export function TrackerForm({
   onCancel?: () => void;
 }) {
   const ids = useId();
-  const [initial] = useState(() => (tracker ? draftOf(tracker, tagIds, today) : newDraft(today)));
-  const [draft, setDraft] = useState(initial);
+  const [draft, setDraft] = useState(() => newDraft(today));
   const set = <K extends keyof TrackerDraft>(field: K, value: TrackerDraft[K]) =>
     setDraft((previous) => ({ ...previous, [field]: value }));
   const setSchedule = (changes: Partial<ScheduleDraft>) =>
     setDraft((previous) => ({ ...previous, schedule: { ...previous.schedule, ...changes } }));
   // Saved, it is no longer holding anything while its page leaves.
   const [saved, setSaved] = useState(false);
-  const changed = tracker
-    ? JSON.stringify(draft) !== JSON.stringify(initial)
-    : draft.name.trim() !== '';
-  const dirty = !saved && changed;
+  const dirty = !saved && draft.name.trim() !== '';
   useEffect(() => (dirty ? holdUpdateReload() : undefined), [dirty]);
 
   const [step, setStep] = useState(NAME);
@@ -155,9 +144,9 @@ export function TrackerForm({
     const timer = setTimeout(() => setSettled(true), STEP_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [settled]);
-  const creating = !tracker && step >= LAST_DONE;
+  const creating = step >= LAST_DONE;
   const back = () => goTo(step === DETAILS ? LAST_DONE : step - 1);
-  useBackHandler(!tracker && step > NAME, back);
+  useBackHandler(step > NAME, back);
 
   const [timingOpen, setTimingOpen] = useState(false);
   // Something wrong that was out of sight is pointed out once it is shown.
@@ -179,43 +168,19 @@ export function TrackerForm({
     if (saving.current) return;
     if (creating && !settled) return;
     if (!event.currentTarget.reportValidity()) return;
-    if (!tracker && step < LAST_DONE) return goTo(step + 1);
+    if (step < LAST_DONE) return goTo(step + 1);
     const fields = fieldsOf(draft);
-    const schedule = scheduleOf(draft.schedule, today, tracker);
+    const schedule = scheduleOf(draft.schedule, today);
     if (!fields || !schedule) {
-      const wrong = wrongPart(draft, today, tracker);
+      const wrong = wrongPart(draft, today);
       if (wrong === 'timing') setTimingOpen(true);
-      if (!tracker) {
-        goTo(wrong === 'name' ? NAME : wrong === 'schedule' ? SCHEDULE : DETAILS);
-      }
+      goTo(wrong === 'name' ? NAME : wrong === 'schedule' ? SCHEDULE : DETAILS);
       reporting.current = true;
       return;
     }
     saving.current = true;
     haptics.success();
     setSaved(true);
-    if (tracker) {
-      // Only what this form changed, so a change another device made meanwhile stays.
-      const before = fieldsOf(initial) ?? {};
-      editTracker(tracker.id, {
-        changes: Object.fromEntries(
-          Object.entries(fields).filter(
-            ([field, value]) =>
-              JSON.stringify(before[field as keyof typeof before]) !== JSON.stringify(value),
-          ),
-        ),
-        schedule:
-          JSON.stringify(draft.schedule) !== JSON.stringify(initial.schedule)
-            ? schedule
-            : undefined,
-        tags: {
-          added: draft.tagIds.filter((id) => !initial.tagIds.includes(id)),
-          removed: initial.tagIds.filter((id) => !draft.tagIds.includes(id)),
-        },
-      });
-      onDone(tracker.id);
-      return;
-    }
     const lastDone =
       draft.lastDone === 'today' ? today : draft.lastDone === 'past' ? draft.lastDoneOn : null;
     onDone(createTracker({ ...schedule, ...fields, name: fields.name! }, lastDone, draft.tagIds));
@@ -224,15 +189,15 @@ export function TrackerForm({
   const name = (
     // biome-ignore lint/a11y/noLabelWithoutControl: the control is its child.
     <label className="flex flex-col gap-1 text-muted-foreground text-xs">
-      <span className={cn(!tracker && 'sr-only')}>Name</span>
+      <span className="sr-only">Name</span>
       <Input
         ref={nameRef}
         required
         pattern=".*\S.*"
         value={draft.name}
         maxLength={200}
-        enterKeyHint={tracker ? 'done' : 'next'}
-        className={cn('text-foreground', !tracker && 'h-12 text-lg md:text-lg')}
+        enterKeyHint="next"
+        className="h-12 text-foreground text-lg md:text-lg"
         onChange={(event) => set('name', event.target.value)}
       />
     </label>
@@ -268,39 +233,6 @@ export function TrackerForm({
       />
     </>
   );
-
-  if (tracker) {
-    return (
-      <form
-        ref={form}
-        aria-label={`Edit ${tracker.name}`}
-        onSubmit={submit}
-        className="flex flex-col gap-3 pb-1"
-      >
-        <Card title="Basics">
-          {name}
-          <ScheduleFields
-            id={ids}
-            draft={draft.schedule}
-            today={today}
-            editing={tracker}
-            onChange={setSchedule}
-          />
-        </Card>
-        {details}
-        <div className="mt-2 flex gap-2">
-          {onCancel && (
-            <Button type="button" variant="ghost" className="flex-1" onClick={onCancel}>
-              Cancel
-            </Button>
-          )}
-          <Button type="submit" className="flex-1">
-            Save
-          </Button>
-        </div>
-      </form>
-    );
-  }
 
   const { question, hint } = STEPS[step]!;
   return (
@@ -461,7 +393,7 @@ function StepHeading({ focus, children }: { focus: RefObject<boolean>; children:
  * The tracker's primary tag, picked by its color, and its other tags from the tree, with
  * New tag in both to make one in place and pick it at once.
  */
-function TagFields({
+export function TagFields({
   primaryTagId,
   secondaryTagIds,
   onPrimaryChange,
@@ -525,7 +457,7 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function ScheduleFields({
+export function ScheduleFields({
   id,
   draft,
   today,
@@ -812,9 +744,17 @@ function LastDoneField({
   );
 }
 
-type SetField = <K extends keyof TrackerDraft>(field: K, value: TrackerDraft[K]) => void;
+export type SetField = <K extends keyof TrackerDraft>(field: K, value: TrackerDraft[K]) => void;
 
-function EffortFields({ id, draft, set }: { id: string; draft: TrackerDraft; set: SetField }) {
+export function EffortFields({
+  id,
+  draft,
+  set,
+}: {
+  id: string;
+  draft: TrackerDraft;
+  set: SetField;
+}) {
   const preset = draft.durationMinutes === UNSET || DURATIONS.includes(draft.durationMinutes);
   const [custom, setCustom] = useState(!preset);
   return (
@@ -939,74 +879,102 @@ function TimingPanel({
             transition={reduced ? { duration: 0 } : springs.pane}
             className="overflow-hidden"
           >
-            <div className="flex flex-col gap-4 px-3 pt-1 pb-3">
-              <OverrideField
-                id={`${id}-lead`}
-                legend="Lead time"
-                value={draft.leadDays}
-                onChange={(value) => set('leadDays', value)}
-                min={1}
-                max={365}
-                inputLabel="Lead time in days"
-                unit="days before it is due"
-                defaultText="It moves to Coming Up a week before it is due, or a quarter of the way through a shorter interval."
-                customText="It moves to Coming Up this many days before it is due."
-              />
-              <ChoiceGroup
-                legend="Escalation"
-                name={`${id}-escalation`}
-                value={draft.escalation}
-                onChange={(value) => set('escalation', value)}
-                options={(['gentle', 'standard', 'steep'] as const).map((value) => ({
-                  value,
-                  label: ESCALATION_NAMES[value],
-                }))}
-                description={ESCALATION_TEXT[draft.escalation]}
-              />
-              <ChoiceGroup
-                legend="Priority"
-                name={`${id}-priority`}
-                value={draft.priority}
-                onChange={(value) => set('priority', value)}
-                options={(['low', 'normal', 'high'] as const).map((value) => ({
-                  value,
-                  label: PRIORITY_NAMES[value],
-                }))}
-                description="How much it weighs in Home Freshness and in the order of Needs Bounce."
-              />
-              {calendar && (
-                <>
-                  <OverrideField
-                    id={`${id}-early`}
-                    legend="Early window"
-                    value={draft.schedule.earlyDays}
-                    onChange={(earlyDays) => onScheduleChange({ earlyDays })}
-                    min={0}
-                    max={999}
-                    inputLabel="Early window in days"
-                    unit="days before the due date"
-                    defaultText="Doing it counts for the next date from halfway there, or from that date when the last one was not done."
-                    customText="Doing it counts for the next date from this many days before it."
-                  />
-                  <OverrideField
-                    id={`${id}-late`}
-                    legend="Late window"
-                    value={draft.schedule.lateDays}
-                    onChange={(lateDays) => onScheduleChange({ lateDays })}
-                    min={0}
-                    max={999}
-                    inputLabel="Late window in days"
-                    unit="days after the due date"
-                    defaultText="Doing it late still counts for that date until the next one."
-                    customText="After this many days a date that was not done shows as missed."
-                  />
-                </>
-              )}
-            </div>
+            <TimingFields
+              id={id}
+              draft={draft}
+              set={set}
+              onScheduleChange={onScheduleChange}
+              calendar={calendar}
+              className="px-3 pt-1 pb-3"
+            />
           </motion.div>
         )}
       </AnimatePresence>
     </section>
+  );
+}
+
+/** Lead time, escalation and priority, and a calendar schedule's windows. */
+export function TimingFields({
+  id,
+  draft,
+  set,
+  onScheduleChange,
+  calendar,
+  className,
+}: {
+  id: string;
+  draft: TrackerDraft;
+  set: SetField;
+  onScheduleChange: (changes: Partial<ScheduleDraft>) => void;
+  calendar: boolean;
+  className?: string;
+}) {
+  return (
+    <div className={cn('flex flex-col gap-4', className)}>
+      <OverrideField
+        id={`${id}-lead`}
+        legend="Lead time"
+        value={draft.leadDays}
+        onChange={(value) => set('leadDays', value)}
+        min={1}
+        max={365}
+        inputLabel="Lead time in days"
+        unit="days before it is due"
+        defaultText="It moves to Coming Up a week before it is due, or a quarter of the way through a shorter interval."
+        customText="It moves to Coming Up this many days before it is due."
+      />
+      <ChoiceGroup
+        legend="Escalation"
+        name={`${id}-escalation`}
+        value={draft.escalation}
+        onChange={(value) => set('escalation', value)}
+        options={(['gentle', 'standard', 'steep'] as const).map((value) => ({
+          value,
+          label: ESCALATION_NAMES[value],
+        }))}
+        description={ESCALATION_TEXT[draft.escalation]}
+      />
+      <ChoiceGroup
+        legend="Priority"
+        name={`${id}-priority`}
+        value={draft.priority}
+        onChange={(value) => set('priority', value)}
+        options={(['low', 'normal', 'high'] as const).map((value) => ({
+          value,
+          label: PRIORITY_NAMES[value],
+        }))}
+        description="How much it weighs in Home Freshness and in the order of Needs Bounce."
+      />
+      {calendar && (
+        <>
+          <OverrideField
+            id={`${id}-early`}
+            legend="Early window"
+            value={draft.schedule.earlyDays}
+            onChange={(earlyDays) => onScheduleChange({ earlyDays })}
+            min={0}
+            max={999}
+            inputLabel="Early window in days"
+            unit="days before the due date"
+            defaultText="Doing it counts for the next date from halfway there, or from that date when the last one was not done."
+            customText="Doing it counts for the next date from this many days before it."
+          />
+          <OverrideField
+            id={`${id}-late`}
+            legend="Late window"
+            value={draft.schedule.lateDays}
+            onChange={(lateDays) => onScheduleChange({ lateDays })}
+            min={0}
+            max={999}
+            inputLabel="Late window in days"
+            unit="days after the due date"
+            defaultText="Doing it late still counts for that date until the next one."
+            customText="After this many days a date that was not done shows as missed."
+          />
+        </>
+      )}
+    </div>
   );
 }
 

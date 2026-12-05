@@ -5,12 +5,14 @@ import {
   orderCompletions,
 } from '@bounce/shared';
 import { History } from 'lucide-react';
-import { type ReactNode, useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { HistoryCalendar } from '@/components/HistoryCalendar/HistoryCalendar';
+import { VIEW_HEADING } from '@/components/TrackerDetail/viewSection';
 import { Button } from '@/components/ui/button';
 import { formatTime } from '@/lib/clock';
 import { haptics } from '@/lib/haptics';
 import { driftText, fullDate, shortDate } from '@/lib/trackerText';
+import { cn } from '@/lib/utils';
 
 /** Entries shown before Show all, so a long history does not bury the rest of the detail. */
 export const HISTORY_PAGE = 10;
@@ -20,10 +22,9 @@ interface Props {
   today: CalendarDate;
   /** The tracker's due date, which the calendar rings. */
   dueOn: CalendarDate | null;
-  onLogPast: () => void;
+  /** Offers Log past date beside the heading, where nothing else does. */
+  onLogPast?: () => void;
   onEdit: (completionId: string) => void;
-  /** What a change here did, with Undo, under the heading. */
-  notice?: ReactNode;
 }
 
 interface Entry {
@@ -35,7 +36,7 @@ interface Entry {
  * A tracker's own history: a month calendar of the days it was done, and the log of each entry
  * with its target and how it stood to it, newest first. An entry opens to be corrected.
  */
-export function CompletionHistory({ completions, today, dueOn, onLogPast, onEdit, notice }: Props) {
+export function CompletionHistory({ completions, today, dueOn, onLogPast, onEdit }: Props) {
   const entries = useMemo<Entry[]>(
     () =>
       orderCompletions(
@@ -52,16 +53,15 @@ export function CompletionHistory({ completions, today, dueOn, onLogPast, onEdit
   return (
     <section aria-labelledby={heading} className="flex flex-col gap-3">
       <div className="flex items-center gap-2">
-        <h3 id={heading} className="flex-1 font-semibold text-base">
+        <h2 id={heading} className={cn(VIEW_HEADING, 'flex min-h-11 flex-1 items-center')}>
           History
-        </h3>
-        <Button variant="outline" className="h-11" onClick={onLogPast}>
-          <History aria-hidden />
-          Log past date
-        </Button>
-      </div>
-      <div aria-live="polite" className="empty:hidden">
-        {notice}
+        </h2>
+        {onLogPast && (
+          <Button variant="outline" className="h-11" onClick={onLogPast}>
+            <History aria-hidden />
+            Log past date
+          </Button>
+        )}
       </div>
 
       <Calendar entries={entries} today={today} dueOn={dueOn} onEdit={onEdit} />

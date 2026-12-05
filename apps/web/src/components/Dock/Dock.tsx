@@ -35,6 +35,7 @@ import { FILTER_PANEL_ID, filterPanel, filterPanelOpen } from '@/lib/filterPanel
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { isSettingsPath, type SettingsPath, settingsPageFor, useAdminAccess } from '@/lib/settings';
+import { closeTracker, openTrackerId } from '@/lib/trackerView';
 import { cn } from '@/lib/utils';
 
 const TABS = [
@@ -130,7 +131,7 @@ export function Dock() {
       data-dock=""
       data-scroll-hidden={scrollHidden}
       style={{ y: dockY }}
-      className="pointer-events-none fixed inset-x-0 bottom-[var(--dock-bottom)] z-40 flex justify-center overflow-x-clip pr-[calc(var(--detail-pane,0px)+max(0.75rem,var(--safe-right)))] pl-[max(0.75rem,var(--safe-left))]"
+      className="pointer-events-none fixed inset-x-0 bottom-[var(--dock-bottom)] z-40 flex justify-center overflow-x-clip pr-[max(0.75rem,var(--safe-right))] pl-[max(0.75rem,var(--safe-left))]"
     >
       <motion.div
         ref={pickerRoot}
@@ -314,10 +315,18 @@ function Tabs({
   }
 
   function go(path: TabPath) {
-    if (path !== active) haptics.selection();
+    // The open page's own tab closes a tracker open over it, as Back would.
+    if (path === active) {
+      if (openTrackerId.get() !== null) {
+        haptics.selection();
+        closeTracker();
+      }
+      return;
+    }
+    haptics.selection();
     // Tabs replace history, so the back gesture leaves the app instead of cycling tabs. From
     // Settings a tab is a way back, which Back should undo.
-    if (path !== active) void navigate({ to: path, replace: active !== null });
+    void navigate({ to: path, replace: active !== null });
   }
 
   function onPointerDown(event: PointerEvent<HTMLElement>) {

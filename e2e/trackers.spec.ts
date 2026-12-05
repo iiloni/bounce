@@ -7,6 +7,7 @@ import {
   deleteTag,
   deleteTrackerFromCard,
   disconnect,
+  dockPanel,
   expectAgreement,
   expectStored,
   expectTags,
@@ -35,24 +36,34 @@ const completions = async (page: Page, account: TestAccount) =>
     .map(({ completedOn, dueOn }) => `${completedOn} for ${dueOn}`)
     .sort();
 
-/** Completes a tracker from its open detail, whose Undo is beside it. */
-const bounceIn = (detail: Locator) =>
-  detail.getByRole('button', { name: 'Bounce', exact: true }).click();
+/**
+ * Completes a tracker from its open view. A second tap within a second is taken for the first
+ * (`lib/bounce.ts`), so each waits that out.
+ */
+async function bounceIn(detail: Locator) {
+  await detail.page().waitForTimeout(1000);
+  await detail.getByRole('button', { name: 'Bounce', exact: true }).click();
+}
+/** Undoes the last thing the view did, from its toast. */
 const undoIn = (detail: Locator) =>
-  detail.getByRole('button', { name: 'Undo', exact: true }).click();
+  detail
+    .page()
+    .locator('[data-sonner-toast][data-index="0"]')
+    .getByRole('button', { name: 'Undo', exact: true })
+    .click();
 
 /** Removes the latest entry of an open detail's history. */
 async function removeLatest(page: Page, detail: Locator) {
   await historyEntries(detail).first().getByRole('button').click();
-  const edit = page.getByRole('dialog', { name: 'Edit entry' });
+  const edit = dockPanel(detail, 'Edit entry');
   await edit.getByRole('button', { name: 'Remove entry' }).click();
   await expect(edit).toBeHidden();
 }
 
 /** Opens a tracker's detail from Trackers, and returns it. */
-async function openDetail(page: Page, name: string, isMobile: boolean) {
+async function openDetail(page: Page, name: string) {
   await openTrackerDetail(page, name);
-  const detail = trackerDetail(page, name, isMobile);
+  const detail = trackerDetail(page, name);
   await expect(detail).toBeVisible();
   return detail;
 }
@@ -66,7 +77,6 @@ async function expectSynced(page: Page, account: TestAccount) {
 test('a tracker’s life offline is kept over a reload, and arrives as it was shown', async ({
   page,
   context,
-  isMobile,
 }) => {
   const account = await signUp(page, ZONE);
   await openTrackers(page);
@@ -75,7 +85,7 @@ test('a tracker’s life offline is kept over a reload, and arrives as it was sh
 
   await addTracker(page, 'Bed sheets', 14, daysAgo(20));
   await expect(tracker(page, 'Bed sheets')).toContainText('6d overdue');
-  const detail = await openDetail(page, 'Bed sheets', isMobile);
+  const detail = await openDetail(page, 'Bed sheets');
   const entries = historyEntries(detail);
   await expect(entries).toHaveText([/Last done, entered with the tracker/]);
 
@@ -109,7 +119,7 @@ test('a tracker’s life offline is kept over a reload, and arrives as it was sh
   });
   await page.getByRole('button', { name: /^Deleted/ }).click();
   await expect(page.getByRole('button', { name: 'Restore Gutters' })).toBeVisible();
-  await expect(historyEntries(await openDetail(page, 'Bed sheets', isMobile))).toHaveCount(2);
+  await expect(historyEntries(await openDetail(page, 'Bed sheets'))).toHaveCount(2);
   const shown = await shownRows(page, 'completions');
 
   await reconnect();
@@ -193,7 +203,6 @@ test('what a device shows of a history is what the server makes of it', async ({
 test('every write whose answer was lost is sent again, and an undo stays undone', async ({
   page,
   context,
-  isMobile,
 }) => {
   const account = await signUp(page, ZONE);
   await openTrackers(page);
@@ -208,7 +217,7 @@ test('every write whose answer was lost is sent again, and an undo stays undone'
     await route.abort('connectionreset');
   });
   await addTracker(page, 'Bed sheets', 14, daysAgo(20));
-  const detail = await openDetail(page, 'Bed sheets', isMobile);
+  const detail = await openDetail(page, 'Bed sheets');
   const entries = historyEntries(detail);
   await bounceIn(detail);
   await undoIn(detail);
@@ -232,14 +241,13 @@ test('every write whose answer was lost is sent again, and an undo stays undone'
     `${daysAgo(20)} for null`,
     `${daysAgo(0)} for ${daysAgo(6)}`,
   ]);
-  await expect(historyEntries(await openDetail(page, 'Bed sheets', isMobile))).toHaveCount(2);
+  await expect(historyEntries(await openDetail(page, 'Bed sheets'))).toHaveCount(2);
   await expect(page.getByText('A change could not be saved')).toHaveCount(0);
 });
 
 test('two devices that complete one tracker offline keep both, for one due date', async ({
   page,
   browser,
-  isMobile,
 }) => {
   const account = await signUp(page, ZONE);
   await openTrackers(page);
@@ -254,7 +262,7 @@ test('two devices that complete one tracker offline keep both, for one due date'
   const details: Locator[] = [];
   const reconnects = [];
   for (const device of devices) {
-    const detail = await openDetail(device, 'Bed sheets', isMobile);
+    const detail = await openDetail(device, 'Bed sheets');
     details.push(detail);
     await expect(historyEntries(detail)).toHaveCount(1);
     reconnects.push(await disconnect(device.context()));
@@ -285,7 +293,6 @@ test('two devices that complete one tracker offline keep both, for one due date'
 test('a completion made offline is kept by a tracker deleted elsewhere, unless for good', async ({
   page,
   context,
-  isMobile,
 }) => {
   const account = await signUp(page, ZONE);
   await openTrackers(page);
@@ -322,7 +329,7 @@ test('a completion made offline is kept by a tracker deleted elsewhere, unless f
   await expect(tracker(page, 'Gutters')).toHaveCount(0);
   await restoreTrackerFromCatalog(page, 'Bed sheets');
   await expect(tracker(page, 'Bed sheets')).toContainText('In 14d');
-  await expect(historyEntries(await openDetail(page, 'Bed sheets', isMobile))).toHaveCount(2);
+  await expect(historyEntries(await openDetail(page, 'Bed sheets'))).toHaveCount(2);
   await expectSynced(page, account);
 });
 

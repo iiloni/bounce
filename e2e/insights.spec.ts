@@ -24,11 +24,8 @@ async function openInsights(page: Page) {
   await expect(page.getByRole('heading', { level: 1, name: 'Insights' })).toBeVisible();
 }
 
-/** A tracker's detail: beside the page where the screen splits, in a sheet on a phone. */
-const detail = (page: Page, name: string, isMobile: boolean) =>
-  isMobile
-    ? page.getByRole('dialog', { name, exact: true })
-    : page.getByRole('complementary', { name, exact: true });
+/** A tracker's view. */
+const detail = (page: Page, name: string) => page.getByRole('dialog', { name, exact: true });
 
 const driftRows = (page: Page) =>
   page.getByRole('region', { name: 'Drift' }).locator('[data-drift]');
@@ -129,7 +126,6 @@ test('Insights is calm and empty until a tracker has been done', async ({ page }
 
 test('Drift ranks trackers by average lateness and Completion Rhythm counts the days done', async ({
   page,
-  isMobile,
 }) => {
   const account = await signUp(page, 'UTC');
   await seedTracker(page, account, 'Bed sheets', 14, [
@@ -183,12 +179,11 @@ test('Drift ranks trackers by average lateness and Completion Rhythm counts the 
   await expect(hours).toContainText('1 entry logged without a time of day is left out.');
 
   await driftRows(page).filter({ hasText: 'Air filter' }).click();
-  await expect(detail(page, 'Air filter', isMobile)).toBeVisible();
+  await expect(detail(page, 'Air filter')).toBeVisible();
 });
 
 test('History logs every entry across trackers, by tag subtree, tracker and day', async ({
   page,
-  isMobile,
 }) => {
   const account = await signUp(page, 'UTC');
   const home = await seedTag(page, account, 'Home', null);
@@ -254,7 +249,7 @@ test('History logs every entry across trackers, by tag subtree, tracker and day'
   await history(page)
     .getByRole('button', { name: /^Fridge coils/ })
     .click();
-  await expect(detail(page, 'Fridge coils', isMobile)).toBeVisible();
+  await expect(detail(page, 'Fridge coils')).toBeVisible();
 });
 
 test('Insights are worked out on the device, offline', async ({ page, context }) => {
