@@ -3,33 +3,41 @@ import { ChartColumn } from 'lucide-react';
 import { type ReactNode, useId, useMemo } from 'react';
 import { DriftList } from '@/components/DriftList/DriftList';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
+import { InsightsHistory } from '@/components/InsightsHistory/InsightsHistory';
 import { RhythmChart } from '@/components/RhythmChart/RhythmChart';
 import { useCompletions, useHome, useTrackers } from '@/lib/collections';
+import { historyEntries } from '@/lib/history';
 import { hourSpanText, hourText, insightsOf, joinNames, peaks } from '@/lib/insights';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
 import { useLocalRowsReady } from '@/lib/localRows';
 import { useAwaitingSync } from '@/lib/syncStatus';
+import { useTags, useTrackerTags } from '@/lib/tags';
 import { WEEKDAYS_LONG, WEEKDAYS_SHORT } from '@/lib/trackerText';
+import { useToday } from '@/lib/useToday';
 
 export interface InsightsProps {
-  /** Opens a tracker's detail from its row in Drift. */
+  /** Opens a tracker's detail from its row in Drift or an entry in History. */
   onSelectTracker: (trackerId: string) => void;
 }
 
 /**
- * Insights (`docs/spec.md`, "Insights"): Drift and Completion Rhythm, worked out on the device
- * from the synced rows. Each is a section of its own, so that History can join them as another.
+ * Insights (`docs/spec.md`, "Insights"): Drift, Completion Rhythm and History, worked out on
+ * the device from the synced rows, each a section of its own.
  */
 export function Insights({ onSelectTracker }: InsightsProps) {
   const { home, isLoading: homeLoading } = useHome();
   const { trackers, isLoading } = useTrackers();
   const { byTracker } = useCompletions();
+  const { tags } = useTags();
+  const { trackerTags } = useTrackerTags();
+  const today = useToday();
   const awaitingHome = useAwaitingSync(homeLoading, home ? 1 : 0);
   const awaitingTrackers = useAwaitingSync(isLoading, trackers.length);
   useLaunchScreenReady(
     useLocalRowsReady('homes', 'trackers', 'completions') && !awaitingHome && !awaitingTrackers,
   );
   const { drift, rhythm } = useMemo(() => insightsOf(trackers, byTracker), [trackers, byTracker]);
+  const entries = useMemo(() => historyEntries(trackers, byTracker), [trackers, byTracker]);
 
   if (awaitingHome || awaitingTrackers) {
     return (
@@ -63,6 +71,18 @@ export function Insights({ onSelectTracker }: InsightsProps) {
         description="When trackers actually get done. A tracker done twice in a day counts once."
       >
         <Rhythm rhythm={rhythm} />
+      </InsightsSection>
+      <InsightsSection
+        title="History"
+        description="Everything done, across trackers. Pick a day on the calendar to see only it."
+      >
+        <InsightsHistory
+          entries={entries}
+          tags={tags}
+          trackerTags={trackerTags}
+          today={today}
+          onSelectTracker={onSelectTracker}
+        />
       </InsightsSection>
     </div>
   );
