@@ -205,7 +205,7 @@ export function CatalogFilterPanel({
           inert={!open}
           style={{ opacity, x, scale, transformOrigin: 'left center' }}
           className={cn(
-            'glass-thick flex min-h-0 w-full flex-col rounded-[var(--dock-radius)] px-3 pt-4 pb-3',
+            'glass flex min-h-0 w-full flex-col rounded-[var(--dock-radius)] px-3 pt-4 pb-3',
             open && 'pointer-events-auto',
           )}
         >
