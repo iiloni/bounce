@@ -20,6 +20,7 @@ import { motion } from 'motion/react';
 import { type MouseEvent, memo, useMemo } from 'react';
 import { DueLineMeter } from '@/components/DueLineMeter/DueLineMeter';
 import { IconButton } from '@/components/IconButton/IconButton';
+import { SelectCheck } from '@/components/SelectCheck/SelectCheck';
 import { TrackerTags } from '@/components/TrackerTags/TrackerTags';
 import {
   DropdownMenu,
@@ -27,6 +28,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { OWN_PRESS, useLongPress } from '@/lib/longPress';
 import { springs } from '@/lib/motion';
 import { detailText, missedText, statusPhrase, statusText } from '@/lib/pulse';
 import { durationText, ENERGY_NAMES } from '@/lib/trackerText';
@@ -48,6 +50,14 @@ export interface CatalogCardProps {
   onOpen: (trackerId: string) => void;
   onLogPast: (tracker: Tracker) => void;
   onDelete: (tracker: Tracker) => void;
+  /** While any tracker is selected: a tap on a card then selects it rather than opening it. */
+  selecting?: boolean;
+  selected?: boolean;
+  /**
+   * Selects the tracker or lets it go, or with `range` selects every tracker from the last one
+   * chosen. Without it the card cannot be selected.
+   */
+  onSelect?: (trackerId: string, range: boolean) => void;
 }
 
 /**
@@ -68,6 +78,9 @@ export const CatalogCard = memo(function CatalogCard({
   onOpen,
   onLogPast,
   onDelete,
+  selecting = false,
+  selected = false,
+  onSelect,
 }: CatalogCardProps) {
   const missed = missedText(state, today);
   const color = useMemo(
@@ -91,6 +104,25 @@ export const CatalogCard = memo(function CatalogCard({
     },
   ].filter((chip) => chip !== false);
 
+  // A long-press, or a right click, selects it, as a phone's gallery does.
+  const press = useLongPress(() => onSelect?.(tracker.id, false));
+
+  /**
+   * Opens it, or while selecting, or with Ctrl or Cmd, selects it; with Shift, selects the range
+   * up to it. Returns false when it did neither.
+   */
+  function activate(event: MouseEvent<HTMLElement>) {
+    if (onSelect && event.shiftKey) {
+      window.getSelection()?.removeAllRanges();
+      onSelect(tracker.id, true);
+    } else if (onSelect && (selecting || event.metaKey || event.ctrlKey)) {
+      onSelect(tracker.id, false);
+    } else {
+      if (window.getSelection()?.type === 'Range') return;
+      onOpen(tracker.id);
+    }
+  }
+
   // The name is the card's button for the keyboard and screen readers; anywhere else on the card
   // that is not a control of its own opens it too, as a pointer expects.
   function openFromCard(event: MouseEvent<HTMLElement>) {
@@ -98,8 +130,7 @@ export const CatalogCard = memo(function CatalogCard({
     // React carries clicks out of portals, such as a tag's tooltip or the menu, up to the card.
     if (!event.currentTarget.contains(event.target)) return;
     if (event.target.closest('button, a, input, [role="menuitem"]')) return;
-    if (window.getSelection()?.type === 'Range') return;
-    onOpen(tracker.id);
+    activate(event);
   }
 
   return (
@@ -108,11 +139,18 @@ export const CatalogCard = memo(function CatalogCard({
       aria-label={tracker.name}
       data-status={state.status}
       data-color={color ?? undefined}
+      data-selected={selected || undefined}
       onClick={openFromCard}
+      // Shift extends the selection; it does not select the cards' text.
+      onMouseDown={(event) => {
+        if (onSelect && event.shiftKey) event.preventDefault();
+      }}
+      {...(onSelect ? press : {})}
       className={cn(
-        'flex h-full min-w-0 cursor-pointer flex-col gap-3 rounded-2xl border p-4 text-card-foreground shadow-[0_1px_2px_oklch(0_0_0/0.06)] transition-shadow hover:shadow-md',
+        'group/cell relative flex h-full min-w-0 cursor-pointer flex-col gap-3 rounded-2xl border p-4 text-card-foreground shadow-[0_1px_2px_oklch(0_0_0/0.06)] transition-shadow hover:shadow-md',
         color ? 'border-transparent bg-tint' : 'border-border/70 bg-card',
         open && 'ring-2 ring-brand ring-inset',
+        onSelect && 'select-none [-webkit-touch-callout:none]',
       )}
     >
       <div className="flex items-start gap-2">
@@ -120,7 +158,8 @@ export const CatalogCard = memo(function CatalogCard({
           <h3 className="break-words font-semibold text-base leading-snug">
             <button
               type="button"
-              onClick={() => onOpen(tracker.id)}
+              onClick={activate}
+              aria-pressed={selecting ? selected : undefined}
               className="-mx-1 cursor-pointer rounded-md px-1 text-left outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
               {tracker.name}
@@ -131,7 +170,13 @@ export const CatalogCard = memo(function CatalogCard({
             <span className="sr-only">{statusPhrase(state, today)}</span>
           </p>
         </div>
-        <CardMenu tracker={tracker} onLogPast={onLogPast} onOpen={onOpen} onDelete={onDelete} />
+        <CardMenu
+          tracker={tracker}
+          onLogPast={onLogPast}
+          onOpen={onOpen}
+          onDelete={onDelete}
+          selecting={selecting}
+        />
       </div>
       <DueLineMeter
         status={state.status}
@@ -155,7 +200,7 @@ export const CatalogCard = memo(function CatalogCard({
         primaryTagId={tracker.primaryTagId}
         secondaryTagIds={tagIds}
         card
-        interactive
+        interactive={!selecting}
       />
       <div className="mt-auto flex items-end gap-2">
         {chips.length > 0 ? (
@@ -180,12 +225,32 @@ export const CatalogCard = memo(function CatalogCard({
           onClick={() => onBounce(tracker)}
           whileTap={{ scale: 0.92 }}
           transition={springs.snappy}
-          className="flex h-11 min-w-11 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-full bg-foreground/[0.07] px-4 font-semibold text-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.11] focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          {...{ [OWN_PRESS]: '' }}
+          className={cn(
+            'flex h-11 min-w-11 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-full bg-foreground/[0.07] px-4 font-semibold text-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.11] focus-visible:ring-[3px] focus-visible:ring-ring/50',
+            // Out of reach while selecting, so a tap meant to select never bounces it.
+            selecting && 'invisible',
+          )}
         >
           <Check className="size-4" strokeWidth={2.5} aria-hidden />
           <span aria-hidden>Bounce</span>
         </motion.button>
       </div>
+      {/* Catch's and Throw's mark of a selected card: a border in the text's color, and a check. */}
+      <motion.span
+        aria-hidden
+        className="-inset-px pointer-events-none absolute rounded-2xl border-2 border-foreground"
+        initial={false}
+        animate={{ opacity: selected ? 1 : 0 }}
+        transition={{ duration: 0.15 }}
+      />
+      {onSelect && (
+        <SelectCheck
+          name={tracker.name}
+          selected={selecting ? selected : undefined}
+          onSelect={(range) => onSelect(tracker.id, range)}
+        />
+      )}
     </article>
   );
 }, sameCard);
@@ -195,13 +260,18 @@ function CardMenu({
   onLogPast,
   onOpen,
   onDelete,
-}: Pick<CatalogCardProps, 'tracker' | 'onLogPast' | 'onOpen' | 'onDelete'>) {
+  selecting,
+}: Pick<CatalogCardProps, 'tracker' | 'onLogPast' | 'onOpen' | 'onDelete' | 'selecting'>) {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <IconButton
+          {...{ [OWN_PRESS]: '' }}
           label={`More for ${tracker.name}`}
-          className="-mt-1.5 -mr-1.5 size-11 shrink-0 text-muted-foreground"
+          className={cn(
+            '-mt-1.5 -mr-1.5 size-11 shrink-0 text-muted-foreground',
+            selecting && 'invisible',
+          )}
         >
           <Ellipsis />
         </IconButton>
@@ -246,6 +316,9 @@ function sameCard(a: CatalogCardProps, b: CatalogCardProps) {
     a.onBounce === b.onBounce &&
     a.onOpen === b.onOpen &&
     a.onLogPast === b.onLogPast &&
-    a.onDelete === b.onDelete
+    a.onDelete === b.onDelete &&
+    a.selecting === b.selecting &&
+    a.selected === b.selected &&
+    a.onSelect === b.onSelect
   );
 }

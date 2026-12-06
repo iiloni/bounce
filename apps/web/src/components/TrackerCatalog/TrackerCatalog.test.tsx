@@ -1,6 +1,8 @@
 import type { Completion, Home, Tag, Tracker } from '@bounce/shared';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import type { HeaderSelection } from '@/components/PageHeader/PageHeader';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { catalogViewKey } from '@/lib/catalog';
 import { filterPanel, filterPanelOpen } from '@/lib/filterPanel';
@@ -24,7 +26,15 @@ const data = vi.hoisted(() => ({
 const launch = vi.hoisted(() => ({ localRows: true, ready: vi.fn() }));
 const bounce = vi.hoisted(() => vi.fn());
 const outcome = vi.hoisted(() => ({ kind: 'satisfies' as string }));
-const trackers = vi.hoisted(() => ({ deleteTracker: vi.fn(), restoreTracker: vi.fn() }));
+const trackers = vi.hoisted(() => ({
+  deleteTracker: vi.fn(),
+  restoreTracker: vi.fn(),
+  deleteTrackers: vi.fn((ids: string[]) => ids),
+  restoreTrackers: vi.fn((ids: string[]) => ids),
+  removeTrackers: vi.fn((ids: string[]) => ids),
+  editTrackers: vi.fn(() => ({ fields: [{ id: 'x', was: {} }], added: [], removed: [] })),
+  undoBulkEdit: vi.fn(() => true),
+}));
 const toast = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/collections', () => ({
@@ -100,17 +110,34 @@ beforeEach(() => {
   launch.ready.mockClear();
   bounce.mockReset();
   toast.mockClear();
-  trackers.deleteTracker.mockClear();
-  trackers.restoreTracker.mockClear();
+  for (const mock of Object.values(trackers)) mock.mockClear();
   outcome.kind = 'satisfies';
   closeDetail();
   updateSyncStatus({ offline: false, signedOut: false, incompatibility: null });
 });
 
+/** Stands in for the page header, which shows the selection's count and actions. */
+const frame = (content: ReactNode, selection: HeaderSelection | null) => (
+  <>
+    {selection && (
+      <section aria-label="Selection">
+        <button type="button" onClick={selection.onClose}>
+          Clear selection
+        </button>
+        <p>
+          {selection.count} selected, {selection.hidden} hidden
+        </p>
+        {selection.actions}
+      </section>
+    )}
+    {content}
+  </>
+);
+const catalog = (onSelectTracker = vi.fn()) => (
+  <TrackerCatalog onSelectTracker={onSelectTracker} frame={frame} />
+);
 const show = (onSelectTracker = vi.fn()) => {
-  const view = render(<TrackerCatalog onSelectTracker={onSelectTracker} />, {
-    wrapper: TooltipProvider,
-  });
+  const view = render(catalog(onSelectTracker), { wrapper: TooltipProvider });
   return { ...view, onSelectTracker };
 };
 const groups = () =>
@@ -137,7 +164,7 @@ it('groups by the primary tag’s root by default, each tracker once, deleted on
   expect(deleted).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(deleted);
   fireEvent.click(screen.getByRole('button', { name: 'Restore Gutters' }));
-  expect(trackers.restoreTracker).toHaveBeenCalledWith(gutters.id);
+  expect(trackers.restoreTrackers).toHaveBeenCalledWith([gutters.id]);
 });
 
 it('searches by name, and says so with a way back when nothing matches', () => {
@@ -329,4 +356,109 @@ it('says it is loading until the first sync, and holds the launch screen until r
   launch.localRows = false;
   rerender(<TrackerCatalog onSelectTracker={vi.fn()} />);
   expect(launch.ready).toHaveBeenLastCalledWith(false);
+});
+
+const card = (name: string) => screen.getByRole('article', { name });
+const startWith = (name: string) =>
+  fireEvent.click(screen.getByRole('button', { name: `Select ${name}` }));
+const selected = () =>
+  screen
+    .queryAllByRole('article')
+    .filter((each) => each.hasAttribute('data-selected'))
+    .map((each) => each.getAttribute('aria-label'));
+const header = () => screen.getByRole('region', { name: 'Selection' });
+const toolbar = () => screen.getByRole('toolbar', { name: 'Selected trackers' });
+
+it('starts selecting from a card’s check, then a tap selects rather than opens, until cleared', () => {
+  const { onSelectTracker } = show();
+  expect(screen.queryByRole('toolbar')).toBeNull();
+  startWith('Rent');
+  expect(selected()).toEqual(['Rent']);
+  expect(header()).toHaveTextContent('1 selected, 0 hidden');
+  // While selecting, the checks step aside and the name says whether it is selected.
+  expect(screen.queryByRole('button', { name: 'Select Tyres' })).toBeNull();
+  expect(within(card('Rent')).getByRole('button', { name: 'Rent' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  // The phone's search stays.
+  expect(screen.getByRole('searchbox')).toBeInTheDocument();
+  fireEvent.click(card('Tyres'));
+  fireEvent.click(within(card('Bed sheets')).getByRole('button', { name: 'Bed sheets' }));
+  expect(onSelectTracker).not.toHaveBeenCalled();
+  expect(selected()).toEqual(['Tyres', 'Bed sheets', 'Rent']);
+  fireEvent.click(card('Tyres'));
+  expect(selected()).toEqual(['Bed sheets', 'Rent']);
+  fireEvent.click(within(header()).getByRole('button', { name: 'Clear selection' }));
+  expect(selected()).toEqual([]);
+  fireEvent.click(card('Tyres'));
+  expect(onSelectTracker).toHaveBeenCalledWith(tyres.id);
+});
+
+it('selects with Ctrl, a range with Shift in the order shown, and all with Ctrl+A', () => {
+  show();
+  fireEvent.click(card('Tyres'), { ctrlKey: true });
+  fireEvent.click(card('Bed sheets'), { shiftKey: true });
+  expect(selected()).toEqual(['Tyres', 'Cartridge', 'Bed sheets']);
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(selected()).toEqual([]);
+  fireEvent.keyDown(window, { key: 'a', ctrlKey: true });
+  expect(selected()).toEqual(['Tyres', 'Cartridge', 'Bed sheets', 'Rent']);
+  expect(within(toolbar()).queryByRole('button', { name: 'Select all' })).toBeNull();
+});
+
+it('counts what a search hides, and lets go of a tracker once it is deleted', () => {
+  const { rerender } = show();
+  startWith('Rent');
+  fireEvent.click(card('Tyres'));
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search trackers' }), {
+    target: { value: 'tyr' },
+  });
+  expect(header()).toHaveTextContent('2 selected, 1 hidden');
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search trackers' }), {
+    target: { value: '' },
+  });
+  data.trackers = [
+    sheets,
+    cartridge,
+    gutters,
+    rent,
+    { ...tyres, deletedAt: '2026-12-01T00:00:00.000Z' },
+  ];
+  rerender(catalog());
+  expect(header()).toHaveTextContent('1 selected, 0 hidden');
+  fireEvent.click(within(toolbar()).getByRole('button', { name: 'Select all' }));
+  expect(selected()).toEqual(['Cartridge', 'Bed sheets', 'Rent']);
+});
+
+it('deletes the selection at once with Undo, and lets it go', () => {
+  show();
+  startWith('Rent');
+  fireEvent.click(card('Tyres'));
+  fireEvent.click(within(toolbar()).getByRole('button', { name: 'Delete' }));
+  expect(trackers.deleteTrackers).toHaveBeenCalledWith([rent.id, tyres.id]);
+  expect(toast).toHaveBeenCalledWith('2 trackers deleted.', expect.anything());
+  expect(screen.queryByRole('toolbar')).toBeNull();
+  toast.mock.calls[0]?.[1].action.onClick();
+  expect(trackers.restoreTrackers).toHaveBeenCalledWith([rent.id, tyres.id]);
+});
+
+it('sets the priority of the selection in one edit, with Undo', () => {
+  show();
+  startWith('Rent');
+  fireEvent.click(card('Cartridge'));
+  fireEvent.click(within(toolbar()).getByRole('button', { name: 'Priority & timing' }));
+  const sheet = screen.getByRole('dialog', { name: 'Priority & timing of 2 trackers' });
+  // Cartridge is high, Rent normal.
+  expect(within(sheet).getByRole('radio', { name: 'Keep each priority' })).toBeChecked();
+  const apply = within(sheet).getByRole('button', { name: 'Apply to 2 trackers' });
+  expect(apply).toBeDisabled();
+  fireEvent.click(within(sheet).getByRole('radio', { name: 'Low' }));
+  fireEvent.click(apply);
+  expect(trackers.editTrackers).toHaveBeenCalledWith([rent.id, cartridge.id], {
+    changes: { priority: 'low' },
+  });
+  expect(toast).toHaveBeenCalledWith('Updated 1 tracker.', expect.anything());
+  toast.mock.calls[0]?.[1].action.onClick();
+  expect(trackers.undoBulkEdit).toHaveBeenCalled();
 });

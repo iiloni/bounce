@@ -14,12 +14,15 @@ export function TagPicker({
   tags,
   primaryTagId,
   secondaryTagIds,
+  mixedTagIds,
   onChange,
   onNewTag,
 }: {
   tags: readonly Tag[];
   primaryTagId: string | null;
   secondaryTagIds: readonly string[];
+  /** Tags some of several trackers have and others do not, shown as neither checked nor not. */
+  mixedTagIds?: readonly string[];
   onChange: (id: string, present: boolean) => void;
   /** Offers a new top-level tag beside the search, to add at once. */
   onNewTag?: () => void;
@@ -66,6 +69,9 @@ export function TagPicker({
                   aria-label={label}
                   aria-describedby={tag.id === primaryTagId ? marker : undefined}
                   checked={secondaryTagIds.includes(tag.id)}
+                  ref={(input) => {
+                    if (input) input.indeterminate = mixedTagIds?.includes(tag.id) ?? false;
+                  }}
                   onChange={(event) => {
                     haptics.toggle();
                     onChange(tag.id, event.target.checked);
