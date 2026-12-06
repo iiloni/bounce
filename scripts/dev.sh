@@ -47,37 +47,54 @@ confirm() {
 }
 
 # Keep operations on one stack serial (e2e recreates its app), then claim a
-# host slot. Keep the descriptors open until the command finishes. Never
-# unlink lock files: a waiter could still be locking the original inode.
+# host slot. The slots are shared with Catch and Throw, and a queue lock admits
+# waiters from every repo in the order they arrived. Keep the stack and slot
+# descriptors open until the command finishes. Never unlink lock files: a
+# waiter could still be locking the original inode.
 wait_for_turn() {
     if ! command -v flock >/dev/null; then
         echo "flock not found; running $1 without waiting for other worktrees." >&2
         return
     fi
-    local slots=${BOUNCE_TEST_SLOTS-} common checkout lock slot status
-    if [[ -z ${BOUNCE_TEST_SLOTS+x} ]]; then
-        slots=$(node -p 'const os = require("node:os"); os.cpus().length >= 12 && os.totalmem() >= 24 * 1024 ** 3 ? 2 : 1' 2>/dev/null) || slots=1
+    local slots setting turn_dir checkout lock slot status
+    if [[ -n ${BOUNCE_TEST_SLOTS+x} ]]; then
+        slots=$BOUNCE_TEST_SLOTS setting=BOUNCE_TEST_SLOTS
+    elif [[ -n ${DEV_TEST_SLOTS+x} ]]; then
+        slots=$DEV_TEST_SLOTS setting=DEV_TEST_SLOTS
+    else
+        setting="The detected test slot count"
+        slots=$(node -p 'const os = require("node:os"); os.cpus().length >= 12 && os.totalmem() >= 24 * 1024 ** 3 ? Math.min(4, Math.floor(os.cpus().length / 4)) : 1' 2>/dev/null) || slots=1
     fi
     if [[ ! $slots =~ ^[1-9][0-9]*$ ]] || ! [ "$slots" -gt 0 ] 2>/dev/null; then
-        echo "BOUNCE_TEST_SLOTS must be a positive integer." >&2
+        echo "$setting must be a positive integer, not '$slots'." >&2
         return 2
     fi
 
+    turn_dir=${DEV_TURN_DIR:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/dev-turn-slots-$(id -u)}
+    mkdir -p -m 700 "$turn_dir"
     checkout=$(git -C "$repo_root" rev-parse --absolute-git-dir)
-    common=$(git -C "$repo_root" rev-parse --path-format=absolute --git-common-dir)
     exec 8>>"$checkout/bounce-turn.lock"
     if ! flock -n 8; then
         echo "Waiting for another run in $repo_root."
         flock 8
     fi
 
+    # Only the queue lock's holder scans the slots, so a freed slot goes to the
+    # run at the head of the line rather than whichever poller wakes first.
+    exec 7>>"$turn_dir/queue.lock"
+    if ! flock -n 7; then
+        echo "Waiting in line for a host test slot."
+        flock 7
+    fi
+
     local announced=false holders=()
     while :; do
         for ((slot=1; slot<=slots; slot++)); do
-            lock="$common/bounce-turn-slot-$slot.lock"
+            lock="$turn_dir/slot-$slot.lock"
             exec 9>>"$lock"
             if flock -n 9; then
                 echo "$1 in $repo_root since $(date +%H:%M)" >"$lock"
+                exec 7>&-
                 return 0
             else
                 status=$?
@@ -89,7 +106,7 @@ wait_for_turn() {
             fi
         done
         if ! $announced; then
-            echo "Waiting for a free Bounce test slot. Active runs:"
+            echo "Waiting for a free host test slot. Active runs:"
             printf '%s\n' "${holders[@]}"
             announced=true
         fi
@@ -335,8 +352,9 @@ Usage: ./scripts/dev.sh <command>
   reset [-y]          Delete this worktree's volumes and start fresh
   destroy [-y]        Stop the stack and host processes, delete volumes and built images
 
-check, test, build, production-smoke and e2e share one slot across worktrees, or two
-on hosts with at least 12 logical CPUs and 24 GiB RAM. Set BOUNCE_TEST_SLOTS to override.
+check, test, build, production-smoke and e2e wait in one first-come queue for a host
+test slot, shared with Catch and Throw: one slot, or up to four on hosts with at least
+12 logical CPUs and 24 GiB RAM. Set BOUNCE_TEST_SLOTS or DEV_TEST_SLOTS to override.
 USAGE
         ;;
     *)

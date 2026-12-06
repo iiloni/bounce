@@ -4,20 +4,25 @@ Every checkout runs its own Docker Compose stack: the app container (API + Vite 
 reload), Postgres and Electric, each with its own volumes. Project names and host ports are
 generated per checkout, so several agents can work and run migrations without touching each
 other's data. With `flock` installed, each worktree runs one `check`, `test`, `build`,
-`production-smoke` or `e2e` at a time. These commands share a pool of numbered locks in
-the Git common directory. Hosts with at least 12 logical CPUs and 24 GiB of
-OS-reported RAM get two slots across all five commands. Smaller hosts and failed
-resource detection use one. A run waiting for a host slot lists the occupied slots and
-retries until one opens. Exiting releases the locks. Without `flock`, these commands
-run immediately in every checkout.
-Set `BOUNCE_TEST_SLOTS` to a positive integer in each worktree's shell to change the
-shared limit. Use the same value across worktrees. The pool is Bounce's own: Catch and Throw
-keep theirs, so runs of different apps do not wait for each other.
+`production-smoke` or `e2e` at a time, and those runs take turns for a host test slot.
+The slots are shared with Catch and Throw: every repo's runs wait in one queue, in
+`$DEV_TURN_DIR` (by default `dev-turn-slots-<uid>` under `$XDG_RUNTIME_DIR`, else
+`$TMPDIR` or `/tmp`). A queue lock admits waiters in the order they arrived, so a run is
+never overtaken by one that started later, whichever repo it belongs to. A run waiting
+for a slot lists the occupied slots, and exiting releases them. Without `flock`, these
+commands run immediately in every checkout.
+
+Hosts with at least 12 logical CPUs and 24 GiB of OS-reported RAM get one slot per
+four CPUs, up to four. Smaller hosts and failed resource detection use one. Set
+`DEV_TEST_SLOTS` to a positive integer to change the limit for every repo, or
+`BOUNCE_TEST_SLOTS` to change it for Bounce's runs alone; `BOUNCE_TEST_SLOTS` wins over
+`DEV_TEST_SLOTS`, which wins over detection. Each run counts the slots it may use, so keep
+the value the same in every shell that shares the queue.
 
 Only the app is published to the host, on one port per worktree, from 16080 to 20000. Throw
-uses 20080 to 24000 and Catch 24080 to 28000. Project names start with `bounce_`, and locks,
-volumes and the download cache carry Bounce's name, so stacks of all three apps run side by
-side on one machine. Postgres and Electric stay
+uses 20080 to 24000 and Catch 24080 to 28000. Project names start with `bounce_`, and the
+per-worktree lock, volumes and the download cache carry Bounce's name, so stacks of all three
+apps run side by side on one machine; only the test slots above are shared. Postgres and Electric stay
 on the stack's private network. The pnpm download cache (`bounce-pnpm-store`) is the only
 volume shared between worktrees.
 Each worktree also keeps its own pnpm metadata cache, so repeated `up` runs can reuse
@@ -95,7 +100,7 @@ in their own volumes and never mix with the host's.
 
 Local Playwright runs use four workers at the same CPU and memory thresholds and two
 otherwise. Set `E2E_WORKERS` to a positive integer for a local default, or pass
-`--workers=N` for one run. Two full slots can run up to eight workers in total.
+`--workers=N` for one run. Four full slots can run up to sixteen workers in total.
 `pnpm e2e` uses the same pool as `./scripts/dev.sh e2e`. Running `playwright test`
 or the container's `pnpm check` directly bypasses it.
 Each run recreates the app container and waits for it to be healthy, clearing Vite's HMR
