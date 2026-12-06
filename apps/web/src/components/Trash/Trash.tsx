@@ -7,12 +7,11 @@ import { IconButton } from '@/components/IconButton/IconButton';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { Button } from '@/components/ui/button';
 import { haptics } from '@/lib/haptics';
-import { closeDetail, detailPane } from '@/lib/splitView';
 import { deleteTrackers, removeTrackers, restoreTrackers } from '@/lib/trackers';
+import { closeTracker, openTrackerId } from '@/lib/trackerView';
 import { cn } from '@/lib/utils';
 
 /** Where a tracker's detail is, which `openTrackerDetail` names after it. */
-const DETAIL_PREFIX = 'tracker:';
 
 /** The words a removal for good is confirmed with: what goes with them, and that it is final. */
 export function removeText(count: number) {
@@ -71,9 +70,8 @@ export function Trash({
     setChosen(new Set());
     if (removed.length === 0) return;
     haptics.warning();
-    const key = detailPane.get()?.key;
-    if (key?.startsWith(DETAIL_PREFIX) && removed.includes(key.slice(DETAIL_PREFIX.length)))
-      closeDetail();
+    const open = openTrackerId.get();
+    if (open !== null && removed.includes(open)) closeTracker();
     const only = removed.length === 1 ? removing.find(({ id }) => id === removed[0]) : undefined;
     toast(only ? `${only.name} removed for good.` : `${plural(removed.length)} removed for good.`, {
       id: 'bulk-remove',
