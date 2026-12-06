@@ -12,7 +12,7 @@ import type { TrackerSection } from '@/components/TrackerForm/TrackerSectionForm
 import { TrackerNotes } from '@/components/TrackerNotes/TrackerNotes';
 import { TrackerReminders } from '@/components/TrackerReminders/TrackerReminders';
 import { useBackHandler } from '@/lib/backButton';
-import { useCompletions, useTrackers } from '@/lib/collections';
+import { useCompletions, useHome, useTrackers } from '@/lib/collections';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import type { DetailLayout } from '@/lib/splitView';
@@ -110,6 +110,10 @@ function TrackerSurface({
 }) {
   const { trackers, isLoading } = useTrackers();
   const tracker = trackers.find(({ id }) => id === trackerId);
+  // What it shows and does is in the home's zone, and Bounce writes to the home, as on Pulse: on
+  // a fresh load the tracker can arrive before its home does.
+  const { home } = useHome();
+  const ready = home ? tracker : undefined;
   const isPresent = useIsPresent();
   const active = isPresent && open;
   const reduced = useReducedMotion();
@@ -175,15 +179,15 @@ function TrackerSurface({
   const color =
     tracker?.primaryTagId != null ? (tagPath(tags, tracker.primaryTagId)[0]?.color ?? null) : null;
   const edges = useScrollEdges();
-  const body = tracker && (
+  const body = ready && (
     <TrackerBody
-      tracker={tracker}
+      tracker={ready}
       editing={panel?.kind === 'section' ? panel.section : null}
       onPanel={setPanel}
     />
   );
-  const dock = tracker && active && (
-    <TrackerDock tracker={tracker} placement={placement} panel={panel} onPanel={setPanel} />
+  const dock = ready && active && (
+    <TrackerDock tracker={ready} placement={placement} panel={panel} onPanel={setPanel} />
   );
 
   if (pane) {

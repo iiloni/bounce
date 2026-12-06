@@ -64,7 +64,8 @@ the name, changed where it stands (`TrackerTitle`), the status and due-line mete
 details (`TrackerFacts`) on cards, with Due and Last done as far off as they are (`relativeDate`),
 whose schedule, duration and energy, and Timing & Severity each open their fields in a panel of the
 dock (`TrackerSectionForm`, the new tracker form's fields; `/trackers/<id>/edit` redirects to the
-view). Its own dock (`TrackerDock`, Catch's note toolbar), at the foot of the pane, or in
+view), each with Close in its corner; Timing & Severity explains its fields behind a help toggle
+(`TimingHelp`). The view waits for the home, as Pulse does, since Bounce writes to it. Its own dock (`TrackerDock`, Catch's note toolbar), at the foot of the pane, or in
 place of the phone's while it covers the screen, has Tags, Reminders and Log past date, each growing a panel upward out of the dock, and Bounce
 where the main dock keeps New tracker; a deleted tracker's dock only
 restores it. What it does offers Undo in a toast. Its notes (`TrackerNotes`) are drawn by `DescriptionPreview`, with Add notes when there are none, and

@@ -67,6 +67,10 @@ schedule, duration and energy, and Timing & Severity each open their fields in a
 with Save and Cancel, from the same fields as the new tracker form (`TrackerSectionForm`), so
 `/trackers/<id>/edit` only redirects to the view. They first opened inline among the details,
 which pushed everything below and was too long to read there; in the dock the details never move.
+Each panel keeps Close in its corner while it scrolls. Timing & Severity's fields are bare, with
+what each means in an explainer that a help toggle shows in their place (`TimingHelp`), here and in
+the new tracker form: their sentences under every field made the panel too long to take in. A custom
+number is a stepper as wide as the choices above it (`NumberStepper`).
 Its actions are on a dock of its own (`TrackerDock`), Catch's note toolbar: Tags, Reminders and Log
 past date on one glass bar, each growing a panel upward out of the dock rather than a sheet over the
 view, and Bounce where the main dock keeps New tracker. A panel follows the height of what it
