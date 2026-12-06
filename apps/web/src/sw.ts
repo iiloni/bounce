@@ -6,6 +6,7 @@ import {
   precacheAndRoute,
 } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
+import { notificationPath, openTrackerMessage } from './lib/notificationLink';
 
 declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: { url: string; revision: string | null }[];
@@ -91,9 +92,11 @@ async function windowShowing(windows: WindowClient[], userId: string) {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const userId: unknown = event.notification.data?.userId;
+  const linked: unknown = event.notification.data?.trackerId;
+  const trackerId = typeof linked === 'string' ? linked : null;
   // The service worker does not know the device's account numbers; a page that loads with
-  // `account` opens as that account, at its own `/u/<n>`.
-  const path = typeof userId === 'string' ? `/?account=${encodeURIComponent(userId)}` : '/';
+  // `account` opens as that account, at its own `/u/<n>`, and with `tracker` on its detail.
+  const path = notificationPath(typeof userId === 'string' ? userId : null, trackerId);
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
@@ -108,6 +111,8 @@ self.addEventListener('notificationclick', (event) => {
       }
       const showing = await windowShowing(inside, userId).catch(() => null);
       if (showing) {
+        // It opens the tracker where it is, keeping the page it shows behind the detail.
+        if (trackerId !== null) showing.postMessage(openTrackerMessage(trackerId));
         await showing.focus();
         return;
       }

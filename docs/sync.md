@@ -41,7 +41,9 @@ at a time, in the order they were made:
 | The change was applied already | Takes `{ txid: null }` for an answer. |
 
 A change leaves the outbox when the server has it. Its optimistic row stays until Electric
-streams the transaction the server named.
+streams the transaction the server named, and the changes after it wait meanwhile. So the stream
+also says when the server cannot be reached: a shape request that gets no answer, or one that is
+not Electric's, shows the device offline until the stream or a write gets through again.
 
 **Tabs.** One tab per account keeps the outbox (`lib/outboxLeader.ts`), and the next in line
 takes it over when that one closes, and reads what was left in it before it sends anything new.
@@ -59,9 +61,9 @@ it is `localhost`; the native driver does not use them.
 
 **Accounts.** A page belongs to one account. Its database, its outbox and its lock are named
 after the user id, and its requests carry that account's token and no cookie. Signing out marks
-the account as leaving, so nothing is written for it any more, then deletes its data
-(`lib/localData.ts`). A sign-out that was cut short is finished before the next page opens
-anything.
+the account as leaving, so nothing is written for it any more and no tab saves its session again
+from an answer that arrives meanwhile, then deletes its data (`lib/localData.ts`). A sign-out
+that was cut short is finished before the next page opens anything.
 
 Known limits:
 
@@ -123,7 +125,9 @@ Import `lib/collections` only from components the router loads lazily, never fro
 ## Test it
 
 - `e2e/sync*.spec.ts` and `trackers.spec.ts` drive the development stack. It has no service worker,
-  so they cut off `/api` and leave the app's files reachable.
+  so they cut off `/api` and leave the app's files reachable. `disconnect` keeps its route once
+  it reconnects: removing a route turns Chromium's request interception off, which strands the
+  requests of a page that is loading.
 - `./scripts/dev.sh production-smoke` also runs `scripts/production-offline.mjs` against the
   production image: opening offline, queueing, a lost answer, an update and the content security
   policy, over HTTP/2 with a certificate made by `openssl`. Add `E2E_FIREFOX=1` to run it in

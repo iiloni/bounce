@@ -129,8 +129,7 @@ describe('client compatibility transport', () => {
     const { FetchError } = await import('@electric-sql/client');
     fetcher.mockResolvedValueOnce(json(compatible)).mockResolvedValueOnce(answer());
     const { compatibleShapeFetch } = await import('./compatibility');
-    const { getSyncStatus, updateSyncStatus } = await import('./syncStatus');
-    updateSyncStatus({ offline: true });
+    const { getSyncStatus } = await import('./syncStatus');
     const error = await compatibleShapeFetch(shape).then(
       () => null,
       (reason: unknown) => reason,
@@ -138,7 +137,36 @@ describe('client compatibility transport', () => {
     expect(error).toBeInstanceOf(Error);
     // Which it takes for final.
     expect(error).not.toBeInstanceOf(FetchError);
+    // The server is not answering.
     expect(getSyncStatus().offline).toBe(true);
+  });
+
+  it('is offline while a shape gets no answer, until rows arrive again', async () => {
+    fetcher
+      .mockResolvedValueOnce(json(compatible))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(rows());
+    const { compatibleShapeFetch } = await import('./compatibility');
+    const { getSyncStatus } = await import('./syncStatus');
+    // With nothing pending, or with a write that waits for this stream before the rest are sent.
+    await expect(compatibleShapeFetch(shape)).rejects.toThrow('Failed to fetch');
+    expect(getSyncStatus().offline).toBe(true);
+    await compatibleShapeFetch(shape);
+    expect(getSyncStatus().offline).toBe(false);
+  });
+
+  it('is not offline over a shape request that Electric called off', async () => {
+    const controller = new AbortController();
+    fetcher.mockResolvedValueOnce(json(compatible)).mockImplementationOnce(async () => {
+      controller.abort();
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    });
+    const { compatibleShapeFetch } = await import('./compatibility');
+    const { getSyncStatus } = await import('./syncStatus');
+    await expect(compatibleShapeFetch(shape, { signal: controller.signal })).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(getSyncStatus().offline).toBe(false);
   });
 
   it.each([409, 429, 500, 503])('leaves a %s to Electric', async (status) => {
