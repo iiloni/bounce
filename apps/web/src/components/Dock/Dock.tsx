@@ -131,7 +131,7 @@ export function Dock() {
       data-dock=""
       data-scroll-hidden={scrollHidden}
       style={{ y: dockY }}
-      className="pointer-events-none fixed inset-x-0 bottom-[var(--dock-bottom)] z-40 flex justify-center overflow-x-clip pr-[calc(var(--detail-pane,0px)+max(0.75rem,var(--safe-right)))] pl-[max(0.75rem,var(--safe-left))]"
+      className="pointer-events-none fixed inset-x-0 bottom-[var(--dock-bottom)] z-[var(--dock-z,40)] flex justify-center overflow-x-clip pr-[calc(var(--detail-pane,0px)+max(0.75rem,var(--safe-right)))] pl-[max(0.75rem,var(--safe-left))]"
     >
       <motion.div
         ref={pickerRoot}
@@ -154,7 +154,7 @@ export function Dock() {
         <div className="relative isolate min-h-[var(--dock-height)] min-w-0 flex-1 rounded-[var(--dock-radius)] border border-transparent">
           <span
             aria-hidden
-            className="glass pointer-events-none absolute -inset-px rounded-[inherit]"
+            className="glass dock-fade pointer-events-none absolute -inset-px rounded-[inherit]"
           />
           <AnimatePresence initial={false}>
             {inSettings ? (
@@ -361,7 +361,7 @@ function Tabs({
       ref={ref}
       aria-label="Main"
       className={cn(
-        'absolute inset-0 grid touch-none select-none p-1 [-webkit-touch-callout:none]',
+        'dock-fade absolute inset-0 grid touch-none select-none p-1 [-webkit-touch-callout:none]',
         vertical ? 'grid-rows-3' : 'grid-cols-3',
       )}
       onPointerDown={onPointerDown}
@@ -495,39 +495,44 @@ function DockActionButton({
           vertical ? 'size-[var(--side-dock-width)]' : 'size-[var(--dock-height)]',
         )}
       >
-        <span aria-hidden className="glass absolute inset-0 rounded-[var(--dock-radius)]" />
-        <motion.span
+        <span
           aria-hidden
-          className="absolute inset-0 rounded-[var(--dock-radius)] bg-brand shadow-[0_8px_24px_-6px_var(--glass-shadow),inset_0_1px_0_rgb(255_255_255/0.25)]"
-          initial={false}
-          animate={{ opacity: back ? 0 : 1 }}
-          transition={springs.smooth}
+          className="glass dock-fade absolute inset-0 rounded-[var(--dock-radius)]"
         />
-        <AnimatePresence initial={false} mode="popLayout">
-          {back ? (
-            <motion.span
-              key="back"
-              className="relative text-foreground"
-              initial={{ scale: 0.4, opacity: 0, x: 8 }}
-              animate={{ scale: 1, opacity: 1, x: 0 }}
-              exit={{ scale: 0.4, opacity: 0 }}
-              transition={springs.bouncy}
-            >
-              <ChevronLeft className="size-7" strokeWidth={2.25} aria-hidden />
-            </motion.span>
-          ) : (
-            <motion.span
-              key="plus"
-              className="relative text-brand-foreground"
-              initial={{ scale: 0.4, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.4, opacity: 0 }}
-              transition={springs.bouncy}
-            >
-              <Plus className="size-7" strokeWidth={2.25} aria-hidden />
-            </motion.span>
-          )}
-        </AnimatePresence>
+        <span className="dock-fade absolute inset-0 flex items-center justify-center rounded-[inherit]">
+          <motion.span
+            aria-hidden
+            className="absolute inset-0 rounded-[var(--dock-radius)] bg-brand shadow-[0_8px_24px_-6px_var(--glass-shadow),inset_0_1px_0_rgb(255_255_255/0.25)]"
+            initial={false}
+            animate={{ opacity: back ? 0 : 1 }}
+            transition={springs.smooth}
+          />
+          <AnimatePresence initial={false} mode="popLayout">
+            {back ? (
+              <motion.span
+                key="back"
+                className="relative text-foreground"
+                initial={{ scale: 0.4, opacity: 0, x: 8 }}
+                animate={{ scale: 1, opacity: 1, x: 0 }}
+                exit={{ scale: 0.4, opacity: 0 }}
+                transition={springs.bouncy}
+              >
+                <ChevronLeft className="size-7" strokeWidth={2.25} aria-hidden />
+              </motion.span>
+            ) : (
+              <motion.span
+                key="plus"
+                className="relative text-brand-foreground"
+                initial={{ scale: 0.4, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.4, opacity: 0 }}
+                transition={springs.bouncy}
+              >
+                <Plus className="size-7" strokeWidth={2.25} aria-hidden />
+              </motion.span>
+            )}
+          </AnimatePresence>
+        </span>
       </motion.button>
     </motion.div>
   );

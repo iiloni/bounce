@@ -27,6 +27,16 @@ export function morphOpacity(progress: number) {
   };
 }
 
+/**
+ * How much of the view's dock shows as the view opens. It comes in under the main dock, which
+ * stays above the growing view, before that one goes: the dock's place is never left to a
+ * half-faded glass.
+ */
+export const viewDockFade = (progress: number) => clamp(progress / 0.15);
+
+/** How much of the main dock shows over the view's as the view opens, and as it closes. */
+export const mainDockFade = (progress: number) => 1 - clamp((progress - 0.15) / 0.25);
+
 export function rectOf(element: Element): Rect {
   const box = element.getBoundingClientRect();
   const radius = Number.parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0;

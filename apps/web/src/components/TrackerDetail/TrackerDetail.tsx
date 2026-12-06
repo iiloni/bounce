@@ -3,6 +3,7 @@ import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { ChevronLeft, Trash2 } from 'lucide-react';
 import {
   AnimatePresence,
+  type MotionStyle,
   motion,
   useIsPresent,
   useMotionValue,
@@ -43,6 +44,7 @@ import {
   measureCard,
   morphOpacity,
   type Rect,
+  viewDockFade,
   viewProgress,
 } from '@/lib/trackerTransition';
 import {
@@ -390,11 +392,10 @@ function MorphFrame({
     tick.get();
     return card.current ? morphOpacity(progress.get()).content : 1;
   });
-  // The view's dock comes in as the main dock goes, after the card has mostly opened.
-  const dockOpacity = useTransform(() => {
+  // The view's dock comes in under the main dock, which stays over the view as it grows.
+  const dockFade = useTransform(() => {
     tick.get();
-    const shown = card.current ? progress.get() : fade.get();
-    return Math.min(1, Math.max(0, (shown - 0.5) / 0.5));
+    return viewDockFade(card.current ? progress.get() : fade.get());
   });
   useMotionValueEvent(progress, 'change', (value) => {
     if (card.current) viewProgress.set(value);
@@ -494,7 +495,8 @@ function MorphFrame({
             {children}
           </motion.div>
         </motion.div>
-        <motion.div style={{ opacity: dockOpacity }}>{dock}</motion.div>
+        {/* Fades through `dock-fade`, never by opacity here, which would stop its glass blurring. */}
+        <motion.div style={{ '--dock-fade': dockFade } as MotionStyle}>{dock}</motion.div>
       </div>
       {/* The card's face, over the surface and cut off at its edge with it, but outside the
         dialog: it is only the card's look in motion, not more of the view to read. */}

@@ -1,5 +1,5 @@
 import { Outlet } from '@tanstack/react-router';
-import { motion, useTransform } from 'motion/react';
+import { type MotionStyle, motion, useTransform } from 'motion/react';
 import { useEffect } from 'react';
 import { SignOutAccountHost } from '@/components/AccountSwitcher/SignOutAccountHost';
 import { Dock, SideDock } from '@/components/Dock/Dock';
@@ -10,7 +10,7 @@ import { WebUpdatePrompt } from '@/components/WebUpdatePrompt/WebUpdatePrompt';
 import { useDesktop } from '@/lib/media';
 import { pageBounceY, watchScrollBounce } from '@/lib/scrollBounce';
 import { useDetailLayout } from '@/lib/splitView';
-import { viewProgress } from '@/lib/trackerTransition';
+import { mainDockFade, viewProgress } from '@/lib/trackerTransition';
 import { openTrackerId } from '@/lib/trackerView';
 // Every signed-in page syncs and sends, whatever it shows. Not from the route's own file, which
 // the sign-in page loads too: this opens the account's data.
@@ -36,8 +36,13 @@ export function AppShell() {
   // Over the whole screen, rather than beside the page.
   const covered = trackerOpen && !layout.split;
   useEffect(watchScrollBounce, []);
-  const dockOpacity = useTransform(viewProgress, [0, 0.5], [1, 0]);
-  const dockVisibility = useTransform(() => (viewProgress.get() >= 0.5 ? 'hidden' : 'visible'));
+  const dockFade = useTransform(viewProgress, mainDockFade);
+  const dockVisibility = useTransform(() =>
+    mainDockFade(viewProgress.get()) === 0 ? 'hidden' : 'visible',
+  );
+  // Over the view while it grows or shrinks, as Catch's dock stays over a note: the view's own
+  // dock takes its place underneath, rather than the view covering it.
+  const dockZ = useTransform(() => (viewProgress.get() > 0 ? '45' : '40'));
   return (
     <>
       <a
@@ -79,8 +84,18 @@ export function AppShell() {
       {desktop ? (
         <SideDock />
       ) : (
-        // It gives way to the dock of a tracker opening over the screen as the tracker grows.
-        <motion.div style={{ opacity: dockOpacity, visibility: dockVisibility }} inert={covered}>
+        // It gives way to the dock of a tracker opening over the screen as the tracker grows. It
+        // fades through `dock-fade`, never by opacity here, which would stop its glass blurring.
+        <motion.div
+          style={
+            {
+              '--dock-fade': dockFade,
+              '--dock-z': dockZ,
+              visibility: dockVisibility,
+            } as MotionStyle
+          }
+          inert={covered}
+        >
           <Dock />
         </motion.div>
       )}

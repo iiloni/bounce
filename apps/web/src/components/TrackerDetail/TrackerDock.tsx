@@ -158,14 +158,10 @@ export function TrackerDock({
           : 'fixed bottom-[var(--dock-bottom)] pr-[max(0.75rem,var(--safe-right))] pl-[max(0.75rem,var(--safe-left))] md:pl-[calc(var(--dock-inline-space)+0.75rem)]',
       )}
     >
-      <motion.div
-        ref={root}
-        className="pointer-events-auto flex w-full max-w-md flex-col sm:max-w-lg"
-        // In the pane it comes with the pane, and stays put as one tracker gives way to another.
-        initial={placement === 'pane' ? false : { opacity: 0, y: reduced ? 0 : 24 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={reduced ? { duration: 0 } : { ...springs.smooth, bounce: 0 }}
-      >
+      {/* Nothing fades around its glass, which would stop the glass blurring: it comes with the
+          pane, and stays put as one tracker gives way to another; over a phone, its parts fade
+          themselves (`dock-fade`) as the view grows out from under the main dock. */}
+      <div ref={root} className="pointer-events-auto flex w-full max-w-md flex-col sm:max-w-lg">
         <AnimatePresence initial={false}>
           {shown && (
             <PanelFrame
@@ -202,14 +198,14 @@ export function TrackerDock({
         </AnimatePresence>
         <div className="flex items-end">
           {deleted ? (
-            <div className="glass flex min-w-0 flex-1 rounded-[var(--dock-radius)]">
+            <div className="glass dock-fade flex min-w-0 flex-1 rounded-[var(--dock-radius)]">
               <RestoreButton tracker={tracker} />
             </div>
           ) : (
             <div
               role="toolbar"
               aria-label="Tracker actions"
-              className="glass grid h-[var(--dock-height)] min-w-0 flex-1 shrink-0 auto-cols-fr grid-flow-col gap-1 rounded-[var(--dock-radius)] p-1"
+              className="glass dock-fade grid h-[var(--dock-height)] min-w-0 flex-1 shrink-0 auto-cols-fr grid-flow-col gap-1 rounded-[var(--dock-radius)] p-1"
             >
               {actions.map((action) => (
                 <DockAction
@@ -222,7 +218,7 @@ export function TrackerDock({
           )}
           {!deleted && <BounceButton tracker={tracker} onPanel={onPanel} />}
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 }
@@ -338,7 +334,7 @@ function BounceButton({
       }
       whileTap={{ scale: 0.88 }}
       transition={springs.snappy}
-      className="relative ml-3 flex h-[var(--dock-height)] shrink-0 items-center justify-center gap-1.5 rounded-[var(--dock-radius)] bg-brand px-5 font-semibold text-brand-foreground shadow-[0_8px_24px_-6px_var(--glass-shadow),inset_0_1px_0_rgb(255_255_255/0.25)] outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+      className="dock-fade relative ml-3 flex h-[var(--dock-height)] shrink-0 items-center justify-center gap-1.5 rounded-[var(--dock-radius)] bg-brand px-5 font-semibold text-brand-foreground shadow-[0_8px_24px_-6px_var(--glass-shadow),inset_0_1px_0_rgb(255_255_255/0.25)] outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
     >
       <Check className="size-6" strokeWidth={2.5} aria-hidden />
       <span>Bounce</span>
