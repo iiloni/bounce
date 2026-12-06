@@ -272,6 +272,72 @@ test('the desktop dock offers Search and filter on Trackers alone, without movin
   expect(await top()).toBe(resting);
 });
 
+test('the desktop panel slides in and out with the gallery laid out once, keeping a selection', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'A phone’s search floats above its dock.');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signUp(page);
+  await openTrackers(page);
+  await seedHome(page);
+  await expectStored(page, 'trackers', 4);
+  await tracker(page, 'Rent').click({ modifiers: ['ControlOrMeta'] });
+  const selected = page.getByRole('status', { name: /^1 selected/ });
+  await expect(selected).toBeVisible();
+  const card = page.getByRole('article').first();
+  const resting = await card.boundingBox();
+
+  // Every width the first card is drawn at (to the pixel, as a transform blurs it), and where,
+  // frame by frame, while `act` runs.
+  const frames = async (act: () => Promise<void>) => {
+    await page.evaluate(() => {
+      const w = window as unknown as { __frames: number[][]; __watch: boolean };
+      w.__frames = [];
+      w.__watch = true;
+      const tick = () => {
+        const box = document.querySelector('article')?.getBoundingClientRect();
+        if (box) w.__frames.push([Math.round(box.width), box.left]);
+        if (w.__watch) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    await act();
+    return page.evaluate(() => {
+      const w = window as unknown as { __frames: number[][]; __watch: boolean };
+      w.__watch = false;
+      return w.__frames;
+    });
+  };
+  const button = page.getByRole('button', { name: /^Search and filter/ });
+  const opening = await frames(async () => {
+    await button.click();
+    await expect(search(page)).toBeFocused();
+    // The narrow gutter at this width gives the panel room by moving the gallery aside.
+    await expect.poll(async () => (await card.boundingBox())?.x).toBeGreaterThan(resting?.x ?? 0);
+    await settled(card);
+  });
+  // The gallery takes its width beside the panel once, and moves there without a jump.
+  expect(new Set(opening.map(([width]) => width)).size).toBeLessThanOrEqual(2);
+  expect(opening[0]?.[1]).toBe(resting?.x);
+  // The selection and its header stay as they were.
+  await expect(selected).toBeVisible();
+  await expect(page.getByRole('toolbar', { name: 'Selected trackers' })).toBeVisible();
+
+  // Escape takes the panel away and focus back to the dock, and the selection outlives it.
+  const closing = await frames(async () => {
+    await search(page).press('Escape');
+    await expect(page.locator('#filter-panel')).toHaveCount(0);
+    await settled(card);
+  });
+  expect(new Set(closing.map(([width]) => width)).size).toBeLessThanOrEqual(2);
+  expect(await card.boundingBox()).toEqual(resting);
+  await expect(button).toBeFocused();
+  await expect(selected).toBeVisible();
+  await page.getByRole('button', { name: 'Clear selection' }).click();
+  await expect(selected).toBeHidden();
+});
+
 /** The distinct left edges of the cards of a group: one per column. */
 const columns = (page: Page) =>
   page
