@@ -161,7 +161,8 @@ export function TrackerDock({
       <motion.div
         ref={root}
         className="pointer-events-auto flex w-full max-w-md flex-col sm:max-w-lg"
-        initial={{ opacity: 0, y: reduced ? 0 : 24 }}
+        // In the pane it comes with the pane, and stays put as one tracker gives way to another.
+        initial={placement === 'pane' ? false : { opacity: 0, y: reduced ? 0 : 24 }}
         animate={{ opacity: 1, y: 0 }}
         transition={reduced ? { duration: 0 } : { ...springs.smooth, bounce: 0 }}
       >

@@ -2,6 +2,7 @@ import type { AnyRouter, ParsedLocation } from '@tanstack/react-router';
 import { z } from 'zod';
 import { TRACKER_PARAM } from './notificationLink';
 import { createStore } from './store';
+import { rememberOrigin } from './trackerTransition';
 
 /**
  * The open tracker lives in the address's `tracker` search parameter, over whatever page it was
@@ -85,6 +86,7 @@ export function openTracker(id: string) {
   }
   pushed = id;
   opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  rememberOrigin(id);
   openTrackerId.set(id);
   navigateTo(id, { replace: false, resetScroll: false });
 }

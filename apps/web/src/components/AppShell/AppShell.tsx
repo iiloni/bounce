@@ -1,5 +1,5 @@
 import { Outlet } from '@tanstack/react-router';
-import { motion } from 'motion/react';
+import { motion, useTransform } from 'motion/react';
 import { useEffect } from 'react';
 import { SignOutAccountHost } from '@/components/AccountSwitcher/SignOutAccountHost';
 import { Dock, SideDock } from '@/components/Dock/Dock';
@@ -10,6 +10,7 @@ import { WebUpdatePrompt } from '@/components/WebUpdatePrompt/WebUpdatePrompt';
 import { useDesktop } from '@/lib/media';
 import { pageBounceY, watchScrollBounce } from '@/lib/scrollBounce';
 import { useDetailLayout } from '@/lib/splitView';
+import { viewProgress } from '@/lib/trackerTransition';
 import { openTrackerId } from '@/lib/trackerView';
 // Every signed-in page syncs and sends, whatever it shows. Not from the route's own file, which
 // the sign-in page loads too: this opens the account's data.
@@ -35,6 +36,8 @@ export function AppShell() {
   // Over the whole screen, rather than beside the page.
   const covered = trackerOpen && !layout.split;
   useEffect(watchScrollBounce, []);
+  const dockOpacity = useTransform(viewProgress, [0, 0.5], [1, 0]);
+  const dockVisibility = useTransform(() => (viewProgress.get() >= 0.5 ? 'hidden' : 'visible'));
   return (
     <>
       <a
@@ -73,7 +76,14 @@ export function AppShell() {
       </div>
       {!desktop && <PageBottomBlur />}
       <TrackerDetailHost layout={layout} />
-      {desktop ? <SideDock /> : !covered && <Dock />}
+      {desktop ? (
+        <SideDock />
+      ) : (
+        // It gives way to the dock of a tracker opening over the screen as the tracker grows.
+        <motion.div style={{ opacity: dockOpacity, visibility: dockVisibility }} inert={covered}>
+          <Dock />
+        </motion.div>
+      )}
       <SignOutAccountHost />
       <WebUpdatePrompt />
     </>

@@ -91,7 +91,8 @@ export function DescriptionEditor({
     links: { isValidLink: (href) => safeHref(href) !== null },
     dictionary: { ...en, placeholders: { ...en.placeholders, default: placeholder } },
   });
-  // On a phone the detail is a modal sheet, and menus portalled outside it could not be touched.
+  // On a phone the tracker covers the screen as a dialog, and menus portalled outside it could
+  // not be touched.
   // The view waits a render for the element it is in, to know where to put them.
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const portalElements = useMemo(

@@ -138,10 +138,12 @@ it('gives a tracker the whole of a phone, whose own dock takes the main one’s 
   screenOf(412, 915);
   await open('/trackers');
   act(() => openTrackerId.set('tracker-1'));
-  expect(document.querySelector('[data-dock]')).not.toBeInTheDocument();
+  // The main dock gives way, fading as the tracker grows, and takes no input meanwhile.
+  const dock = document.querySelector('[data-dock]')?.parentElement;
+  expect(dock).toHaveAttribute('inert');
   expect(document.querySelector('[data-page-column]')).toHaveAttribute('inert');
   act(() => openTrackerId.set(null));
-  expect(document.querySelector('[data-dock]')).toBeInTheDocument();
+  expect(dock).not.toHaveAttribute('inert');
   expect(document.querySelector('[data-page-column]')).not.toHaveAttribute('inert');
 });
 

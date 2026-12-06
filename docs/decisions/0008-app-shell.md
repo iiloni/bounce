@@ -100,8 +100,12 @@ and the dock jump.
   `routes/_app/-pages`.
 - Pages must not put a transform or filter on an ancestor of their fixed header or the dock.
 - The split has no resize handle yet; Catch's `SplitHandle` is there to port when needed.
-- A tracker's view has no morph from its card yet, as Catch's note has; over a phone it fades and
-  rises in.
+- Over a phone a tracker's view morphs as Catch's note does (`lib/trackerTransition.ts`): it grows
+  out of the card it opened from, with a still copy of the card's face fading out over it, and
+  shrinks back into that card on close; without a card on screen it settles in or sinks away. The
+  card is found from the press or focus that opened it, so the cards need no hook for it. In the
+  pane it never morphs: the pane slides, and another tracker fades in over the one it replaces,
+  whose text fades out, with the dock left where it is.
 - The view lays out its details beside its notes and history by its own width (a container
   query), so a wide pane gets two columns and a phone one.
 - The desktop's dock fits three tabs and a button in about 300 px of height. Many more main pages

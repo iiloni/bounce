@@ -1,8 +1,25 @@
 import { type Completion, type Tracker, tagPath, trackerState } from '@bounce/shared';
 import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { ChevronLeft, Trash2 } from 'lucide-react';
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  AnimatePresence,
+  motion,
+  useIsPresent,
+  useMotionValue,
+  useMotionValueEvent,
+  usePresence,
+  useReducedMotion,
+  useTransform,
+} from 'motion/react';
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { toast } from 'sonner';
 import { CompletionHistory } from '@/components/CompletionHistory/CompletionHistory';
 import { DetailPane } from '@/components/DetailPane/DetailPane';
@@ -14,11 +31,20 @@ import { TrackerReminders } from '@/components/TrackerReminders/TrackerReminders
 import { useBackHandler } from '@/lib/backButton';
 import { useCompletions, useHome, useTrackers } from '@/lib/collections';
 import { haptics } from '@/lib/haptics';
-import { springs } from '@/lib/motion';
-import type { DetailLayout } from '@/lib/splitView';
+import { afterPaint, animateSteady, curves } from '@/lib/motion';
+import { type DetailLayout, useViewport } from '@/lib/splitView';
 import { useTags } from '@/lib/tags';
 import { deleteTracker, restoreTracker } from '@/lib/trackers';
 import { missedText, statusText, timingText } from '@/lib/trackerText';
+import {
+  cardFace,
+  findCard,
+  forgetOrigin,
+  measureCard,
+  morphOpacity,
+  type Rect,
+  viewProgress,
+} from '@/lib/trackerTransition';
 import {
   closeTracker,
   connectTrackerView,
@@ -186,8 +212,15 @@ function TrackerSurface({
       onPanel={setPanel}
     />
   );
-  const dock = ready && active && (
-    <TrackerDock tracker={ready} placement={placement} panel={panel} onPanel={setPanel} />
+  // Drawn while the view leaves too, under the next tracker's or shrinking with the view, but
+  // with nothing of its own open, so it takes no keys meanwhile.
+  const dock = ready && (
+    <TrackerDock
+      tracker={ready}
+      placement={placement}
+      panel={active ? panel : null}
+      onPanel={setPanel}
+    />
   );
 
   if (pane) {
@@ -198,12 +231,14 @@ function TrackerSurface({
         data-tracker-view=""
         tabIndex={-1}
         className="absolute inset-0 flex flex-col outline-none"
-        style={{ pointerEvents: isPresent ? undefined : 'none' }}
+        // Another tracker taking the pane fades in over this one, as a note replaces another in
+        // Catch's pane: this one stays beneath, its text fading, until the new one is in.
+        style={{ pointerEvents: isPresent ? undefined : 'none', zIndex: isPresent ? 1 : 0 }}
         inert={!isPresent}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
-        exit={{ opacity: 0, transition: { duration: reduced ? 0.15 : 0.18 } }}
-        transition={{ duration: reduced ? 0.15 : 0.2 }}
+        exit={{ opacity: 0, transition: { duration: 0, delay: SWAP_S } }}
+        transition={{ duration: SWAP_S, ease: 'easeOut' }}
       >
         <ViewHeader tracker={tracker} onDelete={remove} className="pb-3" />
         {/* The tracker's card opened up, between its toolbar and its dock. */}
@@ -218,7 +253,14 @@ function TrackerSurface({
             data-tracker-scroll=""
             className="@container h-full overflow-y-auto overscroll-contain px-5 pt-5 pb-8"
           >
-            {body}
+            <motion.div
+              initial={{ y: reduced ? 0 : 12 }}
+              animate={{ y: 0 }}
+              exit={{ opacity: 0, transition: { duration: SWAP_S / 2, ease: 'easeOut' } }}
+              transition={{ duration: SWAP_S, ease: 'easeOut' }}
+            >
+              {body}
+            </motion.div>
           </div>
         </div>
         {dock}
@@ -226,29 +268,7 @@ function TrackerSurface({
     );
   }
   return (
-    <motion.div
-      ref={surface}
-      role="dialog"
-      aria-label={name}
-      data-tracker-view=""
-      data-color={color ?? undefined}
-      tabIndex={-1}
-      className={cn(
-        'fixed inset-0 z-40 flex flex-col outline-none',
-        color ? 'bg-tint' : 'bg-background',
-      )}
-      style={{ pointerEvents: isPresent ? undefined : 'none' }}
-      inert={!isPresent}
-      initial={{ opacity: 0, y: reduced ? 0 : 16, scale: reduced ? 1 : 0.985 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{
-        opacity: 0,
-        y: reduced ? 0 : 16,
-        scale: reduced ? 1 : 0.985,
-        transition: { duration: reduced ? 0.15 : 0.18 },
-      }}
-      transition={reduced ? { duration: 0.15 } : { ...springs.smooth, bounce: 0 }}
-    >
+    <MorphFrame trackerId={trackerId} surfaceRef={surface} name={name} color={color} dock={dock}>
       {/* Glass under the toolbar and over the dock only while something scrolls beneath it. */}
       <div
         aria-hidden
@@ -273,8 +293,220 @@ function TrackerSurface({
       >
         {body}
       </div>
-      {dock}
-    </motion.div>
+    </MorphFrame>
+  );
+}
+
+/** How long a tracker takes to fade in over the one it replaces in the pane (Catch's). */
+const SWAP_S = 0.25;
+
+const lerp = (from: number, to: number, progress: number) => from + (to - from) * progress;
+
+/**
+ * The view over the whole screen, opening as a Catch note does on a phone: it grows out of the
+ * card it was opened from, the card's face fading as the view's content comes in, and shrinks
+ * back into wherever that card is by then (`lib/trackerTransition.ts`). Without a card on
+ * screen it settles in, or sinks away, where it is. Its content keeps the screen's size and is
+ * cut off at the surface's edge, so text is never scaled. The main dock gives way to the view's
+ * own as it opens (`viewProgress`).
+ */
+function MorphFrame({
+  trackerId,
+  surfaceRef,
+  name,
+  color,
+  dock,
+  children,
+}: {
+  trackerId: string;
+  surfaceRef: RefObject<HTMLDivElement | null>;
+  name: string;
+  color: string | null;
+  dock: ReactNode;
+  children: ReactNode;
+}) {
+  const [isPresent, safeToRemove] = usePresence();
+  const reduced = useReducedMotion();
+  const viewport = useViewport();
+  const screen = useRef(viewport);
+  screen.current = viewport;
+  // Read once: where the view grows from. Reduced motion fades instead.
+  const [origin] = useState(() => (reduced ? null : measureCard(trackerId)));
+  const card = useRef<Rect | null>(origin);
+  const faceHost = useRef<HTMLDivElement>(null);
+  const progress = useMotionValue(0);
+  const fade = useMotionValue(origin ? 1 : 0);
+  // Bumped when the card or the screen is measured again, so the transforms recompute at rest.
+  const tick = useMotionValue(0);
+
+  const showFace = (element: HTMLElement | null) => {
+    const host = faceHost.current;
+    if (!host) return;
+    host.replaceChildren(...(element ? [cardFace(element)] : []));
+  };
+
+  const x = useTransform(() => {
+    tick.get();
+    const from = card.current;
+    return from ? (1 - progress.get()) * from.x : 0;
+  });
+  const y = useTransform(() => {
+    tick.get();
+    const from = card.current;
+    return (from ? (1 - progress.get()) * from.y : 0) + (1 - fade.get()) * (reduced ? 0 : 48);
+  });
+  // The surface's own box does the cutting, not a clip path, which a phone would draw again with
+  // everything under it on every frame.
+  const width = useTransform(() => {
+    tick.get();
+    const from = card.current;
+    const to = screen.current.width;
+    return from ? lerp(from.width, to, progress.get()) : to;
+  });
+  const height = useTransform(() => {
+    tick.get();
+    const from = card.current;
+    const to = screen.current.height;
+    return from ? lerp(from.height, to, progress.get()) : to;
+  });
+  const borderRadius = useTransform(() => {
+    tick.get();
+    const from = card.current;
+    return from ? lerp(from.radius, 0, progress.get()) : 0;
+  });
+  const scale = useTransform(() => {
+    tick.get();
+    return card.current || reduced ? 1 : 0.94 + 0.06 * fade.get();
+  });
+  const surfaceOpacity = useTransform(() => {
+    tick.get();
+    return card.current ? 1 : fade.get();
+  });
+  const faceOpacity = useTransform(() => {
+    tick.get();
+    return card.current ? morphOpacity(progress.get()).face : 0;
+  });
+  const contentOpacity = useTransform(() => {
+    tick.get();
+    return card.current ? morphOpacity(progress.get()).content : 1;
+  });
+  // The view's dock comes in as the main dock goes, after the card has mostly opened.
+  const dockOpacity = useTransform(() => {
+    tick.get();
+    const shown = card.current ? progress.get() : fade.get();
+    return Math.min(1, Math.max(0, (shown - 0.5) / 0.5));
+  });
+  useMotionValueEvent(progress, 'change', (value) => {
+    if (card.current) viewProgress.set(value);
+  });
+  useMotionValueEvent(fade, 'change', (value) => {
+    if (!card.current) viewProgress.set(value);
+  });
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the screen's size is read through a ref
+  useLayoutEffect(() => {
+    tick.set(tick.get() + 1);
+  }, [tick, viewport.width, viewport.height]);
+
+  // Open: wait out the first frame looking like the card it covers, then grow.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once; the key fixes the tracker
+  useLayoutEffect(() => {
+    if (origin) {
+      showFace(findCard(trackerId));
+      // Its copy of the card goes once the view is open: it is only the card's look in motion.
+      return afterPaint(
+        () => void animateSteady(progress, 1, curves.expand).then(() => showFace(null)),
+      );
+    }
+    progress.set(1);
+    return afterPaint(() => void animateSteady(fade, 1, reduced ? curves.fade : curves.expand));
+  }, []);
+
+  // Close: shrink into the card, measured a frame later in case what closed the view takes the
+  // card away, or sink away where it is.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs as the view leaves
+  useEffect(() => {
+    if (isPresent) return;
+    let done = false;
+    const frame = requestAnimationFrame(() => {
+      const element = reduced ? null : findCard(trackerId);
+      card.current = element ? measureCard(trackerId) : null;
+      showFace(card.current ? element : null);
+      if (!card.current) {
+        // Whatever it grew from, it now fades from where it is.
+        fade.jump(1);
+        progress.jump(1);
+      }
+      tick.set(tick.get() + 1);
+      void (
+        card.current
+          ? animateSteady(progress, 0, curves.collapse)
+          : animateSteady(fade, 0, reduced ? curves.fade : curves.collapse)
+      ).then(() => {
+        if (done) return;
+        forgetOrigin(trackerId);
+        viewProgress.set(0);
+        safeToRemove();
+      });
+    });
+    return () => {
+      done = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [isPresent]);
+
+  useEffect(() => () => viewProgress.set(0), []);
+
+  return (
+    <>
+      {/* The view and its dock, one dialog, which the editor's menus open in too. It covers the
+          screen while open, and lets the page have it back as it shrinks away. */}
+      <div
+        ref={surfaceRef}
+        role="dialog"
+        aria-label={name}
+        data-tracker-view=""
+        tabIndex={-1}
+        className="fixed inset-0 z-40 outline-none"
+        style={{ pointerEvents: isPresent ? undefined : 'none' }}
+        inert={!isPresent}
+      >
+        <motion.div
+          data-color={color ?? undefined}
+          className={cn(
+            'absolute top-0 left-0 overflow-hidden',
+            color ? 'bg-tint' : 'bg-background',
+          )}
+          style={{
+            x,
+            y,
+            width,
+            height,
+            borderRadius,
+            scale,
+            opacity: surfaceOpacity,
+          }}
+        >
+          <motion.div
+            className="absolute top-0 left-0 flex flex-col"
+            style={{ width: viewport.width, height: viewport.height, opacity: contentOpacity }}
+          >
+            {children}
+          </motion.div>
+        </motion.div>
+        <motion.div style={{ opacity: dockOpacity }}>{dock}</motion.div>
+      </div>
+      {/* The card's face, over the surface and cut off at its edge with it, but outside the
+        dialog: it is only the card's look in motion, not more of the view to read. */}
+      <motion.div
+        aria-hidden
+        inert
+        className="pointer-events-none fixed top-0 left-0 z-40 overflow-hidden"
+        style={{ x, y, width, height, borderRadius, scale, opacity: faceOpacity }}
+      >
+        <div ref={faceHost} className="absolute top-0 left-0" />
+      </motion.div>
+    </>
   );
 }
 

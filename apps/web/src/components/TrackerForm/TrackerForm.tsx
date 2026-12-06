@@ -1130,7 +1130,6 @@ function NumberStepper({
       >
         <Minus aria-hidden />
       </Button>
-      {/* biome-ignore lint/a11y/noLabelWithoutControl: the control is its child. */}
       <label className="flex min-w-0 flex-1 items-center justify-center gap-1 text-sm">
         <input
           type="number"
