@@ -1,6 +1,6 @@
 import type { CalendarDate, Completion, Tracker } from '@bounce/shared';
 import { trackerState } from '@bounce/shared';
-import { Bell, Check, History, type LucideIcon, Tags, Undo2 } from 'lucide-react';
+import { Bell, Check, History, type LucideIcon, Tags, Undo2, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -9,7 +9,8 @@ import {
   type CompletionRequest,
 } from '@/components/CompletionSheet/CompletionSheet';
 import { Hint } from '@/components/Hint/Hint';
-import { TagFields } from '@/components/TrackerForm/TrackerForm';
+import { IconButton } from '@/components/IconButton/IconButton';
+import { TagFields, TimingHelpToggle } from '@/components/TrackerForm/TrackerForm';
 import {
   SECTION_NAMES,
   type TrackerSection,
@@ -166,7 +167,15 @@ export function TrackerDock({
       >
         <AnimatePresence initial={false}>
           {shown && (
-            <PanelFrame key="panel" id={`${panelId}-${shown.kind}`} label={panelTitle(shown)}>
+            <PanelFrame
+              key="panel"
+              id={`${panelId}-${shown.kind}`}
+              label={panelTitle(shown)}
+              onClose={() => {
+                haptics.selection();
+                close();
+              }}
+            >
               <div
                 className={cn(
                   'overflow-y-auto overscroll-contain px-4 pt-3 pb-4',
@@ -219,9 +228,21 @@ export function TrackerDock({
 
 /**
  * The glass a panel grows in. It follows the height of what it shows, so one panel giving way
- * to another, or a panel's fields growing, eases rather than jumps.
+ * to another, or a panel's fields growing, eases rather than jumps. Close stays in its corner
+ * while what it shows scrolls, so a long panel, such as Timing & Severity, closes without
+ * scrolling to its Cancel.
  */
-function PanelFrame({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+function PanelFrame({
+  id,
+  label,
+  onClose,
+  children,
+}: {
+  id: string;
+  label: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
   const reduced = useReducedMotion();
   const content = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number | null>(null);
@@ -245,7 +266,16 @@ function PanelFrame({ id, label, children }: { id: string; label: string; childr
       exit={{ height: 0, marginBottom: 0, opacity: 0, y: reduced ? 0 : 12 }}
       transition={reduced ? { duration: 0 } : springs.smooth}
     >
-      <div ref={content}>{children}</div>
+      <div ref={content} className="relative">
+        {children}
+        <IconButton
+          label={`Close ${label.toLowerCase()}`}
+          className="absolute top-3 right-2 z-10 size-11 [&_svg]:size-5"
+          onClick={onClose}
+        >
+          <X aria-hidden />
+        </IconButton>
+      </div>
     </motion.div>
   );
 }
@@ -364,17 +394,45 @@ function PanelContent({
       return <EntryPanel request={panel.request} today={today} onClose={() => onPanel(null)} />;
     case 'section':
       return (
-        <div className="flex flex-col gap-3">
-          <PanelHeading title={SECTION_NAMES[panel.section]} />
-          <TrackerSectionForm
-            tracker={tracker}
-            section={panel.section}
-            today={today}
-            onClose={() => onPanel(null)}
-          />
-        </div>
+        <SectionPanel
+          tracker={tracker}
+          section={panel.section}
+          today={today}
+          onClose={() => onPanel(null)}
+        />
       );
   }
+}
+
+/** One group of the tracker's fields; Timing & Severity's has its explainer a tap away. */
+function SectionPanel({
+  tracker,
+  section,
+  today,
+  onClose,
+}: {
+  tracker: Tracker;
+  section: TrackerSection;
+  today: CalendarDate;
+  onClose: () => void;
+}) {
+  const [help, setHelp] = useState(false);
+  return (
+    <div className="flex flex-col gap-3">
+      <PanelHeading
+        title={SECTION_NAMES[section]}
+        after={section === 'timing' && <TimingHelpToggle shown={help} onChange={setHelp} />}
+      />
+      <TrackerSectionForm
+        tracker={tracker}
+        section={section}
+        today={today}
+        help={help}
+        onHelpChange={setHelp}
+        onClose={onClose}
+      />
+    </div>
+  );
 }
 
 /** The primary tag by its color and the others from the tree, each saved as it is picked. */

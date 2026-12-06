@@ -111,7 +111,7 @@ test('notes are written offline with formatting, links and a checklist, kept ove
     'https://example.com/xwf',
   );
   // The view covers the page's header and its indicator.
-  await detail(page, 'Water filter').getByRole('button', { name: 'Close' }).click();
+  await detail(page, 'Water filter').getByRole('button', { name: 'Close', exact: true }).click();
   await expect(syncStatus(page)).toContainText('Offline');
 
   await reconnect();

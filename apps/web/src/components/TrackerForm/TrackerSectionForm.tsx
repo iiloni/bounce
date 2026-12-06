@@ -31,11 +31,16 @@ export function TrackerSectionForm({
   tracker,
   section,
   today,
+  help = false,
+  onHelpChange,
   onClose,
 }: {
   tracker: Tracker;
   section: TrackerSection;
   today: CalendarDate;
+  /** Timing & Severity's explainer in place of its fields (`TimingHelpToggle`). */
+  help?: boolean;
+  onHelpChange?: (help: boolean) => void;
   onClose: () => void;
 }) {
   const id = useId();
@@ -107,6 +112,8 @@ export function TrackerSectionForm({
           set={set}
           onScheduleChange={setSchedule}
           calendar={draft.schedule.mode === 'fixed_calendar'}
+          help={help}
+          onHelpEnd={() => onHelpChange?.(false)}
         />
       )}
       {problem && (

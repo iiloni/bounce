@@ -1,6 +1,6 @@
 import type { CalendarDate, Completion, Reminder, Tracker } from '@bounce/shared';
 import { BellOff, BellPlus, ChevronLeft } from 'lucide-react';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
 import { ReminderChip } from '@/components/ReminderChip/ReminderChip';
 import { ReminderPanel } from '@/components/ReminderPanel/ReminderPanel';
@@ -216,13 +216,18 @@ export function PanelHeading({
   title,
   onBack,
   backLabel = 'Back',
+  after,
 }: {
   title: string;
   onBack?: () => void;
   backLabel?: string;
+  /** At the end of the line, such as a help toggle. */
+  after?: ReactNode;
 }) {
   return (
-    <div className="flex min-h-11 items-center gap-1">
+    // It stays at the top of a panel that scrolls, with the panel's Close in its corner beside it,
+    // and what scrolls passes beneath both.
+    <div className="sticky -top-3 z-[1] -mx-4 -mt-3 flex min-h-11 items-center gap-1 bg-[var(--glass-thick)] pt-3 pr-16 pl-4">
       {onBack && (
         <Button
           variant="ghost"
@@ -237,7 +242,10 @@ export function PanelHeading({
           <ChevronLeft aria-hidden />
         </Button>
       )}
-      <h2 className="font-display font-semibold text-lg tracking-[-0.01em]">{title}</h2>
+      <h2 className="min-w-0 flex-1 font-display font-semibold text-lg tracking-[-0.01em]">
+        {title}
+      </h2>
+      {after}
     </div>
   );
 }

@@ -157,7 +157,7 @@ test('a reminder’s notification opens its tracker, with Bounce one tap away', 
   // A reload keeps it open; closing it, with no history behind it, leaves Pulse.
   await page.reload();
   await expect(shown).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-  await shown.getByRole('button', { name: 'Close' }).click();
+  await shown.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(shown).toBeHidden();
   await expect(page.getByRole('heading', { level: 1, name: 'Pulse' })).toBeVisible();
   await expect(page).toHaveURL((url) => !url.searchParams.has('tracker'));

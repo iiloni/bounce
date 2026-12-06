@@ -182,7 +182,7 @@ test('Cancel and Escape leave a group of fields unsaved, and Escape, Close and B
   await expect(name).toBeFocused();
 
   await openDetail(page, 'Bed sheets');
-  await shown.getByRole('button', { name: 'Close' }).click();
+  await shown.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(shown).toBeHidden();
 
   // The browser's Back leaves it too, and Forward opens it again.

@@ -112,7 +112,12 @@ vi.mock('@/components/TrackerReminders/TrackerReminders', () => ({
   RemindersPanel: ({ request }: { request: { kind: string; reminderId?: string } | null }) => (
     <p>Reminders panel: {request ? `${request.kind} ${request.reminderId ?? ''}` : 'list'}</p>
   ),
-  PanelHeading: ({ title }: { title: string }) => <h2>{title}</h2>,
+  PanelHeading: ({ title, after }: { title: string; after?: ReactNode }) => (
+    <div>
+      <h2>{title}</h2>
+      {after}
+    </div>
+  ),
 }));
 
 const sheets = {
@@ -351,6 +356,16 @@ describe('the tracker view', () => {
     press('Cancel');
     press('Edit timing & severity');
     expect(screen.getByRole('form', { name: 'Edit timing & severity' })).toBeInTheDocument();
+    // What each field means is a tap away, in place of the fields, and another tap brings them back.
+    press('What these mean');
+    expect(screen.getByText(/moves to Coming Up/)).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Escalation' })).toBeNull();
+    press('What these mean');
+    expect(screen.getByRole('group', { name: 'Escalation' })).toBeInTheDocument();
+    // Close, in the panel's corner, puts it away without scrolling to Cancel.
+    press('Close timing & severity');
+    expect(screen.queryByRole('form', { name: 'Edit timing & severity' })).toBeNull();
+    expect(view()).toBeInTheDocument();
   });
 });
 
