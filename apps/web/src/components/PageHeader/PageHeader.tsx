@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
-import { Settings } from 'lucide-react';
+import { Settings, X } from 'lucide-react';
 import {
+  AnimatePresence,
   animate,
   motion,
   useMotionValueEvent,
@@ -8,7 +9,7 @@ import {
   useScroll,
   useTransform,
 } from 'motion/react';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AccountSwitcher } from '@/components/AccountSwitcher/AccountSwitcher';
 import { BrandLockup } from '@/components/BrandLockup/BrandLockup';
@@ -18,6 +19,18 @@ import { springs } from '@/lib/motion';
 import { usePageSurface } from '@/lib/pageSurface';
 import { pageBounceY } from '@/lib/scrollBounce';
 import { cn } from '@/lib/utils';
+
+/**
+ * Catch's: while trackers are selected, a close button and the count take the top left, and the
+ * top right toolbar turns into the selection's actions.
+ */
+export type HeaderSelection = {
+  count: number;
+  /** How many of them a search or filter hides. */
+  hidden?: number;
+  onClose: () => void;
+  actions: ReactNode;
+};
 
 /** How far below the header's row the large title rests. */
 const TITLE_REST_Y = 66;
@@ -37,7 +50,13 @@ const TITLE_FONT_SIZE = 42;
  * top left corner as a glass pill once the page has scrolled a little, taking the brand's
  * place there, with the page's controls in a toolbar at the top right.
  */
-export function PageHeader({ title }: { title: string }) {
+export function PageHeader({
+  title,
+  selection = null,
+}: {
+  title: string;
+  selection?: HeaderSelection | null;
+}) {
   const pageSurface = usePageSurface();
   const { scrollY: windowScrollY } = useScroll();
   const scrollY = pageSurface?.scrollY ?? windowScrollY;
@@ -97,8 +116,9 @@ export function PageHeader({ title }: { title: string }) {
   const header = (
     <motion.header
       data-page-header=""
-      // A page's open search and filter panel moves its header aside with it (`lib/filterPanel.ts`).
-      className="fixed top-0 right-[var(--detail-pane,0px)] left-[calc(var(--dock-inline-space)+var(--filter-panel-shift,0px))] z-30 pt-[var(--safe-top)] transition-[left] duration-500 ease-[var(--ease-emphasized)]"
+      // A page's search and filter panel moves its header aside with it, frame by frame, as it
+      // comes and goes (`lib/filterPanel.ts`).
+      className="fixed top-0 right-[var(--detail-pane,0px)] left-[calc(var(--dock-inline-space)+var(--filter-panel-shift,0px))] z-30 pt-[var(--safe-top)]"
       style={{ x: pageSurface?.x }}
     >
       <motion.div
@@ -113,15 +133,22 @@ export function PageHeader({ title }: { title: string }) {
         <motion.div
           className="pointer-events-none absolute top-1 left-3 flex h-[50px] origin-left items-center"
           initial={false}
-          animate={{ opacity: collapsed ? 0 : 1, scale: collapsed ? 0.85 : 1 }}
-          transition={collapsed ? { duration: 0.16 } : slide}
-          aria-hidden={collapsed}
+          animate={{
+            opacity: collapsed || selection ? 0 : 1,
+            scale: collapsed || selection ? 0.85 : 1,
+          }}
+          transition={collapsed || selection ? { duration: 0.16 } : slide}
+          aria-hidden={collapsed || Boolean(selection)}
         >
           <BrandLockup orientation="horizontal" iconSize={28} />
         </motion.div>
         <motion.div
           className="pointer-events-none absolute inset-x-0 top-1 h-[50px]"
           style={{ y: titleScrollY }}
+          // The selection's count takes the corner the title's pill would.
+          initial={false}
+          animate={{ opacity: selection && collapsed ? 0 : 1 }}
+          transition={{ duration: 0.16 }}
         >
           <motion.div
             className="absolute flex h-full max-w-[calc(100%-1.5rem)] items-center rounded-[var(--dock-radius)]"
@@ -148,13 +175,29 @@ export function PageHeader({ title }: { title: string }) {
             <button
               type="button"
               aria-label="Scroll to top"
-              disabled={!collapsed}
+              disabled={!collapsed || Boolean(selection)}
               className="pointer-events-auto absolute inset-0 rounded-[var(--dock-radius)] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none"
               onClick={scrollToTop}
             />
           </motion.div>
         </motion.div>
-        <HeaderToolbar glass={collapsed} />
+        <AnimatePresence initial={false}>
+          {selection && (
+            <motion.div
+              key="selection"
+              className="absolute top-1 left-3 flex h-[50px] items-center rounded-[var(--dock-radius)] p-1"
+              initial={{ opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.16 } }}
+              transition={springs.smooth}
+              style={{ originX: 0 }}
+            >
+              <span aria-hidden className="glass absolute inset-0 rounded-[var(--dock-radius)]" />
+              <SelectionCount selection={selection} />
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <HeaderToolbar glass={collapsed || Boolean(selection)} actions={selection?.actions} />
       </div>
     </motion.header>
   );
@@ -172,7 +215,7 @@ export function PageHeader({ title }: { title: string }) {
  * The page's controls in the header's top right corner: why changes are not syncing,
  * Settings and the account. Flat on the page at rest, they gain glass with the title's pill.
  */
-function HeaderToolbar({ glass }: { glass: boolean }) {
+function HeaderToolbar({ glass, actions }: { glass: boolean; actions?: ReactNode }) {
   return (
     <div className="absolute top-1 right-3 flex h-[50px] items-center gap-1 rounded-[var(--dock-radius)] p-1">
       <motion.span
@@ -182,24 +225,85 @@ function HeaderToolbar({ glass }: { glass: boolean }) {
         animate={{ opacity: glass ? 1 : 0 }}
         transition={{ ...springs.smooth, visualDuration: 0.3 }}
       />
-      <span className="relative flex items-center">
-        <SyncIndicator />
-      </span>
-      <Hint label="Settings" side="bottom">
-        <Link
-          to="/settings/appearance"
-          aria-label="Settings"
-          className={cn(
-            'relative flex size-11 items-center justify-center rounded-full outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
-            'aria-[current=page]:bg-foreground/[0.07]',
-          )}
+      <AnimatePresence initial={false} mode="popLayout">
+        <motion.div
+          key={actions ? 'selection' : 'page'}
+          className="relative flex items-center gap-1"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, transition: { duration: 0.12 } }}
+          transition={{ duration: 0.2 }}
         >
-          <Settings className="size-5" aria-hidden />
-        </Link>
-      </Hint>
-      <span className="relative">
-        <AccountSwitcher />
-      </span>
+          {actions ?? (
+            <>
+              <span className="relative flex items-center">
+                <SyncIndicator />
+              </span>
+              <Hint label="Settings" side="bottom">
+                <Link
+                  to="/settings/appearance"
+                  aria-label="Settings"
+                  className={cn(
+                    'relative flex size-11 items-center justify-center rounded-full outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
+                    'aria-[current=page]:bg-foreground/[0.07]',
+                  )}
+                >
+                  <Settings className="size-5" aria-hidden />
+                </Link>
+              </Hint>
+              <span className="relative">
+                <AccountSwitcher />
+              </span>
+            </>
+          )}
+        </motion.div>
+      </AnimatePresence>
     </div>
+  );
+}
+
+/** Catch's close button and count of what is selected, which rolls as it changes. */
+function SelectionCount({
+  selection: { count, hidden = 0, onClose },
+}: {
+  selection: HeaderSelection;
+}) {
+  const label = `${count} selected${hidden > 0 ? `, ${hidden} hidden by search or filters` : ''}`;
+  return (
+    <>
+      <motion.button
+        type="button"
+        aria-label="Clear selection"
+        onClick={onClose}
+        whileTap={{ scale: 0.9 }}
+        transition={springs.snappy}
+        className="relative flex size-11 cursor-pointer items-center justify-center rounded-full outline-none hover:bg-foreground/[0.06] focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      >
+        <X className="size-[22px]" aria-hidden />
+      </motion.button>
+      <span
+        role="status"
+        aria-label={label}
+        className="relative flex items-baseline gap-1.5 overflow-hidden pr-3 pl-1 font-semibold text-[1.0625rem] tabular-nums"
+      >
+        <AnimatePresence initial={false} mode="popLayout">
+          <motion.span
+            key={count}
+            aria-hidden
+            initial={{ y: '100%', opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: '-100%', opacity: 0 }}
+            transition={springs.snappy}
+          >
+            {count}
+          </motion.span>
+        </AnimatePresence>
+        {hidden > 0 && (
+          <span aria-hidden className="font-normal text-muted-foreground text-sm">
+            {hidden} hidden
+          </span>
+        )}
+      </span>
+    </>
   );
 }

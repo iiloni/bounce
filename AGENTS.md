@@ -99,17 +99,28 @@ secondary), by Energy and by Duration bands, each option with how many it would 
 searched by name. Search and filters are Throw's (`CatalogSearch`, sections in `CatalogFilters`):
 on a desktop, a Search and filter button below the side dock's New tracker opens a full-height
 glass panel beside the dock with every section, the active filters and the search field at its
-foot; the page gives up only the width its gutter lacks (`lib/filterPanel.ts`, which other pages
-can offer too). On a phone, a glass field and filter button float at the catalog's foot, above the
+foot; the page gives up only the width its gutter lacks, laid out once and sliding with the panel
+and its header on one spring (`filterPanelReveal` in `lib/filterPanel.ts`, which other pages can
+offer too). On a phone, a glass field and filter button float at the catalog's foot, above the
 dock, whose button raises a card of tabbed sections (`SegmentedTabs`), with the active filters to
 take off above the field. The grouping and filters are kept per account on
 the device and cleared with its data. Each group is a gallery of Catch's warm cards (`CatalogCard`),
 each in its primary tag's root color as Throw's are: one column on a phone, two or three as the
 page's width allows, by container queries. A card has the name, the status and the due-line meter, the
 schedule and last date, its tags, duration and energy, one-tap Bounce with its Undo toast, and a
-menu with Log past date, Details and Delete; a tap on the card opens its detail. Deleted trackers
-are in a collapsed Deleted section, to open or restore. There is no multi-select or permanent
-removal yet.
+menu with Log past date, Details and Delete; a tap on the card opens its detail. Cards are
+selected together as Catch's notes are (`lib/catalogSelection.ts`): Catch's corner check
+(`SelectCheck`), which a mouse finds on hover, and border mark a selected card; Ctrl or Cmd and
+Shift for a range, Ctrl or Cmd+A, or on a phone a long-press and then taps. Escape, Back or leaving
+the page lets them go. A selection outlives a search that hides some of it but never holds a
+deleted tracker. While selecting, the page header's corners (`HeaderSelection`, Catch's) turn into
+the count and the actions (`SelectionToolbar` in `BulkActions`): Select all, Tags (the tracker form's tag
+fields, New tag included, with what they do not share marked Mixed) and Priority & timing, sheets
+whose Apply sets primary and secondary tags, priority, escalation and lead time in
+one write, and Delete, each with Undo (`editTrackers`, `undoBulkEdit`, `deleteTrackers` in
+`lib/trackers.ts`). Deleted trackers are in a collapsed Deleted section
+(`Trash`), to open, restore or remove for good after a confirmation, one at a time or chosen
+together.
 
 The tag UI is Throw's (its `docs/tags.md`): `TagTree`, a searchable, collapsible tree with ancestry
 guides whose collapsed branches the device remembers (`useCollapsedTags`); `TagBadge`, a tag's name
