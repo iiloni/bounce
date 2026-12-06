@@ -184,6 +184,13 @@ export function TrackerDock({
               }}
             >
               <div
+                // Its heading takes glass of its own only once something scrolls under it.
+                onScroll={(event) =>
+                  event.currentTarget.toggleAttribute(
+                    'data-scrolled',
+                    event.currentTarget.scrollTop > 0,
+                  )
+                }
                 className={cn(
                   'overflow-y-auto overscroll-contain px-4 pt-3 pb-4',
                   placement === 'pane'
@@ -268,7 +275,8 @@ function PanelFrame({
       id={id}
       role="region"
       aria-label={label}
-      className="glass-thick overflow-hidden rounded-[var(--dock-radius)]"
+      // The dock's own glass, so a panel reads as the dock grown upward.
+      className="glass overflow-hidden rounded-[var(--dock-radius)]"
       initial={{ height: 0, marginBottom: 0, opacity: 0, y: reduced ? 0 : 12 }}
       animate={{ height: height ?? 'auto', marginBottom: 8, opacity: 1, y: 0 }}
       exit={{ height: 0, marginBottom: 0, opacity: 0, y: reduced ? 0 : 12 }}

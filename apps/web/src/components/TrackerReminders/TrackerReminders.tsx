@@ -227,7 +227,7 @@ export function PanelHeading({
   return (
     // It stays at the top of a panel that scrolls, with the panel's Close in its corner beside it,
     // and what scrolls passes beneath both.
-    <div className="sticky -top-3 z-[1] -mx-4 -mt-3 flex min-h-11 items-center gap-1 bg-[var(--glass-thick)] pt-3 pr-16 pl-4">
+    <div className="sticky -top-3 z-[1] -mx-4 -mt-3 flex min-h-11 items-center gap-1 pt-3 pr-16 pl-4 transition-[background-color,backdrop-filter] duration-200 in-data-scrolled:bg-[var(--glass-thick)] in-data-scrolled:backdrop-blur-[32px]">
       {onBack && (
         <Button
           variant="ghost"
