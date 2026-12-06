@@ -1,12 +1,13 @@
 import type { Escalation, Priority, Tag, Tracker } from '@bounce/shared';
 import { CheckCheck, Flag, type LucideIcon, Tags, Trash2 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { type ComponentProps, type ReactNode, useId, useMemo, useState } from 'react';
+import { type ComponentProps, useId, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { type Choice, ChoiceGroup } from '@/components/ChoiceGroup/ChoiceGroup';
 import { ColorTagPicker } from '@/components/ColorTagPicker/ColorTagPicker';
 import { Hint } from '@/components/Hint/Hint';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
+import { type NewTagRequest, NewTagSheet } from '@/components/NewTag/NewTag';
 import { TagPicker } from '@/components/TagPicker/TagPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -203,10 +204,6 @@ function SheetFooter({
   );
 }
 
-function Heading({ children }: { children: ReactNode }) {
-  return <h3 className="mb-2 px-1 font-medium text-muted-foreground text-xs">{children}</h3>;
-}
-
 /**
  * The primary tag, picked for all of them by its color, and the secondary tags, each checked when
  * every tracker has it and mixed when some do. Only the tags changed here change, so each
@@ -244,28 +241,58 @@ export function BulkTags({
   // A primary they do not share is no tag's, so neither a color nor "No primary tag" is marked.
   const shownPrimary = primary !== undefined ? primary : shared === MIXED ? '' : shared;
   const changes = primary !== undefined || secondary.size > 0;
+  const mixedPrimary = primary === undefined && shared === MIXED;
+  const [newTag, setNewTag] = useState<NewTagRequest | null>(null);
+  const onSecondaryChange = (id: string, present: boolean) => {
+    const next = new Map(secondary);
+    // Back to how they were, which leaves a mixed tag mixed.
+    const all = held.get(id) === trackers.length;
+    const none = !held.get(id);
+    if ((present && all) || (!present && none)) next.delete(id);
+    else next.set(id, present);
+    setSecondary(next);
+  };
+  // The tracker form's tag fields (`TagFields`), with what the trackers do not share marked.
   return (
     <>
-      <section aria-label="Primary tag" className="mb-5">
-        <Heading>Primary tag{primary === undefined && shared === MIXED ? ' · Mixed' : ''}</Heading>
-        <ColorTagPicker tags={tags} primaryTagId={shownPrimary} onChange={setPrimary} />
-      </section>
-      <Heading>Secondary tags</Heading>
-      <TagPicker
-        tags={tags}
-        primaryTagId={shownPrimary || null}
-        secondaryTagIds={checked}
-        mixedTagIds={mixed}
-        onChange={(id, present) => {
-          const next = new Map(secondary);
-          // Back to how they were, which leaves a mixed tag mixed.
-          const all = held.get(id) === trackers.length;
-          const none = !held.get(id);
-          if ((present && all) || (!present && none)) next.delete(id);
-          else next.set(id, present);
-          setSecondary(next);
-        }}
-      />
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-1">
+          <p className="text-muted-foreground text-xs">
+            <span aria-hidden>Primary tag</span>
+            {mixedPrimary && (
+              <>
+                <span aria-hidden> · </span>Mixed
+                <span className="sr-only">: the trackers have different primary tags</span>
+              </>
+            )}
+          </p>
+          <ColorTagPicker
+            tags={tags}
+            primaryTagId={shownPrimary}
+            onChange={setPrimary}
+            onNewTag={({ parentId, color }) =>
+              setNewTag({ parentId, color, onCreated: setPrimary })
+            }
+            className="-mx-3"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <p aria-hidden className="text-muted-foreground text-xs">
+            Secondary tags
+          </p>
+          <TagPicker
+            tags={tags}
+            primaryTagId={shownPrimary || null}
+            secondaryTagIds={checked}
+            mixedTagIds={mixed}
+            onChange={onSecondaryChange}
+            onNewTag={() =>
+              setNewTag({ parentId: null, onCreated: (id) => onSecondaryChange(id, true) })
+            }
+          />
+        </div>
+      </div>
+      <NewTagSheet request={newTag} tags={tags} onClose={() => setNewTag(null)} />
       <SheetFooter
         canApply={changes}
         count={trackers.length}

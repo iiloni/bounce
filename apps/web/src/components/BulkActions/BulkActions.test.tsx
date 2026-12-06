@@ -1,11 +1,12 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { createTag } from '@/lib/tags';
 import { makeTag } from '@/test/tags';
 import { relativeTracker } from '@/test/trackers';
 
 vi.mock('@/lib/trackers', () => ({}));
-vi.mock('@/lib/tags', () => ({ createTag: vi.fn(), updateTag: vi.fn() }));
+vi.mock('@/lib/tags', () => ({ createTag: vi.fn(() => 'made'), updateTag: vi.fn() }));
 
 import { BulkTags, BulkTiming } from './BulkActions';
 
@@ -89,13 +90,36 @@ it('sets or clears the primary tag of them all', () => {
     />,
     { wrapper: TooltipProvider },
   );
-  expect(screen.getByText(/Primary tag · Mixed/)).toBeInTheDocument();
+  expect(screen.getByText('Mixed')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'No color tag' }));
   fireEvent.click(screen.getByRole('button', { name: 'Apply to 2 trackers' }));
   expect(onApply).toHaveBeenCalledWith({
     changes: { primaryTagId: null },
     tags: { added: [], removed: [] },
   });
+});
+
+it('makes a tag in place, as the tracker form does, and adds it to them all', () => {
+  const onApply = vi.fn();
+  render(
+    <BulkTags
+      trackers={[a, b]}
+      tagIds={new Map()}
+      tags={tags}
+      onApply={onApply}
+      onCancel={vi.fn()}
+    />,
+    { wrapper: TooltipProvider },
+  );
+  const [, secondaryNew] = screen.getAllByRole('button', { name: 'New tag' });
+  fireEvent.click(secondaryNew!);
+  const sheet = screen.getByRole('dialog', { name: 'New tag' });
+  fireEvent.change(within(sheet).getByLabelText('Name'), { target: { value: 'Weekend' } });
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Save tag' }));
+  expect(createTag).toHaveBeenCalledWith('Weekend', expect.objectContaining({ parentId: null }));
+  // jsdom keeps the page hidden after Radix's dialog leaves.
+  fireEvent.click(screen.getByRole('button', { name: 'Apply to 2 trackers', hidden: true }));
+  expect(onApply).toHaveBeenCalledWith({ changes: {}, tags: { added: ['made'], removed: [] } });
 });
 
 it('changes only the timing moved off what they share or Mixed', () => {
