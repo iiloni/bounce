@@ -84,8 +84,9 @@ secondary), by Energy and by Duration bands, each option with how many it would 
 searched by name. Search and filters are Throw's (`CatalogSearch`, sections in `CatalogFilters`):
 on a desktop, a Search and filter button below the side dock's New tracker opens a full-height
 glass panel beside the dock with every section, the active filters and the search field at its
-foot; the page gives up only the width its gutter lacks (`lib/filterPanel.ts`, which other pages
-can offer too). On a phone, a glass field and filter button float at the catalog's foot, above the
+foot; the page gives up only the width its gutter lacks, laid out once and sliding with the panel
+and its header on one spring (`filterPanelReveal` in `lib/filterPanel.ts`, which other pages can
+offer too). On a phone, a glass field and filter button float at the catalog's foot, above the
 dock, whose button raises a card of tabbed sections (`SegmentedTabs`), with the active filters to
 take off above the field. The grouping and filters are kept per account on
 the device and cleared with its data. Each group is a gallery of Catch's warm cards (`CatalogCard`),

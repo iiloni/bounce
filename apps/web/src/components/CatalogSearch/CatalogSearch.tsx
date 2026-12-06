@@ -3,6 +3,7 @@ import {
   AnimatePresence,
   motion,
   useIsPresent,
+  useMotionValueEvent,
   useReducedMotion,
   useTransform,
 } from 'motion/react';
@@ -13,6 +14,7 @@ import {
   type RefObject,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -27,9 +29,14 @@ import { Hint } from '@/components/Hint/Hint';
 import { useBackHandler } from '@/lib/backButton';
 import { filterCount } from '@/lib/catalog';
 import { dockScrollProgress } from '@/lib/dockScroll';
-import { FILTER_PANEL_ID, FILTER_PANEL_WIDTH } from '@/lib/filterPanel';
+import {
+  FILTER_PANEL_ID,
+  FILTER_PANEL_WIDTH,
+  filterPanelReveal,
+  useFilterPanelReveal,
+} from '@/lib/filterPanel';
 import { haptics } from '@/lib/haptics';
-import { springs } from '@/lib/motion';
+import { curves, springs } from '@/lib/motion';
 import { usePageSurface } from '@/lib/pageSurface';
 import { cn } from '@/lib/utils';
 import { FilterCard, keepFocus } from './FilterCard';
@@ -133,6 +140,11 @@ export function CatalogSearchBar(props: CatalogSearchProps) {
  * its filter button, with every section at once, what filters the catalog on glass at its foot
  * and the search field below. Escape clears the search, then closes the panel, which also takes
  * its search away; the filters stay, counted on the dock's button.
+ *
+ * It comes in on `filterPanelReveal`, which the page and its header follow as they make room
+ * (`useFilterPanelShift`), so the three move as one. It moves on transform and opacity alone, and
+ * the opacity is the glass's own: a fading ancestor would cut its blur off from the page behind
+ * until the fade ended, and the blur then popped in. Leaving, it is out of reach.
  */
 export function CatalogFilterPanel({
   open,
@@ -143,6 +155,13 @@ export function CatalogFilterPanel({
   const surface = usePageSurface();
   const reduced = useReducedMotion();
   const field = useRef<HTMLInputElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  useFilterPanelReveal(open);
+  const [shown, setShown] = useState(() => filterPanelReveal.get() > 0);
+  useMotionValueEvent(filterPanelReveal, 'change', (reveal) => setShown(reveal > 0));
+  const opacity = useTransform(filterPanelReveal, [0, 0.6], [0, 1]);
+  const x = useTransform(filterPanelReveal, (reveal) => (reduced ? 0 : (reveal - 1) * 24));
+  const scale = useTransform(filterPanelReveal, (reveal) => (reduced ? 1 : 0.96 + reveal * 0.04));
 
   useEffect(() => {
     if (!open) return;
@@ -150,11 +169,16 @@ export function CatalogFilterPanel({
     return () => cancelAnimationFrame(frame);
   }, [open]);
 
+  // Closed from elsewhere, as the dock's button does, focus inside goes back to that button
+  // rather than to nothing as the panel turns inert.
+  useLayoutEffect(() => {
+    if (!open && panel.current?.contains(document.activeElement)) focusTrigger();
+  }, [open]);
+
   function close() {
     onSearch('');
     onClose();
-    // Focus goes back to the button that opened it.
-    document.querySelector<HTMLElement>('[data-filter-panel-trigger]')?.focus();
+    focusTrigger();
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
@@ -165,6 +189,7 @@ export function CatalogFilterPanel({
     else close();
   }
 
+  if (!open && !shown) return null;
   return (
     <OnPageSurface>
       <motion.div
@@ -172,40 +197,37 @@ export function CatalogFilterPanel({
         style={{ x: surface?.x, width: FILTER_PANEL_WIDTH }}
         className="pointer-events-none fixed top-[calc(var(--safe-top)+0.75rem)] bottom-[calc(var(--safe-bottom)+0.75rem)] left-[calc(var(--side-dock-left)+var(--side-dock-width)+0.75rem)] z-30 flex"
       >
-        <AnimatePresence>
-          {open && (
-            <motion.div
-              key="panel"
-              initial={reduced ? { opacity: 0 } : { opacity: 0, x: -24, scale: 0.96 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={reduced ? { opacity: 0 } : { opacity: 0, x: -24, scale: 0.96 }}
-              transition={reduced ? { duration: 0.15 } : springs.smooth}
-              style={{ transformOrigin: 'left center' }}
-              className="pointer-events-auto flex min-h-0 w-full"
-            >
-              <search
-                id={FILTER_PANEL_ID}
-                aria-label="Search and filter trackers"
-                onKeyDown={onKeyDown}
-                className="glass-thick flex min-h-0 w-full flex-col rounded-[var(--dock-radius)] px-3 pt-4 pb-3"
-              >
-                {/* The sections scroll, fading under the panel's edges; the field stays below. */}
-                <div className="-mx-3 min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-6 [mask-image:linear-gradient(to_bottom,transparent,black_0.75rem,black_calc(100%-1.5rem),transparent)] [scrollbar-width:thin]">
-                  <SidebarFilters {...props} />
-                </div>
-                <div className="shrink-0 pt-2">
-                  <Chips show={filterCount(view, tags) > 0} className="mb-3">
-                    <ActiveFilters view={view} onChange={onChange} tags={tags} />
-                  </Chips>
-                  <SearchField {...props} large inputRef={field} onClose={close} />
-                </div>
-              </search>
-            </motion.div>
+        <motion.search
+          ref={panel}
+          id={FILTER_PANEL_ID}
+          aria-label="Search and filter trackers"
+          onKeyDown={onKeyDown}
+          inert={!open}
+          style={{ opacity, x, scale, transformOrigin: 'left center' }}
+          className={cn(
+            'glass flex min-h-0 w-full flex-col rounded-[var(--dock-radius)] px-3 pt-4 pb-3',
+            open && 'pointer-events-auto',
           )}
-        </AnimatePresence>
+        >
+          {/* The sections scroll, fading under the panel's edges; the field stays below. */}
+          <div className="-mx-3 min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-6 [mask-image:linear-gradient(to_bottom,transparent,black_0.75rem,black_calc(100%-1.5rem),transparent)] [scrollbar-width:thin]">
+            <SidebarFilters {...props} />
+          </div>
+          <div className="shrink-0 pt-2">
+            <Chips show={filterCount(view, tags) > 0} className="mb-3">
+              <ActiveFilters view={view} onChange={onChange} tags={tags} />
+            </Chips>
+            <SearchField {...props} large inputRef={field} onClose={close} />
+          </div>
+        </motion.search>
       </motion.div>
     </OnPageSurface>
   );
+}
+
+/** Focus goes back to the dock's button that opened the panel. */
+function focusTrigger() {
+  document.querySelector<HTMLElement>('[data-filter-panel-trigger]')?.focus();
 }
 
 /** What filters the catalog, on its own glass, as Throw's are. Leaving, it is out of reach. */
@@ -240,20 +262,31 @@ function ChipsCard({
   children: ReactNode;
 }) {
   const present = useIsPresent();
+  // The height has no bounce, which the clip would cut off, and folds shut without settling
+  // below zero. The fade is the glass's own, as the panel's is, so its blur never pops in.
+  const resize = reduced ? { duration: 0 } : present ? springs.pane : curves.fold;
+  const fade = reduced ? { duration: 0 } : curves.fade;
   return (
     <motion.div
       inert={!present}
       aria-hidden={!present || undefined}
       className="overflow-hidden"
-      initial={{ height: 0, opacity: 0 }}
-      animate={{ height: 'auto', opacity: 1 }}
-      exit={{ height: 0, opacity: 0 }}
-      transition={reduced ? { duration: 0 } : springs.smooth}
+      initial={{ height: 0 }}
+      animate={{ height: 'auto' }}
+      exit={{ height: 0 }}
+      transition={resize}
     >
       {/* Taking a filter off leaves the keyboard up, in the field. */}
-      <div {...keepFocus} className={cn('glass rounded-[1.25rem] px-2.5 py-2', className)}>
+      <motion.div
+        {...keepFocus}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={fade}
+        className={cn('glass rounded-[1.25rem] px-2.5 py-2', className)}
+      >
         {children}
-      </div>
+      </motion.div>
     </motion.div>
   );
 }

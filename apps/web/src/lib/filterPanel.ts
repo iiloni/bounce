@@ -1,6 +1,15 @@
+import { motionValue, useMotionValue, useReducedMotion } from 'motion/react';
 import { type RefObject, useLayoutEffect } from 'react';
 import type { TabPath } from './dockState';
 import { useDesktop, useElementWidth } from './media';
+import {
+  afterPaint,
+  animateSteady,
+  animateSteadySpring,
+  curves,
+  springs,
+  stopSteady,
+} from './motion';
 import { usePageSurface } from './pageSurface';
 import { createStore } from './store';
 
@@ -28,6 +37,55 @@ const REACH = FILTER_PANEL_WIDTH - 4;
 const PAGE_MAX = 1280;
 
 /**
+ * How far the panel has come in: 0 gone, 1 in place. The panel, and the page and header it moves
+ * aside, all follow this one value, so they travel together on the same spring.
+ */
+export const filterPanelReveal = motionValue(0);
+
+/**
+ * Brings the panel in while `open`, and takes it away. Called once, by the panel. Opening waits
+ * until the panel's sections have been drawn, so mounting them does not eat the first frames;
+ * the spring runs by frames, so a slow one is followed by the next step rather than a jump.
+ * Reduced motion fades it in place.
+ */
+export function useFilterPanelReveal(open: boolean) {
+  const reduced = useReducedMotion();
+  useLayoutEffect(() => {
+    const target = open ? 1 : 0;
+    if (filterPanelReveal.get() === target) return;
+    const run = () =>
+      void (reduced
+        ? animateSteady(filterPanelReveal, target, curves.fade)
+        : animateSteadySpring(filterPanelReveal, target, springs.pane));
+    // A panel already partly in is mounted, and closing mounts nothing: either turns at once.
+    const cancel = open && filterPanelReveal.get() === 0 ? afterPaint(run) : (run(), () => {});
+    return () => {
+      cancel();
+      stopSteady(filterPanelReveal);
+    };
+  }, [open, reduced]);
+  useLayoutEffect(
+    () => () => {
+      stopSteady(filterPanelReveal);
+      filterPanelReveal.jump(0);
+    },
+    [],
+  );
+}
+
+/** Where a page `width` wide starts its content, `shift` from its left: centred, up to `PAGE_MAX`. */
+export function filterPanelContentLeft(width: number, shift: number) {
+  return shift + Math.max(0, (width - shift - PAGE_MAX) / 2);
+}
+
+/** The shift at which a page `width` wide starts its content at `left`: `filterPanelContentLeft`'s inverse. */
+export function filterPanelShiftAt(width: number, left: number) {
+  const gutters = width - PAGE_MAX;
+  // Until its gutters are gone, the content moves half as far as the page's edge.
+  return left >= Math.max(0, gutters) ? left : 2 * left - gutters;
+}
+
+/**
  * How far a page `width` wide moves its content aside for the open panel. A page with room in its
  * gutter for the panel leaves its content where it is; one without gives up only as much width as
  * the panel needs, and its content then centres in what is left. Published as
@@ -38,24 +96,43 @@ export function filterPanelShift(width: number) {
 }
 
 /**
- * How far the page whose content `page` wraps moves aside for its open panel, published for its
- * header. Only the page on screen moves, so the one a swipe or tab is leaving for does not.
+ * How the page whose content `page` wraps moves aside for its open panel: `shift`, the padding
+ * that lays its content out beside the panel, and `x`, which draws it at where the panel's reveal
+ * has got to. The content takes its new width at once and slides there with the panel, so a
+ * gallery re-lays its cards out once rather than on every frame. The page's header, which holds
+ * little, follows frame by frame through `--filter-panel-shift`, so its corners keep to the
+ * screen's edges while its middle stays over the content. Only the page on screen moves, so the
+ * one a swipe or tab is leaving for does not. Reduced motion moves both at once.
  */
 export function useFilterPanelShift(page: RefObject<HTMLElement | null>) {
   const desktop = useDesktop();
   const open = filterPanelOpen.use();
+  const reduced = useReducedMotion();
   const surface = usePageSurface();
   const active = surface?.active ?? true;
   // On the page's own header host, so only its header follows, not one the pager brings in.
   const host = surface?.headerHost ?? null;
   const width = useElementWidth(page);
-  const shift = desktop && open && active ? filterPanelShift(width) : 0;
+  const reach = desktop && active ? filterPanelShift(width) : 0;
+  const shift = open ? reach : 0;
+  const x = useMotionValue(0);
   useLayoutEffect(() => {
     const target = host ?? document.documentElement;
-    target.style.setProperty('--filter-panel-shift', `${shift}px`);
+    const from = filterPanelContentLeft(width, 0);
+    const to = filterPanelContentLeft(width, reach);
+    const laidOut = filterPanelContentLeft(width, shift);
+    const update = () => {
+      const reveal = reduced ? Number(shift > 0) : filterPanelReveal.get();
+      const left = from + (to - from) * reveal;
+      x.set(left - laidOut);
+      target.style.setProperty('--filter-panel-shift', `${filterPanelShiftAt(width, left)}px`);
+    };
+    update();
+    const stop = filterPanelReveal.on('change', update);
     return () => {
+      stop();
       target.style.removeProperty('--filter-panel-shift');
     };
-  }, [shift, host]);
-  return shift;
+  }, [width, reach, shift, reduced, host, x]);
+  return { shift, x };
 }
