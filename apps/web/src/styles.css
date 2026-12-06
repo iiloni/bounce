@@ -190,15 +190,6 @@
   --color-chart-empty: var(--chart-empty);
 }
 
-/*
- * A dock fading as a tracker's view opens or closes over a phone. Its glass and controls fade
- * themselves: opacity on anything around the glass would stop it blurring what is behind it, and
- * would sink the dock under the page's bottom blur.
- */
-@utility dock-fade {
-  opacity: var(--dock-fade, 1);
-}
-
 @utility glass {
   background-color: var(--glass);
   backdrop-filter: blur(24px) saturate(180%);

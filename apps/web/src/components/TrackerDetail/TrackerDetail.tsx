@@ -3,7 +3,6 @@ import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { ChevronLeft, Trash2 } from 'lucide-react';
 import {
   AnimatePresence,
-  type MotionStyle,
   motion,
   useIsPresent,
   useMotionValue,
@@ -44,7 +43,6 @@ import {
   measureCard,
   morphOpacity,
   type Rect,
-  viewDockFade,
   viewProgress,
 } from '@/lib/trackerTransition';
 import {
@@ -392,10 +390,12 @@ function MorphFrame({
     tick.get();
     return card.current ? morphOpacity(progress.get()).content : 1;
   });
-  // The view's dock comes in under the main dock, which stays over the view as it grows.
-  const dockFade = useTransform(() => {
+  // The card's copy stays under the view's dock as it grows, as the card was under the main dock.
+  const dockTop = useRef(Number.POSITIVE_INFINITY);
+  const faceClip = useTransform(() => {
     tick.get();
-    return viewDockFade(card.current ? progress.get() : fade.get());
+    const cut = y.get() + height.get() - dockTop.current;
+    return cut > 0 ? `inset(0 0 ${cut}px 0)` : 'none';
   });
   useMotionValueEvent(progress, 'change', (value) => {
     if (card.current) viewProgress.set(value);
@@ -413,6 +413,8 @@ function MorphFrame({
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once; the key fixes the tracker
   useLayoutEffect(() => {
     if (origin) {
+      const dockBar = surfaceRef.current?.querySelector('[data-tracker-dock]');
+      if (dockBar) dockTop.current = dockBar.getBoundingClientRect().top;
       showFace(findCard(trackerId));
       // Its copy of the card goes once the view is open: it is only the card's look in motion.
       return afterPaint(
@@ -430,6 +432,7 @@ function MorphFrame({
     if (isPresent) return;
     let done = false;
     const frame = requestAnimationFrame(() => {
+      dockTop.current = Number.POSITIVE_INFINITY;
       const element = reduced ? null : findCard(trackerId);
       card.current = element ? measureCard(trackerId) : null;
       showFace(card.current ? element : null);
@@ -495,8 +498,8 @@ function MorphFrame({
             {children}
           </motion.div>
         </motion.div>
-        {/* Fades through `dock-fade`, never by opacity here, which would stop its glass blurring. */}
-        <motion.div style={{ '--dock-fade': dockFade } as MotionStyle}>{dock}</motion.div>
+        {/* Leaving, the main dock takes its place again at once, over the view as it shrinks. */}
+        <div style={{ visibility: isPresent ? undefined : 'hidden' }}>{dock}</div>
       </div>
       {/* The card's face, over the surface and cut off at its edge with it, but outside the
         dialog: it is only the card's look in motion, not more of the view to read. */}
@@ -504,7 +507,16 @@ function MorphFrame({
         aria-hidden
         inert
         className="pointer-events-none fixed top-0 left-0 z-40 overflow-hidden"
-        style={{ x, y, width, height, borderRadius, scale, opacity: faceOpacity }}
+        style={{
+          x,
+          y,
+          width,
+          height,
+          borderRadius,
+          scale,
+          opacity: faceOpacity,
+          clipPath: faceClip,
+        }}
       >
         <div ref={faceHost} className="absolute top-0 left-0" />
       </motion.div>

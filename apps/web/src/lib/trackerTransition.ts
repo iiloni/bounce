@@ -6,7 +6,7 @@ import { motionValue } from 'motion/react';
  * grows out of its rectangle and, on close, shrinks back into wherever that card is by then.
  * The pane beside the page never morphs: it slides.
  */
-/** 0 while no tracker covers the screen, 1 while one does. The main dock gives way to it. */
+/** 0 while no tracker covers the screen, 1 while one does. The dock stays over it as it moves. */
 export const viewProgress = motionValue(0);
 
 export type Rect = { x: number; y: number; width: number; height: number; radius: number };
@@ -28,14 +28,16 @@ export function morphOpacity(progress: number) {
 }
 
 /**
- * How much of the view's dock shows as the view opens. It comes in under the main dock, which
- * stays above the growing view, before that one goes: the dock's place is never left to a
- * half-faded glass.
+ * The phone's one dock, as Catch's over a note: the view's dock takes the main dock's place in
+ * the same glass, at once, and only what is in it moves. New tracker's button widens into Bounce
+ * as the view opens and narrows back as it closes, or folds away for a deleted tracker, whose dock
+ * has no Bounce.
  */
-export const viewDockFade = (progress: number) => clamp(progress / 0.15);
+export const DOCK_BUTTON_WIDTH = '4rem';
+export const BOUNCE_WIDTH = '8rem';
 
-/** How much of the main dock shows over the view's as the view opens, and as it closes. */
-export const mainDockFade = (progress: number) => 1 - clamp((progress - 0.15) / 0.25);
+/** What the view's dock keeps where the main dock keeps New tracker, for the main dock to grow from. */
+export const trackerDockAction = motionValue<'bounce' | 'none'>('bounce');
 
 export function rectOf(element: Element): Rect {
   const box = element.getBoundingClientRect();

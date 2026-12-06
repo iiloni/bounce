@@ -231,7 +231,7 @@ export function SettingsTabSelector({
   const Icon = current?.icon;
   return (
     <motion.div
-      className="absolute inset-0 p-1 *:dock-fade"
+      className="absolute inset-0 p-1"
       style={{ pointerEvents: isPresent ? undefined : 'none' }}
       initial={{ opacity: 0, scale: 0.92 }}
       animate={{ opacity: 1, scale: 1 }}

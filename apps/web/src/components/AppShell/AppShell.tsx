@@ -10,7 +10,7 @@ import { WebUpdatePrompt } from '@/components/WebUpdatePrompt/WebUpdatePrompt';
 import { useDesktop } from '@/lib/media';
 import { pageBounceY, watchScrollBounce } from '@/lib/scrollBounce';
 import { useDetailLayout } from '@/lib/splitView';
-import { mainDockFade, viewProgress } from '@/lib/trackerTransition';
+import { viewProgress } from '@/lib/trackerTransition';
 import { openTrackerId } from '@/lib/trackerView';
 // Every signed-in page syncs and sends, whatever it shows. Not from the route's own file, which
 // the sign-in page loads too: this opens the account's data.
@@ -36,12 +36,8 @@ export function AppShell() {
   // Over the whole screen, rather than beside the page.
   const covered = trackerOpen && !layout.split;
   useEffect(watchScrollBounce, []);
-  const dockFade = useTransform(viewProgress, mainDockFade);
-  const dockVisibility = useTransform(() =>
-    mainDockFade(viewProgress.get()) === 0 ? 'hidden' : 'visible',
-  );
-  // Over the view while it grows or shrinks, as Catch's dock stays over a note: the view's own
-  // dock takes its place underneath, rather than the view covering it.
+  // Over the view while it grows or shrinks, as Catch's dock stays over a note, so neither the
+  // view nor its card's copy ever covers it.
   const dockZ = useTransform(() => (viewProgress.get() > 0 ? '45' : '40'));
   return (
     <>
@@ -84,19 +80,12 @@ export function AppShell() {
       {desktop ? (
         <SideDock />
       ) : (
-        // It gives way to the dock of a tracker opening over the screen as the tracker grows. It
-        // fades through `dock-fade`, never by opacity here, which would stop its glass blurring.
+        // While a tracker covers the screen, its own dock is this one, in the same glass.
         <motion.div
-          style={
-            {
-              '--dock-fade': dockFade,
-              '--dock-z': dockZ,
-              visibility: dockVisibility,
-            } as MotionStyle
-          }
+          style={{ '--dock-z': dockZ, visibility: covered ? 'hidden' : 'visible' } as MotionStyle}
           inert={covered}
         >
-          <Dock />
+          <Dock covered={covered} />
         </motion.div>
       )}
       <SignOutAccountHost />

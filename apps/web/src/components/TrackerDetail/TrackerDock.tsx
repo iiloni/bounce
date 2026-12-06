@@ -1,6 +1,6 @@
 import type { CalendarDate, Completion, Tracker } from '@bounce/shared';
 import { trackerState } from '@bounce/shared';
-import { Bell, Check, History, type LucideIcon, Tags, Undo2, X } from 'lucide-react';
+import { Bell, Check, History, type LucideIcon, Plus, Tags, Undo2, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -31,6 +31,7 @@ import { useTrackerReminders } from '@/lib/reminders';
 import { setPrimaryTag, setSecondaryTag, useTrackerTagIds } from '@/lib/tags';
 import { restoreTracker } from '@/lib/trackers';
 import { shortDate } from '@/lib/trackerText';
+import { BOUNCE_WIDTH, DOCK_BUTTON_WIDTH, trackerDockAction } from '@/lib/trackerTransition';
 import { otherDialogOpen } from '@/lib/trackerView';
 import { useToday } from '@/lib/useToday';
 import { cn } from '@/lib/utils';
@@ -85,6 +86,12 @@ export function TrackerDock({
   const shown = deleted ? null : panel;
   const close = () => onPanel(null);
   useBackHandler(shown !== null, close);
+  // Over a phone it takes the main dock's place in the same glass, as Catch's dock turns to a
+  // note's: only what is in it moves (`lib/trackerTransition.ts`).
+  const morph = placement === 'screen' && !reduced;
+  useEffect(() => {
+    if (placement === 'screen') trackerDockAction.set(deleted ? 'none' : 'bounce');
+  }, [placement, deleted]);
 
   // A tap anywhere but the dock, or a sheet or menu it opened, folds the panel away. Fields being
   // changed stay until they are saved or cancelled: a stray tap does not lose them.
@@ -158,10 +165,13 @@ export function TrackerDock({
           : 'fixed bottom-[var(--dock-bottom)] pr-[max(0.75rem,var(--safe-right))] pl-[max(0.75rem,var(--safe-left))] md:pl-[calc(var(--dock-inline-space)+0.75rem)]',
       )}
     >
-      {/* Nothing fades around its glass, which would stop the glass blurring: it comes with the
-          pane, and stays put as one tracker gives way to another; over a phone, its parts fade
-          themselves (`dock-fade`) as the view grows out from under the main dock. */}
-      <div ref={root} className="pointer-events-auto flex w-full max-w-md flex-col sm:max-w-lg">
+      <div
+        ref={root}
+        className={cn(
+          'pointer-events-auto flex w-full max-w-md flex-col',
+          placement === 'pane' && 'sm:max-w-lg',
+        )}
+      >
         <AnimatePresence initial={false}>
           {shown && (
             <PanelFrame
@@ -197,26 +207,27 @@ export function TrackerDock({
           )}
         </AnimatePresence>
         <div className="flex items-end">
-          {deleted ? (
-            <div className="glass dock-fade flex min-w-0 flex-1 rounded-[var(--dock-radius)]">
+          <DockGlass morph={morph}>
+            {deleted ? (
               <RestoreButton tracker={tracker} />
-            </div>
-          ) : (
-            <div
-              role="toolbar"
-              aria-label="Tracker actions"
-              className="glass dock-fade grid h-[var(--dock-height)] min-w-0 flex-1 shrink-0 auto-cols-fr grid-flow-col gap-1 rounded-[var(--dock-radius)] p-1"
-            >
-              {actions.map((action) => (
-                <DockAction
-                  key={action.id}
-                  action={action}
-                  controls={action.expanded ? `${panelId}-${shown?.kind}` : undefined}
-                />
-              ))}
-            </div>
-          )}
-          {!deleted && <BounceButton tracker={tracker} onPanel={onPanel} />}
+            ) : (
+              <div
+                role="toolbar"
+                aria-label="Tracker actions"
+                className="grid h-full auto-cols-fr grid-flow-col gap-1 p-1"
+              >
+                {actions.map((action) => (
+                  <DockAction
+                    key={action.id}
+                    action={action}
+                    controls={action.expanded ? `${panelId}-${shown?.kind}` : undefined}
+                  />
+                ))}
+              </div>
+            )}
+          </DockGlass>
+          {deleted && morph && <FoldingButton />}
+          {!deleted && <BounceButton tracker={tracker} onPanel={onPanel} morph={morph} />}
         </div>
       </div>
     </div>
@@ -314,13 +325,40 @@ function DockAction({ action, controls }: { action: Action; controls?: string })
   );
 }
 
+/**
+ * The dock's glass, drawn as the main dock draws its own, so the one turns into the other where
+ * it stands. What it holds springs in as Catch's note dock does, and never its glass, which
+ * would stop blurring what is behind it as it faded.
+ */
+function DockGlass({ morph, children }: { morph: boolean; children: ReactNode }) {
+  return (
+    <div className="relative isolate h-[var(--dock-height)] min-w-0 flex-1 rounded-[var(--dock-radius)] border border-transparent">
+      <span
+        aria-hidden
+        className="glass pointer-events-none absolute -inset-px rounded-[inherit]"
+      />
+      <motion.div
+        className="relative h-full"
+        initial={morph ? { opacity: 0, scale: 0.92 } : false}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={springs.smooth}
+      >
+        {children}
+      </motion.div>
+    </div>
+  );
+}
+
 /** Bounce, where the main dock keeps New tracker: one tap, with Undo and Add note in a toast. */
 function BounceButton({
   tracker,
   onPanel,
+  morph,
 }: {
   tracker: Tracker;
   onPanel: (panel: DockPanel | null) => void;
+  /** Widens out of New tracker, whose plus gives way to it. */
+  morph: boolean;
 }) {
   return (
     <motion.button
@@ -332,19 +370,54 @@ function BounceButton({
             onPanel({ kind: 'entry', request: { kind: 'edit', completionId } }),
         })
       }
+      initial={morph ? { width: DOCK_BUTTON_WIDTH } : false}
+      animate={{ width: BOUNCE_WIDTH }}
       whileTap={{ scale: 0.88 }}
-      transition={springs.snappy}
-      className="dock-fade relative ml-3 flex h-[var(--dock-height)] shrink-0 items-center justify-center gap-1.5 rounded-[var(--dock-radius)] bg-brand px-5 font-semibold text-brand-foreground shadow-[0_8px_24px_-6px_var(--glass-shadow),inset_0_1px_0_rgb(255_255_255/0.25)] outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+      transition={{ default: springs.smooth, scale: springs.snappy }}
+      className="relative ml-3 flex h-[var(--dock-height)] shrink-0 items-center justify-center rounded-[var(--dock-radius)] bg-brand font-semibold text-brand-foreground shadow-[0_8px_24px_-6px_var(--glass-shadow),inset_0_1px_0_rgb(255_255_255/0.25)] outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
     >
-      <Check className="size-6" strokeWidth={2.5} aria-hidden />
-      <span>Bounce</span>
+      {morph && (
+        <motion.span
+          aria-hidden
+          className="absolute inset-0 flex items-center justify-center"
+          initial={{ scale: 1, opacity: 1 }}
+          animate={{ scale: 0.4, opacity: 0 }}
+          transition={springs.bouncy}
+        >
+          <Plus className="size-7" strokeWidth={2.25} />
+        </motion.span>
+      )}
+      <motion.span
+        className="flex items-center gap-1.5 whitespace-nowrap"
+        initial={morph ? { scale: 0.4, opacity: 0 } : false}
+        animate={{ scale: 1, opacity: 1 }}
+        transition={springs.bouncy}
+      >
+        <Check className="size-6" strokeWidth={2.5} aria-hidden />
+        <span>Bounce</span>
+      </motion.span>
     </motion.button>
+  );
+}
+
+/** New tracker folding away where a deleted tracker's dock has no Bounce, as Catch's does. */
+function FoldingButton() {
+  return (
+    <motion.div
+      aria-hidden
+      className="flex h-[var(--dock-height)] shrink-0 items-center justify-center overflow-hidden rounded-[var(--dock-radius)] bg-brand text-brand-foreground"
+      initial={{ width: DOCK_BUTTON_WIDTH, marginLeft: '0.75rem', opacity: 1, scale: 1 }}
+      animate={{ width: '0rem', marginLeft: '0rem', opacity: 0, scale: 0.4 }}
+      transition={springs.smooth}
+    >
+      <Plus className="size-7 shrink-0" strokeWidth={2.25} />
+    </motion.div>
   );
 }
 
 function RestoreButton({ tracker }: { tracker: Tracker }) {
   return (
-    <div className="flex h-[var(--dock-height)] flex-1 shrink-0 p-1">
+    <div className="flex h-full p-1">
       <motion.button
         type="button"
         onClick={() => {
