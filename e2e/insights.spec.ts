@@ -8,6 +8,7 @@ import {
   signUp,
   type TestAccount,
   tracker,
+  trackerDetail,
 } from './helpers';
 
 /** The zone of the tests' homes, where midnight is hours away. */
@@ -24,8 +25,8 @@ async function openInsights(page: Page) {
   await expect(page.getByRole('heading', { level: 1, name: 'Insights' })).toBeVisible();
 }
 
-/** A tracker's view. */
-const detail = (page: Page, name: string) => page.getByRole('dialog', { name, exact: true });
+/** A tracker's view, beside the page or over it. */
+const detail = trackerDetail;
 
 const driftRows = (page: Page) =>
   page.getByRole('region', { name: 'Drift' }).locator('[data-drift]');

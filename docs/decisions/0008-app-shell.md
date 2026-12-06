@@ -1,12 +1,12 @@
 # 0008: The app shell
 
-Status: accepted (2026-12-02); amended (2026-12-05) to open a tracker in a full view rather than
-a detail pane or a sheet
+Status: accepted (2026-12-02); amended (2026-12-06) to open a tracker in one view, in the pane
+beside the page where the screen splits and over the whole screen on a phone, in place of a sheet
 
 ## Context
 
-Phones need a floating dock and a swipe pager, with Pulse, Trackers and Insights as the main
-pages, and a tracker needs somewhere to open. Catch has the dock and the pager (its ADR 0003), Throw a
+Phones need a floating dock and a swipe pager, and desktops a split pane, with Pulse, Trackers
+and Insights as the main pages. Catch has the dock and the pager (its ADR 0003), Throw a
 navigation rail and its page motion (its ADR 0013). Bounce ports them rather than designing its
 own, so the three apps move alike and a fix in one carries to the others as a small patch.
 
@@ -39,28 +39,32 @@ indicator, Settings and the account are in one place everywhere. Moving between 
 slides them on the pager's spring, as on a phone, without swiping. Catch keeps its dock at the
 bottom on desktops; this one is a candidate to port back if it serves well.
 
-**A tracker opens in a view of its own.** A tracker opens over the page it was opened from, as
-a Catch note or a Throw task does: the whole screen on a phone, and the page column beside the side
-dock on a desktop, with the side dock still live (`TrackerDetailHost`). It replaced a pane beside
-the page on wide screens and a modal sheet on phones (`DetailPane`, `lib/splitView.ts`): the sheet
-was modal, so Undo had to live inside it, and a sheet for Log past date or a reminder opened over a
-sheet; the pane halved the page and the detail both. The view is the same on every screen.
+**A tracker opens in one view, beside the page or over it.** Where the screen is at least 672 ×
+480 px a tracker opens in a pane beside the page (`DetailPane`, `lib/splitView.ts`, Catch's split
+view without its note expansion), and the page stays usable and narrows for it, so Pulse's and the
+catalog's cards reflow by their container queries. Fixed UI over the page leaves `--detail-pane`
+free. Elsewhere, on a phone, it covers the whole screen, as a Catch note opens there; the page
+below takes no input and the pager does not swipe. Either way it is the same view
+(`TrackerDetailHost`) with the same dock. It replaced a modal sheet on phones, which put Undo
+inside it and opened a sheet for Log past date or a reminder over a sheet.
 
 It lives in the address as the `tracker` search parameter of whichever page is open
-(`lib/trackerView.ts`, Catch's `useOpenNote`). Opening pushes one history entry and opening another
-replaces it, so Back, Android's back gesture, Escape, Close and the page's own tab in the dock all
-close it in one step; a reload keeps it, and a notification's link, which already named the
-tracker there, is the view's address. The page below stays mounted, keeps its scroll
-(`keepScrollAcrossTrackers`), and is inert while the view is open; the pager does not swipe.
+(`lib/trackerView.ts`, Catch's `useOpenNote`), and the pane shows whatever that names. Opening
+pushes one history entry and opening another replaces it, so Back, Android's back gesture, Escape,
+Close and the page's own tab in the dock all close it in one step; a reload keeps it, and a
+notification's link, which already named the tracker there, is the view's address. The dock's
+other tabs keep it, so the pane stays open beside the next page. The page keeps its scroll
+(`keepScrollAcrossTrackers`). Beside the page, Escape closes the pane only from within it, or with
+nothing focused, so the page keeps its own.
 
 The view reads and changes the tracker in one place. Its name is changed where it stands; its
 schedule, duration and energy, and Timing & Severity each open their fields in place, with Save and
 Cancel, from the same fields as the new tracker form (`TrackerSectionForm`), so `/trackers/<id>/edit`
 only redirects to the view. Its actions are on a dock of its own (`TrackerDock`), Catch's note
 toolbar: Tags, Reminders and Log past date on one glass bar, each growing a panel upward out of the
-dock rather than a sheet over the view, and Bounce where the main dock keeps New tracker. On a phone
-it takes the main dock's place while the view is open. Delete is at the top right, as Catch's trash
-is. The view is not modal, so what a tap can undo is offered in a toast, as everywhere else.
+dock rather than a sheet over the view, and Bounce where the main dock keeps New tracker. It stands
+at the foot of the pane beside the page, and over a phone it takes the main dock's place. Delete is
+at the top right, as Catch's trash is. The view is not modal, so what a tap can undo is offered in a toast, as everywhere else.
 
 **The new tracker form is a page.** New tracker opens `/trackers/new`, which shows the tracker form
 (`TrackerForm`, `TrackerFormPage`). The form has too much in it for a sheet over the page: a
@@ -83,9 +87,10 @@ and the dock jump.
 - A fourth main page means a fourth tab, a place in `TAB_PATHS` and `PAGE_ORDER`, and a page view in
   `routes/_app/-pages`.
 - Pages must not put a transform or filter on an ancestor of their fixed header or the dock.
-- A tracker's view has no morph from its card yet, as Catch's note has; it fades and rises in.
-- The catalog still marks the open tracker's card through what is left of `lib/splitView.ts`, and
-  the page header and catalog search still leave `--detail-pane` free, which is now always 0. They
-  move to `lib/trackerView.ts` when those files next change.
+- The split has no resize handle yet; Catch's `SplitHandle` is there to port when needed.
+- A tracker's view has no morph from its card yet, as Catch's note has; over a phone it fades and
+  rises in.
+- The view lays out its details beside its notes and history by its own width (a container
+  query), so a wide pane gets two columns and a phone one.
 - The desktop's dock fits three tabs and a button in about 300 px of height. Many more main pages
   would need it to scroll or a rail after all.

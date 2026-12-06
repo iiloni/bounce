@@ -9,20 +9,31 @@ import { TrackerDetailHost } from '@/components/TrackerDetail/TrackerDetail';
 import { WebUpdatePrompt } from '@/components/WebUpdatePrompt/WebUpdatePrompt';
 import { useDesktop } from '@/lib/media';
 import { pageBounceY, watchScrollBounce } from '@/lib/scrollBounce';
+import { useDetailLayout } from '@/lib/splitView';
 import { openTrackerId } from '@/lib/trackerView';
 // Every signed-in page syncs and sends, whatever it shows. Not from the route's own file, which
 // the sign-in page loads too: this opens the account's data.
 import '@/lib/collections';
 
 /**
+ * How far from the left edge the page column starts on a desktop, beside its dock, in CSS
+ * pixels: `--dock-inline-space` in styles.css, less the safe area.
+ */
+const SIDE_DOCK_SPACE = 104;
+
+/**
  * What every signed-in page shows around its own content: Catch's floating dock, at the
  * bottom of a phone and stood on its side at the left of a desktop (ADR 0008); the swipe
- * pager; and the open tracker's view over the page (`TrackerDetailHost`), whose own dock takes
- * the phone's while it is open.
+ * pager; and the open tracker's view (`TrackerDetailHost`), in a pane beside the page where
+ * the screen splits (`lib/splitView.ts`) and over it where it cannot, whose own dock then takes
+ * the phone's.
  */
 export function AppShell() {
   const desktop = useDesktop();
+  const layout = useDetailLayout(desktop ? SIDE_DOCK_SPACE : 0);
   const trackerOpen = openTrackerId.use() !== null;
+  // Over the whole screen, rather than beside the page.
+  const covered = trackerOpen && !layout.split;
   useEffect(watchScrollBounce, []);
   return (
     <>
@@ -41,9 +52,13 @@ export function AppShell() {
         <motion.div
           data-page-column=""
           className="ml-[var(--dock-inline-space)] flex min-w-0 flex-1 flex-col overflow-x-clip"
-          style={{ position: 'relative', top: pageBounceY }}
-          // Under an open tracker the page keeps its place but takes no input.
-          inert={trackerOpen}
+          style={{
+            position: 'relative',
+            top: pageBounceY,
+            paddingRight: layout.shown ? layout.detailWidth : 0,
+          }}
+          // Under a tracker that covers it the page keeps its place but takes no input.
+          inert={covered}
         >
           <main
             id="main-content"
@@ -57,8 +72,8 @@ export function AppShell() {
         </motion.div>
       </div>
       {!desktop && <PageBottomBlur />}
-      <TrackerDetailHost />
-      {desktop ? <SideDock /> : !trackerOpen && <Dock />}
+      <TrackerDetailHost layout={layout} />
+      {desktop ? <SideDock /> : !covered && <Dock />}
       <SignOutAccountHost />
       <WebUpdatePrompt />
     </>

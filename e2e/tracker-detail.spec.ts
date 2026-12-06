@@ -122,6 +122,7 @@ test('a tracker is made with all it can have, then read, edited in place, bounce
 
 test('Cancel and Escape leave a group of fields unsaved, and Escape, Close and Back leave the view', async ({
   page,
+  isMobile,
 }) => {
   await signUp(page);
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
@@ -143,8 +144,14 @@ test('Cancel and Escape leave a group of fields unsaved, and Escape, Close and B
   const shown = trackerDetail(page, 'Bed sheets');
   await expect(shown.getByText('In 7d')).toBeVisible();
   await expect(shown.getByText('0d / 7d · Last')).toBeVisible();
-  // The page below takes no input while the view is open.
-  await expect(page.locator('[data-page-column]')).toHaveAttribute('inert', '');
+  if (isMobile) {
+    // Over the whole screen, the page below takes no input while the view is open.
+    await expect(page.locator('[data-page-column]')).toHaveAttribute('inert', '');
+  } else {
+    // Beside the page, which stays usable and narrows for it.
+    await expect(page.locator('[data-detail-pane]')).toContainText('Bed sheets');
+    await expect(page.locator('[data-page-column]')).not.toHaveAttribute('inert');
+  }
 
   await shown.getByRole('button', { name: 'Edit schedule' }).click();
   const schedule = shown.getByRole('form', { name: 'Edit schedule' });
@@ -183,6 +190,18 @@ test('Cancel and Escape leave a group of fields unsaved, and Escape, Close and B
   await expect(name).toBeVisible();
   await page.goForward();
   await expect(shown).toBeVisible();
+
+  if (!isMobile) {
+    // It stays open beside the next page, and that page's own tab closes it.
+    const dock = page.getByRole('navigation', { name: 'Main' });
+    await dock.getByRole('link', { name: 'Insights' }).click();
+    await expect(page).toHaveURL(/\/insights\?tracker=/);
+    await expect(shown).toBeVisible();
+    await dock.getByRole('link', { name: 'Insights' }).click();
+    await expect(shown).toBeHidden();
+    await dock.getByRole('link', { name: 'Trackers' }).click();
+    await openDetail(page, 'Bed sheets');
+  }
 
   // An old link to the edit form opens the view.
   const id = new URL(page.url()).searchParams.get('tracker');

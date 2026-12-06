@@ -131,7 +131,7 @@ export function Dock() {
       data-dock=""
       data-scroll-hidden={scrollHidden}
       style={{ y: dockY }}
-      className="pointer-events-none fixed inset-x-0 bottom-[var(--dock-bottom)] z-40 flex justify-center overflow-x-clip pr-[max(0.75rem,var(--safe-right))] pl-[max(0.75rem,var(--safe-left))]"
+      className="pointer-events-none fixed inset-x-0 bottom-[var(--dock-bottom)] z-40 flex justify-center overflow-x-clip pr-[calc(var(--detail-pane,0px)+max(0.75rem,var(--safe-right)))] pl-[max(0.75rem,var(--safe-left))]"
     >
       <motion.div
         ref={pickerRoot}
@@ -325,8 +325,13 @@ function Tabs({
     }
     haptics.selection();
     // Tabs replace history, so the back gesture leaves the app instead of cycling tabs. From
-    // Settings a tab is a way back, which Back should undo.
-    void navigate({ to: path, replace: active !== null });
+    // Settings a tab is a way back, which Back should undo. A tracker open in the pane beside
+    // the page stays open beside the next one.
+    void navigate({
+      to: path,
+      replace: active !== null,
+      search: (previous) => ({ tracker: previous.tracker }),
+    });
   }
 
   function onPointerDown(event: PointerEvent<HTMLElement>) {

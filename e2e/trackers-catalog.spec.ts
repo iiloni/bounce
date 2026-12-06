@@ -207,6 +207,7 @@ test('groups and filters the catalog, remembered over a reload and offline', asy
 
 test('a card bounces in one tap with Undo, shows its tags’ paths and opens its detail', async ({
   page,
+  isMobile,
 }) => {
   await signUp(page);
   await openTrackers(page);
@@ -236,8 +237,13 @@ test('a card bounces in one tap with Undo, shows its tags’ paths and opens its
   await card.getByText('Not logged yet').first().click();
   const detail = trackerDetail(page, 'Descale kettle');
   await expect(detail).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(detail).toBeHidden();
+  if (isMobile) {
+    await page.keyboard.press('Escape');
+    await expect(detail).toBeHidden();
+  } else {
+    // Beside the page, which marks the card it shows.
+    await expect(card).toHaveClass(/ring-2/);
+  }
   await openTrackerDetail(page, 'Rent');
   await expect(trackerDetail(page, 'Rent')).toBeVisible();
 });
@@ -278,7 +284,7 @@ const columns = (page: Page) =>
 const scrollsSideways = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 
-test('the gallery is one column on a phone and reflows on a desktop', async ({
+test('the gallery is one column on a phone and reflows on a desktop as the detail opens', async ({
   page,
   isMobile,
 }) => {
@@ -298,9 +304,12 @@ test('the gallery is one column on a phone and reflows on a desktop', async ({
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect.poll(() => columns(page)).toBe(3);
+  await openTrackerDetail(page, 'Bins');
+  await expect(trackerDetail(page, 'Bins')).toBeVisible();
+  await expect.poll(() => columns(page)).toBeLessThan(3);
   expect(await scrollsSideways(page)).toBe(false);
   await page.setViewportSize({ width: 1024, height: 768 });
-  await expect.poll(() => columns(page)).toBeLessThan(3);
+  await expect.poll(() => columns(page)).toBe(1);
   expect(await scrollsSideways(page)).toBe(false);
 });
 

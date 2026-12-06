@@ -148,16 +148,21 @@ const done = (on: string, changes: Partial<Completion> = {}): Completion => ({
   ...changes,
 });
 
-const host = () => (
+/** A screen too small to split, where the view covers it. */
+const COVERING = { split: false, detailWidth: 0 };
+/** A screen that splits, with the pane beside the page. */
+const SPLIT = { split: true, detailWidth: 600 };
+
+const host = (layout = COVERING) => (
   <TooltipProvider>
-    <TrackerDetailHost />
+    <TrackerDetailHost layout={layout} />
   </TooltipProvider>
 );
 
 /** The view, opened by the address as a reload or a notification opens it. */
-function show(id = 'tracker-1') {
+function show(id = 'tracker-1', layout = COVERING) {
   mocks.search = { tracker: id };
-  return render(host());
+  return render(host(layout));
 }
 
 const view = () => screen.getByRole('dialog', { name: 'Bed sheets' });
@@ -335,6 +340,30 @@ describe('the tracker view', () => {
     press('Cancel');
     press('Edit timing & severity');
     expect(screen.getByRole('form', { name: 'Edit timing & severity' })).toBeInTheDocument();
+  });
+});
+
+describe('the tracker view beside the page', () => {
+  it('is the same view, in the pane beside the page, with its own dock', () => {
+    show('tracker-1', SPLIT);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const pane = screen.getByRole('complementary', { name: 'Bed sheets' });
+    expect(pane.closest('[data-detail-pane]')).not.toBeNull();
+    expect(document.activeElement).toBe(pane);
+    expect(within(pane).getByRole('textbox', { name: 'Name' })).toHaveValue('Bed sheets');
+    expect(within(pane).getByRole('toolbar', { name: 'Tracker actions' })).toBeInTheDocument();
+    expect(within(pane).getByRole('button', { name: 'Bounce' })).toBeInTheDocument();
+  });
+
+  it('closes on Escape from within the pane, but leaves the page its own', () => {
+    const page = document.createElement('input');
+    document.body.append(page);
+    show('tracker-1', SPLIT);
+    pressEscape(page);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    pressEscape(screen.getByRole('complementary', { name: 'Bed sheets' }));
+    expect(navigated()).toEqual({ tracker: { page: 'kept', tracker: undefined }, replace: true });
+    page.remove();
   });
 });
 

@@ -52,10 +52,13 @@ const none: Completion[] = [];
  */
 export function TrackerDock({
   tracker,
+  placement,
   panel,
   onPanel,
 }: {
   tracker: Tracker;
+  /** At the foot of the screen, or of the pane beside the page. */
+  placement: 'screen' | 'pane';
   panel: DockPanel | null;
   onPanel: (panel: DockPanel | null) => void;
 }) {
@@ -131,7 +134,12 @@ export function TrackerDock({
   return (
     <div
       data-tracker-dock=""
-      className="pointer-events-none fixed inset-x-0 bottom-[var(--dock-bottom)] z-10 flex justify-center pr-[max(0.75rem,var(--safe-right))] pl-[max(0.75rem,var(--safe-left))] md:pl-[calc(var(--dock-inline-space)+0.75rem)]"
+      className={cn(
+        'pointer-events-none inset-x-0 z-10 flex justify-center',
+        placement === 'pane'
+          ? 'absolute bottom-3 px-3'
+          : 'fixed bottom-[var(--dock-bottom)] pr-[max(0.75rem,var(--safe-right))] pl-[max(0.75rem,var(--safe-left))] md:pl-[calc(var(--dock-inline-space)+0.75rem)]',
+      )}
     >
       <motion.div
         ref={root}
@@ -153,7 +161,14 @@ export function TrackerDock({
               exit={{ height: 0, opacity: 0, y: reduced ? 0 : 12 }}
               transition={reduced ? { duration: 0 } : springs.smooth}
             >
-              <div className="max-h-[min(70dvh,calc(100dvh-var(--safe-top)-var(--dock-bottom)-var(--dock-height)-5.5rem))] overflow-y-auto overscroll-contain px-4 pt-3 pb-4">
+              <div
+                className={cn(
+                  'overflow-y-auto overscroll-contain px-4 pt-3 pb-4',
+                  placement === 'pane'
+                    ? 'max-h-[min(70dvh,calc(100dvh-var(--safe-top)-var(--safe-bottom)-var(--dock-height)-7rem))]'
+                    : 'max-h-[min(70dvh,calc(100dvh-var(--safe-top)-var(--dock-bottom)-var(--dock-height)-5.5rem))]',
+                )}
+              >
                 <PanelContent tracker={tracker} panel={shown} onPanel={onPanel} />
               </div>
             </motion.div>

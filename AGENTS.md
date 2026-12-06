@@ -52,15 +52,18 @@ a desktop (`SideDock`). The dock has New tracker, which opens the tracker form (
 page of its own, `/trackers/new`, one step at a time: a name, a schedule of either type and Last
 Done, then optional details, which are a primary tag and secondary tags that can be made in place, Duration and
 Energy, and the Timing & Severity panel. Tracker detail (`openTrackerDetail`, `TrackerDetailHost`),
-opened from a tracker's name, is a full view over the page, Catch's open note: the whole screen on
-a phone and the page column beside the side dock on a desktop. It is in the address as `?tracker=<id>`
-on any page (`lib/trackerView.ts`), so Back, Escape, Close or the page's own tab close it, a reload
-keeps it and a notification's link opens it; the page below keeps its scroll and is inert. It shows
+opened from a tracker's name, is one view in two places: in a pane beside the page where the screen
+splits (`DetailPane`, `lib/splitView.ts`, at least 672 × 480 px), where the page stays usable and
+its cards reflow, and over the whole screen on a phone, Catch's open note, where the page below is
+inert. It is in the address as `?tracker=<id>` on any page (`lib/trackerView.ts`), so Back, Escape,
+Close or the page's own tab close it, the dock's other tabs keep it open beside the next page, a
+reload keeps it and a notification's link opens it; the page keeps its scroll. Its details sit beside
+its notes and history where the view is wide enough (a container query). It shows
 the name, changed where it stands (`TrackerTitle`), the status, dates and due-line meter, and the
 details (`TrackerFacts`), whose schedule, duration and energy, and Timing & Severity each open their
 fields in place (`TrackerSectionForm`, the new tracker form's fields; `/trackers/<id>/edit` redirects
-to the view). Its own dock (`TrackerDock`, Catch's note toolbar), which takes the phone's while it is
-open, has Tags, Reminders and Log past date, each growing a panel upward out of the dock, and Bounce
+to the view). Its own dock (`TrackerDock`, Catch's note toolbar), at the foot of the pane, or in
+place of the phone's while it covers the screen, has Tags, Reminders and Log past date, each growing a panel upward out of the dock, and Bounce
 where the main dock keeps New tracker; Delete is at its top right, and a deleted tracker's dock only
 restores it. What it does offers Undo in a toast. Its notes (`TrackerNotes`) are drawn by `DescriptionPreview`, with Add notes when there are none, and
 edited in Throw's BlockNote editor narrowed to text (`DescriptionEditor`: headings, paragraphs,
