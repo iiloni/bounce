@@ -58,13 +58,15 @@ its cards reflow, and over the whole screen on a phone, Catch's open note, where
 inert. It is in the address as `?tracker=<id>` on any page (`lib/trackerView.ts`), so Back, Escape,
 Close or the page's own tab close it, the dock's other tabs keep it open beside the next page, a
 reload keeps it and a notification's link opens it; the page keeps its scroll. Its details sit beside
-its notes and history where the view is wide enough (a container query). It shows
-the name, changed where it stands (`TrackerTitle`), the status, dates and due-line meter, and the
-details (`TrackerFacts`), whose schedule, duration and energy, and Timing & Severity each open their
-fields in place (`TrackerSectionForm`, the new tracker form's fields; `/trackers/<id>/edit` redirects
-to the view). Its own dock (`TrackerDock`, Catch's note toolbar), at the foot of the pane, or in
+its notes and history where the view is wide enough (a container query). It wears its primary
+tag's color, has Catch's glass toolbars at the top with Close and Delete, and shows
+the name, changed where it stands (`TrackerTitle`), the status and due-line meter, and the
+details (`TrackerFacts`) on cards, with Due and Last done as far off as they are (`relativeDate`),
+whose schedule, duration and energy, and Timing & Severity each open their fields in a panel of the
+dock (`TrackerSectionForm`, the new tracker form's fields; `/trackers/<id>/edit` redirects to the
+view). Its own dock (`TrackerDock`, Catch's note toolbar), at the foot of the pane, or in
 place of the phone's while it covers the screen, has Tags, Reminders and Log past date, each growing a panel upward out of the dock, and Bounce
-where the main dock keeps New tracker; Delete is at its top right, and a deleted tracker's dock only
+where the main dock keeps New tracker; a deleted tracker's dock only
 restores it. What it does offers Undo in a toast. Its notes (`TrackerNotes`) are drawn by `DescriptionPreview`, with Add notes when there are none, and
 edited in Throw's BlockNote editor narrowed to text (`DescriptionEditor`: headings, paragraphs,
 lists, checklists, bold, italic, underline, strikethrough and links; no code blocks, so no Shiki),

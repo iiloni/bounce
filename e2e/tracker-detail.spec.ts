@@ -67,7 +67,10 @@ test('a tracker is made with all it can have, then read, edited in place, bounce
   await expect(page).toHaveURL(/[?&]tracker=/);
   await expect(shown.getByText('Not logged yet').first()).toBeVisible();
   await expect(shown.getByText(/^Every month on the first Monday · Next /)).toBeVisible();
-  await expect(shown.getByText('Fixed calendar. Anchored to the calendar')).toBeVisible();
+  // The schedule names its type to a screen reader alone, and its fields open in the dock.
+  await expect(shown.getByRole('button', { name: 'Edit schedule' })).toHaveAccessibleDescription(
+    /, Fixed calendar$/,
+  );
   await expect(shown.getByText('Home admin')).toBeVisible();
   await expect(shown.getByText('Monthly', { exact: true })).toBeVisible();
   await expect(shown.getByText('15 min')).toBeVisible();

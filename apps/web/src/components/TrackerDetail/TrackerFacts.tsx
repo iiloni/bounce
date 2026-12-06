@@ -1,16 +1,10 @@
 import type { CalendarDate, Tracker, TrackerState } from '@bounce/shared';
 import { CalendarDays, ChevronRight, RotateCcw, Tags } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useId } from 'react';
 import { IconButton } from '@/components/IconButton/IconButton';
-import {
-  SECTION_NAMES,
-  type TrackerSection,
-  TrackerSectionForm,
-} from '@/components/TrackerForm/TrackerSectionForm';
+import { SECTION_NAMES, type TrackerSection } from '@/components/TrackerForm/TrackerSectionForm';
 import { TrackerTags } from '@/components/TrackerTags/TrackerTags';
 import { haptics } from '@/lib/haptics';
-import { springs } from '@/lib/motion';
 import { useTags, useTrackerTagIds } from '@/lib/tags';
 import {
   durationText,
@@ -18,33 +12,39 @@ import {
   ESCALATION_NAMES,
   fullDate,
   PRIORITY_NAMES,
+  relativeDate,
   SCHEDULE_TYPE_TEXT,
   scheduleText,
+  shortDate,
 } from '@/lib/trackerText';
 import { cn } from '@/lib/utils';
 import { VIEW_CARD, VIEW_HEADING } from './viewSection';
 
 /**
- * A tracker's details in its view, each changed where it is: a tap on the schedule, its duration
- * and energy, or its timing and severity opens their fields in place, one group at a time, and
- * Tags opens the dock's tag picker. A deleted tracker's are only read.
+ * A tracker's details in its view. A tap on the schedule, its duration and energy, or its timing
+ * and severity opens their fields in the view's dock, and Tags opens its tag picker there, so the
+ * list itself never moves. A deleted tracker's are only read.
  */
 export function TrackerFacts({
   tracker,
   state,
   today,
+  editing,
+  onEdit,
   onEditTags,
 }: {
   tracker: Tracker;
   state: TrackerState;
   today: CalendarDate;
+  /** The group whose fields the dock shows, if any. */
+  editing: TrackerSection | null;
+  onEdit: (section: TrackerSection) => void;
   onEditTags: () => void;
 }) {
   const { tags } = useTags();
   const { tagIds } = useTrackerTagIds(tracker.id);
-  const [open, setOpen] = useState<TrackerSection | null>(null);
+  const headingId = useId();
   const editable = tracker.deletedAt === null;
-  const type = SCHEDULE_TYPE_TEXT[tracker.scheduleType];
   const TypeIcon = tracker.scheduleType === 'relative' ? RotateCcw : CalendarDays;
   const effort = [
     tracker.durationMinutes !== null && durationText(tracker.durationMinutes),
@@ -58,28 +58,20 @@ export function TrackerFacts({
       (tracker.schedule.earlyDays !== null || tracker.schedule.lateDays !== null) &&
       'Windows set',
   ].filter(Boolean);
-  const headingId = useId();
   const hasTags = tags.some(({ id }) => id === tracker.primaryTagId || tagIds.includes(id));
 
   const section = (name: TrackerSection, value: ReactNode) => (
     <EditableRow
       key={name}
       name={name}
-      open={open === name}
+      open={editing === name}
       editable={editable}
       onOpen={() => {
         haptics.selection();
-        setOpen(name);
+        onEdit(name);
       }}
       value={value}
-    >
-      <TrackerSectionForm
-        tracker={tracker}
-        section={name}
-        today={today}
-        onClose={() => setOpen(null)}
-      />
-    </EditableRow>
+    />
   );
 
   return (
@@ -90,26 +82,24 @@ export function TrackerFacts({
       <div className="flex flex-col divide-y divide-border/70 text-sm">
         {section(
           'schedule',
-          <span className="flex items-start gap-2">
-            <TypeIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="flex flex-col">
-              <span>{scheduleText(tracker)}</span>
-              <span className="text-muted-foreground text-xs">
-                {type.name}. {type.explained}
-              </span>
+          <span className="flex items-center gap-2">
+            <TypeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span>
+              {scheduleText(tracker)}
+              <span className="sr-only">, {SCHEDULE_TYPE_TEXT[tracker.scheduleType].name}</span>
             </span>
           </span>,
         )}
         {state.dueOn && (
           <Row term="Due">
-            <time dateTime={state.dueOn}>{fullDate(state.dueOn)}</time>
+            <When date={state.dueOn} today={today} />
           </Row>
         )}
         <Row term="Last done">
           {state.lastCompletedOn ? (
-            <time dateTime={state.lastCompletedOn}>{fullDate(state.lastCompletedOn)}</time>
+            <When date={state.lastCompletedOn} today={today} />
           ) : (
-            'Not logged yet'
+            <span className="text-muted-foreground">Not logged yet</span>
           )}
         </Row>
         {(hasTags || editable) && (
@@ -162,74 +152,65 @@ export function TrackerFacts({
   );
 }
 
+/** "In 12 days · Dec 18", the date itself kept beside how far off it is. */
+function When({ date, today }: { date: CalendarDate; today: CalendarDate }) {
+  return (
+    <time dateTime={date} title={fullDate(date)}>
+      {relativeDate(date, today)}
+      <span className="text-muted-foreground"> · {shortDate(date, today)}</span>
+    </time>
+  );
+}
+
 const TERMS: Record<TrackerSection, string> = {
   schedule: 'Schedule',
   effort: 'Effort',
   timing: 'Timing',
 };
 
-/**
- * A detail that opens its own fields in place: the row is the button, and its fields replace it
- * until they are saved or put away.
- */
+/** A detail whose fields open in the dock: the whole row is the button. */
 function EditableRow({
   name,
   value,
   open,
   editable,
   onOpen,
-  children,
 }: {
   name: TrackerSection;
   value: ReactNode;
   open: boolean;
   editable: boolean;
   onOpen: () => void;
-  children: ReactNode;
 }) {
-  const reduced = useReducedMotion();
-  const id = useId();
   const valueId = useId();
   if (!editable) return <Row term={TERMS[name]}>{value}</Row>;
+  // The divider is the row's, square and as wide as the others; the button's own highlight is
+  // inset within it.
   return (
-    <div className="flex flex-col">
-      {open ? (
-        <div className="flex min-h-11 items-center py-2.5 text-muted-foreground">
-          <h3 id={id} className="font-medium text-foreground">
-            {SECTION_NAMES[name]}
-          </h3>
-        </div>
-      ) : (
-        <button
-          type="button"
-          aria-expanded={false}
-          aria-label={`Edit ${SECTION_NAMES[name].toLowerCase()}`}
-          aria-describedby={valueId}
-          onClick={onOpen}
-          className="-mx-2 flex min-h-11 w-[calc(100%+1rem)] items-start gap-3 rounded-lg px-2 py-2.5 text-left outline-none transition-colors hover:bg-foreground/[0.04] focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        >
-          <span className="w-24 shrink-0 text-muted-foreground">{TERMS[name]}</span>
-          <span id={valueId} className="min-w-0 flex-1">
-            {value}
-          </span>
-          <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-        </button>
-      )}
-      <AnimatePresence initial={false}>
-        {open && (
-          <motion.div
-            role="group"
-            aria-labelledby={id}
-            className="overflow-hidden"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={reduced ? { duration: 0 } : springs.pane}
-          >
-            <div className="pb-4">{children}</div>
-          </motion.div>
+    <div className="py-0.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`Edit ${SECTION_NAMES[name].toLowerCase()}`}
+        aria-describedby={valueId}
+        onClick={onOpen}
+        className={cn(
+          '-mx-2 flex min-h-11 w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2 text-left outline-none transition-colors duration-200 hover:bg-foreground/[0.04] focus-visible:ring-[3px] focus-visible:ring-ring/50',
+          open && 'bg-foreground/[0.06]',
         )}
-      </AnimatePresence>
+      >
+        <span className="w-24 shrink-0 text-muted-foreground">{TERMS[name]}</span>
+        <span id={valueId} className="min-w-0 flex-1">
+          {value}
+        </span>
+        <ChevronRight
+          className={cn(
+            'size-4 shrink-0 text-muted-foreground transition-transform duration-200',
+            open && '-rotate-90',
+          )}
+          aria-hidden
+        />
+      </button>
     </div>
   );
 }
@@ -244,7 +225,7 @@ function Row({
   children: ReactNode;
 }) {
   return (
-    <div className={cn('flex min-h-11 items-start gap-3 py-2.5', action && 'items-center py-1.5')}>
+    <div className={cn('flex min-h-11 items-center gap-3 py-2.5', action && 'py-1.5')}>
       <span className="w-24 shrink-0 text-muted-foreground">{term}</span>
       <span className="min-w-0 flex-1">{children}</span>
       {action}

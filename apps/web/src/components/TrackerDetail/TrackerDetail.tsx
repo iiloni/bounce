@@ -1,6 +1,6 @@
-import { type Completion, type Tracker, trackerState } from '@bounce/shared';
+import { type Completion, type Tracker, tagPath, trackerState } from '@bounce/shared';
 import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
-import { ChevronLeft, Trash2, X } from 'lucide-react';
+import { ChevronLeft, Trash2 } from 'lucide-react';
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -8,6 +8,7 @@ import { CompletionHistory } from '@/components/CompletionHistory/CompletionHist
 import { DetailPane } from '@/components/DetailPane/DetailPane';
 import { DueLineMeter } from '@/components/DueLineMeter/DueLineMeter';
 import { IconButton } from '@/components/IconButton/IconButton';
+import type { TrackerSection } from '@/components/TrackerForm/TrackerSectionForm';
 import { TrackerNotes } from '@/components/TrackerNotes/TrackerNotes';
 import { TrackerReminders } from '@/components/TrackerReminders/TrackerReminders';
 import { useBackHandler } from '@/lib/backButton';
@@ -15,6 +16,7 @@ import { useCompletions, useTrackers } from '@/lib/collections';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import type { DetailLayout } from '@/lib/splitView';
+import { useTags } from '@/lib/tags';
 import { deleteTracker, restoreTracker } from '@/lib/trackers';
 import { missedText, statusText, timingText } from '@/lib/trackerText';
 import {
@@ -168,24 +170,20 @@ function TrackerSurface({
   }, []);
 
   const name = tracker?.name ?? 'Tracker';
-  const content = (
-    <>
-      <ViewHeader tracker={tracker} placement={placement} onDelete={remove} />
-      <div
-        data-tracker-scroll=""
-        className={cn(
-          '@container min-h-0 flex-1 overflow-y-auto overscroll-contain',
-          pane
-            ? 'px-5 pb-[calc(var(--dock-height)+2rem)]'
-            : 'pt-[calc(var(--safe-top)+4.5rem)] pr-[max(1rem,var(--safe-right))] pb-[calc(var(--dock-space)+1rem)] pl-[max(1rem,var(--safe-left))] md:pr-8 md:pl-[calc(var(--dock-inline-space)+1rem)]',
-        )}
-      >
-        {tracker && <TrackerBody tracker={tracker} onPanel={setPanel} />}
-      </div>
-      {tracker && active && (
-        <TrackerDock tracker={tracker} placement={placement} panel={panel} onPanel={setPanel} />
-      )}
-    </>
+  // The view wears its primary tag's color, as the tracker's card does.
+  const { tags } = useTags();
+  const color =
+    tracker?.primaryTagId != null ? (tagPath(tags, tracker.primaryTagId)[0]?.color ?? null) : null;
+  const edges = useScrollEdges();
+  const body = tracker && (
+    <TrackerBody
+      tracker={tracker}
+      editing={panel?.kind === 'section' ? panel.section : null}
+      onPanel={setPanel}
+    />
+  );
+  const dock = tracker && active && (
+    <TrackerDock tracker={tracker} placement={placement} panel={panel} onPanel={setPanel} />
   );
 
   if (pane) {
@@ -203,7 +201,23 @@ function TrackerSurface({
         exit={{ opacity: 0, transition: { duration: reduced ? 0.15 : 0.18 } }}
         transition={{ duration: reduced ? 0.15 : 0.2 }}
       >
-        {content}
+        <ViewHeader tracker={tracker} onDelete={remove} className="pb-3" />
+        {/* The tracker's card opened up, between its toolbar and its dock. */}
+        <div
+          data-color={color ?? undefined}
+          className={cn(
+            'relative mb-[calc(var(--dock-height)+0.75rem)] min-h-0 flex-1 overflow-hidden rounded-3xl border shadow-[0_1px_2px_oklch(0_0_0/0.06),0_12px_32px_-16px_oklch(0_0_0/0.18)]',
+            color ? 'border-transparent bg-tint' : 'border-border/70 bg-background',
+          )}
+        >
+          <div
+            data-tracker-scroll=""
+            className="@container h-full overflow-y-auto overscroll-contain px-5 pt-5 pb-8"
+          >
+            {body}
+          </div>
+        </div>
+        {dock}
       </motion.aside>
     );
   }
@@ -213,78 +227,113 @@ function TrackerSurface({
       role="dialog"
       aria-label={name}
       data-tracker-view=""
+      data-color={color ?? undefined}
       tabIndex={-1}
-      className="fixed inset-0 z-40 flex flex-col bg-background outline-none"
+      className={cn(
+        'fixed inset-0 z-40 flex flex-col outline-none',
+        color ? 'bg-tint' : 'bg-background',
+      )}
       style={{ pointerEvents: isPresent ? undefined : 'none' }}
       inert={!isPresent}
-      initial={{ opacity: 0, y: reduced ? 0 : 24 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: reduced ? 0 : 24, transition: { duration: reduced ? 0.15 : 0.18 } }}
+      initial={{ opacity: 0, y: reduced ? 0 : 16, scale: reduced ? 1 : 0.985 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{
+        opacity: 0,
+        y: reduced ? 0 : 16,
+        scale: reduced ? 1 : 0.985,
+        transition: { duration: reduced ? 0.15 : 0.18 },
+      }}
       transition={reduced ? { duration: 0.15 } : { ...springs.smooth, bounce: 0 }}
     >
-      {content}
+      {/* Glass under the toolbar and over the dock only while something scrolls beneath it. */}
+      <div
+        aria-hidden
+        className="page-top-blur pointer-events-none absolute inset-x-0 top-0 z-10 h-[calc(var(--safe-top)+6rem)] transition-opacity duration-200"
+        style={{ opacity: edges.top ? 1 : 0 }}
+      />
+      <div
+        aria-hidden
+        className="page-bottom-blur pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[calc(var(--dock-height)+var(--dock-bottom)+2.5rem)] transition-opacity duration-200"
+        style={{ opacity: edges.bottom ? 1 : 0 }}
+      />
+      <ViewHeader
+        tracker={tracker}
+        onDelete={remove}
+        className="absolute inset-x-0 top-0 z-20 px-3 pt-[calc(var(--safe-top)+0.5rem)] pr-[max(0.75rem,var(--safe-right))] pl-[max(0.75rem,var(--safe-left))] md:pr-6 md:pl-[calc(var(--dock-inline-space)+0.25rem)]"
+      />
+      <div
+        ref={edges.ref}
+        onScroll={edges.update}
+        data-tracker-scroll=""
+        className="@container min-h-0 flex-1 overflow-y-auto overscroll-contain pt-[calc(var(--safe-top)+4.25rem)] pr-[max(1rem,var(--safe-right))] pb-[calc(var(--dock-space)+1rem)] pl-[max(1rem,var(--safe-left))] md:pr-8 md:pl-[calc(var(--dock-inline-space)+1rem)]"
+      >
+        {body}
+      </div>
+      {dock}
     </motion.div>
   );
 }
 
-/**
- * Close and Delete: on glass pills floating over the scrolling view when it covers the screen,
- * and in a plain bar at the top of the pane beside the page.
- */
+/** Whether the view has more above or below what shows, for the glass at its edges. */
+function useScrollEdges() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ top: false, bottom: false });
+  const update = useCallback(() => {
+    const element = ref.current;
+    if (!element) return;
+    const top = element.scrollTop > 1;
+    const bottom = element.scrollTop + element.clientHeight < element.scrollHeight - 1;
+    setEdges((previous) =>
+      previous.top === top && previous.bottom === bottom ? previous : { top, bottom },
+    );
+  }, []);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
+    return () => observer.disconnect();
+  }, [update]);
+  return { ref, update, ...edges };
+}
+
+/** Catch's note toolbars: Close at the top left and Delete at the top right, each on glass. */
 function ViewHeader({
   tracker,
-  placement,
   onDelete,
+  className,
 }: {
   tracker: Tracker | undefined;
-  placement: Placement;
   onDelete: (tracker: Tracker) => void;
+  className?: string;
 }) {
-  const close = (
-    <IconButton
-      label="Close"
-      onClick={() => {
-        haptics.selection();
-        closeTracker();
-      }}
-      className="size-11 rounded-[calc(var(--dock-radius)-0.25rem)] [&_svg]:size-6"
-    >
-      {placement === 'pane' ? <X /> : <ChevronLeft />}
-    </IconButton>
-  );
-  const remove = tracker && tracker.deletedAt === null && (
-    <IconButton
-      label="Delete tracker"
-      onClick={() => onDelete(tracker)}
-      className="size-11 rounded-[calc(var(--dock-radius)-0.25rem)] text-destructive hover:text-destructive [&_svg]:size-5"
-    >
-      <Trash2 />
-    </IconButton>
-  );
-  if (placement === 'pane') {
-    return (
-      <header className="flex shrink-0 items-center justify-between gap-2 px-2 pt-2">
-        {close}
-        {remove}
-      </header>
-    );
-  }
   return (
-    <header className="pointer-events-none absolute inset-x-0 top-0 z-10 pt-[calc(var(--safe-top)+0.5rem)] pr-[max(0.75rem,var(--safe-right))] pl-[max(0.75rem,var(--safe-left))] md:pr-6 md:pl-[calc(var(--dock-inline-space)+0.25rem)]">
-      <div
-        aria-hidden
-        className="page-top-blur absolute inset-x-0 top-0 h-[calc(var(--safe-top)+5rem)]"
-      />
-      <div className="relative mx-auto flex max-w-5xl items-center justify-between gap-2">
-        <div className="glass pointer-events-auto flex rounded-[var(--dock-radius)] p-1">
-          {close}
-        </div>
-        {remove && (
-          <div className="glass pointer-events-auto flex rounded-[var(--dock-radius)] p-1">
-            {remove}
-          </div>
-        )}
+    <header className={cn('flex shrink-0 items-center justify-between gap-2', className)}>
+      <div className="glass flex rounded-[var(--dock-radius)] p-1">
+        <IconButton
+          label="Close"
+          onClick={() => {
+            haptics.selection();
+            closeTracker();
+          }}
+          className="size-10 rounded-[calc(var(--dock-radius)-0.25rem)] [&_svg]:size-6"
+        >
+          <ChevronLeft />
+        </IconButton>
       </div>
+      {tracker && tracker.deletedAt === null && (
+        <div className="glass flex rounded-[var(--dock-radius)] p-1">
+          <IconButton
+            label="Delete tracker"
+            onClick={() => onDelete(tracker)}
+            className="size-10 rounded-[calc(var(--dock-radius)-0.25rem)] text-destructive hover:text-destructive [&_svg]:size-6"
+          >
+            <Trash2 />
+          </IconButton>
+        </div>
+      )}
     </header>
   );
 }
@@ -298,9 +347,11 @@ const none: Completion[] = [];
  */
 function TrackerBody({
   tracker,
+  editing,
   onPanel,
 }: {
   tracker: Tracker;
+  editing: TrackerSection | null;
   onPanel: (panel: DockPanel | null) => void;
 }) {
   const today = useToday();
@@ -342,6 +393,8 @@ function TrackerBody({
           tracker={tracker}
           state={state}
           today={today}
+          editing={editing}
+          onEdit={(section) => onPanel({ kind: 'section', section })}
           onEditTags={() => onPanel({ kind: 'tags' })}
         />
         {!deleted && (

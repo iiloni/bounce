@@ -57,14 +57,22 @@ other tabs keep it, so the pane stays open beside the next page. The page keeps 
 (`keepScrollAcrossTrackers`). Beside the page, Escape closes the pane only from within it, or with
 nothing focused, so the page keeps its own.
 
-The view reads and changes the tracker in one place. Its name is changed where it stands; its
-schedule, duration and energy, and Timing & Severity each open their fields in place, with Save and
-Cancel, from the same fields as the new tracker form (`TrackerSectionForm`), so `/trackers/<id>/edit`
-only redirects to the view. Its actions are on a dock of its own (`TrackerDock`), Catch's note
-toolbar: Tags, Reminders and Log past date on one glass bar, each growing a panel upward out of the
-dock rather than a sheet over the view, and Bounce where the main dock keeps New tracker. It stands
-at the foot of the pane beside the page, and over a phone it takes the main dock's place. Delete is
-at the top right, as Catch's trash is. The view is not modal, so what a tap can undo is offered in a toast, as everywhere else.
+The view is laid out as a Catch note opens: Close and Delete on glass toolbars at the top, and the
+tracker as its card opened up, in its primary tag's color. In the pane the card stands between the
+toolbars and its dock; over a phone the color fills the screen and the toolbars float over it, with
+glass beneath them only once something scrolls there.
+
+The view reads and changes the tracker in one place. Its name is changed where it stands. Its
+schedule, duration and energy, and Timing & Severity each open their fields in a panel of its dock,
+with Save and Cancel, from the same fields as the new tracker form (`TrackerSectionForm`), so
+`/trackers/<id>/edit` only redirects to the view. They first opened inline among the details,
+which pushed everything below and was too long to read there; in the dock the details never move.
+Its actions are on a dock of its own (`TrackerDock`), Catch's note toolbar: Tags, Reminders and Log
+past date on one glass bar, each growing a panel upward out of the dock rather than a sheet over the
+view, and Bounce where the main dock keeps New tracker. A panel follows the height of what it
+shows, so one giving way to another eases. The dock stands at the foot of the pane beside the page,
+and over a phone it takes the main dock's place. The view is not modal, so what a tap can undo is
+offered in a toast, as everywhere else.
 
 **The new tracker form is a page.** New tracker opens `/trackers/new`, which shows the tracker form
 (`TrackerForm`, `TrackerFormPage`). The form has too much in it for a sheet over the page: a

@@ -2,7 +2,7 @@ import type { CalendarDate, Completion, Tracker } from '@bounce/shared';
 import { trackerState } from '@bounce/shared';
 import { Bell, Check, History, type LucideIcon, Tags, Undo2 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useEffect, useId, useRef } from 'react';
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   CompletionForm,
@@ -10,6 +10,11 @@ import {
 } from '@/components/CompletionSheet/CompletionSheet';
 import { Hint } from '@/components/Hint/Hint';
 import { TagFields } from '@/components/TrackerForm/TrackerForm';
+import {
+  SECTION_NAMES,
+  type TrackerSection,
+  TrackerSectionForm,
+} from '@/components/TrackerForm/TrackerSectionForm';
 import {
   PanelHeading,
   type ReminderRequest,
@@ -29,18 +34,27 @@ import { otherDialogOpen } from '@/lib/trackerView';
 import { useToday } from '@/lib/useToday';
 import { cn } from '@/lib/utils';
 
-/** What the dock has grown to show: the tags, the reminders, or an entry to log or correct. */
+/**
+ * What the dock has grown to show: the tags, the reminders, an entry to log or correct, or one
+ * group of the tracker's fields from its details.
+ */
 export type DockPanel =
   | { kind: 'tags' }
   | { kind: 'reminders'; request: ReminderRequest }
-  | { kind: 'entry'; request: CompletionRequest };
+  | { kind: 'entry'; request: CompletionRequest }
+  | { kind: 'section'; section: TrackerSection };
 
 /** What a panel is named, for the region it grows. */
 function panelTitle(panel: DockPanel) {
   if (panel.kind === 'tags') return 'Tags';
   if (panel.kind === 'reminders') return 'Reminders';
+  if (panel.kind === 'section') return SECTION_NAMES[panel.section];
   return panel.request.kind === 'log' ? 'Log past date' : 'Edit entry';
 }
+
+/** One for each thing a panel shows, so another fades in in its place. */
+const panelKey = (panel: DockPanel) =>
+  panel.kind === 'section' ? `section-${panel.section}` : panel.kind;
 
 const none: Completion[] = [];
 
@@ -71,10 +85,12 @@ export function TrackerDock({
   const close = () => onPanel(null);
   useBackHandler(shown !== null, close);
 
-  // A tap anywhere but the dock, or a sheet or menu it opened, folds the panel away.
+  // A tap anywhere but the dock, or a sheet or menu it opened, folds the panel away. Fields being
+  // changed stay until they are saved or cancelled: a stray tap does not lose them.
   useEffect(() => {
     if (!shown) return;
     const outside = (event: PointerEvent) => {
+      if (shown.kind === 'section') return;
       const target = event.target;
       if (!(target instanceof Element) || !target.isConnected) return;
       if (root.current?.contains(target) || otherDialogOpen()) return;
@@ -137,7 +153,7 @@ export function TrackerDock({
       className={cn(
         'pointer-events-none inset-x-0 z-10 flex justify-center',
         placement === 'pane'
-          ? 'absolute bottom-3 px-3'
+          ? 'absolute bottom-0'
           : 'fixed bottom-[var(--dock-bottom)] pr-[max(0.75rem,var(--safe-right))] pl-[max(0.75rem,var(--safe-left))] md:pl-[calc(var(--dock-inline-space)+0.75rem)]',
       )}
     >
@@ -150,17 +166,7 @@ export function TrackerDock({
       >
         <AnimatePresence initial={false}>
           {shown && (
-            <motion.div
-              key={shown.kind}
-              id={`${panelId}-${shown.kind}`}
-              role="region"
-              aria-label={panelTitle(shown)}
-              className="glass-thick mb-2 flex origin-bottom flex-col justify-end overflow-hidden rounded-[var(--dock-radius)]"
-              initial={{ height: 0, opacity: 0, y: reduced ? 0 : 12 }}
-              animate={{ height: 'auto', opacity: 1, y: 0 }}
-              exit={{ height: 0, opacity: 0, y: reduced ? 0 : 12 }}
-              transition={reduced ? { duration: 0 } : springs.smooth}
-            >
+            <PanelFrame key="panel" id={`${panelId}-${shown.kind}`} label={panelTitle(shown)}>
               <div
                 className={cn(
                   'overflow-y-auto overscroll-contain px-4 pt-3 pb-4',
@@ -169,9 +175,19 @@ export function TrackerDock({
                     : 'max-h-[min(70dvh,calc(100dvh-var(--safe-top)-var(--dock-bottom)-var(--dock-height)-5.5rem))]',
                 )}
               >
-                <PanelContent tracker={tracker} panel={shown} onPanel={onPanel} />
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={panelKey(shown)}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: reduced ? 0 : 0.12 }}
+                  >
+                    <PanelContent tracker={tracker} panel={shown} onPanel={onPanel} />
+                  </motion.div>
+                </AnimatePresence>
               </div>
-            </motion.div>
+            </PanelFrame>
           )}
         </AnimatePresence>
         <div className="flex items-end">
@@ -198,6 +214,39 @@ export function TrackerDock({
         </div>
       </motion.div>
     </div>
+  );
+}
+
+/**
+ * The glass a panel grows in. It follows the height of what it shows, so one panel giving way
+ * to another, or a panel's fields growing, eases rather than jumps.
+ */
+function PanelFrame({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  const reduced = useReducedMotion();
+  const content = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const element = content.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const measure = () => setHeight(element.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <motion.div
+      id={id}
+      role="region"
+      aria-label={label}
+      className="glass-thick overflow-hidden rounded-[var(--dock-radius)]"
+      initial={{ height: 0, marginBottom: 0, opacity: 0, y: reduced ? 0 : 12 }}
+      animate={{ height: height ?? 'auto', marginBottom: 8, opacity: 1, y: 0 }}
+      exit={{ height: 0, marginBottom: 0, opacity: 0, y: reduced ? 0 : 12 }}
+      transition={reduced ? { duration: 0 } : springs.smooth}
+    >
+      <div ref={content}>{children}</div>
+    </motion.div>
   );
 }
 
@@ -313,6 +362,18 @@ function PanelContent({
       );
     case 'entry':
       return <EntryPanel request={panel.request} today={today} onClose={() => onPanel(null)} />;
+    case 'section':
+      return (
+        <div className="flex flex-col gap-3">
+          <PanelHeading title={SECTION_NAMES[panel.section]} />
+          <TrackerSectionForm
+            tracker={tracker}
+            section={panel.section}
+            today={today}
+            onClose={() => onPanel(null)}
+          />
+        </div>
+      );
   }
 }
 

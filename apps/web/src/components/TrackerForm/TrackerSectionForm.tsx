@@ -51,11 +51,10 @@ export function TrackerSectionForm({
   const [problem, setProblem] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
 
-  // The first field takes focus, so a keyboard carries on from the row that opened it.
+  // The form takes focus, so a keyboard carries on into its fields from the row that opened it,
+  // without a field's own focus raising a phone's keyboard over them.
   useEffect(() => {
-    form.current
-      ?.querySelector<HTMLElement>('input:not([type=hidden]), select, button')
-      ?.focus({ preventScroll: true });
+    form.current?.focus({ preventScroll: true });
   }, []);
 
   function save(event: FormEvent<HTMLFormElement>) {
@@ -79,6 +78,7 @@ export function TrackerSectionForm({
     <form
       ref={form}
       aria-label={`Edit ${SECTION_NAMES[section].toLowerCase()}`}
+      tabIndex={-1}
       onSubmit={save}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -87,7 +87,7 @@ export function TrackerSectionForm({
         event.stopPropagation();
         onClose();
       }}
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-4 outline-none"
     >
       {section === 'schedule' && (
         <ScheduleFields

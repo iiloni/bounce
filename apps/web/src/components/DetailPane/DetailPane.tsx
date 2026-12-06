@@ -37,7 +37,7 @@ export function DetailPane({
       style={{ width, paddingLeft: GUTTER / 2, x }}
       inert={!openKey}
     >
-      <div className="relative isolate min-h-0 flex-1 overflow-hidden rounded-[28px] border border-border/70 bg-background shadow-[0_10px_30px_-12px_var(--glass-shadow)]">
+      <div className="relative isolate min-h-0 flex-1">
         {children(current, openKey === current)}
       </div>
     </motion.div>

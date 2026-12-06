@@ -4,6 +4,7 @@ import {
   durationText,
   missedText,
   ordinal,
+  relativeDate,
   scheduleText,
   shortDate,
   statusText,
@@ -39,6 +40,20 @@ const state = (overrides: Partial<TrackerState>): TrackerState => ({
   severity: 0,
   freshness: null,
   ...overrides,
+});
+
+describe('relative dates', () => {
+  it('says how far a date is from today, in days, then weeks, months and years', () => {
+    const today = '2026-12-06';
+    expect(relativeDate('2026-12-06', today)).toBe('Today');
+    expect(relativeDate('2026-12-07', today)).toBe('Tomorrow');
+    expect(relativeDate('2026-12-05', today)).toBe('Yesterday');
+    expect(relativeDate('2026-12-18', today)).toBe('In 12 days');
+    expect(relativeDate('2026-11-21', today)).toBe('2 weeks ago');
+    expect(relativeDate('2027-01-10', today)).toBe('In 5 weeks');
+    expect(relativeDate('2026-08-06', today)).toBe('4 months ago');
+    expect(relativeDate('2029-12-06', today)).toBe('In 3 years');
+  });
 });
 
 describe('dates', () => {

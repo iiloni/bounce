@@ -215,7 +215,13 @@ describe('the tracker view', () => {
 
     const details = screen.getByRole('region', { name: 'Details' });
     expect(details).toHaveTextContent('Every 14 days');
-    expect(details).toHaveTextContent('Saturday, November 28, 2026');
+    // Its dates as far off as they are, with the day itself beside.
+    expect(details).toHaveTextContent('Due4 days ago · Nov 28');
+    expect(details).toHaveTextContent('Last done3 weeks ago · Nov 14');
+    expect(within(details).getByText('4 days ago').closest('time')).toHaveAttribute(
+      'title',
+      'Saturday, November 28, 2026',
+    );
     expect(details).toHaveTextContent('Bedroom');
     expect(details).toHaveTextContent('Weekend');
     expect(details).toHaveTextContent('20 min · Low energy');
@@ -325,11 +331,16 @@ describe('the tracker view', () => {
     expect(mocks.editTracker).not.toHaveBeenCalled();
   });
 
-  it('opens a detail’s fields in place, which Escape puts away without closing the view', () => {
+  it('opens a detail’s fields in the dock, which Escape puts away without closing the view', () => {
     show();
     press('Edit schedule');
-    const form = screen.getByRole('form', { name: 'Edit schedule' });
-    expect(screen.queryByRole('button', { name: 'Edit schedule' })).toBeNull();
+    const panel = within(view()).getByRole('region', { name: 'Schedule' });
+    const form = within(panel).getByRole('form', { name: 'Edit schedule' });
+    // The details stay where they are, the row marked as the one being changed.
+    expect(screen.getByRole('button', { name: 'Edit schedule' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
     pressEscape(within(form).getByLabelText('Every'));
     expect(screen.queryByRole('form', { name: 'Edit schedule' })).toBeNull();
     expect(view()).toBeInTheDocument();
