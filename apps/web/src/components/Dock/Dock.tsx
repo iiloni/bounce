@@ -4,6 +4,7 @@ import {
   ChartColumn,
   Check,
   ChevronLeft,
+  ChevronRight,
   ListChecks,
   Plus,
   SlidersHorizontal,
@@ -23,6 +24,7 @@ import {
   SettingsTabPicker,
   SettingsTabSelector,
 } from '@/components/SettingsTabPicker/SettingsTabPicker';
+import { StepDots } from '@/components/StepDots/StepDots';
 import { useBackHandler } from '@/lib/backButton';
 import { dockScrollProgress, useDockScroll } from '@/lib/dockScroll';
 import {
@@ -36,6 +38,7 @@ import { FILTER_PANEL_ID, filterPanel, filterPanelOpen } from '@/lib/filterPanel
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { isSettingsPath, type SettingsPath, settingsPageFor, useAdminAccess } from '@/lib/settings';
+import { type TrackerFormDock, trackerFormDock } from '@/lib/trackerFormDock';
 import { BOUNCE_WIDTH, DOCK_BUTTON_WIDTH, trackerDockAction } from '@/lib/trackerTransition';
 import { closeTracker, openTrackerId } from '@/lib/trackerView';
 import { cn } from '@/lib/utils';
@@ -72,9 +75,10 @@ function useDockState() {
  * Catch's floating glass tab bar with a detached create button, for phones. Its tabs are the
  * three main pages, and its indicator follows a swipe between them; the button opens the new
  * tracker page. In Settings the tabs become a picker for its pages, as Catch's do. Pages other
- * than the three (Settings, a tracker's form) have no tab chosen, and the button becomes Back to
- * the page they came from. It slides away as the page scrolls down,
- * and back as it scrolls up. While a tracker `covered` the screen, its own dock stood in for this
+ * than the three, such as Settings, have no tab chosen, and the button becomes Back to the page
+ * they came from. The new tracker form takes the dock instead: its way back and step dots in place
+ * of the tabs, and the button widened into its Next (`lib/trackerFormDock.ts`). It slides away as
+ * the page scrolls down, and back as it scrolls up, but for the form's. While a tracker `covered` the screen, its own dock stood in for this
  * one in the same glass; coming back, the tabs spring in again and Bounce narrows back into New
  * tracker, as Catch's dock turns back from a note.
  */
@@ -91,7 +95,9 @@ export function Dock({ covered = false }: { covered?: boolean }) {
   const picking = inSettings && pickerOn === pathname;
   const [hovered, setHovered] = useState<SettingsPath | null>(null);
   const pickerRoot = useRef<HTMLDivElement>(null);
-  const scrollHidden = useDockScroll(pathname, !swipePosition && !picking, dockRef);
+  // The new tracker form's way back and on, which stay in reach while it scrolls.
+  const form = trackerFormDock.use();
+  const scrollHidden = useDockScroll(pathname, !swipePosition && !picking && !form, dockRef);
 
   const closePicker = () => setPickerOn(null);
   useBackHandler(picking, closePicker);
@@ -161,7 +167,9 @@ export function Dock({ covered = false }: { covered?: boolean }) {
             className="glass pointer-events-none absolute -inset-px rounded-[inherit]"
           />
           <AnimatePresence initial={false}>
-            {inSettings ? (
+            {form ? (
+              <FormDockBar key="form" form={form} />
+            ) : inSettings ? (
               <SettingsTabSelector
                 key="settings"
                 current={settingsPage}
@@ -185,14 +193,94 @@ export function Dock({ covered = false }: { covered?: boolean }) {
             )}
           </AnimatePresence>
         </div>
-        <DockActionButton
-          back={tab === null}
-          onBack={back}
-          onCreate={create}
-          standIn={covered ? trackerDockAction.get() : null}
-        />
+        {form ? (
+          <FormDockButton form={form} />
+        ) : (
+          <DockActionButton
+            back={tab === null}
+            onBack={back}
+            onCreate={create}
+            standIn={covered ? trackerDockAction.get() : null}
+          />
+        )}
       </motion.div>
     </motion.div>
+  );
+}
+
+/**
+ * The new tracker form's way back in place of the tabs, as a tracker's dock stands in for them:
+ * Cancel on its first step, Back a step after it, and how far through the steps it is.
+ */
+function FormDockBar({ form }: { form: TrackerFormDock }) {
+  return (
+    <motion.div
+      className="absolute inset-0 flex items-center gap-2 p-1 pr-5"
+      initial={{ opacity: 0, scale: 0.92 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.16 } }}
+      transition={springs.smooth}
+    >
+      <motion.button
+        type="button"
+        onClick={() => {
+          haptics.selection();
+          form.back();
+        }}
+        whileTap={{ scale: 0.94 }}
+        transition={springs.snappy}
+        className="flex h-full items-center gap-1 rounded-[calc(var(--dock-radius)-0.25rem)] pr-4 pl-3 font-medium outline-none transition-colors hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring/70"
+      >
+        {!form.first && <ChevronLeft className="size-5" aria-hidden />}
+        {form.first ? 'Cancel' : 'Back'}
+      </motion.button>
+      <StepDots step={form.step} steps={form.needed} className="ml-auto" />
+    </motion.div>
+  );
+}
+
+/**
+ * New tracker widened into the form's Next, then Create, as it widens into Bounce for a tracker:
+ * the form's submit button, though it stands in the dock (`lib/trackerFormDock.ts`).
+ */
+function FormDockButton({ form }: { form: TrackerFormDock }) {
+  const reduced = useReducedMotion();
+  return (
+    <motion.button
+      type="submit"
+      form={form.form}
+      disabled={form.waiting}
+      initial={reduced ? false : { width: DOCK_BUTTON_WIDTH }}
+      animate={{ width: BOUNCE_WIDTH }}
+      whileTap={{ scale: 0.88 }}
+      transition={{ default: springs.smooth, scale: springs.snappy }}
+      className="relative ml-3 flex h-[var(--dock-height)] shrink-0 items-center justify-center rounded-[var(--dock-radius)] bg-brand font-semibold text-brand-foreground shadow-[0_8px_24px_-6px_var(--glass-shadow),inset_0_1px_0_rgb(255_255_255/0.25)] outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-ring/70 disabled:opacity-80"
+    >
+      <AnimatePresence initial={false} mode="popLayout">
+        <motion.span
+          key={form.creates ? 'create' : 'next'}
+          className="flex items-center gap-1 whitespace-nowrap"
+          initial={reduced ? { opacity: 0 } : { scale: 0.4, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          exit={reduced ? { opacity: 0 } : { scale: 0.4, opacity: 0 }}
+          transition={springs.bouncy}
+        >
+          {form.creates ? (
+            <>
+              <Check className="size-5" strokeWidth={2.5} aria-hidden />
+              <span>
+                Create<span className="sr-only"> tracker</span>
+              </span>
+            </>
+          ) : (
+            <>
+              <span>Next</span>
+              <ChevronRight className="size-5" strokeWidth={2.5} aria-hidden />
+            </>
+          )}
+        </motion.span>
+      </AnimatePresence>
+    </motion.button>
   );
 }
 

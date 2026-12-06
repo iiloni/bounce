@@ -2,6 +2,7 @@ import type { Tag } from '@bounce/shared';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { trackerFormDock } from '@/lib/trackerFormDock';
 import { makeTag } from '@/test/tags';
 import { TrackerForm } from './TrackerForm';
 
@@ -68,7 +69,10 @@ const named = (name: string) => {
   type('Name', name);
   next();
 };
-const details = () => tap(/^Add details/);
+/** Goes on from Last Done to one group of the details, open. */
+const details = (group: RegExp = /^Tags/) => tap(group);
+/** Opens or folds a group of the details. */
+const fold = (group: RegExp) => press(group);
 
 describe('a new tracker', () => {
   it('needs only a name, and has the defaults', () => {
@@ -111,12 +115,20 @@ describe('a new tracker', () => {
   it('counts every so many days, weeks or months after it is done', () => {
     render(<TrackerForm today={TODAY} onDone={onDone} />);
     named('Filter');
-    type('Every', '3');
-    fireEvent.change(screen.getByLabelText('Period'), { target: { value: 'month' } });
+    // The common intervals are a tap each, and Other any number of days, weeks or months.
+    expect(screen.getByRole('radio', { name: 'Every week' })).toBeChecked();
+    choose('Every 3 months');
+    expect(screen.queryByLabelText('Every')).not.toBeInTheDocument();
+    choose('Other interval');
+    expect(screen.getByLabelText('Every')).toHaveValue(3);
+    fireEvent.click(screen.getByRole('button', { name: 'More months' }));
+    choose('Days');
+    expect(screen.getByRole('button', { name: 'Fewer days' })).toBeInTheDocument();
+    type('Every', '10');
     next();
     create();
     expect(mocks.createTracker).toHaveBeenCalledWith(
-      expect.objectContaining({ scheduleType: 'relative', schedule: { every: 3, unit: 'month' } }),
+      expect.objectContaining({ scheduleType: 'relative', schedule: { every: 10, unit: 'day' } }),
       TODAY,
       [],
     );
@@ -157,7 +169,7 @@ describe('a new tracker', () => {
     render(<TrackerForm today={TODAY} onDone={onDone} />);
     named('Rent');
     choose('Fixed calendar');
-    fireEvent.change(screen.getByLabelText('Period'), { target: { value: 'monthly' } });
+    choose('Monthly');
     toggle('1st');
     toggle('2nd');
     next();
@@ -176,10 +188,10 @@ describe('a new tracker', () => {
     render(<TrackerForm today={TODAY} onDone={onDone} />);
     named('Rent');
     choose('Fixed calendar');
-    fireEvent.change(screen.getByLabelText('Period'), { target: { value: 'monthly' } });
+    choose('Monthly');
     choose('A weekday');
-    fireEvent.change(screen.getByLabelText('Which one'), { target: { value: '-1' } });
-    fireEvent.change(screen.getByLabelText('Weekday'), { target: { value: '5' } });
+    choose('Last');
+    choose('Friday');
     next();
     create();
     expect(mocks.createTracker).toHaveBeenLastCalledWith(
@@ -195,10 +207,12 @@ describe('a new tracker', () => {
     render(<TrackerForm today={TODAY} onDone={onDone} />);
     named('Smoke alarms');
     choose('Fixed calendar');
-    fireEvent.change(screen.getByLabelText('Period'), { target: { value: 'yearly' } });
-    fireEvent.change(screen.getByLabelText('Month'), { target: { value: '2' } });
-    expect(within(screen.getByLabelText('Day')).getAllByRole('option')).toHaveLength(29);
-    fireEvent.change(screen.getByLabelText('Day'), { target: { value: '29' } });
+    choose('Yearly');
+    choose('February');
+    expect(within(screen.getByRole('group', { name: 'Day' })).getAllByRole('radio')).toHaveLength(
+      29,
+    );
+    choose('29th');
     next();
     create();
     expect(mocks.createTracker).toHaveBeenLastCalledWith(
@@ -257,6 +271,9 @@ describe('a new tracker', () => {
     details();
     pick('Green: Kitchen');
     toggle('Quick');
+    fold(/^Duration & energy/);
+    // One group is open at a time.
+    expect(screen.queryByRole('checkbox', { name: 'Quick' })).not.toBeInTheDocument();
     choose('15 min');
     choose('Low');
     create();
@@ -328,7 +345,7 @@ describe('a new tracker', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog', { name: 'New tag' })).not.toBeInTheDocument();
     expect(mocks.createTag).not.toHaveBeenCalled();
-    expect(screen.getByRole('region', { name: 'Organize' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Tags' })).toBeInTheDocument();
   });
 
   it('keeps timing and severity in a closed panel until it is opened', () => {
@@ -336,10 +353,15 @@ describe('a new tracker', () => {
     named('Rent');
     next();
     details();
-    const panel = screen.getByRole('button', { name: /Timing & Severity/ });
-    expect(panel).toHaveAttribute('aria-expanded', 'false');
+    const panel = screen.getByRole('button', { name: /^Timing & Severity/, expanded: false });
+    expect(panel).toHaveTextContent('Defaults');
     expect(screen.queryByRole('group', { name: 'Escalation' })).not.toBeInTheDocument();
     fireEvent.click(panel);
+    // Its explainer stands in for the fields behind a toggle.
+    press('What these mean');
+    expect(screen.getByText(/moves to Coming Up/)).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Escalation' })).not.toBeInTheDocument();
+    press('What these mean');
     expect(screen.queryByRole('group', { name: 'Early window' })).not.toBeInTheDocument();
     choose('Custom lead time');
     type('Lead time in days', '14');
@@ -353,7 +375,10 @@ describe('a new tracker', () => {
     tap('Back');
     choose('Fixed calendar');
     next();
-    details();
+    expect(screen.getByRole('button', { name: /^Timing & Severity/ })).toHaveTextContent(
+      'Lead 14d · Steep · High priority',
+    );
+    details(/^Timing & Severity/);
     // The panel is as it was left.
     choose('Custom late window');
     type('Late window in days', '0');
@@ -381,14 +406,15 @@ describe('the steps of a new tracker', () => {
     named('Bed sheets');
     const often = screen.getByRole('heading', { name: 'Step 2 of 3: How often?' });
     expect(often).toHaveFocus();
-    expect(screen.getByText('Bed sheets')).toBeInTheDocument();
+    // The tracker it makes is shown as its card will be.
+    expect(screen.getByRole('region', { name: 'Preview' })).toHaveTextContent('Bed sheets');
     expect(screen.queryByLabelText('Name')).not.toBeInTheDocument();
     next();
     expect(screen.getByRole('heading', { name: /When did you last do it/ })).toHaveFocus();
     expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
     details();
     expect(screen.getByRole('heading', { name: 'Optional: Details' })).toHaveFocus();
-    expect(screen.getByRole('region', { name: 'Organize' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Tags' })).toBeInTheDocument();
     // Back from the details is the last step it needs.
     tap('Back');
     expect(screen.getByRole('heading', { name: /When did you last do it/ })).toBeInTheDocument();
@@ -416,12 +442,104 @@ describe('the steps of a new tracker', () => {
     render(<TrackerForm today={TODAY} onDone={onDone} />);
     named('Filter');
     next();
-    details();
+    details(/^Duration & energy/);
     choose('Other');
     type('Duration in minutes', '0');
     tap('Back');
     create();
     expect(mocks.createTracker).not.toHaveBeenCalled();
     expect(screen.getByLabelText('Duration in minutes')).toBeInTheDocument();
+  });
+});
+
+describe('the new tracker form’s keys and surroundings', () => {
+  it('goes back a step on Escape, and leaves from the first', () => {
+    const onCancel = vi.fn();
+    render(<TrackerForm today={TODAY} onDone={onDone} onCancel={onCancel} />);
+    named('Bed sheets');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.getByLabelText('Name')).toHaveValue('Bed sheets');
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledOnce();
+  });
+
+  it('leaves Escape to a sheet open over it', () => {
+    const onCancel = vi.fn();
+    render(<TrackerForm today={TODAY} onDone={onDone} onCancel={onCancel} />);
+    named('Fridge');
+    next();
+    details();
+    fireEvent.click(screen.getAllByRole('button', { name: 'New tag' })[0]!);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.getByRole('heading', { name: 'Optional: Details' })).toBeInTheDocument();
+  });
+
+  it('creates from any step with Ctrl or Cmd+Enter, with the defaults for the rest', () => {
+    render(<TrackerForm today={TODAY} onDone={onDone} />);
+    type('Name', 'Bed sheets');
+    fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Enter', ctrlKey: true });
+    expect(mocks.createTracker).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Bed sheets', schedule: { every: 1, unit: 'week' } }),
+      TODAY,
+      [],
+    );
+  });
+
+  it('gives its way back and on to the dock, and takes them back when it goes', () => {
+    const onCancel = vi.fn();
+    const { unmount } = render(
+      <TrackerForm today={TODAY} onDone={onDone} onCancel={onCancel} actions="dock" />,
+    );
+    expect(screen.queryByRole('button', { name: /Next/ })).not.toBeInTheDocument();
+    expect(trackerFormDock.get()).toMatchObject({ step: 0, first: true, creates: false });
+    act(() => trackerFormDock.get()!.back());
+    expect(onCancel).toHaveBeenCalledOnce();
+    type('Name', 'Bed sheets');
+    // Enter moves on from a field without a button in the form to press.
+    fireEvent.submit(screen.getByRole('form', { name: 'New tracker' }));
+    expect(trackerFormDock.get()).toMatchObject({ step: 1, first: false });
+    act(() => trackerFormDock.get()!.back());
+    expect(trackerFormDock.get()).toMatchObject({ step: 0 });
+    unmount();
+    expect(trackerFormDock.get()).toBeNull();
+  });
+
+  it('carries on from where a form was left, and reports where it is', () => {
+    const latest = { current: null as import('./TrackerForm').FormSnapshot | null };
+    const { unmount } = render(<TrackerForm today={TODAY} onDone={onDone} latest={latest} />);
+    expect(latest.current).toBeNull();
+    named('Gutters');
+    choose('Every month');
+    expect(latest.current).toMatchObject({ step: 1, draft: { name: 'Gutters' } });
+    const left = latest.current!;
+    unmount();
+    render(<TrackerForm today={TODAY} onDone={onDone} initial={left} latest={latest} />);
+    expect(screen.getByRole('heading', { name: /How often/ })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Every month' })).toBeChecked();
+    next();
+    create();
+    expect(mocks.createTracker).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Gutters', schedule: { every: 1, unit: 'month' } }),
+      TODAY,
+      [],
+    );
+    expect(latest.current).toBeNull();
+  });
+
+  it('wears its primary tag’s color, and its preview says when it is next due', () => {
+    render(<TrackerForm today={TODAY} onDone={onDone} />);
+    named('Fridge');
+    const preview = screen.getByRole('region', { name: 'Preview' });
+    expect(preview).toHaveTextContent('In 7d');
+    choose('Every 2 weeks');
+    expect(preview).toHaveTextContent('In 14d');
+    next();
+    choose('Unknown / Never');
+    expect(preview).toHaveTextContent('Not logged yet');
+    details();
+    pick('Green: Kitchen');
+    expect(preview).toHaveAttribute('data-color', 'green');
+    expect(screen.getByRole('form', { name: 'New tracker' })).toHaveClass('chosen-tint');
   });
 });

@@ -323,6 +323,15 @@ export async function pickDate(scope: Locator, date: string) {
 }
 
 /**
+ * The new tracker form's way on: below its step on a desktop, in the dock on a phone, so it is
+ * found on the page rather than in the form.
+ */
+export const nextStep = (page: Page) =>
+  page.getByRole('button', { name: 'Next', exact: true }).click();
+export const createTracker = (page: Page) =>
+  page.getByRole('button', { name: 'Create tracker', exact: true }).click();
+
+/**
  * Adds a tracker from the dock's New tracker: every so many days after it was done, on a past
  * date or, without one, never. A fresh one is shown on Pulse only once Fresh is opened.
  */
@@ -330,17 +339,18 @@ export async function addTracker(page: Page, name: string, days: number, lastDon
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
   const form = page.getByRole('form', { name: 'New tracker' });
   await form.getByLabel('Name', { exact: true }).fill(name);
-  await form.getByRole('button', { name: 'Next' }).click();
+  await nextStep(page);
+  await choose(form, 'Other interval');
   await form.getByLabel('Every', { exact: true }).fill(String(days));
-  await form.getByLabel('Period', { exact: true }).selectOption('day');
-  await form.getByRole('button', { name: 'Next' }).click();
+  await choose(form, 'Days');
+  await nextStep(page);
   if (lastDone) {
     await choose(form, 'Pick a past date');
     await pickDate(form, lastDone);
   } else {
     await choose(form, 'Unknown / Never');
   }
-  await form.getByRole('button', { name: 'Create tracker' }).click();
+  await createTracker(page);
   await expect(form).toBeHidden();
   await expect
     .poll(async () => (await shownRows(page, 'trackers')).map((row) => row.name))
