@@ -57,7 +57,8 @@ export function CompletionSheet({ request, onClose, onLogged, onRemoved }: Compl
   );
 }
 
-function CompletionForm({
+/** The sheet's form, which a tracker's view also shows in its dock. */
+export function CompletionForm({
   request,
   onClose,
   onLogged,

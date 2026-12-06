@@ -1,9 +1,4 @@
-import {
-  type FixedCalendarSchedule,
-  occurrenceAfter,
-  type Tag,
-  type Tracker,
-} from '@bounce/shared';
+import type { Tag } from '@bounce/shared';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,13 +13,11 @@ vi.mock('motion/react', async (original) => ({
 
 const mocks = vi.hoisted(() => ({
   createTracker: vi.fn(() => 'new-id'),
-  editTracker: vi.fn(() => true),
   createTag: vi.fn((name: string) => (name === 'Car' ? 'primary-new' : 'tag-new')),
   tags: [] as Tag[],
 }));
 vi.mock('@/lib/trackers', () => ({
   createTracker: mocks.createTracker,
-  editTracker: mocks.editTracker,
 }));
 vi.mock('@/lib/tags', () => ({
   useTags: () => ({ tags: mocks.tags, isLoading: false }),
@@ -430,114 +423,5 @@ describe('the steps of a new tracker', () => {
     create();
     expect(mocks.createTracker).not.toHaveBeenCalled();
     expect(screen.getByLabelText('Duration in minutes')).toBeInTheDocument();
-  });
-});
-
-describe('an edit', () => {
-  const rent = {
-    id: 'tracker-1',
-    name: 'Rent',
-    notes: null,
-    primaryTagId: 'primary-1',
-    scheduleType: 'fixed_calendar',
-    schedule: {
-      frequency: 'monthly',
-      interval: 1,
-      anchor: '2025-01-01',
-      startsOn: '2025-01-02',
-      earlyDays: null,
-      lateDays: 5,
-      monthDays: [1],
-    },
-    leadDays: null,
-    escalation: 'steep',
-    priority: 'high',
-    durationMinutes: null,
-    energy: null,
-    deletedAt: null,
-    createdAt: '',
-    updatedAt: '',
-  } as Tracker;
-
-  it('starts from the tracker, asks nothing of Last Done, and saves what it holds', () => {
-    render(
-      <TrackerForm
-        tracker={rent}
-        tagIds={['tag-1']}
-        today={TODAY}
-        onDone={onDone}
-        onCancel={vi.fn()}
-      />,
-    );
-    expect(screen.getByLabelText('Name')).toHaveValue('Rent');
-    for (const card of ['Basics', 'Organize', 'Effort']) {
-      expect(screen.getByRole('region', { name: card })).toBeInTheDocument();
-    }
-    expect(screen.queryByRole('group', { name: 'Last done' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Green: Kitchen' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    expect(screen.getByRole('checkbox', { name: 'Quick' })).toBeChecked();
-    expect(screen.getByRole('button', { name: /Timing & Severity/ })).toHaveTextContent(
-      'Steep · High priority · Windows set',
-    );
-    type('Name', 'Rent and bills');
-    toggle('Quick');
-    tap('Save');
-    // Only what the form changed, so what another device changed meanwhile stays.
-    expect(mocks.editTracker).toHaveBeenCalledWith('tracker-1', {
-      changes: { name: 'Rent and bills' },
-      schedule: undefined,
-      tags: { added: [], removed: ['tag-1'] },
-    });
-    expect(onDone).toHaveBeenCalledWith('tracker-1');
-    // A second press while the page leaves saves nothing more.
-    tap('Save');
-    expect(mocks.editTracker).toHaveBeenCalledOnce();
-  });
-
-  it('opens Timing & Severity to show a wrong value there that kept it from saving', () => {
-    render(<TrackerForm tracker={rent} today={TODAY} onDone={onDone} onCancel={vi.fn()} />);
-    const panel = screen.getByRole('button', { name: /Timing & Severity/ });
-    fireEvent.click(panel);
-    type('Late window in days', '1000');
-    fireEvent.click(panel);
-    expect(screen.queryByLabelText('Late window in days')).not.toBeInTheDocument();
-    tap('Save');
-    expect(mocks.editTracker).not.toHaveBeenCalled();
-    expect(panel).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByLabelText('Late window in days')).toBeInvalid();
-  });
-
-  it('shows the next date of the rule as it is anchored', () => {
-    const fortnightly = {
-      ...rent,
-      schedule: {
-        frequency: 'weekly',
-        interval: 2,
-        anchor: '2026-11-23',
-        startsOn: '2026-11-23',
-        earlyDays: null,
-        lateDays: null,
-        weekdays: [1],
-      },
-    } as Tracker;
-    const kept = occurrenceAfter(fortnightly.schedule as FixedCalendarSchedule, '2026-12-01');
-    const fromToday = occurrenceAfter(
-      { ...(fortnightly.schedule as FixedCalendarSchedule), anchor: TODAY, startsOn: TODAY },
-      '2026-12-01',
-    );
-    expect(kept).not.toBe(fromToday);
-    render(<TrackerForm tracker={fortnightly} today={TODAY} onDone={onDone} onCancel={vi.fn()} />);
-    expect(screen.getByText(/^Next on/).querySelector('time')).toHaveAttribute('dateTime', kept);
-  });
-
-  it('leaves on Cancel without saving', () => {
-    const onCancel = vi.fn();
-    render(<TrackerForm tracker={rent} today={TODAY} onDone={onDone} onCancel={onCancel} />);
-    tap('Cancel');
-    expect(onCancel).toHaveBeenCalledOnce();
-    expect(mocks.editTracker).not.toHaveBeenCalled();
   });
 });

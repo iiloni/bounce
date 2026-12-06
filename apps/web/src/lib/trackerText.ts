@@ -1,11 +1,12 @@
-import type {
-  CalendarDate,
-  Energy,
-  Escalation,
-  FixedCalendarSchedule,
-  Priority,
-  TrackerSchedule,
-  TrackerState,
+import {
+  type CalendarDate,
+  daysBetween,
+  type Energy,
+  type Escalation,
+  type FixedCalendarSchedule,
+  type Priority,
+  type TrackerSchedule,
+  type TrackerState,
 } from '@bounce/shared';
 
 /**
@@ -40,6 +41,27 @@ export function shortDate(date: CalendarDate, today: CalendarDate) {
 /** "Sunday, November 8, 2026", for a screen reader or a tooltip. */
 export function fullDate(date: CalendarDate) {
   return longDate.format(utc(date));
+}
+
+const relativeDays = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+const relativeSpan = new Intl.RelativeTimeFormat(undefined, { numeric: 'always' });
+
+/**
+ * How far a date is from today, as a person says it: "Today", "Tomorrow", "In 5 days",
+ * "3 weeks ago", "In 2 months". Days up to a fortnight, then weeks, months and years.
+ */
+export function relativeDate(date: CalendarDate, today: CalendarDate) {
+  const days = daysBetween(today, date);
+  const size = Math.abs(days);
+  const text =
+    size < 14
+      ? relativeDays.format(days, 'day')
+      : size < 60
+        ? relativeSpan.format(Math.round(days / 7), 'week')
+        : size < 548
+          ? relativeSpan.format(Math.round(days / 30.44), 'month')
+          : relativeSpan.format(Math.round(days / 365.25), 'year');
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 // 2023-01-01 was a Sunday.

@@ -18,7 +18,6 @@ import { toast } from 'sonner';
 import { AnimatedHeight } from '@/components/AnimatedHeight/AnimatedHeight';
 import { ChoiceGroup } from '@/components/ChoiceGroup/ChoiceGroup';
 import { DatePicker } from '@/components/DatePicker/DatePicker';
-import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { TimePicker } from '@/components/TimePicker/TimePicker';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -46,9 +45,6 @@ import {
 import { snoozeMinutesOf, useUserSettings } from '@/lib/userSettings';
 import { cn } from '@/lib/utils';
 
-/** What the sheet is for: a new reminder, or one already set. */
-export type ReminderRequest = { kind: 'new' } | { kind: 'edit'; reminderId: string };
-
 interface Context {
   tracker: Tracker;
   completions: readonly Completion[];
@@ -57,45 +53,6 @@ interface Context {
   today: CalendarDate;
   /** The clock, to the minute. */
   now: Date;
-}
-
-export interface ReminderSheetProps extends Context {
-  request: ReminderRequest | null;
-  /** The tracker's reminders, which the one being edited is found among. */
-  reminders: readonly Reminder[];
-  onClose: () => void;
-  /** A reminder was removed, with what it was, to offer Undo. */
-  onRemoved?: (reminder: Reminder) => void;
-}
-
-/** A reminder set, seen or changed in a sheet over the tracker's detail. */
-export function ReminderSheet({
-  request,
-  reminders,
-  onClose,
-  onRemoved,
-  ...context
-}: ReminderSheetProps) {
-  const reminder =
-    request?.kind === 'edit' ? reminders.find(({ id }) => id === request.reminderId) : undefined;
-  const title = request?.kind === 'edit' ? 'Reminder' : 'New reminder';
-  return (
-    <ManagementSurface open={request !== null} title={title} onClose={onClose}>
-      {request?.kind === 'edit' && !reminder ? (
-        <p className="pb-1 text-muted-foreground text-sm">This reminder is no longer set.</p>
-      ) : (
-        request && (
-          <ReminderPanel
-            key={reminder?.id ?? 'new'}
-            {...context}
-            reminder={reminder ?? null}
-            onDone={onClose}
-            onRemoved={onRemoved}
-          />
-        )
-      )}
-    </ManagementSurface>
-  );
 }
 
 type Kind = Reminder['kind'];

@@ -3,12 +3,14 @@ import { addDays, dateInZone } from '../packages/shared/src/engine/dates.ts';
 import {
   addTracker,
   disconnect,
+  dockPanel,
   pickDate,
   SYNC_TIMEOUT,
   shownRows,
   signUp,
   syncStatus,
   tracker,
+  trackerDetail,
 } from './helpers';
 
 /** The zone of the tests' homes, where midnight is hours away. */
@@ -35,12 +37,6 @@ async function pickLater(scope: Locator, date: string) {
   if (!(await day.isVisible())) await scope.getByRole('button', { name: 'Next month' }).click();
   await pickDate(scope, date);
 }
-
-/** A tracker's detail: beside the page where the screen splits, in a sheet on a phone. */
-const detail = (page: Page, name: string, isMobile: boolean) =>
-  isMobile
-    ? page.getByRole('dialog', { name, exact: true })
-    : page.getByRole('complementary', { name, exact: true });
 
 test('a past date is logged from a Pulse card’s menu or a long-press, offline, with Undo', async ({
   page,
@@ -85,28 +81,28 @@ test('a past date is logged from a Pulse card’s menu or a long-press, offline,
 test('tracker detail logs, edits and removes completions offline, and Undo restores them', async ({
   page,
   context,
-  isMobile,
 }) => {
   await signUp(page, ZONE);
   await addTracker(page, 'Bed sheets', 14, daysAgo(20));
   await tracker(page, 'Bed sheets')
     .getByRole('button', { name: 'Bed sheets', exact: true })
     .click();
-  const shown = detail(page, 'Bed sheets', isMobile);
+  const shown = trackerDetail(page, 'Bed sheets');
   const history = shown.getByRole('region', { name: 'History' });
   const entries = history.getByRole('list', { name: 'Entries' }).getByRole('listitem');
   await expect(entries).toHaveCount(1);
   await expect(entries.first()).toContainText('Last done, entered with the tracker');
 
   const reconnect = await disconnect(context);
-  await history.getByRole('button', { name: 'Log past date' }).click();
-  const sheet = logSheet(page);
-  await pickDate(sheet, daysAgo(10));
-  await sheet.getByRole('button', { name: 'Add time of day' }).click();
-  await sheet.getByLabel('Time of day').fill('08:15');
-  await sheet.getByRole('button', { name: 'Log it' }).click();
-  await expect(sheet).toBeHidden();
-  await expect(history.getByText(`Logged ${written(daysAgo(10))}.`)).toBeVisible();
+  // The dock grows its panel rather than opening a sheet over the view.
+  await shown.getByRole('button', { name: 'Log past date' }).click();
+  const panel = dockPanel(shown, 'Log past date');
+  await pickDate(panel, daysAgo(10));
+  await panel.getByRole('button', { name: 'Add time of day' }).click();
+  await panel.getByLabel('Time of day').fill('08:15');
+  await panel.getByRole('button', { name: 'Log it' }).click();
+  await expect(panel).toBeHidden();
+  await expect(toast(page, `Logged ${written(daysAgo(10))}.`)).toBeVisible();
   await expect(entries).toHaveCount(2);
   await expect(entries.first()).toContainText(`Due ${written(daysAgo(6))} · 4 days before due`);
   await expect(entries.first()).toContainText(/8:15|08:15/);
@@ -114,7 +110,7 @@ test('tracker detail logs, edits and removes completions offline, and Undo resto
 
   // Moved later, with a note: what it says follows at once, and so does the tracker.
   await entries.first().getByRole('button').click();
-  const edit = page.getByRole('dialog', { name: 'Edit entry' });
+  const edit = dockPanel(shown, 'Edit entry');
   await expect(edit.getByLabel('Time of day')).toHaveValue('08:15');
   await pickLater(edit, daysAgo(3));
   await edit.getByLabel('Note').fill('Fitted set');
@@ -127,11 +123,12 @@ test('tracker detail logs, edits and removes completions offline, and Undo resto
   await entries.first().getByRole('button').click();
   await edit.getByRole('button', { name: 'Remove entry' }).click();
   await expect(edit).toBeHidden();
-  await expect(history.getByText(`Removed the entry for ${written(daysAgo(3))}.`)).toBeVisible();
+  const removed = toast(page, `Removed the entry for ${written(daysAgo(3))}.`);
+  await expect(removed).toBeVisible();
   await expect(entries).toHaveCount(1);
   await expect(shown.getByText('6d overdue')).toBeVisible();
 
-  await history.getByRole('button', { name: 'Undo' }).click();
+  await removed.getByRole('button', { name: 'Undo' }).click();
   await expect(entries).toHaveCount(2);
   await expect(entries.first()).toContainText(`Due ${written(daysAgo(6))} · 3 days after due`);
   await expect(entries.first()).toContainText('Fitted set');

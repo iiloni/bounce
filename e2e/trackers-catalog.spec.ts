@@ -235,16 +235,17 @@ test('a card bounces in one tap with Undo, shows its tags’ paths and opens its
 
   // Anywhere on the card but its controls opens it, as its name does.
   await card.getByText('Not logged yet').first().click();
-  const detail = trackerDetail(page, 'Descale kettle', isMobile);
+  const detail = trackerDetail(page, 'Descale kettle');
   await expect(detail).toBeVisible();
   if (isMobile) {
     await page.keyboard.press('Escape');
     await expect(detail).toBeHidden();
   } else {
+    // Beside the page, which marks the card it shows.
     await expect(card).toHaveClass(/ring-2/);
   }
   await openTrackerDetail(page, 'Rent');
-  await expect(trackerDetail(page, 'Rent', isMobile)).toBeVisible();
+  await expect(trackerDetail(page, 'Rent')).toBeVisible();
 });
 
 test('the desktop dock offers Search and filter on Trackers alone, without moving its tabs', async ({
@@ -370,7 +371,7 @@ test('the gallery is one column on a phone and reflows on a desktop as the detai
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect.poll(() => columns(page)).toBe(3);
   await openTrackerDetail(page, 'Bins');
-  await expect(trackerDetail(page, 'Bins', false)).toBeVisible();
+  await expect(trackerDetail(page, 'Bins')).toBeVisible();
   await expect.poll(() => columns(page)).toBeLessThan(3);
   expect(await scrollsSideways(page)).toBe(false);
   await page.setViewportSize({ width: 1024, height: 768 });

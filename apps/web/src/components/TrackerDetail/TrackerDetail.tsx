@@ -1,301 +1,683 @@
-import { type Completion, completionOutcome, type Tracker, trackerState } from '@bounce/shared';
-import { useNavigate } from '@tanstack/react-router';
-import { CalendarDays, RotateCcw, Trash2, Undo2 } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type Completion, type Tracker, tagPath, trackerState } from '@bounce/shared';
+import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
+import { ChevronLeft, Trash2 } from 'lucide-react';
+import {
+  AnimatePresence,
+  motion,
+  useIsPresent,
+  useMotionValue,
+  useMotionValueEvent,
+  usePresence,
+  useReducedMotion,
+  useTransform,
+} from 'motion/react';
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { toast } from 'sonner';
 import { CompletionHistory } from '@/components/CompletionHistory/CompletionHistory';
-import {
-  type CompletionRequest,
-  CompletionSheet,
-} from '@/components/CompletionSheet/CompletionSheet';
+import { DetailPane } from '@/components/DetailPane/DetailPane';
+import { DueLineMeter } from '@/components/DueLineMeter/DueLineMeter';
+import { IconButton } from '@/components/IconButton/IconButton';
+import type { TrackerSection } from '@/components/TrackerForm/TrackerSectionForm';
 import { TrackerNotes } from '@/components/TrackerNotes/TrackerNotes';
 import { TrackerReminders } from '@/components/TrackerReminders/TrackerReminders';
-import { TrackerTags } from '@/components/TrackerTags/TrackerTags';
-import { Button } from '@/components/ui/button';
-import {
-  completionsCollection,
-  trackersCollection,
-  useCompletions,
-  useTrackers,
-} from '@/lib/collections';
-import { complete, type Removal, removeCompletion, restoreCompletion } from '@/lib/completions';
-import { feel } from '@/lib/feedback';
+import { useBackHandler } from '@/lib/backButton';
+import { useCompletions, useHome, useTrackers } from '@/lib/collections';
 import { haptics } from '@/lib/haptics';
-import { closeDetail, detailPane, showDetail } from '@/lib/splitView';
-import { useTags, useTrackerTagIds } from '@/lib/tags';
+import { afterPaint, animateSteady, curves } from '@/lib/motion';
+import { type DetailLayout, useViewport } from '@/lib/splitView';
+import { useTags } from '@/lib/tags';
 import { deleteTracker, restoreTracker } from '@/lib/trackers';
+import { missedText, statusText, timingText } from '@/lib/trackerText';
 import {
-  durationText,
-  ENERGY_NAMES,
-  ESCALATION_NAMES,
-  fullDate,
-  missedText,
-  PRIORITY_NAMES,
-  SCHEDULE_TYPE_TEXT,
-  scheduleText,
-  shortDate,
-  statusText,
-  timingText,
-} from '@/lib/trackerText';
+  cardFace,
+  findCard,
+  forgetOrigin,
+  measureCard,
+  morphOpacity,
+  type Rect,
+  viewProgress,
+} from '@/lib/trackerTransition';
+import {
+  closeTracker,
+  connectTrackerView,
+  openTracker,
+  openTrackerId,
+  otherDialogOpen,
+  trackerOpener,
+  trackerPushed,
+} from '@/lib/trackerView';
 import { useToday } from '@/lib/useToday';
-
-const detailKey = (trackerId: string) => `tracker:${trackerId}`;
+import { cn } from '@/lib/utils';
+import { type DockPanel, TrackerDock } from './TrackerDock';
+import { TrackerFacts } from './TrackerFacts';
+import { TrackerTitle } from './TrackerTitle';
+import { VIEW_CARD } from './viewSection';
 
 /**
- * Opens a tracker's detail: in the pane beside the page where the screen splits, and in a sheet
- * on a phone (`DetailPane`). Opening another replaces it.
+ * Opens a tracker's view over the page it is opened from (`lib/trackerView.ts`). Opening another
+ * replaces it.
  */
 export function openTrackerDetail(trackerId: string) {
-  showDetail({
-    key: detailKey(trackerId),
-    title: trackersCollection.get(trackerId)?.name ?? 'Tracker',
-    content: <TrackerDetail trackerId={trackerId} />,
+  openTracker(trackerId);
+}
+
+/**
+ * Where a tracker opens (ADR 0008): in the pane beside the page where the screen splits
+ * (`DetailPane`, `lib/splitView.ts`), with the page still usable beside it, and over the whole
+ * screen where it cannot, as a Catch note opens on a phone. Either way it is the same view, in
+ * the address, so Back closes it, a reload keeps it and a notification's link opens it. Rendered
+ * once, by the shell.
+ */
+export function TrackerDetailHost({
+  layout,
+}: {
+  layout: Pick<DetailLayout, 'split' | 'detailWidth'>;
+}) {
+  const navigate = useNavigate();
+  const router = useRouter();
+  const { tracker: trackerId } = useSearch({ from: '/_app' });
+  useLayoutEffect(() => openTrackerId.set(trackerId ?? null), [trackerId]);
+  // Before the view's own effects, which close a tracker that is gone through it.
+  useLayoutEffect(
+    () =>
+      connectTrackerView(
+        (tracker, { replace, resetScroll }) =>
+          void navigate({
+            to: '.',
+            search: (previous) => ({ ...previous, tracker }),
+            replace,
+            resetScroll,
+          }),
+        () => router.history.back(),
+      ),
+    [navigate, router],
+  );
+  if (layout.split) {
+    return (
+      <DetailPane openKey={trackerId ?? null} width={layout.detailWidth}>
+        {(id, open) => (
+          // Another tracker takes the pane's place with a crossfade, not a slide.
+          <AnimatePresence initial={false}>
+            <TrackerSurface key={id} trackerId={id} placement="pane" open={open} />
+          </AnimatePresence>
+        )}
+      </DetailPane>
+    );
+  }
+  return (
+    <AnimatePresence>
+      {trackerId && (
+        <TrackerSurface key={trackerId} trackerId={trackerId} placement="screen" open />
+      )}
+    </AnimatePresence>
+  );
+}
+
+/** Over the whole screen, or in the pane beside the page. */
+type Placement = 'screen' | 'pane';
+
+function TrackerSurface({
+  trackerId,
+  placement,
+  open,
+}: {
+  trackerId: string;
+  placement: Placement;
+  /** False while the pane slides away with it. */
+  open: boolean;
+}) {
+  const { trackers, isLoading } = useTrackers();
+  const tracker = trackers.find(({ id }) => id === trackerId);
+  // What it shows and does is in the home's zone, and Bounce writes to the home, as on Pulse: on
+  // a fresh load the tracker can arrive before its home does.
+  const { home } = useHome();
+  const ready = home ? tracker : undefined;
+  const isPresent = useIsPresent();
+  const active = isPresent && open;
+  const reduced = useReducedMotion();
+  const surface = useRef<HTMLDivElement>(null);
+  const [panel, setPanel] = useState<DockPanel | null>(null);
+  const pane = placement === 'pane';
+
+  // Removed for good, here or elsewhere, or never here: there is nothing to show.
+  const gone = !isLoading && !tracker;
+  useEffect(() => {
+    if (gone && active && openTrackerId.get() === trackerId) closeTracker();
+  }, [gone, active, trackerId]);
+
+  // Focus moves into the view, and back to what opened it when it closes. Also when the pane
+  // opens again on the same tracker before it had finished sliding away.
+  useEffect(() => {
+    if (!active) return;
+    const opener = trackerOpener();
+    surface.current?.focus({ preventScroll: true });
+    return () => {
+      // Not when another tracker took its place, whose view keeps the focus.
+      if (openTrackerId.get() !== null || !opener?.isConnected) return;
+      // The page below is live again a frame after the view lets go of it.
+      requestAnimationFrame(() => opener.focus({ preventScroll: true }));
+    };
+  }, [active]);
+
+  // Escape closes the view, unless something in it or over it took the key first: a sheet, a
+  // menu, the notes' editor, a group of fields being changed, or a panel of the dock. Beside the
+  // page, only from within the pane or with nothing focused: the page keeps its own Escape.
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      if (otherDialogOpen()) return;
+      const target = event.target;
+      const inPane =
+        target === document.body ||
+        (target instanceof Node && surface.current?.contains(target) === true);
+      if (pane && !inPane) return;
+      closeTracker();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [active, pane]);
+
+  // Opened without an entry in history, by a reload or a notification: Android's Back closes it
+  // rather than leaving the app.
+  useBackHandler(active && !trackerPushed(), closeTracker);
+
+  const remove = useCallback((target: Tracker) => {
+    haptics.warning();
+    deleteTracker(target.id);
+    closeTracker();
+    toast(`${target.name} deleted.`, {
+      action: { label: 'Undo', onClick: () => restoreTracker(target.id) },
+    });
+  }, []);
+
+  const name = tracker?.name ?? 'Tracker';
+  // The view wears its primary tag's color, as the tracker's card does.
+  const { tags } = useTags();
+  const color =
+    tracker?.primaryTagId != null ? (tagPath(tags, tracker.primaryTagId)[0]?.color ?? null) : null;
+  const edges = useScrollEdges();
+  const body = ready && (
+    <TrackerBody
+      tracker={ready}
+      editing={panel?.kind === 'section' ? panel.section : null}
+      onPanel={setPanel}
+    />
+  );
+  // Drawn while the view leaves too, under the next tracker's or shrinking with the view, but
+  // with nothing of its own open, so it takes no keys meanwhile.
+  const dock = ready && (
+    <TrackerDock
+      tracker={ready}
+      color={color}
+      placement={placement}
+      panel={active ? panel : null}
+      onPanel={setPanel}
+    />
+  );
+
+  if (pane) {
+    return (
+      <motion.aside
+        ref={surface}
+        aria-label={name}
+        data-tracker-view=""
+        tabIndex={-1}
+        className="absolute inset-0 flex flex-col outline-none"
+        // Another tracker taking the pane fades in over this one, as a note replaces another in
+        // Catch's pane: this one stays beneath, its text fading, until the new one is in.
+        style={{ pointerEvents: isPresent ? undefined : 'none', zIndex: isPresent ? 1 : 0 }}
+        inert={!isPresent}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0, transition: { duration: 0, delay: SWAP_S } }}
+        transition={{ duration: SWAP_S, ease: 'easeOut' }}
+      >
+        <ViewHeader tracker={tracker} onDelete={remove} className="pb-3" />
+        {/* The tracker's card opened up, between its toolbar and its dock. */}
+        <div
+          data-color={color ?? undefined}
+          className={cn(
+            'relative mb-[calc(var(--dock-height)+0.75rem)] min-h-0 flex-1 overflow-hidden rounded-3xl border shadow-[0_1px_2px_oklch(0_0_0/0.06),0_12px_32px_-16px_oklch(0_0_0/0.18)]',
+            color ? 'border-transparent bg-tint' : 'border-border/70 bg-background',
+          )}
+        >
+          <div
+            data-tracker-scroll=""
+            className="@container h-full overflow-y-auto overscroll-contain px-5 pt-5 pb-8"
+          >
+            <motion.div
+              initial={{ y: reduced ? 0 : 12 }}
+              animate={{ y: 0 }}
+              exit={{ opacity: 0, transition: { duration: SWAP_S / 2, ease: 'easeOut' } }}
+              transition={{ duration: SWAP_S, ease: 'easeOut' }}
+            >
+              {body}
+            </motion.div>
+          </div>
+        </div>
+        {dock}
+      </motion.aside>
+    );
+  }
+  return (
+    <MorphFrame trackerId={trackerId} surfaceRef={surface} name={name} color={color} dock={dock}>
+      {/* Glass under the toolbar and over the dock only while something scrolls beneath it. */}
+      <div
+        aria-hidden
+        className="page-top-blur pointer-events-none absolute inset-x-0 top-0 z-10 h-[calc(var(--safe-top)+6rem)] transition-opacity duration-200"
+        style={{ opacity: edges.top ? 1 : 0 }}
+      />
+      <div
+        aria-hidden
+        className="page-bottom-blur pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[calc(var(--dock-height)+var(--dock-bottom)+2.5rem)] transition-opacity duration-200"
+        style={{ opacity: edges.bottom ? 1 : 0 }}
+      />
+      <ViewHeader
+        tracker={tracker}
+        onDelete={remove}
+        className="absolute inset-x-0 top-0 z-20 px-3 pt-[calc(var(--safe-top)+0.5rem)] pr-[max(0.75rem,var(--safe-right))] pl-[max(0.75rem,var(--safe-left))] md:pr-6 md:pl-[calc(var(--dock-inline-space)+0.25rem)]"
+      />
+      <div
+        ref={edges.ref}
+        onScroll={edges.update}
+        data-tracker-scroll=""
+        className="@container min-h-0 flex-1 overflow-y-auto overscroll-contain pt-[calc(var(--safe-top)+4.25rem)] pr-[max(1rem,var(--safe-right))] pb-[calc(var(--dock-space)+1rem)] pl-[max(1rem,var(--safe-left))] md:pr-8 md:pl-[calc(var(--dock-inline-space)+1rem)]"
+      >
+        {body}
+      </div>
+    </MorphFrame>
+  );
+}
+
+/** How long a tracker takes to fade in over the one it replaces in the pane (Catch's). */
+const SWAP_S = 0.25;
+
+const lerp = (from: number, to: number, progress: number) => from + (to - from) * progress;
+
+/**
+ * The view over the whole screen, opening as a Catch note does on a phone: it grows out of the
+ * card it was opened from, the card's face fading as the view's content comes in, and shrinks
+ * back into wherever that card is by then (`lib/trackerTransition.ts`). Without a card on
+ * screen it settles in, or sinks away, where it is. Its content keeps the screen's size and is
+ * cut off at the surface's edge, so text is never scaled. The main dock gives way to the view's
+ * own as it opens (`viewProgress`).
+ */
+function MorphFrame({
+  trackerId,
+  surfaceRef,
+  name,
+  color,
+  dock,
+  children,
+}: {
+  trackerId: string;
+  surfaceRef: RefObject<HTMLDivElement | null>;
+  name: string;
+  color: string | null;
+  dock: ReactNode;
+  children: ReactNode;
+}) {
+  const [isPresent, safeToRemove] = usePresence();
+  const reduced = useReducedMotion();
+  const viewport = useViewport();
+  const screen = useRef(viewport);
+  screen.current = viewport;
+  // Read once: where the view grows from. Reduced motion fades instead.
+  const [origin] = useState(() => (reduced ? null : measureCard(trackerId)));
+  const card = useRef<Rect | null>(origin);
+  const faceHost = useRef<HTMLDivElement>(null);
+  const progress = useMotionValue(0);
+  const fade = useMotionValue(origin ? 1 : 0);
+  // Bumped when the card or the screen is measured again, so the transforms recompute at rest.
+  const tick = useMotionValue(0);
+
+  const showFace = (element: HTMLElement | null) => {
+    const host = faceHost.current;
+    if (!host) return;
+    host.replaceChildren(...(element ? [cardFace(element)] : []));
+  };
+
+  const x = useTransform(() => {
+    tick.get();
+    const from = card.current;
+    return from ? (1 - progress.get()) * from.x : 0;
   });
+  const y = useTransform(() => {
+    tick.get();
+    const from = card.current;
+    return (from ? (1 - progress.get()) * from.y : 0) + (1 - fade.get()) * (reduced ? 0 : 48);
+  });
+  // The surface's own box does the cutting, not a clip path, which a phone would draw again with
+  // everything under it on every frame.
+  const width = useTransform(() => {
+    tick.get();
+    const from = card.current;
+    const to = screen.current.width;
+    return from ? lerp(from.width, to, progress.get()) : to;
+  });
+  const height = useTransform(() => {
+    tick.get();
+    const from = card.current;
+    const to = screen.current.height;
+    return from ? lerp(from.height, to, progress.get()) : to;
+  });
+  const borderRadius = useTransform(() => {
+    tick.get();
+    const from = card.current;
+    return from ? lerp(from.radius, 0, progress.get()) : 0;
+  });
+  const scale = useTransform(() => {
+    tick.get();
+    return card.current || reduced ? 1 : 0.94 + 0.06 * fade.get();
+  });
+  const surfaceOpacity = useTransform(() => {
+    tick.get();
+    return card.current ? 1 : fade.get();
+  });
+  const faceOpacity = useTransform(() => {
+    tick.get();
+    return card.current ? morphOpacity(progress.get()).face : 0;
+  });
+  const contentOpacity = useTransform(() => {
+    tick.get();
+    return card.current ? morphOpacity(progress.get()).content : 1;
+  });
+  // The card's copy stays under the view's dock as it grows, as the card was under the main dock.
+  const dockTop = useRef(Number.POSITIVE_INFINITY);
+  const faceClip = useTransform(() => {
+    tick.get();
+    const cut = y.get() + height.get() - dockTop.current;
+    return cut > 0 ? `inset(0 0 ${cut}px 0)` : 'none';
+  });
+  useMotionValueEvent(progress, 'change', (value) => {
+    if (card.current) viewProgress.set(value);
+  });
+  useMotionValueEvent(fade, 'change', (value) => {
+    if (!card.current) viewProgress.set(value);
+  });
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the screen's size is read through a ref
+  useLayoutEffect(() => {
+    tick.set(tick.get() + 1);
+  }, [tick, viewport.width, viewport.height]);
+
+  // Open: wait out the first frame looking like the card it covers, then grow.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once; the key fixes the tracker
+  useLayoutEffect(() => {
+    if (origin) {
+      const dockBar = surfaceRef.current?.querySelector('[data-tracker-dock]');
+      if (dockBar) dockTop.current = dockBar.getBoundingClientRect().top;
+      showFace(findCard(trackerId));
+      // Its copy of the card goes once the view is open: it is only the card's look in motion.
+      return afterPaint(
+        () => void animateSteady(progress, 1, curves.expand).then(() => showFace(null)),
+      );
+    }
+    progress.set(1);
+    return afterPaint(() => void animateSteady(fade, 1, reduced ? curves.fade : curves.expand));
+  }, []);
+
+  // Close: shrink into the card, measured a frame later in case what closed the view takes the
+  // card away, or sink away where it is.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs as the view leaves
+  useEffect(() => {
+    if (isPresent) return;
+    let done = false;
+    const frame = requestAnimationFrame(() => {
+      dockTop.current = Number.POSITIVE_INFINITY;
+      const element = reduced ? null : findCard(trackerId);
+      card.current = element ? measureCard(trackerId) : null;
+      showFace(card.current ? element : null);
+      if (!card.current) {
+        // Whatever it grew from, it now fades from where it is.
+        fade.jump(1);
+        progress.jump(1);
+      }
+      tick.set(tick.get() + 1);
+      void (
+        card.current
+          ? animateSteady(progress, 0, curves.collapse)
+          : animateSteady(fade, 0, reduced ? curves.fade : curves.collapse)
+      ).then(() => {
+        if (done) return;
+        forgetOrigin(trackerId);
+        viewProgress.set(0);
+        safeToRemove();
+      });
+    });
+    return () => {
+      done = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [isPresent]);
+
+  useEffect(() => () => viewProgress.set(0), []);
+
+  return (
+    <>
+      {/* The view and its dock, one dialog, which the editor's menus open in too. It covers the
+          screen while open, and lets the page have it back as it shrinks away. */}
+      <div
+        ref={surfaceRef}
+        role="dialog"
+        aria-label={name}
+        data-tracker-view=""
+        tabIndex={-1}
+        className="fixed inset-0 z-40 outline-none"
+        style={{ pointerEvents: isPresent ? undefined : 'none' }}
+        inert={!isPresent}
+      >
+        <motion.div
+          data-color={color ?? undefined}
+          className={cn(
+            'absolute top-0 left-0 overflow-hidden',
+            color ? 'bg-tint' : 'bg-background',
+          )}
+          style={{
+            x,
+            y,
+            width,
+            height,
+            borderRadius,
+            scale,
+            opacity: surfaceOpacity,
+          }}
+        >
+          <motion.div
+            className="absolute top-0 left-0 flex flex-col"
+            style={{ width: viewport.width, height: viewport.height, opacity: contentOpacity }}
+          >
+            {children}
+          </motion.div>
+        </motion.div>
+        {/* Leaving, the main dock takes its place again at once, over the view as it shrinks. */}
+        <div style={{ visibility: isPresent ? undefined : 'hidden' }}>{dock}</div>
+      </div>
+      {/* The card's face, over the surface and cut off at its edge with it, but outside the
+        dialog: it is only the card's look in motion, not more of the view to read. */}
+      <motion.div
+        aria-hidden
+        inert
+        className="pointer-events-none fixed top-0 left-0 z-40 overflow-hidden"
+        style={{
+          x,
+          y,
+          width,
+          height,
+          borderRadius,
+          scale,
+          opacity: faceOpacity,
+          clipPath: faceClip,
+        }}
+      >
+        <div ref={faceHost} className="absolute top-0 left-0" />
+      </motion.div>
+    </>
+  );
+}
+
+/** Whether the view has more above or below what shows, for the glass at its edges. */
+function useScrollEdges() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ top: false, bottom: false });
+  const update = useCallback(() => {
+    const element = ref.current;
+    if (!element) return;
+    const top = element.scrollTop > 1;
+    const bottom = element.scrollTop + element.clientHeight < element.scrollHeight - 1;
+    setEdges((previous) =>
+      previous.top === top && previous.bottom === bottom ? previous : { top, bottom },
+    );
+  }, []);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
+    return () => observer.disconnect();
+  }, [update]);
+  return { ref, update, ...edges };
+}
+
+/** Catch's note toolbars: Close at the top left and Delete at the top right, each on glass. */
+function ViewHeader({
+  tracker,
+  onDelete,
+  className,
+}: {
+  tracker: Tracker | undefined;
+  onDelete: (tracker: Tracker) => void;
+  className?: string;
+}) {
+  return (
+    <header className={cn('flex shrink-0 items-center justify-between gap-2', className)}>
+      <div className="glass flex rounded-[var(--dock-radius)] p-1">
+        <IconButton
+          label="Close"
+          onClick={() => {
+            haptics.selection();
+            closeTracker();
+          }}
+          className="size-10 rounded-[calc(var(--dock-radius)-0.25rem)] [&_svg]:size-6"
+        >
+          <ChevronLeft />
+        </IconButton>
+      </div>
+      {tracker && tracker.deletedAt === null && (
+        <div className="glass flex rounded-[var(--dock-radius)] p-1">
+          <IconButton
+            label="Delete tracker"
+            onClick={() => onDelete(tracker)}
+            className="size-10 rounded-[calc(var(--dock-radius)-0.25rem)] text-destructive hover:text-destructive [&_svg]:size-6"
+          >
+            <Trash2 />
+          </IconButton>
+        </div>
+      )}
+    </header>
+  );
 }
 
 const none: Completion[] = [];
 
-/** A tracker's detail. Its edit form is a page of its own. */
-export function TrackerDetail({ trackerId }: { trackerId: string }) {
-  const { trackers, isLoading } = useTrackers();
-  const tracker = trackers.find(({ id }) => id === trackerId);
-
-  // The title follows a rename, also one from another device.
-  const name = tracker?.name;
-  useEffect(() => {
-    const shown = detailPane.get();
-    if (name !== undefined && shown?.key === detailKey(trackerId) && shown.title !== name) {
-      detailPane.set({ ...shown, title: name });
-    }
-  }, [name, trackerId]);
-  // Removed for good, here or elsewhere: there is nothing left to show.
-  const gone = !isLoading && !tracker;
-  useEffect(() => {
-    if (gone && detailPane.get()?.key === detailKey(trackerId)) closeDetail();
-  }, [gone, trackerId]);
-
-  return tracker ? <TrackerView tracker={tracker} /> : null;
-}
-
-function TrackerView({ tracker }: { tracker: Tracker }) {
-  const navigate = useNavigate();
+/**
+ * What the view shows of a tracker, read and changed in place: its name, where it stands and
+ * its meter; its details, tags and reminders; its notes; and its history. Where the view is wide
+ * enough, the details and reminders stand in a column beside the rest.
+ */
+function TrackerBody({
+  tracker,
+  editing,
+  onPanel,
+}: {
+  tracker: Tracker;
+  editing: TrackerSection | null;
+  onPanel: (panel: DockPanel | null) => void;
+}) {
   const today = useToday();
   const completions = useCompletions().byTracker.get(tracker.id) ?? none;
-  const { tags } = useTags();
-  const { tagIds } = useTrackerTagIds(tracker.id);
   const state = trackerState(tracker, completions, today);
   const missed = missedText(state, today);
   const deleted = tracker.deletedAt !== null;
-  const type = SCHEDULE_TYPE_TEXT[tracker.scheduleType];
-  const TypeIcon = tracker.scheduleType === 'relative' ? RotateCcw : CalendarDays;
-  const timing = [
-    tracker.leadDays !== null && `Lead time ${tracker.leadDays}d`,
-    tracker.escalation !== 'standard' && `${ESCALATION_NAMES[tracker.escalation]} escalation`,
-    tracker.priority !== 'normal' && `${PRIORITY_NAMES[tracker.priority]} priority`,
-  ].filter(Boolean);
-
-  // The last change's outcome, with Undo, in the detail rather than a toast: a sheet on a phone is
-  // modal, and a toast outside it could be neither read nor reached.
-  const [last, setLast] = useState<{
-    message: string;
-    undo: () => void;
-    /** Beside what made it: Bounce at the top, or the history. */
-    where: 'top' | 'history';
-  } | null>(null);
-  const [sheet, setSheet] = useState<CompletionRequest | null>(null);
-  const undoRemoval = (id: string) => () => removeCompletion(id);
-
-  function bounce() {
-    const id = complete(tracker.id);
-    if (id === null) return;
-    const rows = [...completionsCollection.values()]
-      .filter(({ trackerId }) => trackerId === tracker.id)
-      .map((row) => ({ ...row, completedAt: new Date(row.completedAt) }));
-    const outcome = completionOutcome(tracker, rows, id, today);
-    feel(outcome.kind === 'satisfiesNothing' ? 'logged' : 'bounce');
-    const message =
-      outcome.kind === 'satisfiesNothing' && outcome.nextDueOn
-        ? `Logged. ${shortDate(outcome.nextDueOn, today)} is still due.`
-        : `${tracker.name} bounced.`;
-    setLast({
-      message,
-      // Quiet when there was nothing left to undo, such as a completion another device removed.
-      undo: () => {
-        if (removeCompletion(id)) feel('undo');
-      },
-      where: 'top',
-    });
-  }
-
-  function undo() {
-    last?.undo();
-    setLast(null);
-  }
-
-  function logged(id: string, on: string) {
-    setLast({
-      message: `Logged ${shortDate(on, today)}.`,
-      undo: undoRemoval(id),
-      where: 'history',
-    });
-  }
-
-  function removed(removal: Removal) {
-    setLast({
-      message: `Removed the entry for ${shortDate(removal.completion.completedOn, today)}.`,
-      undo: () => restoreCompletion(removal),
-      where: 'history',
-    });
-  }
-
-  function edit() {
-    haptics.selection();
-    closeDetail();
-    void navigate({ to: '/trackers/$trackerId/edit', params: { trackerId: tracker.id } });
-  }
-
-  function remove() {
-    haptics.warning();
-    deleteTracker(tracker.id);
-    closeDetail();
-    toast(`${tracker.name} deleted.`, {
-      action: { label: 'Undo', onClick: () => restoreTracker(tracker.id) },
-    });
-  }
 
   return (
-    <div className="flex flex-col gap-5 pb-1">
-      {deleted ? (
-        <p role="status" className="rounded-xl bg-foreground/[0.05] px-3 py-2 text-sm">
-          Deleted. It keeps its history and counts nowhere until it is restored.
-        </p>
-      ) : (
-        <div className="flex flex-col gap-1">
-          <p className="font-display font-semibold text-2xl tracking-[-0.01em]">
-            {statusText(state, today)}
-          </p>
-          <p className="text-muted-foreground text-sm tabular-nums">
-            {timingText(tracker, state, today)}
-          </p>
-          {missed && <p className="text-sm">{missed}</p>}
-          {/* Where the due-line meter goes, once there is one. */}
-          <div data-due-meter="" className="mt-2 h-2" aria-hidden />
-        </div>
-      )}
-
-      <div className="flex gap-2">
+    <div className="mx-auto grid w-full max-w-5xl content-start items-start gap-4 @3xl:grid-cols-[minmax(0,1fr)_22rem] @3xl:gap-x-8 @3xl:gap-y-5">
+      <div className="flex flex-col gap-3 pb-4 @3xl:col-start-1 @3xl:pb-3">
+        <TrackerTitle tracker={tracker} />
         {deleted ? (
-          <Button
-            className="flex-1"
-            onClick={() => {
-              haptics.success();
-              restoreTracker(tracker.id);
-            }}
-          >
-            <Undo2 aria-hidden />
-            Restore
-          </Button>
+          <p role="status" className="rounded-xl bg-foreground/[0.05] px-3 py-2 text-sm">
+            Deleted. It keeps its history and counts nowhere until it is restored.
+          </p>
         ) : (
-          <>
-            <Button className="flex-1" onClick={bounce}>
-              Bounce
-            </Button>
-            <Button variant="outline" className="flex-1" onClick={edit}>
-              Edit
-            </Button>
-          </>
+          <div className="flex flex-col gap-1">
+            <p className="font-display font-semibold text-xl tracking-[-0.01em]">
+              {statusText(state, today)}
+            </p>
+            <p className="text-muted-foreground text-sm tabular-nums">
+              {timingText(tracker, state, today)}
+            </p>
+            {missed && <p className="text-sm">{missed}</p>}
+            <DueLineMeter
+              className="mt-3"
+              status={state.status}
+              lead={state.lead}
+              severity={state.severity}
+              priority={tracker.priority}
+            />
+          </div>
         )}
       </div>
-      <div aria-live="polite" className="-mt-3 empty:hidden">
-        {last?.where === 'top' && <UndoNotice message={last.message} onUndo={undo} />}
+
+      <div className="flex flex-col gap-4 @3xl:col-start-2 @3xl:row-span-3 @3xl:row-start-1 @3xl:gap-5">
+        <TrackerFacts
+          tracker={tracker}
+          state={state}
+          today={today}
+          editing={editing}
+          onEdit={(section) => onPanel({ kind: 'section', section })}
+          onEditTags={() => onPanel({ kind: 'tags' })}
+        />
+        {!deleted && (
+          <TrackerReminders
+            tracker={tracker}
+            completions={completions}
+            dueOn={state.dueOn}
+            onOpen={(reminderId) =>
+              onPanel({ kind: 'reminders', request: { kind: 'edit', reminderId } })
+            }
+          />
+        )}
       </div>
 
-      <dl className="flex flex-col divide-y divide-border/70 text-sm">
-        <Row term="Schedule">
-          <span className="flex items-start gap-2">
-            <TypeIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="flex flex-col">
-              <span>{scheduleText(tracker)}</span>
-              <span className="text-muted-foreground text-xs">
-                {type.name}. {type.explained}
-              </span>
-            </span>
-          </span>
-        </Row>
-        {state.dueOn && (
-          <Row term="Due">
-            <time dateTime={state.dueOn}>{fullDate(state.dueOn)}</time>
-          </Row>
-        )}
-        <Row term="Last done">
-          {state.lastCompletedOn ? (
-            <time dateTime={state.lastCompletedOn}>{fullDate(state.lastCompletedOn)}</time>
-          ) : (
-            'Not logged yet'
-          )}
-        </Row>
-        {tags.some(({ id }) => id === tracker.primaryTagId || tagIds.includes(id)) && (
-          <Row term="Tags">
-            <TrackerTags tags={tags} primaryTagId={tracker.primaryTagId} secondaryTagIds={tagIds} />
-          </Row>
-        )}
-        {tracker.durationMinutes !== null && (
-          <Row term="Duration">{durationText(tracker.durationMinutes)}</Row>
-        )}
-        {tracker.energy !== null && <Row term="Energy">{ENERGY_NAMES[tracker.energy]}</Row>}
-        {timing.length > 0 && <Row term="Timing">{timing.join(' · ')}</Row>}
-      </dl>
+      <Section className="@3xl:col-start-1">
+        <TrackerNotes key={tracker.id} tracker={tracker} />
+      </Section>
 
-      {!deleted && (
-        <TrackerReminders tracker={tracker} completions={completions} dueOn={state.dueOn} />
-      )}
-
-      <TrackerNotes key={tracker.id} tracker={tracker} />
-
-      <CompletionHistory
-        completions={completions}
-        today={today}
-        dueOn={deleted ? null : state.dueOn}
-        onLogPast={() => {
-          haptics.selection();
-          setSheet({ kind: 'log', trackerId: tracker.id, trackerName: tracker.name });
-        }}
-        onEdit={(completionId) => setSheet({ kind: 'edit', completionId })}
-        notice={last?.where === 'history' && <UndoNotice message={last.message} onUndo={undo} />}
-      />
-      <CompletionSheet
-        request={sheet}
-        onClose={() => setSheet(null)}
-        onLogged={logged}
-        onRemoved={removed}
-      />
-
-      {!deleted && (
-        <Button variant="ghost" className="self-start text-destructive" onClick={remove}>
-          <Trash2 aria-hidden />
-          Delete tracker
-        </Button>
-      )}
+      <Section className={cn(VIEW_CARD, '@3xl:col-start-1')}>
+        <CompletionHistory
+          completions={completions}
+          today={today}
+          dueOn={deleted ? null : state.dueOn}
+          onEdit={(completionId) =>
+            onPanel({ kind: 'entry', request: { kind: 'edit', completionId } })
+          }
+        />
+      </Section>
     </div>
   );
 }
 
-function UndoNotice({ message, onUndo }: { message: string; onUndo: () => void }) {
-  return (
-    <div className="flex min-h-11 items-center gap-2 rounded-xl bg-foreground/[0.05] pl-3 text-sm">
-      <p className="min-w-0 flex-1">{message}</p>
-      <Button variant="ghost" onClick={onUndo}>
-        Undo
-      </Button>
-    </div>
-  );
-}
-
-function Row({ term, children }: { term: string; children: ReactNode }) {
-  return (
-    <div className="flex min-h-11 items-start gap-3 py-2.5">
-      <dt className="w-24 shrink-0 text-muted-foreground">{term}</dt>
-      <dd className="min-w-0 flex-1">{children}</dd>
-    </div>
-  );
+function Section({ className, children }: { className?: string; children: ReactNode }) {
+  return <div className={cn('flex min-w-0 flex-col', className)}>{children}</div>;
 }

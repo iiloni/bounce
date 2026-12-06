@@ -1,6 +1,7 @@
 # 0008: The app shell
 
-Status: accepted (2026-12-02)
+Status: accepted (2026-12-02); amended (2026-12-06) to open a tracker in one view, in the pane
+beside the page where the screen splits and over the whole screen on a phone, in place of a sheet
 
 ## Context
 
@@ -38,22 +39,54 @@ indicator, Settings and the account are in one place everywhere. Moving between 
 slides them on the pager's spring, as on a phone, without swiping. Catch keeps its dock at the
 bottom on desktops; this one is a candidate to port back if it serves well.
 
-**A detail pane for tracker detail.** Where the screen is at least 672 × 480 px a detail opens
-in a pane beside the page (`lib/splitView.ts`, Catch's split view without its note expansion),
-and rises in a sheet over the page elsewhere. Fixed UI leaves `--detail-pane` free. Tracker
-detail opens one (`openTrackerDetail`). The sheet is modal, so what a tap there can undo is offered
-in the detail rather than in a toast outside it.
+**A tracker opens in one view, beside the page or over it.** Where the screen is at least 672 ×
+480 px a tracker opens in a pane beside the page (`DetailPane`, `lib/splitView.ts`, Catch's split
+view without its note expansion), and the page stays usable and narrows for it, so Pulse's and the
+catalog's cards reflow by their container queries. Fixed UI over the page leaves `--detail-pane`
+free. Elsewhere, on a phone, it covers the whole screen, as a Catch note opens there; the page
+below takes no input and the pager does not swipe. Either way it is the same view
+(`TrackerDetailHost`) with the same dock. It replaced a modal sheet on phones, which put Undo
+inside it and opened a sheet for Log past date or a reminder over a sheet.
 
-**The tracker form is a page.** New tracker opens `/trackers/new`, and a detail's Edit closes the
-detail for `/trackers/<id>/edit`; both show the tracker form (`TrackerForm`,
-`TrackerFormPage`). The form has too much in it for a sheet over the page: a schedule, Last Done,
-primary and secondary tag creation, effort and the Timing & Severity panel. A page gives it the screen,
-scrolls like any other, and is in the URL, so Back and the dock's Back leave it. Saving or
-cancelling goes back where the form was opened from, and an edit then shows the tracker's detail
-again. Making a tracker asks one thing a step: what it is, how often, and when it was last done,
-which is enough to make it; an optional last step holds the rest. Steps are not in the URL, so on
-Android the back gesture goes back a step (`useBackHandler`). An edit is usually for one field, so
-it shows everything at once, grouped on cards: Basics, Organize, Effort, and Timing & Severity.
+It lives in the address as the `tracker` search parameter of whichever page is open
+(`lib/trackerView.ts`, Catch's `useOpenNote`), and the pane shows whatever that names. Opening
+pushes one history entry and opening another replaces it, so Back, Android's back gesture, Escape,
+Close and the page's own tab in the dock all close it in one step; a reload keeps it, and a
+notification's link, which already named the tracker there, is the view's address. The dock's
+other tabs keep it, so the pane stays open beside the next page. The page keeps its scroll
+(`keepScrollAcrossTrackers`). Beside the page, Escape closes the pane only from within it, or with
+nothing focused, so the page keeps its own.
+
+The view is laid out as a Catch note opens: Close and Delete on glass toolbars at the top, and the
+tracker as its card opened up, in its primary tag's color. In the pane the card stands between the
+toolbars and its dock; over a phone the color fills the screen and the toolbars float over it, with
+glass beneath them only once something scrolls there.
+
+The view reads and changes the tracker in one place. Its name is changed where it stands. Its
+schedule, duration and energy, and Timing & Severity each open their fields in a panel of its dock,
+with Save and Cancel, from the same fields as the new tracker form (`TrackerSectionForm`), so
+`/trackers/<id>/edit` only redirects to the view. They first opened inline among the details,
+which pushed everything below and was too long to read there; in the dock the details never move.
+Each panel keeps Close in its corner while it scrolls. Timing & Severity's fields are bare, with
+what each means in an explainer that a help toggle shows in their place (`TimingHelp`), here and in
+the new tracker form: their sentences under every field made the panel too long to take in. A custom
+number is a stepper as wide as the choices above it (`NumberStepper`).
+Its actions are on a dock of its own (`TrackerDock`), Catch's note toolbar: Tags, Reminders and Log
+past date on one glass bar, each growing a panel upward out of the dock rather than a sheet over the
+view, and Bounce where the main dock keeps New tracker. A panel follows the height of what it
+shows, so one giving way to another eases. The dock stands at the foot of the pane beside the page,
+and over a phone it takes the main dock's place. The view is not modal, so what a tap can undo is
+offered in a toast, as everywhere else.
+
+**The new tracker form is a page.** New tracker opens `/trackers/new`, which shows the tracker form
+(`TrackerForm`, `TrackerFormPage`). The form has too much in it for a sheet over the page: a
+schedule, Last Done, primary and secondary tag creation, effort and the Timing & Severity panel. A
+page gives it the screen, scrolls like any other, and is in the URL, so Back and the dock's Back
+leave it. Saving or cancelling goes back where the form was opened from. Making a tracker asks one
+thing a step: what it is, how often, and when it was last done, which is enough to make it; an
+optional last step holds the rest. Steps are not in the URL, so on Android the back gesture goes back
+a step (`useBackHandler`). The tracker's view could make one as well, an empty view that asks for a
+name first; that is left for when the form is revisited.
 
 **Motion.** Other navigations use view transitions with `forward` and `back` types
 (`lib/pageTransition.ts`), clipped beside the desktop's dock; both docks stay live through them. A
@@ -67,5 +100,13 @@ and the dock jump.
   `routes/_app/-pages`.
 - Pages must not put a transform or filter on an ancestor of their fixed header or the dock.
 - The split has no resize handle yet; Catch's `SplitHandle` is there to port when needed.
+- Over a phone a tracker's view morphs as Catch's note does (`lib/trackerTransition.ts`): it grows
+  out of the card it opened from, with a still copy of the card's face fading out over it, and
+  shrinks back into that card on close; without a card on screen it settles in or sinks away. The
+  card is found from the press or focus that opened it, so the cards need no hook for it. In the
+  pane it never morphs: the pane slides, and another tracker fades in over the one it replaces,
+  whose text fades out, with the dock left where it is.
+- The view lays out its details beside its notes and history by its own width (a container
+  query), so a wide pane gets two columns and a phone one.
 - The desktop's dock fits three tabs and a button in about 300 px of height. Many more main pages
   would need it to scroll or a rail after all.

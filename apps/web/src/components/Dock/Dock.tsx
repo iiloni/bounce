@@ -2,6 +2,7 @@ import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   Activity,
   ChartColumn,
+  Check,
   ChevronLeft,
   ListChecks,
   Plus,
@@ -35,6 +36,8 @@ import { FILTER_PANEL_ID, filterPanel, filterPanelOpen } from '@/lib/filterPanel
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { isSettingsPath, type SettingsPath, settingsPageFor, useAdminAccess } from '@/lib/settings';
+import { BOUNCE_WIDTH, DOCK_BUTTON_WIDTH, trackerDockAction } from '@/lib/trackerTransition';
+import { closeTracker, openTrackerId } from '@/lib/trackerView';
 import { cn } from '@/lib/utils';
 
 const TABS = [
@@ -71,9 +74,11 @@ function useDockState() {
  * tracker page. In Settings the tabs become a picker for its pages, as Catch's do. Pages other
  * than the three (Settings, a tracker's form) have no tab chosen, and the button becomes Back to
  * the page they came from. It slides away as the page scrolls down,
- * and back as it scrolls up.
+ * and back as it scrolls up. While a tracker `covered` the screen, its own dock stood in for this
+ * one in the same glass; coming back, the tabs spring in again and Bounce narrows back into New
+ * tracker, as Catch's dock turns back from a note.
  */
-export function Dock() {
+export function Dock({ covered = false }: { covered?: boolean }) {
   const { pathname, tab, back, create } = useDockState();
   const navigate = useNavigate();
   const swipePosition = pageSwipePosition.use();
@@ -130,7 +135,7 @@ export function Dock() {
       data-dock=""
       data-scroll-hidden={scrollHidden}
       style={{ y: dockY }}
-      className="pointer-events-none fixed inset-x-0 bottom-[var(--dock-bottom)] z-40 flex justify-center overflow-x-clip pr-[calc(var(--detail-pane,0px)+max(0.75rem,var(--safe-right)))] pl-[max(0.75rem,var(--safe-left))]"
+      className="pointer-events-none fixed inset-x-0 bottom-[var(--dock-bottom)] z-[var(--dock-z,40)] flex justify-center overflow-x-clip pr-[calc(var(--detail-pane,0px)+max(0.75rem,var(--safe-right)))] pl-[max(0.75rem,var(--safe-left))]"
     >
       <motion.div
         ref={pickerRoot}
@@ -171,16 +176,21 @@ export function Dock() {
                 key="tabs"
                 className="absolute inset-0"
                 initial={{ opacity: 0, scale: 0.92 }}
-                animate={{ opacity: 1, scale: 1 }}
+                animate={covered ? { opacity: 0, scale: 0.92 } : { opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.16 } }}
-                transition={springs.smooth}
+                transition={covered ? { duration: 0 } : springs.smooth}
               >
                 <Tabs active={tab} swipePosition={swipePosition} />
               </motion.div>
             )}
           </AnimatePresence>
         </div>
-        <DockActionButton back={tab === null} onBack={back} onCreate={create} />
+        <DockActionButton
+          back={tab === null}
+          onBack={back}
+          onCreate={create}
+          standIn={covered ? trackerDockAction.get() : null}
+        />
       </motion.div>
     </motion.div>
   );
@@ -314,10 +324,23 @@ function Tabs({
   }
 
   function go(path: TabPath) {
-    if (path !== active) haptics.selection();
+    // The open page's own tab closes a tracker open over it, as Back would.
+    if (path === active) {
+      if (openTrackerId.get() !== null) {
+        haptics.selection();
+        closeTracker();
+      }
+      return;
+    }
+    haptics.selection();
     // Tabs replace history, so the back gesture leaves the app instead of cycling tabs. From
-    // Settings a tab is a way back, which Back should undo.
-    if (path !== active) void navigate({ to: path, replace: active !== null });
+    // Settings a tab is a way back, which Back should undo. A tracker open in the pane beside
+    // the page stays open beside the next one.
+    void navigate({
+      to: path,
+      replace: active !== null,
+      search: (previous) => ({ tracker: previous.tracker }),
+    });
   }
 
   function onPointerDown(event: PointerEvent<HTMLElement>) {
@@ -456,19 +479,41 @@ function DockActionButton({
   back,
   onBack,
   onCreate,
+  standIn = null,
   vertical = false,
 }: {
   back: boolean;
   onBack: () => void;
   onCreate: () => void;
+  /**
+   * What a tracker's dock keeps in its place while it stands in for this one: Bounce, which this
+   * narrows back from, or nothing, which it grows back out of.
+   */
+  standIn?: 'bounce' | 'none' | null;
   vertical?: boolean;
 }) {
+  const folded = standIn === 'none';
+  const shown = standIn === 'bounce' ? 'bounce' : back ? 'back' : 'plus';
   return (
     <motion.div
-      className={cn('shrink-0', vertical ? 'mt-3' : 'ml-3')}
-      initial={{ opacity: 0, scale: 0.4 }}
-      animate={{ opacity: 1, scale: 1 }}
-      transition={springs.smooth}
+      className={cn('shrink-0', vertical && 'mt-3')}
+      initial={
+        vertical
+          ? { opacity: 0, scale: 0.4 }
+          : { opacity: 0, scale: 0.4, width: DOCK_BUTTON_WIDTH, marginLeft: '0.75rem' }
+      }
+      animate={
+        vertical
+          ? { opacity: 1, scale: 1 }
+          : {
+              opacity: folded ? 0 : 1,
+              scale: folded ? 0.4 : 1,
+              width: folded ? '0rem' : standIn === 'bounce' ? BOUNCE_WIDTH : DOCK_BUTTON_WIDTH,
+              marginLeft: folded ? '0rem' : '0.75rem',
+            }
+      }
+      // Hidden meanwhile, it takes the tracker's shape at once, then springs back from it.
+      transition={standIn ? { duration: 0 } : springs.smooth}
     >
       <motion.button
         type="button"
@@ -478,7 +523,7 @@ function DockActionButton({
         transition={springs.snappy}
         className={cn(
           'relative flex items-center justify-center rounded-[var(--dock-radius)] outline-none focus-visible:ring-2 focus-visible:ring-ring/70',
-          vertical ? 'size-[var(--side-dock-width)]' : 'size-[var(--dock-height)]',
+          vertical ? 'size-[var(--side-dock-width)]' : 'h-[var(--dock-height)] w-full',
         )}
       >
         <span aria-hidden className="glass absolute inset-0 rounded-[var(--dock-radius)]" />
@@ -486,11 +531,24 @@ function DockActionButton({
           aria-hidden
           className="absolute inset-0 rounded-[var(--dock-radius)] bg-brand shadow-[0_8px_24px_-6px_var(--glass-shadow),inset_0_1px_0_rgb(255_255_255/0.25)]"
           initial={false}
-          animate={{ opacity: back ? 0 : 1 }}
+          animate={{ opacity: shown === 'back' ? 0 : 1 }}
           transition={springs.smooth}
         />
         <AnimatePresence initial={false} mode="popLayout">
-          {back ? (
+          {shown === 'bounce' ? (
+            <motion.span
+              key="bounce"
+              aria-hidden
+              className="relative flex items-center gap-1.5 whitespace-nowrap font-semibold text-brand-foreground"
+              initial={{ scale: 0.4, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.4, opacity: 0 }}
+              transition={springs.bouncy}
+            >
+              <Check className="size-6" strokeWidth={2.5} />
+              Bounce
+            </motion.span>
+          ) : shown === 'back' ? (
             <motion.span
               key="back"
               className="relative text-foreground"

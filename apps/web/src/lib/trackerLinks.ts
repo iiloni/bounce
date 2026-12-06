@@ -1,35 +1,16 @@
 import { z } from 'zod';
-import { OPEN_TRACKER, TRACKER_PARAM } from './notificationLink';
-
-/** The page's side of a notification's link (`notificationLink.ts`). */
-
-const trackerIdSchema = z.uuid();
-const openTrackerSchema = z.object({ type: z.literal(OPEN_TRACKER), trackerId: trackerIdSchema });
-
-let pending: string | null = null;
+import { OPEN_TRACKER } from './notificationLink';
 
 /**
- * Takes the tracker a notification opened the page on out of its address, before the router
- * reads it: the link is a moment's, and a reload must not open the tracker again.
+ * The page's side of a notification's link (`notificationLink.ts`). A link that opens a new
+ * window names the tracker in its address, which the router reads as the open tracker
+ * (`lib/trackerView.ts`); a window already showing the account is asked by a message instead.
  */
-export function takeTrackerLink(location: Location = window.location) {
-  const url = new URL(location.href);
-  const linked = url.searchParams.get(TRACKER_PARAM);
-  if (linked === null) return;
-  url.searchParams.delete(TRACKER_PARAM);
-  window.history.replaceState(window.history.state, '', url);
-  const parsed = trackerIdSchema.safeParse(linked);
-  pending = parsed.success ? parsed.data : null;
-}
 
-/**
- * Opens the tracker the page was opened on, and each one a notification asks this window for
- * after. Returns what stops listening.
- */
+const openTrackerSchema = z.object({ type: z.literal(OPEN_TRACKER), trackerId: z.uuid() });
+
+/** Opens each tracker a notification asks this window for. Returns what stops listening. */
 export function followTrackerLinks(open: (trackerId: string) => void) {
-  const linked = pending;
-  pending = null;
-  if (linked !== null) open(linked);
   if (!('serviceWorker' in navigator)) return () => {};
   const listener = (event: MessageEvent) => {
     const parsed = openTrackerSchema.safeParse(event.data);

@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { notificationPath, openTrackerMessage } from './notificationLink';
-import { followTrackerLinks, takeTrackerLink } from './trackerLinks';
+import { followTrackerLinks } from './trackerLinks';
+import { validateTrackerSearch } from './trackerView';
 
 const TRACKER = '0193a2b4-5c6d-7e8f-9a0b-1c2d3e4f5a6b';
 
 afterEach(() => {
-  window.history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
 });
 
@@ -16,25 +16,10 @@ describe('a notification’s link', () => {
     expect(notificationPath(null, null)).toBe('/');
   });
 
-  it('opens its tracker once, leaving the rest of the address as it was', () => {
-    window.history.replaceState(null, '', `/u/2/?tracker=${TRACKER}&keep=1`);
-    takeTrackerLink();
-    expect(window.location.pathname + window.location.search).toBe('/u/2/?keep=1');
-    const open = vi.fn();
-    followTrackerLinks(open)();
-    expect(open).toHaveBeenCalledExactlyOnceWith(TRACKER);
-    // A reload, or the page coming back, does not open it again.
-    followTrackerLinks(open)();
-    expect(open).toHaveBeenCalledOnce();
-  });
-
-  it('opens nothing for a link that names no tracker', () => {
-    window.history.replaceState(null, '', '/?tracker=not-a-tracker');
-    takeTrackerLink();
-    expect(window.location.search).toBe('');
-    const open = vi.fn();
-    followTrackerLinks(open)();
-    expect(open).not.toHaveBeenCalled();
+  it('names its tracker in the address, which opens it as the open tracker', () => {
+    expect(validateTrackerSearch({ tracker: TRACKER, keep: '1' })).toEqual({ tracker: TRACKER });
+    expect(validateTrackerSearch({ tracker: 'not-a-tracker' })).toEqual({});
+    expect(validateTrackerSearch({})).toEqual({});
   });
 
   it('opens a tracker a notification asks an open window for', () => {
