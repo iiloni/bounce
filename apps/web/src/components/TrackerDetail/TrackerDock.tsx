@@ -1,4 +1,4 @@
-import type { CalendarDate, Completion, Tracker } from '@bounce/shared';
+import type { CalendarDate, Color, Completion, Tracker } from '@bounce/shared';
 import { trackerState } from '@bounce/shared';
 import { Bell, Check, History, type LucideIcon, Plus, Tags, Undo2, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -68,11 +68,14 @@ const none: Completion[] = [];
  */
 export function TrackerDock({
   tracker,
+  color,
   placement,
   panel,
   onPanel,
 }: {
   tracker: Tracker;
+  /** Its primary tag's color, which the view wears. */
+  color: Color | null;
   /** At the foot of the screen, or of the pane beside the page. */
   placement: 'screen' | 'pane';
   panel: DockPanel | null;
@@ -178,6 +181,7 @@ export function TrackerDock({
               key="panel"
               id={`${panelId}-${shown.kind}`}
               label={panelTitle(shown)}
+              color={color}
               onClose={() => {
                 haptics.selection();
                 close();
@@ -250,11 +254,14 @@ export function TrackerDock({
 function PanelFrame({
   id,
   label,
+  color,
   onClose,
   children,
 }: {
   id: string;
   label: string;
+  /** The tracker's color, which its chosen options wear, as a note's do in Catch. */
+  color: Color | null;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -275,8 +282,9 @@ function PanelFrame({
       id={id}
       role="region"
       aria-label={label}
+      data-color={color ?? undefined}
       // The dock's own glass, so a panel reads as the dock grown upward.
-      className="glass overflow-hidden rounded-[var(--dock-radius)]"
+      className={cn('glass overflow-hidden rounded-[var(--dock-radius)]', color && 'chosen-tint')}
       initial={{ height: 0, marginBottom: 0, opacity: 0, y: reduced ? 0 : 12 }}
       animate={{ height: height ?? 'auto', marginBottom: 8, opacity: 1, y: 0 }}
       exit={{ height: 0, marginBottom: 0, opacity: 0, y: reduced ? 0 : 12 }}

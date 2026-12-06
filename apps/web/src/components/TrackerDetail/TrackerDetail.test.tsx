@@ -341,6 +341,9 @@ describe('the tracker view', () => {
     press('Edit schedule');
     const panel = within(view()).getByRole('region', { name: 'Schedule' });
     const form = within(panel).getByRole('form', { name: 'Edit schedule' });
+    // Its chosen options wear the tracker's color, as a note's do in Catch.
+    expect(panel).toHaveAttribute('data-color', 'blue');
+    expect(panel).toHaveClass('chosen-tint');
     // The details stay where they are, the row marked as the one being changed.
     expect(screen.getByRole('button', { name: 'Edit schedule' })).toHaveAttribute(
       'aria-expanded',

@@ -217,6 +217,7 @@ function TrackerSurface({
   const dock = ready && (
     <TrackerDock
       tracker={ready}
+      color={color}
       placement={placement}
       panel={active ? panel : null}
       onPanel={setPanel}
