@@ -1,3 +1,4 @@
+import { motion } from 'motion/react';
 import { useRef } from 'react';
 import { Page } from '@/components/Page/Page';
 import { TrackerCatalog } from '@/components/TrackerCatalog/TrackerCatalog';
@@ -7,17 +8,19 @@ import { useFilterPanelShift } from '@/lib/filterPanel';
 /** The catalog of every tracker, for management: grouped, filtered and searched. */
 export default function TrackersPage() {
   const page = useRef<HTMLDivElement>(null);
-  // Its content gives way to the search and filter panel beside the dock where the gutter is narrow.
-  const shift = useFilterPanelShift(page);
+  // Its content gives way to the search and filter panel beside the dock where the gutter is
+  // narrow: laid out beside it at once, and drawn along with the panel as it comes and goes.
+  const { shift, x } = useFilterPanelShift(page);
   return (
-    <div
-      ref={page}
-      className="w-full transition-[padding-left] duration-500 ease-[var(--ease-emphasized)]"
-      style={{ paddingLeft: shift }}
-    >
-      <Page title="Trackers" gallery>
-        <TrackerCatalog onSelectTracker={openTrackerDetail} />
-      </Page>
-    </div>
+    <motion.div ref={page} className="w-full" style={{ paddingLeft: shift, x }}>
+      <TrackerCatalog
+        onSelectTracker={openTrackerDetail}
+        frame={(content, selection) => (
+          <Page title="Trackers" gallery selection={selection}>
+            {content}
+          </Page>
+        )}
+      />
+    </motion.div>
   );
 }

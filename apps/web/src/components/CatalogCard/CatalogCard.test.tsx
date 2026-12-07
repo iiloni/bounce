@@ -100,3 +100,43 @@ it('offers Log past date, Details and Delete from its menu', async () => {
   fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
   expect(onDelete).toHaveBeenCalledWith(tracker);
 });
+
+it('selects from its checkbox, a modified click or a long-press, and opens otherwise', () => {
+  const onSelect = vi.fn();
+  const { card, onOpen, tracker } = show({ onSelect });
+  fireEvent.click(within(card).getByRole('button', { name: 'Select Bed sheets' }));
+  expect(onSelect).toHaveBeenLastCalledWith(tracker.id, false);
+  fireEvent.click(card, { shiftKey: true });
+  expect(onSelect).toHaveBeenLastCalledWith(tracker.id, true);
+  fireEvent.click(card, { metaKey: true });
+  expect(onSelect).toHaveBeenLastCalledWith(tracker.id, false);
+  fireEvent.contextMenu(card);
+  expect(onSelect).toHaveBeenCalledTimes(4);
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.click(card);
+  expect(onOpen).toHaveBeenCalledWith(tracker.id);
+});
+
+it('while selecting, a tap selects, and Bounce and its menu step aside', () => {
+  const onSelect = vi.fn();
+  const { card, onOpen, tracker } = show({ onSelect, selecting: true, selected: true });
+  expect(card).toHaveAttribute('data-selected');
+  expect(within(card).queryByRole('button', { name: 'Select Bed sheets' })).toBeNull();
+  const name = within(card).getByRole('button', { name: 'Bed sheets' });
+  expect(name).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(name);
+  expect(onSelect).toHaveBeenCalledWith(tracker.id, false);
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(within(card).getByRole('button', { name: 'Bounce Bed sheets' })).toHaveClass('invisible');
+  expect(within(card).getByRole('button', { name: 'More for Bed sheets' })).toHaveClass(
+    'invisible',
+  );
+});
+
+it('cannot be selected without onSelect', () => {
+  const { card } = show();
+  expect(within(card).queryByRole('button', { name: 'Select Bed sheets' })).toBeNull();
+  expect(within(card).getByRole('button', { name: 'Bed sheets' })).not.toHaveAttribute(
+    'aria-pressed',
+  );
+});

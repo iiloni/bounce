@@ -13,6 +13,7 @@ import {
   tagSheet,
   tagsSection,
   tracker,
+  trackerDetail,
 } from './helpers';
 
 /** The tags in Settings › Tags, as their paths, in the order they show. */
@@ -168,7 +169,6 @@ test('tags are managed offline and reach the server once it is back', async ({ p
 
 test('the tracker form picks tags by color and from the tree, and its detail shows them', async ({
   page,
-  isMobile,
 }) => {
   const account = await signUp(page);
   await addTag(page, 'Home');
@@ -217,9 +217,7 @@ test('the tracker form picks tags by color and from the tree, and its detail sho
   await tracker(page, 'Descale kettle')
     .getByRole('button', { name: 'Descale kettle', exact: true })
     .click();
-  const detail = isMobile
-    ? page.getByRole('dialog', { name: 'Descale kettle', exact: true })
-    : page.getByRole('complementary', { name: 'Descale kettle', exact: true });
+  const detail = trackerDetail(page, 'Descale kettle');
   const tags = detail.getByRole('region', { name: 'Tracker tags' });
   // The primary first, each by its own name; its path on a tap.
   await expect(tags.getByRole('button')).toHaveText(['Kettle', 'Kitchen', 'Quick']);

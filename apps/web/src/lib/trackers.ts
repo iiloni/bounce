@@ -6,9 +6,16 @@ import {
   newSchedule,
   type Tracker,
   type TrackerSchedule,
+  type TrackerTag,
 } from '@bounce/shared';
 import { uuidv7 } from 'uuidv7';
-import { trackersCollection, trackerTagKey, trackerTagsCollection, write } from './collections';
+import {
+  tagsCollection,
+  trackersCollection,
+  trackerTagKey,
+  trackerTagsCollection,
+  write,
+} from './collections';
 import { homeZone, insertInitial } from './completions';
 import { sameNotes, storedNotes } from './notes';
 
@@ -184,4 +191,146 @@ export function restoreTracker(id: string) {
  */
 export function removeTracker(id: string) {
   return write(() => trackersCollection.delete(id));
+}
+
+/** What a bulk edit sets on each tracker: some fields, and secondary tags to add or take away. */
+export interface BulkEdit {
+  changes?: TrackerChanges;
+  /** Only these change, so the other tags each tracker has stay as they are. */
+  tags?: { added: readonly string[]; removed: readonly string[] };
+}
+
+/** What a bulk edit replaced, which `undoBulkEdit` puts back. */
+export interface BulkUndo {
+  /** Each tracker the edit changed a field of, with what those fields were. */
+  fields: { id: string; was: TrackerChanges }[];
+  /** The assignments it made, and those it took away. */
+  added: TrackerTag[];
+  removed: TrackerTag[];
+}
+
+/**
+ * Applies one edit to many trackers as one write: on each, only the fields that differ and the
+ * tags it lacks or has. Returns what it replaced, for Undo, or null when nothing differed and
+ * nothing was written. Trackers that are gone are skipped.
+ */
+export function editTrackers(ids: readonly string[], { changes = {}, tags }: BulkEdit) {
+  const undo: BulkUndo = { fields: [], added: [], removed: [] };
+  const updates: { id: string; changed: TrackerChanges }[] = [];
+  for (const id of new Set(ids)) {
+    const tracker = trackersCollection.get(id);
+    if (!tracker) continue;
+    const fields = (Object.keys(changes) as (keyof TrackerChanges)[]).filter(
+      (field) => !same(tracker[field], changes[field]),
+    );
+    if (fields.length > 0) {
+      const pick = (from: TrackerChanges) =>
+        Object.fromEntries(fields.map((field) => [field, from[field]])) as TrackerChanges;
+      undo.fields.push({ id, was: structuredClone(pick(tracker)) });
+      updates.push({ id, changed: pick(changes) });
+    }
+    for (const tagId of new Set(tags?.added)) {
+      const row = { trackerId: id, tagId };
+      if (!trackerTagsCollection.has(trackerTagKey(row)) && tagsCollection.has(tagId))
+        undo.added.push(row);
+    }
+    for (const tagId of new Set(tags?.removed)) {
+      const row = { trackerId: id, tagId };
+      if (trackerTagsCollection.has(trackerTagKey(row))) undo.removed.push(row);
+    }
+  }
+  if (updates.length === 0 && undo.added.length === 0 && undo.removed.length === 0) return null;
+  write(() => {
+    for (const { id, changed } of updates)
+      trackersCollection.update(id, (draft) => {
+        Object.assign(draft, changed);
+      });
+    for (const row of undo.added) trackerTagsCollection.insert(row);
+    for (const row of undo.removed) trackerTagsCollection.delete(trackerTagKey(row));
+  });
+  return undo;
+}
+
+/**
+ * Puts back what a bulk edit replaced, as one write: each field as it was, and each tag as it
+ * was assigned. What is already as it was, a tracker removed for good and a tag deleted since
+ * are left alone. Returns false when there was nothing to put back.
+ */
+export function undoBulkEdit({ fields, added, removed }: BulkUndo) {
+  const restores = fields.flatMap(({ id, was }) => {
+    const tracker = trackersCollection.get(id);
+    if (!tracker) return [];
+    const changed = Object.fromEntries(
+      Object.entries(was).filter(([field, value]) => !same(tracker[field as keyof Tracker], value)),
+    );
+    return Object.keys(changed).length > 0 ? [{ id, changed }] : [];
+  });
+  const unassign = added.filter((row) => trackerTagsCollection.has(trackerTagKey(row)));
+  const reassign = removed.filter(
+    (row) =>
+      !trackerTagsCollection.has(trackerTagKey(row)) &&
+      trackersCollection.has(row.trackerId) &&
+      tagsCollection.has(row.tagId),
+  );
+  if (restores.length === 0 && unassign.length === 0 && reassign.length === 0) return false;
+  write(() => {
+    for (const { id, changed } of restores)
+      trackersCollection.update(id, (draft) => {
+        Object.assign(draft, changed);
+      });
+    for (const row of unassign) trackerTagsCollection.delete(trackerTagKey(row));
+    for (const row of reassign) trackerTagsCollection.insert(row);
+  });
+  return true;
+}
+
+/** Applies `change` to each of `ids` that `when` holds for, as one write, and returns those. */
+function eachTracker(
+  ids: readonly string[],
+  when: (tracker: Tracker) => boolean,
+  change: (ids: string[]) => void,
+) {
+  const chosen = [...new Set(ids)].filter((id) => {
+    const tracker = trackersCollection.get(id);
+    return tracker !== undefined && when(tracker);
+  });
+  if (chosen.length > 0) write(() => change(chosen));
+  return chosen;
+}
+
+/** Deletes those of the trackers that are not deleted yet, as one write, and returns them. */
+export function deleteTrackers(ids: readonly string[]) {
+  const now = new Date().toISOString();
+  return eachTracker(
+    ids,
+    (tracker) => tracker.deletedAt === null,
+    (chosen) =>
+      trackersCollection.update(chosen, (drafts) => {
+        for (const draft of drafts) draft.deletedAt = now;
+      }),
+  );
+}
+
+/** Restores those of the trackers that are deleted, as one write, and returns them. */
+export function restoreTrackers(ids: readonly string[]) {
+  return eachTracker(
+    ids,
+    (tracker) => tracker.deletedAt !== null,
+    (chosen) =>
+      trackersCollection.update(chosen, (drafts) => {
+        for (const draft of drafts) draft.deletedAt = null;
+      }),
+  );
+}
+
+/**
+ * Removes those of the trackers that are deleted for good, as one write, and returns them. Each
+ * one's history goes with it, as `removeTracker`'s does.
+ */
+export function removeTrackers(ids: readonly string[]) {
+  return eachTracker(
+    ids,
+    (tracker) => tracker.deletedAt !== null,
+    (chosen) => trackersCollection.delete(chosen),
+  );
 }

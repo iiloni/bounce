@@ -291,7 +291,8 @@ Everything is computed on the device and works offline.
 
 - **Ergonomics.** Phones are for fast one-tap logging; desktops are for comfortable setup,
   bulk management and reviewing Insights. Phones use a floating dock and swipe pager;
-  desktops use the same dock on its side at the left, and a split pane
+  desktops use the same dock on its side at the left, and a split pane. A tracker opens in one
+  view, beside the page on a desktop and over it on a phone, with its actions on a dock of its own
   ([ADR 0008](decisions/0008-app-shell.md)).
 - **Offline.** Reading, completing, editing and Insights work offline and sync later. The
   sync design is Throw's. The app is an installable PWA and an Android app.

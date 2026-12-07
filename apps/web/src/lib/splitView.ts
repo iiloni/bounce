@@ -1,12 +1,14 @@
 import { motionValue, useReducedMotion } from 'motion/react';
-import { type ReactNode, useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { afterPaint, animateSteadySpring, springs, stopSteady } from './motion';
 import { createStore } from './store';
+import { openTrackerId } from './trackerView';
 
 /**
- * On tablets, unfolded foldables and desktops a detail (a tracker's, once it has one) opens in
- * a pane beside the page instead of covering it. Landscape phones are wide enough but too
- * short for two panes. Catch's split view, without its note-specific expansion.
+ * On tablets, unfolded foldables and desktops a tracker's view opens in a pane beside the page
+ * instead of covering it (ADR 0008). Landscape phones are wide enough but too short for two
+ * panes, and a tracker covers the screen there. Catch's split view, without its note-specific
+ * expansion.
  */
 const MIN_WIDTH = 672;
 const MIN_HEIGHT = 480;
@@ -55,16 +57,26 @@ function storedRatio() {
  */
 export const listRatio = createStore(storedRatio());
 
-/** What the detail pane shows: one surface at a time, replaced rather than stacked. */
-export type Detail = { key: string; title: string; content: ReactNode };
-export const detailPane = createStore<Detail | null>(null);
+const TRACKER = 'tracker:';
 
-export function showDetail(detail: Detail) {
-  detailPane.set(detail);
+/**
+ * What the detail pane shows, named as the catalog marks its card: the open tracker
+ * (`lib/trackerView.ts`), whose address is the one source of what is open.
+ */
+export const detailPane = {
+  use() {
+    const id = openTrackerId.use();
+    return id === null ? null : { key: `${TRACKER}${id}` };
+  },
+};
+
+/** Marks a tracker as open, as opening its view does, for tests of a page beside it. */
+export function showDetail({ key }: { key: string; title?: string; content?: unknown }) {
+  if (key.startsWith(TRACKER)) openTrackerId.set(key.slice(TRACKER.length));
 }
 
 export function closeDetail() {
-  detailPane.set(null);
+  openTrackerId.set(null);
 }
 
 /**
@@ -111,7 +123,7 @@ export function useViewport(): Viewport {
 export type DetailLayout = {
   /** The screen is wide enough to show a detail beside the page. */
   split: boolean;
-  /** A detail is open beside the page, which is narrowed for it. */
+  /** A tracker is open beside the page, which is narrowed for it. */
   shown: boolean;
   /** The page's width beside the detail. */
   listWidth: number;
@@ -127,7 +139,7 @@ export type DetailLayout = {
 export function useDetailLayout(dock: number): DetailLayout {
   const viewport = useViewport();
   const ratio = listRatio.use();
-  const open = detailPane.use() !== null;
+  const open = openTrackerId.use() !== null;
   const split = !isFolded(viewport);
   const space = viewport.width - dock;
   const listWidth = listWidthFor(ratio, space);

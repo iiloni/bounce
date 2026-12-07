@@ -1,15 +1,17 @@
 import { Outlet } from '@tanstack/react-router';
-import { motion } from 'motion/react';
+import { type MotionStyle, motion, useTransform } from 'motion/react';
 import { useEffect } from 'react';
 import { SignOutAccountHost } from '@/components/AccountSwitcher/SignOutAccountHost';
-import { DetailPane } from '@/components/DetailPane/DetailPane';
 import { Dock, SideDock } from '@/components/Dock/Dock';
 import { MainPagePager } from '@/components/MainPagePager/MainPagePager';
 import { PageBottomBlur } from '@/components/PageBottomBlur/PageBottomBlur';
+import { TrackerDetailHost } from '@/components/TrackerDetail/TrackerDetail';
 import { WebUpdatePrompt } from '@/components/WebUpdatePrompt/WebUpdatePrompt';
 import { useDesktop } from '@/lib/media';
 import { pageBounceY, watchScrollBounce } from '@/lib/scrollBounce';
-import { detailPane, useDetailLayout } from '@/lib/splitView';
+import { useDetailLayout } from '@/lib/splitView';
+import { viewProgress } from '@/lib/trackerTransition';
+import { openTrackerId } from '@/lib/trackerView';
 // Every signed-in page syncs and sends, whatever it shows. Not from the route's own file, which
 // the sign-in page loads too: this opens the account's data.
 import '@/lib/collections';
@@ -23,13 +25,20 @@ const SIDE_DOCK_SPACE = 104;
 /**
  * What every signed-in page shows around its own content: Catch's floating dock, at the
  * bottom of a phone and stood on its side at the left of a desktop (ADR 0008); the swipe
- * pager; and on a desktop a pane beside the page for a detail (`lib/splitView.ts`).
+ * pager; and the open tracker's view (`TrackerDetailHost`), in a pane beside the page where
+ * the screen splits (`lib/splitView.ts`) and over it where it cannot, whose own dock then takes
+ * the phone's.
  */
 export function AppShell() {
   const desktop = useDesktop();
   const layout = useDetailLayout(desktop ? SIDE_DOCK_SPACE : 0);
-  const detailOpen = detailPane.use() !== null;
+  const trackerOpen = openTrackerId.use() !== null;
+  // Over the whole screen, rather than beside the page.
+  const covered = trackerOpen && !layout.split;
   useEffect(watchScrollBounce, []);
+  // Over the view while it grows or shrinks, as Catch's dock stays over a note, so neither the
+  // view nor its card's copy ever covers it.
+  const dockZ = useTransform(() => (viewProgress.get() > 0 ? '45' : '40'));
   return (
     <>
       <a
@@ -52,21 +61,33 @@ export function AppShell() {
             top: pageBounceY,
             paddingRight: layout.shown ? layout.detailWidth : 0,
           }}
+          // Under a tracker that covers it the page keeps its place but takes no input.
+          inert={covered}
         >
           <main
             id="main-content"
             tabIndex={-1}
             className="flex flex-1 flex-col pb-[var(--dock-space)] outline-none md:pb-8"
           >
-            <MainPagePager enabled={!desktop && !detailOpen}>
+            <MainPagePager enabled={!desktop && !trackerOpen}>
               <Outlet />
             </MainPagePager>
           </main>
         </motion.div>
       </div>
       {!desktop && <PageBottomBlur />}
-      {desktop ? <SideDock /> : <Dock />}
-      <DetailPane layout={layout} />
+      <TrackerDetailHost layout={layout} />
+      {desktop ? (
+        <SideDock />
+      ) : (
+        // While a tracker covers the screen, its own dock is this one, in the same glass.
+        <motion.div
+          style={{ '--dock-z': dockZ, visibility: covered ? 'hidden' : 'visible' } as MotionStyle}
+          inert={covered}
+        >
+          <Dock covered={covered} />
+        </motion.div>
+      )}
       <SignOutAccountHost />
       <WebUpdatePrompt />
     </>
