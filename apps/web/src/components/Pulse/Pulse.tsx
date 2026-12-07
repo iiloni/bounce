@@ -32,6 +32,7 @@ import {
   shortDate,
 } from '@/lib/pulse';
 import { useAwaitingSync } from '@/lib/syncStatus';
+import { openTrackerId } from '@/lib/trackerView';
 import { cn } from '@/lib/utils';
 
 export interface PulseProps {
@@ -315,6 +316,8 @@ function CardList({
   onSelectTracker?: (trackerId: string) => void;
   onLogPast: (tracker: Tracker) => void;
 }) {
+  // The pane beside the page shows the open tracker; its card stays marked, as in the catalog.
+  const openId = openTrackerId.use();
   return (
     <ul className={cn('relative flex flex-col', section === 'needsBounce' ? 'gap-3' : 'gap-2.5')}>
       {/* A card that leaves its section springs out, and the rest close up behind it. */}
@@ -337,6 +340,7 @@ function CardList({
               onBounce={onBounce}
               onSelectTracker={onSelectTracker}
               onLogPast={onLogPast}
+              open={openId === card.tracker.id}
             />
           </motion.li>
         ))}

@@ -164,25 +164,34 @@ it('logs a past date on a long-press, but not on a slide, a scroll or a held Bou
   }
 });
 
-it('has a menu only when there is something in it', () => {
+it('offers Log past date only when something can log it', () => {
   show(relativeTracker('Bed sheets', 14), ['2026-11-16']);
-  expect(screen.queryByRole('button', { name: 'More for Bed sheets' })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Log past date for Bed sheets' }),
+  ).not.toBeInTheDocument();
 });
 
-it('logs a past date from its menu, which only a mouse or keyboard has', () => {
+it('logs a past date from its button, which only a mouse or keyboard has', () => {
   const onLogPast = vi.fn();
   const onSelectTracker = vi.fn();
   const sheets = relativeTracker('Bed sheets', 14);
   show(sheets, ['2026-11-16'], 'needsBounce', { onLogPast, onSelectTracker });
-  const more = screen.getByRole('button', { name: 'More for Bed sheets' });
-  expect(more).toHaveClass(
+  const button = screen.getByRole('button', { name: 'Log past date for Bed sheets' });
+  expect(button).toHaveClass(
     'pointer-coarse:hidden',
     'opacity-0',
     'group-focus-within/card:opacity-100',
   );
-  fireEvent.keyDown(more, { key: 'Enter' });
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Log past date' }));
+  fireEvent.click(button);
   expect(onLogPast).toHaveBeenCalledWith(sheets);
-  // A pick in the menu, which React carries up to the card, does not open the tracker as well.
+  // The tap is the button's own: it does not open the tracker as well.
   expect(onSelectTracker).not.toHaveBeenCalled();
+});
+
+it('stays marked while its tracker is open beside the page', () => {
+  const { card } = show(relativeTracker('Bed sheets', 14), ['2026-11-16'], 'needsBounce', {
+    open: true,
+  });
+  expect(card).toHaveAttribute('data-open', 'true');
+  expect(card).toHaveClass('ring-brand');
 });

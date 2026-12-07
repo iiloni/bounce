@@ -38,7 +38,7 @@ async function pickLater(scope: Locator, date: string) {
   await pickDate(scope, date);
 }
 
-test('a past date is logged from a Pulse card’s menu or a long-press, offline, with Undo', async ({
+test('a past date is logged from a Pulse card’s button or a long-press, offline, with Undo', async ({
   page,
   context,
   isMobile,
@@ -51,15 +51,14 @@ test('a past date is logged from a Pulse card’s menu or a long-press, offline,
 
   const reconnect = await disconnect(context);
   if (isMobile) {
-    // A touch screen has no menu on the card: a long-press is the way.
-    await expect(card.getByRole('button', { name: 'More for Bed sheets' })).toHaveCount(0);
+    // A touch screen has no button for it on the card: a long-press is the way.
+    await expect(card.getByRole('button', { name: 'Log past date for Bed sheets' })).toHaveCount(0);
     await card.getByText('6d overdue').hover();
     await page.mouse.down();
     await expect(sheet).toBeVisible();
     await page.mouse.up();
   } else {
-    await card.getByRole('button', { name: 'More for Bed sheets' }).click();
-    await page.getByRole('menuitem', { name: 'Log past date' }).click();
+    await card.getByRole('button', { name: 'Log past date for Bed sheets' }).click();
   }
   await expect(sheet.getByText('When was Bed sheets done?')).toBeVisible();
   await pickDate(sheet, daysAgo(5));

@@ -219,7 +219,7 @@ test('one tap bounces a tracker offline, raises Home Freshness, and Undo restore
   await expect(syncStatus(page)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
 });
 
-test('a tap on a card opens its detail, and its menu is for a mouse or keyboard alone', async ({
+test('a tap on a card opens its tracker, and Log past date on it is for a mouse or keyboard', async ({
   page,
   isMobile,
 }) => {
@@ -228,25 +228,28 @@ test('a tap on a card opens its detail, and its menu is for a mouse or keyboard 
   await addOnceReminderTomorrow(page, 'Bed sheets');
   const card = tracker(page, 'Bed sheets');
   await expect(card).toContainText(/Reminder tomorrow /);
-  const more = card.getByRole('button', { name: 'More for Bed sheets', exact: true });
+  const logPast = card.getByRole('button', { name: 'Log past date for Bed sheets', exact: true });
   if (isMobile) {
-    await expect(more).toHaveCount(0);
+    await expect(logPast).toHaveCount(0);
   } else {
     // Out of sight until the card is hovered or focus enters it.
-    await expect(more).toHaveCSS('opacity', '0');
+    await expect(logPast).toHaveCSS('opacity', '0');
     await card.hover();
-    await expect(more).toHaveCSS('opacity', '1');
+    await expect(logPast).toHaveCSS('opacity', '1');
     await page.mouse.move(0, 0);
-    await expect(more).toHaveCSS('opacity', '0');
-    await more.focus();
-    await expect(more).toHaveCSS('opacity', '1');
+    await expect(logPast).toHaveCSS('opacity', '0');
+    await logPast.focus();
+    await expect(logPast).toHaveCSS('opacity', '1');
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('menuitem', { name: 'Log past date' })).toBeVisible();
+    const sheet = page.getByRole('dialog', { name: 'Log past date' });
+    await expect(sheet.getByText('When was Bed sheets done?')).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(sheet).toBeHidden();
   }
   await card.getByText(`20d / 14d · Last ${written(daysAgo(20))}`).click();
   await expect(trackerDetail(page, 'Bed sheets', isMobile)).toBeVisible();
+  // Beside the page, its card stays marked while it is open.
+  if (!isMobile) await expect(card).toHaveAttribute('data-open', 'true');
 });
 
 /** Sets a one-off reminder for tomorrow evening through the app's own operation. */
