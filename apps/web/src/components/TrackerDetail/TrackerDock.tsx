@@ -10,7 +10,7 @@ import {
 } from '@/components/CompletionSheet/CompletionSheet';
 import { Hint } from '@/components/Hint/Hint';
 import { IconButton } from '@/components/IconButton/IconButton';
-import { TagFields, TimingHelpToggle } from '@/components/TrackerForm/TrackerForm';
+import { TagFields, TimingHelpToggle } from '@/components/TrackerForm/TrackerFields';
 import {
   SECTION_NAMES,
   type TrackerSection,

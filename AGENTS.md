@@ -49,9 +49,16 @@ app.
 The app shell is Catch's (ADR 0008): a floating dock and a swipe pager (`MainPagePager`) between
 Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of
 a desktop (`SideDock`). The dock has New tracker, which opens the tracker form (`TrackerForm`) on a
-page of its own, `/trackers/new`, one step at a time: a name, a schedule of either type and Last
-Done, then optional details, which are a primary tag and secondary tags that can be made in place, Duration and
-Energy, and the Timing & Severity panel. Tracker detail (`openTrackerDetail`, `TrackerDetailHost`),
+page of its own, `/trackers/new`, one step at a time: a name, a schedule of either type (the common
+intervals as pills, Other for any) and Last Done, beside a live preview of the tracker's card
+(`TrackerPreview`), which wears its primary tag's color as the form's chosen options do. Under Last
+Done, Tags, Duration & energy and Timing & Severity open the optional details, one group at a time,
+with secondary tags and a primary tag that can be made in place. On a phone the dock carries the
+form's Cancel or Back and its step dots in place of the tabs, and New tracker widens into Next and
+then Create (`lib/trackerFormDock.ts`); a desktop has them under the step. Enter moves on, Escape
+goes back a step and Ctrl or Cmd+Enter creates from any step. Leaving a form with anything in it
+does not ask: a toast says it was discarded, with Undo to carry on where it was
+(`TrackerFormPage`). Every field is shared with the tracker view's panels (`TrackerFields`). Tracker detail (`openTrackerDetail`, `TrackerDetailHost`),
 opened from a tracker's name, is one view in two places: in a pane beside the page where the screen
 splits (`DetailPane`, `lib/splitView.ts`, at least 672 × 480 px), where the page stays usable and
 its cards reflow, and over the whole screen on a phone, Catch's open note, where the page below is

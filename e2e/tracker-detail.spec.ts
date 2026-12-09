@@ -1,5 +1,14 @@
 import { expect, type Page, test } from '@playwright/test';
-import { choose, dockPanel, openTrackers, signUp, tracker, trackerDetail } from './helpers';
+import {
+  choose,
+  createTracker,
+  dockPanel,
+  nextStep,
+  openTrackers,
+  signUp,
+  tracker,
+  trackerDetail,
+} from './helpers';
 
 const openDetail = (page: Page, name: string) =>
   tracker(page, name).getByRole('button', { name, exact: true }).click();
@@ -20,14 +29,18 @@ test('a tracker is made with all it can have, then read, edited in place, bounce
   await expect(form.getByText('Resets from when you finish')).toBeVisible();
   await choose(form, 'Fixed calendar');
   await expect(form.getByText('Anchored to the calendar')).toBeVisible();
-  await form.getByLabel('Period', { exact: true }).selectOption('monthly');
+  await choose(form, 'Monthly');
   await choose(form, 'A weekday');
-  await form.getByLabel('Which one').selectOption('1');
-  await form.getByLabel('Weekday', { exact: true }).selectOption('1');
+  await choose(form, 'First');
+  await choose(form, 'Monday');
   await expect(form.getByText(/^Next on Monday/)).toBeVisible();
-  await form.getByRole('button', { name: 'Next' }).click();
+  // The preview shows the tracker as it is made.
+  await expect(form.getByRole('region', { name: 'Preview' })).toContainText(
+    'Every month on the first Monday',
+  );
+  await nextStep(page);
   await choose(form, 'Unknown / Never');
-  await form.getByRole('button', { name: /^Add details/ }).click();
+  await form.getByRole('button', { name: /^Tags/ }).click();
 
   // A new tag from the primary picker starts with a color no tag holds, and is picked at once.
   await form
@@ -53,13 +66,14 @@ test('a tracker is made with all it can have, then read, edited in place, bounce
   await sheet.getByLabel('Name', { exact: true }).press('Enter');
   await expect(sheet).toBeHidden();
   await expect(form.getByRole('checkbox', { name: 'Monthly' })).toBeChecked();
+  await form.getByRole('button', { name: /^Duration & energy/ }).click();
   await choose(form, '15 min');
 
-  await form.getByRole('button', { name: /Timing & Severity/ }).click();
+  await form.getByRole('button', { name: /^Timing & Severity/ }).click();
   await choose(form, 'Steep');
   await choose(form, 'Custom late window');
   await form.getByLabel('Late window in days').fill('3');
-  await form.getByRole('button', { name: 'Create tracker' }).click();
+  await createTracker(page);
   await expect(form).toBeHidden();
 
   await openDetail(page, 'Rent');
@@ -94,7 +108,7 @@ test('a tracker is made with all it can have, then read, edited in place, bounce
 
   await renamed.getByRole('button', { name: 'Edit schedule' }).click();
   const schedule = renamed.getByRole('form', { name: 'Edit schedule' });
-  await schedule.getByLabel('Period', { exact: true }).selectOption('weekly');
+  await choose(schedule, 'Weekly');
   await schedule.getByRole('button', { name: 'Save' }).click();
   await expect(schedule).toBeHidden();
   await expect(renamed.getByRole('button', { name: 'Edit schedule' })).toContainText(
@@ -131,9 +145,9 @@ test('Cancel and Escape leave a group of fields unsaved, and Escape, Close and B
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
   const form = page.getByRole('form', { name: 'New tracker' });
   await form.getByLabel('Name', { exact: true }).fill('Bed sheets');
-  await form.getByRole('button', { name: 'Next' }).click();
-  await form.getByRole('button', { name: 'Next' }).click();
-  await form.getByRole('button', { name: 'Create tracker' }).click();
+  await nextStep(page);
+  await nextStep(page);
+  await createTracker(page);
   await expect(form).toBeHidden();
   // Done today, it is Fresh, which Pulse keeps collapsed: Trackers lists it.
   await openTrackers(page);
@@ -158,14 +172,16 @@ test('Cancel and Escape leave a group of fields unsaved, and Escape, Close and B
 
   await shown.getByRole('button', { name: 'Edit schedule' }).click();
   const schedule = shown.getByRole('form', { name: 'Edit schedule' });
-  await schedule.getByLabel('Every').fill('9');
+  await choose(schedule, 'Other interval');
+  await schedule.getByLabel('Every', { exact: true }).fill('9');
   await schedule.getByRole('button', { name: 'Cancel' }).click();
   await expect(schedule).toBeHidden();
   await expect(shown.getByText('In 7d')).toBeVisible();
 
   // Escape leaves the fields first, then a renamed title, and only then the view.
   await shown.getByRole('button', { name: 'Edit schedule' }).click();
-  await schedule.getByLabel('Every').fill('9');
+  await choose(schedule, 'Other interval');
+  await schedule.getByLabel('Every', { exact: true }).fill('9');
   await page.keyboard.press('Escape');
   await expect(schedule).toBeHidden();
   await expect(shown).toBeVisible();
