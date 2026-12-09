@@ -1,15 +1,9 @@
 import type { CalendarDate, Tracker, TrackerState } from '@bounce/shared';
-import { Bell, CalendarDays, Check, Ellipsis, History, PanelRight, Timer } from 'lucide-react';
+import { Bell, CalendarDays, CalendarX2, Check, History, Timer } from 'lucide-react';
 import { motion } from 'motion/react';
-import { memo } from 'react';
+import { type MouseEvent, memo } from 'react';
 import { DueLineMeter } from '@/components/DueLineMeter/DueLineMeter';
 import { IconButton } from '@/components/IconButton/IconButton';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { haptics } from '@/lib/haptics';
 import { OWN_PRESS, useLongPress } from '@/lib/longPress';
 import { springs } from '@/lib/motion';
@@ -38,15 +32,30 @@ interface Props {
   resetting?: boolean;
   /** Opens the tracker's detail. Without it the name is plain text. */
   onSelectTracker?: (trackerId: string) => void;
-  /** Log past date, from a long-press on the card or its menu. Without it there is neither. */
+  /** Log past date, from a long-press on the card or its button. Without it there is neither. */
   onLogPast?: (tracker: Tracker) => void;
+  /** While its tracker is open in the pane beside the page. */
+  open?: boolean;
 }
 
-/** Every section pads its sides alike, so the meter's due line stands at one x down the column. */
+/**
+ * The tracker view's section cards (`VIEW_CARD`), which a card on Pulse opens into: a hairline
+ * edge and a soft glass shadow, fuller and lifted in Needs Bounce, lighter in Coming Up and bare
+ * in Fresh. Every section pads its sides alike, so the meter's due line stands at one x down the
+ * column.
+ */
 const surfaces: Record<PulseSection, string> = {
-  needsBounce: 'gap-4 bg-card py-5 shadow-[0_1px_3px_oklch(0.3_0.02_70/0.06)]',
-  comingUp: 'gap-3 border-border/70 bg-card/70 py-4',
-  fresh: 'gap-3 border-border/60 bg-transparent py-4',
+  needsBounce:
+    'gap-3.5 border-foreground/[0.06] bg-card py-[1.125rem] shadow-[0_1px_2px_color-mix(in_oklab,var(--glass-shadow)_60%,transparent)]',
+  comingUp: 'gap-3 border-foreground/[0.06] bg-card/70 py-4',
+  fresh: 'gap-3 border-foreground/[0.08] bg-transparent py-4',
+};
+
+/** A card that opens its tracker answers a pointer over it. */
+const hovers: Record<PulseSection, string> = {
+  needsBounce: 'hover:shadow-[0_6px_20px_-8px_var(--glass-shadow)]',
+  comingUp: 'hover:bg-card hover:shadow-[0_6px_20px_-10px_var(--glass-shadow)]',
+  fresh: 'hover:bg-card/60',
 };
 
 const emphases: Record<Emphasis, string> = {
@@ -62,8 +71,12 @@ const buttons: Record<PulseSection, string> = {
 };
 
 /**
- * A tracker on Pulse: a spacious card that leads with its name and a bold plain status, pairs
- * relative time with dates, shows the due-line meter at full width, and has one-tap Bounce.
+ * A tracker on Pulse: a calm card that leads with its name and a bold plain status beside one-tap
+ * Bounce, shows the due-line meter at full width, and keeps its dates, a miss and a pending
+ * reminder on one quiet line below it that wraps as it must. A tap on the card opens its tracker,
+ * whose view has the rest. A long-press logs a past date, which a mouse or keyboard also finds as
+ * a button, as in the view's dock, that shows on hover or focus. Touch screens have no such
+ * button, so the text keeps the card's width.
  */
 export const PulseCard = memo(function PulseCard({
   card: { tracker, state, emphasis },
@@ -74,6 +87,7 @@ export const PulseCard = memo(function PulseCard({
   resetting = false,
   onSelectTracker,
   onLogPast,
+  open = false,
 }: Props) {
   const longPress = useLongPress(() => {
     if (!onLogPast) return;
@@ -84,21 +98,39 @@ export const PulseCard = memo(function PulseCard({
   const urgent = section === 'needsBounce' && emphasis === 'severe';
   const calendar = tracker.scheduleType === 'fixed_calendar';
   const ScheduleMark = calendar ? CalendarDays : Timer;
+
+  // The name is the card's button for the keyboard and screen readers; anywhere else on the card
+  // that is not a control of its own opens it too, as a pointer expects. The click that ends a
+  // long-press never gets here (`swallowNextClick`).
+  function openFromCard(event: MouseEvent<HTMLElement>) {
+    if (!onSelectTracker || !(event.target instanceof Element)) return;
+    // React carries clicks out of portals, such as the menu, up to the card.
+    if (!event.currentTarget.contains(event.target)) return;
+    if (event.target.closest('button, a, input, [role="menuitem"]')) return;
+    if (window.getSelection()?.type === 'Range') return;
+    onSelectTracker(tracker.id);
+  }
+
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: the name's button opens it from the keyboard.
     <article
       aria-label={tracker.name}
       data-section={section}
       data-emphasis={section === 'needsBounce' ? emphasis : undefined}
+      data-open={open || undefined}
       {...(onLogPast && longPress)}
+      onClick={openFromCard}
       className={cn(
-        'flex flex-col rounded-[1.375rem] border px-5 transition-colors',
+        'group/card flex flex-col rounded-3xl border px-5 text-card-foreground transition-[background-color,border-color,box-shadow]',
         onLogPast && 'select-none [-webkit-touch-callout:none]',
+        onSelectTracker && ['cursor-pointer', hovers[section]],
         surfaces[section],
         section === 'needsBounce' && emphases[emphasis],
+        open && 'ring-2 ring-brand ring-inset',
       )}
     >
-      <div className="flex items-start gap-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <div className="flex items-start gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5">
           <h3
             className={cn(
               'break-words font-semibold leading-snug',
@@ -120,9 +152,8 @@ export const PulseCard = memo(function PulseCard({
           </h3>
           <p
             className={cn(
-              'font-bold leading-snug',
-              section === 'needsBounce' && 'text-[0.9375rem]',
-              section !== 'needsBounce' && 'text-sm',
+              'font-display font-semibold leading-snug tracking-[-0.01em]',
+              section === 'needsBounce' ? 'text-base' : 'text-[0.9375rem]',
               urgent && 'text-attention',
               section === 'fresh' && 'text-muted-foreground',
             )}
@@ -130,24 +161,7 @@ export const PulseCard = memo(function PulseCard({
             <span aria-hidden>{statusText(state, today)}</span>
             <span className="sr-only">{statusPhrase(state, today)}</span>
           </p>
-          <p className="flex min-w-0 items-start gap-1.5 text-muted-foreground text-sm">
-            <ScheduleMark className="mt-[0.1875rem] size-3.5 shrink-0" aria-hidden />
-            <span className="sr-only">
-              {calendar ? 'On calendar dates.' : 'Repeats from each completion.'}
-            </span>
-            <span className="min-w-0 break-words">{detailText(tracker, state, today)}</span>
-          </p>
-          {missed && <p className="text-muted-foreground text-sm">{missed}</p>}
-          {reminder && (
-            <p className="flex items-center gap-1.5 text-muted-foreground text-xs">
-              <Bell className="size-3 shrink-0" aria-hidden />
-              {reminder}
-            </p>
-          )}
         </div>
-        {onLogPast && (
-          <CardMenu tracker={tracker} onLogPast={onLogPast} onSelectTracker={onSelectTracker} />
-        )}
         <motion.button
           type="button"
           {...{ [OWN_PRESS]: '' }}
@@ -171,46 +185,42 @@ export const PulseCard = memo(function PulseCard({
         priority={tracker.priority}
         resetting={resetting}
       />
+      <div className="flex min-w-0 items-start gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap gap-x-4 gap-y-1 text-[0.8125rem] text-muted-foreground leading-5">
+          <p className="flex min-w-0 items-start gap-1.5">
+            <ScheduleMark className="mt-[0.1875rem] size-3.5 shrink-0" aria-hidden />
+            <span className="sr-only">
+              {calendar ? 'On calendar dates.' : 'Repeats from each completion.'}
+            </span>
+            <span className="min-w-0 break-words">{detailText(tracker, state, today)}</span>
+          </p>
+          {missed && (
+            <p className="flex min-w-0 items-start gap-1.5">
+              <CalendarX2 className="mt-[0.1875rem] size-3.5 shrink-0" aria-hidden />
+              <span className="min-w-0 break-words">{missed}</span>
+            </p>
+          )}
+          {reminder && (
+            <p className="flex min-w-0 items-start gap-1.5">
+              <Bell className="mt-[0.1875rem] size-3.5 shrink-0" aria-hidden />
+              <span className="min-w-0 break-words">{reminder}</span>
+            </p>
+          )}
+        </div>
+        {onLogPast && (
+          <IconButton
+            label={`Log past date for ${tracker.name}`}
+            {...{ [OWN_PRESS]: '' }}
+            onClick={() => onLogPast(tracker)}
+            className="-my-3 -mr-3 size-11 shrink-0 text-muted-foreground opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within/card:opacity-100 group-hover/card:opacity-100 pointer-coarse:hidden"
+          >
+            <History aria-hidden />
+          </IconButton>
+        )}
+      </div>
     </article>
   );
 }, sameCard);
-
-/** A card's secondary actions, a tap away on touch as well as with a long-press. */
-function CardMenu({
-  tracker,
-  onLogPast,
-  onSelectTracker,
-}: {
-  tracker: Tracker;
-  onLogPast: (tracker: Tracker) => void;
-  onSelectTracker?: (trackerId: string) => void;
-}) {
-  return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <IconButton
-          label={`More for ${tracker.name}`}
-          {...{ [OWN_PRESS]: '' }}
-          className="size-12 shrink-0 text-muted-foreground"
-        >
-          <Ellipsis />
-        </IconButton>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => onLogPast(tracker)}>
-          <History />
-          Log past date
-        </DropdownMenuItem>
-        {onSelectTracker && (
-          <DropdownMenuItem onSelect={() => onSelectTracker(tracker.id)}>
-            <PanelRight />
-            Details
-          </DropdownMenuItem>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
 
 const sameState = (a: TrackerState, b: TrackerState) =>
   (Object.keys(a) as (keyof TrackerState)[]).every((key) =>
@@ -233,6 +243,7 @@ function sameCard(a: Props, b: Props) {
     a.onBounce === b.onBounce &&
     a.resetting === b.resetting &&
     a.onSelectTracker === b.onSelectTracker &&
-    a.onLogPast === b.onLogPast
+    a.onLogPast === b.onLogPast &&
+    a.open === b.open
   );
 }

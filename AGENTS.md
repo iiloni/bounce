@@ -84,8 +84,11 @@ and the entry's removal, whose Undo restores it (`restoreCompletion`). The view'
 panel, and the cards' menus in a sheet (`CompletionSheet`). Pulse, the default page (`components/Pulse`), is the radar:
 Home Freshness %, Needs Bounce ranked by `compareNeedsBounce`, Coming Up and a collapsed Fresh, as
 cards with one-tap Bounce, an Undo toast and Add note (`lib/bounce.ts`; its words are in
-`lib/pulse.ts`), and Log past date from a card's menu or a long-press (`useLongPress`,
-`lib/longPress.ts`), also with an Undo toast. Home Freshness % is hidden when the user turns off Show Home Freshness %.
+`lib/pulse.ts`), and Log past date from a long-press (`useLongPress`, `lib/longPress.ts`) or,
+for a mouse or keyboard, a button on the card, which shows on hover or focus and not on a touch
+screen, also with an Undo toast. A card wears the view's section card (`VIEW_CARD`), with its
+name and status beside Bounce, the meter, then one quiet line of its dates, a miss and a pending
+reminder; a tap on it opens its tracker, and it stays marked while that is open in the pane. Home Freshness % is hidden when the user turns off Show Home Freshness %.
 `lib/clock.ts` gives Pulse the home's date, read on a tick, when the app comes back and at the
 home's midnight. Each card shows the due-line meter (`components/DueLineMeter`, its geometry,
 motion and words in `lib/meter.ts`), which the catalog's cards and tracker detail share. After a

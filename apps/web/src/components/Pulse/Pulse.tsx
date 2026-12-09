@@ -32,6 +32,7 @@ import {
   shortDate,
 } from '@/lib/pulse';
 import { useAwaitingSync } from '@/lib/syncStatus';
+import { openTrackerId } from '@/lib/trackerView';
 import { cn } from '@/lib/utils';
 
 export interface PulseProps {
@@ -154,7 +155,7 @@ function PulseContent({
           {showHomeFreshness && freshness !== null && <HomeFreshness value={freshness} />}
           <Section title="Needs Bounce" count={needsBounce.length}>
             {needsBounce.length === 0 ? (
-              <p className="rounded-[1.375rem] border border-border/70 border-dashed px-5 py-4 text-muted-foreground text-sm">
+              <p className="rounded-2xl border border-border/70 border-dashed px-5 py-4 text-muted-foreground text-sm">
                 Nothing needs a bounce right now.
               </p>
             ) : (
@@ -278,7 +279,7 @@ function FreshSection({
           aria-expanded={open}
           aria-controls={id}
           onClick={() => onOpenChange(!open)}
-          className="flex min-h-12 w-full cursor-pointer items-center gap-2 rounded-[1.375rem] bg-foreground/[0.04] px-4 text-left font-display font-semibold text-base text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className="flex min-h-12 w-full cursor-pointer items-center gap-2 rounded-2xl bg-foreground/[0.04] px-4 text-left font-display font-semibold text-base text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
           <span className="flex-1">Fresh</span>
           <Count value={count} />
@@ -315,6 +316,8 @@ function CardList({
   onSelectTracker?: (trackerId: string) => void;
   onLogPast: (tracker: Tracker) => void;
 }) {
+  // The pane beside the page shows the open tracker; its card stays marked, as in the catalog.
+  const openId = openTrackerId.use();
   return (
     <ul className={cn('relative flex flex-col', section === 'needsBounce' ? 'gap-3' : 'gap-2.5')}>
       {/* A card that leaves its section springs out, and the rest close up behind it. */}
@@ -337,6 +340,7 @@ function CardList({
               onBounce={onBounce}
               onSelectTracker={onSelectTracker}
               onLogPast={onLogPast}
+              open={openId === card.tracker.id}
             />
           </motion.li>
         ))}

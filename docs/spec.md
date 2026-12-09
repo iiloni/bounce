@@ -142,7 +142,8 @@ which date is still due. Undo restores the card exactly. An optional short note 
 after the tap, from the toast's Add note, or in the tracker's detail, so the tap itself asks for
 nothing.
 
-**Log past date** is a secondary action on long-press, in the card's menu and in tracker detail.
+**Log past date** is a secondary action on long-press, in tracker detail and, for a mouse or
+keyboard, a button on the card.
 The time of day is optional. The next cycle recalculates from that date at once, also
 offline.
 
@@ -199,9 +200,14 @@ the home's midnight.
 
 Pulse is a focused, lower-density radar, not a list of settings rows: each tracker is a spacious
 card in one centred column, at a comfortable reading width on a desktop and with generous
-padding on a phone. A card has the tracker's name, a bold plain status, a line pairing relative
-time with concrete dates, the meter at full width (its due line at the same x on every card,
-down the column), and an unmistakable one-tap Bounce button at least 44 px tall. Severe cards
+padding on a phone. A card leads with the tracker's name and a bold plain status, beside an
+unmistakable one-tap Bounce button at least 44 px tall; then the meter at full width (its due
+line at the same x on every card, down the column); then one quiet line, wrapping as it must,
+pairing relative time with concrete dates, with a miss and a pending reminder beside them. A tap
+on the card opens its tracker, and the card stays marked while it is open beside the page. Log past
+date, for a mouse or keyboard, is a button that shows on hover or focus, as in the tracker view's
+dock; a touch screen has none, so the text keeps the card's width, and a long-press logs a past
+date. Severe cards
 in Needs Bounce carry more surface and border contrast; low-consequence drift stays calm. Coming
 Up's cards are quieter and lighter, and Fresh's, behind a disclosure bar with its count, are
 muted. Tag colors never tint a full Pulse card. Severity drives its emphasis.
