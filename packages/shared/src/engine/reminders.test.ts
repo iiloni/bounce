@@ -627,6 +627,23 @@ describe('a tracker with no schedule', () => {
     expect(upcomingRings(due(), where, at('2026-11-18T12:00:00Z'), null, 5)).toEqual([]);
   });
 
+  it('lets no ring of a due reminder stand, even one the scheduler spent before', () => {
+    const spent = due({ firedAt: at('2026-11-15T09:30:01Z') });
+    const where = context(sponge, [done('2026-11-01')]);
+    expect(ringStands(spent, where, at('2026-11-15T09:30:00Z'), at('2026-11-15T09:30:03Z'))).toBe(
+      false,
+    );
+    const onceSpent = once({ firedAt: at('2026-11-20T18:00:01Z') });
+    expect(
+      ringStands(
+        onceSpent,
+        context(sponge),
+        at('2026-11-20T18:00:00Z'),
+        at('2026-11-20T18:00:02Z'),
+      ),
+    ).toBe(true);
+  });
+
   it('rings a one-off, which a completion cancels', () => {
     expect(next(once(), context(sponge), '2026-11-19T13:00:00Z')).toBe(
       '2026-11-20T17:00:00.000Z for null',

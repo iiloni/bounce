@@ -149,7 +149,12 @@ export function ReminderPanel({
   const times = quickTimes(settings.reminderTimes);
   const snooze = snoozeMinutesOf(settings.snoozeMinutes);
   const [opened] = useState(() => initialDraft(reminder, context, times));
-  const [draft, setDraft] = useState(opened);
+  const [kept, setDraft] = useState(opened);
+  // A new reminder for a tracker whose schedule went while this was open can only be a one-off.
+  const draft: Draft =
+    !reminder && tracker.scheduleType === 'none' && kept.kind === 'due'
+      ? { ...kept, kind: 'once' }
+      : kept;
   const update = (changes: Partial<Draft>) => setDraft((current) => ({ ...current, ...changes }));
   const quick = Object.values(times);
   const time = draft.kind === 'due' ? draft.dueTime : draft.onceTime;
@@ -181,14 +186,14 @@ export function ReminderPanel({
       : null;
   const summary = past
     ? 'That time has passed'
-    : untouched && snoozedUntil
-      ? `Snoozed until ${ringText(snoozedUntil, zone, today)}`
-      : ring
-        ? `Rings ${ringText(ring.at, zone, today)}`
-        : draft.kind === 'once'
-          ? 'Nothing left to ring for'
-          : tracker.scheduleType === 'none'
-            ? 'Paused while it has no schedule'
+    : draft.kind === 'due' && tracker.scheduleType === 'none'
+      ? 'Paused while it has no schedule'
+      : untouched && snoozedUntil
+        ? `Snoozed until ${ringText(snoozedUntil, zone, today)}`
+        : ring
+          ? `Rings ${ringText(ring.at, zone, today)}`
+          : draft.kind === 'once'
+            ? 'Nothing left to ring for'
             : state.dueOn === null
               ? 'Rings once it has a due date'
               : 'Rings again after the next Bounce';

@@ -115,18 +115,16 @@ test('a tracker with no schedule is made, logged and kept off Pulse', async ({
   await expect(card).toContainText('Done today');
   await bounced.getByRole('button', { name: 'Undo' }).click();
   await expect(card).toContainText('5d ago');
-  await bounceTracker(page, 'Dish sponge');
-  await expect(card).toContainText('Done today');
 
   // Its detail: no meter, due date or timing; its history; and only a one-off reminder.
   await openTrackerDetail(page, 'Dish sponge');
   const detail = trackerDetail(page, 'Dish sponge');
-  await expect(detail.getByText('Done today', { exact: true })).toBeVisible();
+  await expect(detail.getByText('5d ago', { exact: true })).toBeVisible();
   await expect(detail.locator('[data-meter]')).toHaveCount(0);
   const details = detail.getByRole('region', { name: 'Details' });
   await expect(details).toContainText('No schedule');
   await expect(details.getByRole('button', { name: 'Edit timing & severity' })).toHaveCount(0);
-  await expect(historyEntries(detail)).toHaveCount(2);
+  await expect(historyEntries(detail)).toHaveCount(1);
   await detail.getByRole('button', { name: 'Add reminder' }).click();
   const sheet = dockPanel(detail, 'Reminders');
   await expect(sheet.getByRole('radio', { name: 'Before it’s due' })).toHaveCount(0);
@@ -141,14 +139,26 @@ test('a tracker with no schedule is made, logged and kept off Pulse', async ({
   await expectAgreement(page, account, ['reminders']);
   expect(await serverRows(page.request, account, 'reminders')).toMatchObject([{ kind: 'once' }]);
 
-  // Given a schedule from its details, it comes onto Pulse.
+  // Given a schedule from its details, done five days ago and due every three, it needs a Bounce.
   await details.getByRole('button', { name: 'Edit schedule' }).click();
   const schedule = dockPanel(detail, 'Schedule');
   await choose(schedule, 'Bounce timer');
-  await choose(schedule, 'Every 2 weeks');
+  await choose(schedule, 'Every 3 days');
   await schedule.getByRole('button', { name: 'Save' }).click();
   await expect(detail.locator('[data-meter]')).toHaveCount(1);
   await expect(details.getByRole('button', { name: 'Edit timing & severity' })).toBeVisible();
+  await detail.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(detail).toBeHidden();
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'Pulse', exact: true })
+    .click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Pulse' })).toBeVisible();
+  await expect(
+    page
+      .getByRole('region', { name: /^Needs Bounce/ })
+      .getByRole('article', { name: 'Dish sponge' }),
+  ).toBeVisible();
 });
 
 /** Adds a tracker through the API, done on each date. */

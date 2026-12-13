@@ -294,6 +294,16 @@ describe('the tracker view', () => {
     expect(navigated().tracker).toEqual({ page: 'kept', tracker: undefined });
   });
 
+  it('puts Timing & Severity away when another device takes the schedule away', () => {
+    const { rerender } = show();
+    press('Edit timing & severity');
+    expect(screen.getByRole('form', { name: 'Edit timing & severity' })).toBeInTheDocument();
+    mocks.trackers = [{ ...sheets, scheduleType: 'none', schedule: {} }];
+    rerender(host());
+    expect(screen.queryByRole('form', { name: 'Edit timing & severity' })).toBeNull();
+    expect(view()).toBeInTheDocument();
+  });
+
   it('closes once its tracker is gone', () => {
     const { rerender } = show();
     mocks.trackers = [];

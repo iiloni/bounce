@@ -283,6 +283,8 @@ export function ringStands(
   now: Date,
 ): boolean {
   if (context.deleted) return false;
+  // A due reminder waits while its tracker has no schedule, whatever it rang before.
+  if (reminder.kind === 'due' && context.tracker.scheduleType === 'none') return false;
   const time = at.getTime();
   if (ringAfter(reminder, context, new Date(time - 1), now)?.at.getTime() === time) return true;
   const { firedAt } = reminder;

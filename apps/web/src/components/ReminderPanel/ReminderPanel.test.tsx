@@ -290,6 +290,36 @@ describe('a tracker with no schedule', () => {
     expect(mocks.removeReminder).toHaveBeenCalled();
     expect(onRemoved).toHaveBeenCalled();
   });
+
+  it('says a snoozed one is paused, not snoozed', () => {
+    spongePanel({
+      ...dueReminder(sponge.id, { daysBefore: 0, time: '08:00' }),
+      firedAt: `${TODAY}T08:00:00.000Z`,
+      snoozedUntil: `${TODAY}T10:30:00.000Z`,
+    });
+    expect(status()).toHaveTextContent('Paused while it has no schedule');
+  });
+
+  it('turns a new reminder into a one-off when the schedule goes while it is open', () => {
+    const props = {
+      completions,
+      zone: 'UTC',
+      today: TODAY,
+      now: new Date(`${TODAY}T10:00:00.000Z`),
+      reminder: null,
+      onDone: vi.fn(),
+    };
+    const { rerender } = render(<ReminderPanel tracker={sheets} {...props} />);
+    expect(screen.getByRole('radio', { name: 'Before it’s due' })).toBeChecked();
+    rerender(
+      <ReminderPanel tracker={{ ...sheets, scheduleType: 'none', schedule: {} }} {...props} />,
+    );
+    expect(screen.queryByRole('radio', { name: 'Before it’s due' })).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Today' })).toBeChecked();
+    submit('Set reminder');
+    expect(mocks.addOnceReminder).toHaveBeenCalled();
+    expect(mocks.addDueReminder).not.toHaveBeenCalled();
+  });
 });
 
 it('rings a one-off set just after a Bounce in the same minute', () => {
