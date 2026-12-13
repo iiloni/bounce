@@ -151,7 +151,8 @@ overlays and its check refuses them. The preview and dev manifests set the appli
   monochrome layer, which the system tints.
 - From Android 12 the system splash shows the launched alias's adaptive icon. Earlier versions
   use the 288 dp `splash*` PNG of the same channel (`AppIcons.compatSplashIcon`). The launch
-  screen's glow is a color of that channel's background (`splashGlow*` in `values/colors.xml`).
+  screen's glow is a color of that channel's background (`splashGlow*` in `values/colors.xml`);
+  preview's is Throw's preview glow.
 
 Sync a channel's web build before building it natively (`docs/android.md`). `AppIconsTest` checks
 the aliases, the splash choice and each channel's rendered preview in every flavor.
