@@ -20,7 +20,7 @@ import {
 } from '@bounce/shared';
 import { z } from 'zod';
 import { getAuthToken } from './auth';
-import { compatibleFetch } from './compatibility';
+import { compatibleFetch, noteSessionRefused } from './compatibility';
 import { getServerUrl } from './serverUrl';
 
 export class ApiError extends Error {
@@ -140,12 +140,14 @@ async function request<T extends z.ZodType>(
  */
 async function bootstrap<T extends z.ZodType>(path: string, schema: T): Promise<z.infer<T>> {
   const token = getAuthToken();
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   const response = await fetch(`${getServerUrl()}/api${path}`, {
     cache: 'no-store',
     credentials: 'omit',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers,
     signal: AbortSignal.timeout(10_000),
   });
+  if (response.status === 401) noteSessionRefused(headers);
   if (!response.ok) throw new ApiError(response.status, `The server answered ${response.status}.`);
   return schema.parse(await response.json());
 }

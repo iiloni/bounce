@@ -22,6 +22,17 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('client compatibility transport', () => {
+  it('hears of an ended session from version discovery, but not of an old token’s', async () => {
+    auth.token = 'token';
+    const { noteSessionRefused } = await import('./compatibility');
+    const { getSyncStatus, updateSyncStatus } = await import('./syncStatus');
+    updateSyncStatus({ signedOut: false });
+    noteSessionRefused({ Authorization: 'Bearer replaced' });
+    expect(getSyncStatus().signedOut).toBe(false);
+    noteSessionRefused({ Authorization: 'Bearer token' });
+    expect(getSyncStatus().signedOut).toBe(true);
+  });
+
   it('coalesces bootstrap checks and declares its protocol without losing auth headers', async () => {
     fetcher.mockImplementation(async (url: string) =>
       json(url.endsWith('/compatibility') ? compatible : {}),

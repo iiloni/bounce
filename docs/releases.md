@@ -86,7 +86,7 @@ needs the owner's specific approval for each, and collects nothing through chat.
    temporary owner-only file, disable Gradle's configuration cache, and remove the file even
    after a failure.
 3. To enable publishing, set the **repository Actions variable** `RELEASES_ENABLED=true`. Unset
-   or any other value stops Release before it builds, and makes Tag release and Promote release
+   or any other value, `TRUE` included, stops Release before it builds, and makes Tag release and Promote release
    fail before they tag. No personal access token is needed: scoped `GITHUB_TOKEN` permissions
    publish images, tags and releases and dispatch CI.
 4. After the first publication, change the **`bounce` GHCR package** to Public. The
@@ -115,8 +115,9 @@ e2e (desktop), e2e (android)** jobs for that exact commit. With no full pass the
 on the tag and waits up to 30 minutes. Failed CI needs an explicit rerun. A PR's merge-commit CI
 does not stand in for the tagged commit's.
 
-The signed APK and the multi-platform image build in parallel. Only after both succeed does
-publication upload the APK and its checksum to a draft, advance eligible channel aliases, and
+The signed APK and the multi-platform image build in parallel. Only after both succeed, and
+only while the tag still points at the commit they were built from, does publication upload the
+APK and its checksum to a draft, advance eligible channel aliases, and
 publish the GitHub Release. Preview is a prerelease and never GitHub's latest release. The exact
 image may remain after an APK failure; aliases do not advance then. An interrupted unpublished
 release resumes from its draft. A published release cannot be overwritten: choose a new version.

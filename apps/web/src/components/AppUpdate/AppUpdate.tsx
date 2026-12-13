@@ -36,6 +36,8 @@ export function AppUpdate() {
   const web = useWebUpdates();
   const reloadBlocked = useUpdateReloadBlocked();
   const channel = (android ? app?.channel : undefined) ?? server?.channel ?? 'dev';
+  // Check for updates reads the channel's releases again too, as a new server version does.
+  const [releasesCheck, setReleasesCheck] = useState(0);
   return (
     <>
       <div className="flex flex-col items-center gap-2 px-4 py-2 text-center">
@@ -127,6 +129,7 @@ export function AppUpdate() {
             className="self-start"
             disabled={checking || installing}
             onClick={() => {
+              setReleasesCheck((value) => value + 1);
               void checkForUpdates();
             }}
           >
@@ -139,7 +142,9 @@ export function AppUpdate() {
         <ProjectLink href={REPOSITORY_URL} label="GitHub repository" icon={CodeXml} />
         <ProjectLink href={RELEASES_URL} label="GitHub releases" icon={Download} />
       </SettingsSection>
-      {server && server.channel !== 'dev' && <ChannelReleases channel={server.channel} />}
+      {server && server.channel !== 'dev' && (
+        <ChannelReleases channel={server.channel} version={server.version} check={releasesCheck} />
+      )}
     </>
   );
 }
@@ -158,11 +163,19 @@ function ProjectLink({ href, label, icon }: { href: string; label: string; icon:
 }
 
 /** The server's channel's recent releases, which the server reads from GitHub for it. */
-function ChannelReleases({ channel }: { channel: ReleasesResponse['channel'] }) {
+function ChannelReleases({
+  channel,
+  version,
+  check,
+}: {
+  channel: ReleasesResponse['channel'];
+  version: string | null;
+  check: number;
+}) {
   const [result, setResult] = useState<ReleasesResponse | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A retry must fetch again even when the channel has not changed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A retry, a check and a new server version must fetch again even when the channel has not changed.
   useEffect(() => {
     let active = true;
     setResult(null);
@@ -180,7 +193,7 @@ function ChannelReleases({ channel }: { channel: ReleasesResponse['channel'] }) 
     return () => {
       active = false;
     };
-  }, [channel, attempt]);
+  }, [channel, version, check, attempt]);
   return (
     <SettingsSection
       title={`${channelLabels[channel]} releases`}

@@ -58,11 +58,14 @@ jobs:
         run: node "$GITHUB_WORKSPACE/scripts/changelog.ts" "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
       - name: Check release switch
         id: gate
+        # Compared in Bash, which unlike Actions expressions minds case: only "true" enables.
         env:
-          ENABLED: ${{ vars.RELEASES_ENABLED == 'true' }}
+          ENABLED: ${{ vars.RELEASES_ENABLED }}
         run: |
-          printf 'enabled=%s\n' "$ENABLED" >> "$GITHUB_OUTPUT"
-          if [[ "$ENABLED" != true ]]; then
+          if [[ "$ENABLED" == true ]]; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
             echo 'Release builds are disabled. Configure signing secrets, then set RELEASES_ENABLED=true.' >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Reject already published tags
@@ -283,6 +286,18 @@ jobs:
 
           Download the signed APK and its SHA-256 checksum below. Stable and preview Android apps can be installed together.
           EOF
+      # The artifacts were built from this run's commit; a tag moved since must not name them.
+      - name: Require the tag at the built commit
+        run: |
+          read -r type sha < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.type + " " + .object.sha')
+          for _ in 1 2 3 4 5; do
+            [[ "$type" == tag ]] || break
+            read -r type sha < <(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq '.object.type + " " + .object.sha')
+          done
+          if [[ "$type" != commit || "$sha" != "$GITHUB_SHA" ]]; then
+            echo "::error::$RELEASE_TAG no longer points at the built commit $GITHUB_SHA. Choose a new version."
+            exit 1
+          fi
       - name: Create or resume draft release
         run: |
           if ! gh release view "$RELEASE_TAG" > /dev/null 2>&1; then

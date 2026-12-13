@@ -86,6 +86,8 @@ test('channels advance independently and backports do not move aliases backwards
     { tagName: 'v1.0.2-preview', isDraft: false },
     { tagName: 'v2.0.0', isDraft: true },
     { tagName: 'old-release', isDraft: false },
+    // Git takes a tag longer than release tags may be; promotion passes over it.
+    { tagName: `v${'9'.repeat(130)}.0.0`, isDraft: false },
   ];
   assert.equal(shouldPromote('v0.4.2', releases), true);
   assert.equal(shouldPromote('v1.0.3-preview', releases), true);

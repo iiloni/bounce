@@ -112,6 +112,25 @@ describe('update settings', () => {
     );
   });
 
+  it('reads the releases again on a check and when the server moves to another version', async () => {
+    const { rerender } = render(<AppUpdate />);
+    await screen.findByText('No releases in this channel yet.');
+    expect(api.releases).toHaveBeenCalledTimes(1);
+
+    vi.mocked(api.releases).mockResolvedValueOnce({
+      channel: 'stable',
+      releases: [{ version: '1.2.0', name: 'Bounce 1.2.0', publishedAt: '2026-12-01T10:00:00Z' }],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
+    expect(checkForUpdates).toHaveBeenCalledOnce();
+    await screen.findByRole('link', { name: /Bounce 1\.2\.0/ });
+    expect(api.releases).toHaveBeenCalledTimes(2);
+
+    state = { ...state, server: { version: '1.2.0', channel: 'stable' } };
+    rerender(<AppUpdate />);
+    await vi.waitFor(() => expect(api.releases).toHaveBeenCalledTimes(3));
+  });
+
   it('lists nothing for a development server', () => {
     state.android = false;
     state.server = { version: null, channel: 'dev' };

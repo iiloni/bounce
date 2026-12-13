@@ -104,3 +104,21 @@ it('asks for a newer Android app, which no reload brings, and opens Update for i
   expect(mocks.checkCompatibility).toHaveBeenCalledWith(true);
   expect(mocks.reloadForWebUpdate).not.toHaveBeenCalled();
 });
+
+it('has an outdated Android app sign in again first, since finding its update needs a session', async () => {
+  mocks.native = true;
+  updateSyncStatus({ signedOut: true, incompatibility: 'client-too-old' });
+  const { unmount } = render(<SessionNotice />);
+  expect(screen.getByRole('alert')).toHaveTextContent('older than the Bounce server');
+  expect(screen.getByRole('alert')).toHaveTextContent('your session has ended');
+  expect(screen.queryByRole('button', { name: 'Open Update' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }));
+  await waitFor(() => expect(mocks.endExpiredSession).toHaveBeenCalledOnce());
+  unmount();
+
+  // A server that is too old is updated elsewhere, so the session can wait.
+  updateSyncStatus({ incompatibility: 'server-too-old' });
+  render(<SessionNotice />);
+  expect(screen.getByRole('alert')).toHaveTextContent('Update the server');
+  expect(screen.queryByRole('button', { name: 'Sign in again' })).not.toBeInTheDocument();
+});

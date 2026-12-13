@@ -447,15 +447,87 @@ test('a failed release dispatch leaves the created stable tag available for reco
   assert.deepEqual(outputs, { tag: 'v1.2.3' });
 });
 
-test('promotion requires the release switch before creating tags', () => {
-  const script = stepBody('promote-release.yml', 'Require releases to be enabled', 'run');
-  for (const ENABLED of ['false', '', 'true']) {
-    const result = spawnSync('bash', ['-e', '-c', script], {
-      env: { PATH: process.env.PATH, ENABLED },
+test('only a release switch of exactly "true" lets the workflows release', () => {
+  const gates = [
+    ['release.yml', 'Check release switch'],
+    ['tag-release.yml', 'Require releases to be enabled'],
+    ['promote-release.yml', 'Require releases to be enabled'],
+  ] as const;
+  // Actions expressions compare strings regardless of case, so the raw value goes to Bash.
+  for (const value of ['true', 'TRUE', 'True', ' true', 'false', '']) {
+    for (const [file, name] of gates) {
+      const { ENABLED } = stepValues(file, name, 'env', { 'vars.RELEASES_ENABLED': value });
+      const cwd = mkdtempSync(join(tmpdir(), 'bounce-release-switch-'));
+      const files = {
+        GITHUB_OUTPUT: join(cwd, 'output'),
+        GITHUB_STEP_SUMMARY: join(cwd, 'summary'),
+      };
+      writeFileSync(files.GITHUB_OUTPUT, '');
+      const result = spawnSync('bash', ['-e', '-c', stepBody(file, name, 'run')], {
+        env: { PATH: process.env.PATH, ENABLED, ...files },
+        encoding: 'utf8',
+      });
+      const enabled = value === 'true';
+      if (file === 'release.yml') {
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(readFileSync(files.GITHUB_OUTPUT, 'utf8'), `enabled=${enabled}\n`);
+      } else {
+        assert.equal(result.status, enabled ? 0 : 1, `${file} with ${JSON.stringify(value)}`);
+      }
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }
+});
+
+test('Release publishes only while its tag still points at the commit it built', () => {
+  const built = 'a'.repeat(40);
+  const annotated = 'b'.repeat(40);
+  // A stand-in for `gh api`: the tag's ref, then the annotated tag object it names.
+  const gh = `gh() {
+  case "$2" in
+    */git/ref/tags/v1.2.3) echo "$REF_ANSWER" ;;
+    */git/tags/${annotated}) echo "commit $TAG_TARGET" ;;
+    *) echo "unexpected: $*" >&2; return 1 ;;
+  esac
+}`;
+  const step = stepBody('release.yml', 'Require the tag at the built commit', 'run');
+  const run = (refAnswer: string, tagTarget = built) =>
+    spawnSync('bash', ['-e', '-c', `${gh}\n${step}`], {
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_REPOSITORY: 'iiloni/bounce',
+        GITHUB_SHA: built,
+        RELEASE_TAG: 'v1.2.3',
+        REF_ANSWER: refAnswer,
+        TAG_TARGET: tagTarget,
+      },
       encoding: 'utf8',
     });
-    assert.equal(result.status, ENABLED === 'true' ? 0 : 1, result.stderr);
+  for (const [answer, why] of [
+    [`commit ${built}`, 'a lightweight tag at the built commit'],
+    [`tag ${annotated}`, 'an annotated tag at the built commit'],
+  ]) {
+    const result = run(answer);
+    assert.equal(result.status, 0, `${why}: ${result.stderr}`);
   }
+  for (const [answer, target, why] of [
+    [`commit ${'c'.repeat(40)}`, built, 'a moved tag'],
+    [`tag ${annotated}`, 'c'.repeat(40), 'a moved annotated tag'],
+  ]) {
+    const result = run(answer, target);
+    assert.equal(result.status, 1, why);
+    assert.match(result.stdout, /no longer points at the built commit/);
+  }
+
+  const workflow = readFileSync(
+    new URL('../.github/workflows/release.yml', import.meta.url),
+    'utf8',
+  );
+  assert.ok(
+    workflow.indexOf('- name: Require the tag at the built commit') <
+      workflow.indexOf('- name: Create or resume draft release'),
+    'the tag is checked before any release or alias is published',
+  );
 });
 
 test('published notes list the changes ahead of the artifact details', (t) => {

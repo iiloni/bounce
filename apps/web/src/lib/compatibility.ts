@@ -100,6 +100,15 @@ function headersOf(input: Parameters<typeof fetch>[0], init?: RequestInit) {
   return headers;
 }
 
+/**
+ * A 401 to a request that went around `compatibleFetch`, as version discovery does: an app the
+ * server has outgrown hears of an ended session from nothing else, since the protocol gate
+ * answers its other requests first.
+ */
+export function noteSessionRefused(headers: HeadersInit) {
+  noteRefusal(new Headers(headers));
+}
+
 export const compatibleFetch: typeof fetch = async (input, init) => {
   await ensureCompatible();
   const headers = headersOf(input, init);

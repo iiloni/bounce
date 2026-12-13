@@ -26,8 +26,9 @@ jobs:
       actions: write
     steps:
       - name: Require releases to be enabled
+        # Compared in Bash, which unlike Actions expressions minds case: only "true" enables.
         env:
-          ENABLED: ${{ vars.RELEASES_ENABLED == 'true' }}
+          ENABLED: ${{ vars.RELEASES_ENABLED }}
         run: |
           if [[ "$ENABLED" != true ]]; then
             echo '::error::Configure signing secrets and set RELEASES_ENABLED=true before creating a release.'

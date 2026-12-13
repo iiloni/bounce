@@ -19,8 +19,15 @@ export function parseReleaseTag(input: unknown) {
 export const ANDROID_VERSION_CODE_BASE = 1_100_000_000;
 export const MAX_RELEASE_RUN_NUMBER = 99_999_999;
 
-const isReleaseTag = (tag: string) =>
-  tag.startsWith('v') && parseReleaseVersion(tag.slice(1)) !== null;
+/** Whether `parseReleaseTag` takes this tag, so that other tags can be passed over. */
+function isReleaseTag(tag: string) {
+  try {
+    parseReleaseTag(tag);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function releaseMetadata(tag: unknown, repositoryInput: unknown, runNumber: unknown) {
   const { version, channel } = parseReleaseTag(tag);

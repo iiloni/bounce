@@ -14,6 +14,11 @@ export function SessionNotice() {
   const { signedOut, incompatibility } = useSyncStatus();
   if (incompatibility) {
     const outdated = incompatibility === 'client-too-old';
+    // Finding the version to install needs a session, unlike a browser's reload.
+    if (outdated && signedOut && Capacitor.isNativePlatform())
+      return (
+        <SignInNotice text="This app is older than the Bounce server, and your session has ended. Sign in again to find the update. Your changes stay on this device." />
+      );
     return Capacitor.isNativePlatform() ? (
       <AppUpdateNotice outdated={outdated} />
     ) : (
@@ -84,7 +89,7 @@ function AppUpdateNotice({ outdated }: { outdated: boolean }) {
   );
 }
 
-function SignInNotice() {
+function SignInNotice({ text = 'Your session has ended.' }: { text?: string }) {
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A page restored from the back/forward cache comes back with the button still disabled.
@@ -114,7 +119,7 @@ function SignInNotice() {
 
   return (
     <Notice
-      text="Your session has ended."
+      text={text}
       error={error}
       action="Sign in again"
       busy={leaving}
