@@ -1,4 +1,12 @@
-import { type CalendarDate, dateInZone, type Reminder, type Tracker } from '@bounce/shared';
+import {
+  type CalendarDate,
+  type Color,
+  dateInZone,
+  type Reminder,
+  type Tag,
+  type Tracker,
+  tagPath,
+} from '@bounce/shared';
 import { useLiveQuery } from '@tanstack/react-db';
 import { Activity, ChevronDown } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -32,6 +40,7 @@ import {
   shortDate,
 } from '@/lib/pulse';
 import { useAwaitingSync } from '@/lib/syncStatus';
+import { useTags } from '@/lib/tags';
 import { openTrackerId } from '@/lib/trackerView';
 import { cn } from '@/lib/utils';
 
@@ -51,14 +60,21 @@ export function Pulse({ showHomeFreshness = true, onSelectTracker }: PulseProps)
   const { trackers, isLoading } = useTrackers();
   const awaitingHome = useAwaitingSync(homeLoading, home ? 1 : 0);
   const awaitingTrackers = useAwaitingSync(isLoading, trackers.length);
+  // Cards wear their primary tags' colors, so a home that has them waits for them too, rather
+  // than drawing its cards neutral first.
+  const { tags, isLoading: tagsLoading } = useTags();
+  const awaitingTags =
+    useAwaitingSync(tagsLoading, tags.length) &&
+    trackers.some((tracker) => tracker.primaryTagId !== null);
   // With them in place the rest of the page is too.
   useLaunchScreenReady(
-    useLocalRowsReady('homes', 'trackers', 'completions', 'reminders') &&
+    useLocalRowsReady('homes', 'trackers', 'completions', 'reminders', 'tags') &&
       !awaitingHome &&
-      !awaitingTrackers,
+      !awaitingTrackers &&
+      !awaitingTags,
   );
-  if (!home || awaitingTrackers) {
-    return awaitingHome || awaitingTrackers ? (
+  if (!home || awaitingTrackers || awaitingTags) {
+    return awaitingHome || awaitingTrackers || awaitingTags ? (
       <p role="status" className="px-1 text-muted-foreground">
         Loading your home…
       </p>
@@ -68,6 +84,7 @@ export function Pulse({ showHomeFreshness = true, onSelectTracker }: PulseProps)
     <PulseContent
       zone={home.timeZone}
       trackers={trackers}
+      tags={tags}
       showHomeFreshness={showHomeFreshness}
       onSelectTracker={onSelectTracker}
     />
@@ -76,13 +93,25 @@ export function Pulse({ showHomeFreshness = true, onSelectTracker }: PulseProps)
 
 const noReminders: Reminder[] = [];
 
+/** Each tracker's primary tag's root color, for those that have one. */
+function trackerColors(trackers: readonly Tracker[], tags: readonly Tag[]) {
+  const colors = new Map<string, Color>();
+  for (const tracker of trackers) {
+    if (!tracker.primaryTagId) continue;
+    const color = tagPath(tags, tracker.primaryTagId)[0]?.color;
+    if (color) colors.set(tracker.id, color);
+  }
+  return colors;
+}
+
 function PulseContent({
   zone,
   trackers,
+  tags,
   showHomeFreshness,
   onSelectTracker,
 }: Required<Pick<PulseProps, 'showHomeFreshness'>> &
-  Pick<PulseProps, 'onSelectTracker'> & { zone: string; trackers: Tracker[] }) {
+  Pick<PulseProps, 'onSelectTracker'> & { zone: string; trackers: Tracker[]; tags: Tag[] }) {
   const { byTracker } = useCompletions();
   const { data: reminders = noReminders } = useLiveQuery((q) =>
     q.from({ reminder: remindersCollection }),
@@ -96,6 +125,7 @@ function PulseContent({
     () => pulseSections(trackers, byTracker, today),
     [trackers, byTracker, today],
   );
+  const colors = useMemo(() => trackerColors(trackers, tags), [trackers, tags]);
   const reminderLines = useMemo(() => {
     const byId = new Map(trackers.map((tracker) => [tracker.id, tracker]));
     const rings = pendingOnceReminders(reminders, byId, byTracker, zone, new Date(minute));
@@ -137,6 +167,7 @@ function PulseContent({
       section={section}
       today={today}
       reminders={reminderLines}
+      colors={colors}
       held={held}
       onBounce={onBounce}
       onSelectTracker={onSelectTracker}
@@ -301,6 +332,7 @@ function CardList({
   section,
   today,
   reminders,
+  colors,
   held,
   onBounce,
   onSelectTracker,
@@ -310,6 +342,7 @@ function CardList({
   section: PulseSection;
   today: CalendarDate;
   reminders: ReadonlyMap<string, string>;
+  colors: ReadonlyMap<string, Color>;
   /** Cards holding their place while their meters reset. */
   held: ReadonlyMap<string, HeldPlace>;
   onBounce: (tracker: Tracker) => void;
@@ -336,6 +369,7 @@ function CardList({
               section={section}
               today={today}
               reminder={reminders.get(card.tracker.id) ?? null}
+              color={colors.get(card.tracker.id) ?? null}
               resetting={held.has(card.tracker.id)}
               onBounce={onBounce}
               onSelectTracker={onSelectTracker}

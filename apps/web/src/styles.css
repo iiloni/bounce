@@ -272,6 +272,26 @@
     oklch(from var(--tint) 0.5 calc(c * 2) h),
     oklch(from var(--tint) 0.78 calc(c * 1.5) h)
   );
+  /*
+   * A tint sits nearer the meter's quieter fills than the card and the page do, so on one they
+   * are a step stronger, darker on light and lighter on dark: every fill keeps 3:1 on every color
+   * and on its track, and the severity ramp still gains contrast as it rises. Attention is its
+   * strongest step, for text (`tint-ink`) and for the meter alike.
+   */
+  --tint-attention: light-dark(oklch(0.48 0.15 45), oklch(0.8 0.12 55));
+  --meter-lead-faint: light-dark(oklch(0.55 0.1 258), oklch(0.67 0.08 252));
+  --severity-calm: light-dark(oklch(0.56 0.1 65), oklch(0.68 0.08 65));
+  --severity-raised: light-dark(oklch(0.52 0.13 52), oklch(0.735 0.11 60));
+  --severity-severe: var(--tint-attention);
+}
+
+/*
+ * Text on a tint, at 4.5:1 on every color: the muted ink and attention, each a step stronger. On
+ * the element with data-color, or inside it.
+ */
+@utility tint-ink {
+  --muted-foreground: light-dark(oklch(0.49 0.014 70), oklch(0.77 0.01 85));
+  --attention: var(--tint-attention);
 }
 [data-color="red"] {
   --tint-hue: 25;
