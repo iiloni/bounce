@@ -17,13 +17,6 @@ import { engineReminder } from './reminderText';
  */
 
 const SOURCES = ['homes', 'trackers', 'completions', 'reminders'];
-
-/**
- * How long the last alarms stay with the phone after the list empties. A reconnect that fetches
- * a shape again empties it a moment before its rows return, and the phone would drop every
- * alarm, and withdraw every notification, in between.
- */
-export const RESET_HOLD_MS = 5000;
 const SETTLE_MS = 250;
 
 /** The alarms, or null until the home is on the device. */
@@ -53,52 +46,100 @@ export function reminderAlarms(now: Date): ReminderAlarm[] | null {
   });
 }
 
+/** What the phone is told: the alarms, and how far it can take them over its own. */
+export interface PhoneAlarms {
+  alarms: ReminderAlarm[];
+  /**
+   * Every row has caught up with the server since the page opened, so the alarms replace the
+   * phone's. Until then the rows are the device's copy, which may be older than what the phone's
+   * hourly refresh brought.
+   */
+  complete: boolean;
+  /**
+   * The reminders whose rows, or whose tracker's, home's or completions', changed while the page
+   * was open, by a change made here or one that reached it: the alarms vouch for these, and one
+   * of them missing from the alarms is gone.
+   */
+  changed: string[];
+}
+
 /**
  * Calls back with the alarms whenever what they depend on changes, and when the app returns, by
- * which time rings may have passed. Nothing is said until the device's rows show, and an empty
- * list only once it has stayed empty for `RESET_HOLD_MS`, also at first: this page has not yet
- * seen what the phone holds.
+ * which time rings may have passed. Nothing is said until the device's rows show. `refresh` says
+ * them at once, as for a change made here.
  */
-export function watchReminderAlarms(listener: (alarms: ReminderAlarm[]) => void) {
+export function watchReminderAlarms(listener: (alarms: PhoneAlarms) => void) {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let recheck: ReturnType<typeof setTimeout> | undefined;
-  let last: ReminderAlarm[] | null = null;
-  let emptySince: number | null = null;
+  const shown = () => localRowsShown(...SOURCES);
+  // What changed since the device's rows showed; their first showing is not a change.
+  const reminders = new Set<string>();
+  const trackers = new Set<string>();
+  let home = false;
+  let listed = new Set<string>();
+  const gone = new Set<string>();
+
   const tell = () => {
+    clearTimeout(timer);
     timer = undefined;
-    if (!localRowsShown(...SOURCES)) return;
+    if (!shown()) return;
     const alarms = reminderAlarms(new Date());
     if (alarms === null) return;
-    clearTimeout(recheck);
-    if (alarms.length === 0 && (last === null || last.length > 0)) {
-      emptySince ??= performance.now();
-      const left = RESET_HOLD_MS - (performance.now() - emptySince);
-      if (left > 0) {
-        recheck = setTimeout(changed, left);
-        return;
-      }
+    const ids = new Set(alarms.map(({ reminderId }) => reminderId));
+    for (const id of listed) if (!ids.has(id)) gone.add(id);
+    listed = ids;
+    const changed = new Set([...reminders, ...gone]);
+    for (const row of remindersCollection.values()) {
+      if (home || trackers.has(row.trackerId)) changed.add(row.id);
     }
-    emptySince = null;
-    last = alarms;
-    listener(alarms);
+    const complete = [
+      homesCollection,
+      trackersCollection,
+      completionsCollection,
+      remindersCollection,
+    ].every((collection) => collection.isReady());
+    listener({ alarms, complete, changed: [...changed] });
   };
   const changed = () => {
     timer ??= setTimeout(tell, SETTLE_MS);
   };
+  // Without the rows already there, but with every change to them: by default a subscription
+  // leaves out the deletion of a row it was never sent.
+  const everyChange = { includeInitialState: false } as const;
   const subscriptions = [
+    homesCollection.subscribeChanges(() => {
+      if (shown()) home = true;
+      changed();
+    }, everyChange),
+    trackersCollection.subscribeChanges((changes) => {
+      if (shown()) for (const { key } of changes) trackers.add(String(key));
+      changed();
+    }, everyChange),
+    completionsCollection.subscribeChanges((changes) => {
+      if (shown()) for (const { value } of changes) trackers.add(value.trackerId);
+      changed();
+    }, everyChange),
+    remindersCollection.subscribeChanges((changes) => {
+      if (shown()) for (const { key } of changes) reminders.add(String(key));
+      changed();
+    }, everyChange),
+  ];
+  const ready = [
     homesCollection,
     trackersCollection,
     completionsCollection,
     remindersCollection,
-  ].map((collection) => collection.subscribeChanges(changed));
+  ].map((collection) => collection.onFirstReady(changed));
   const stopShown = onLocalRowsShown(changed);
   const resumed = App.addListener('resume', changed);
   changed();
-  return () => {
-    clearTimeout(timer);
-    clearTimeout(recheck);
-    for (const subscription of subscriptions) subscription.unsubscribe();
-    stopShown();
-    void resumed.then((listener) => listener.remove());
+  return {
+    refresh: tell,
+    stop: () => {
+      clearTimeout(timer);
+      for (const subscription of subscriptions) subscription.unsubscribe();
+      for (const stopReady of ready) stopReady();
+      stopShown();
+      void resumed.then((listener) => listener.remove());
+    },
   };
 }

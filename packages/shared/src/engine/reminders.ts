@@ -199,7 +199,13 @@ export function ringAfter(
   if (reminder.kind === 'due') {
     base = dueRingAfter(reminder, context, today, threshold);
     const { snoozedFor } = reminder;
-    if (snoozeAhead && snoozedFor !== null && isOpen(context, today, snoozedFor)) {
+    // Open now and still when it rings: the next occurrence may take over before then.
+    if (
+      snoozeAhead &&
+      snoozedFor !== null &&
+      isOpen(context, today, snoozedFor) &&
+      isOpen(context, toDay(dateInZone(snoozedUntil, context.timeZone)), snoozedFor)
+    ) {
       snooze = { at: snoozedUntil, dueOn: snoozedFor };
     }
   } else {

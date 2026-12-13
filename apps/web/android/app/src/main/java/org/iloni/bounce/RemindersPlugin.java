@@ -64,7 +64,10 @@ public class RemindersPlugin extends Plugin {
     }
 
     private String permission() {
-        if (NotificationManagerCompat.from(getContext()).areNotificationsEnabled()) return "granted";
+        if (NotificationManagerCompat.from(getContext()).areNotificationsEnabled()) {
+            // The app may notify, with its Reminders channel turned off.
+            return ReminderAlarms.channelBlocked(getContext()) ? "denied" : "granted";
+        }
         boolean askable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && getPermissionState("notifications") != PermissionState.DENIED;
         return askable ? "prompt" : "denied";
@@ -116,12 +119,22 @@ public class RemindersPlugin extends Plugin {
             return;
         }
         try {
+            JSONArray alarms = ReminderAlarms.validList(new JSONArray(given.toString()));
+            if (alarms == null) {
+                call.reject("The reminders could not be read.");
+                return;
+            }
+            JSArray named = call.getArray("changed", new JSArray());
+            Set<String> changed = new HashSet<>();
+            for (int index = 0; index < named.length(); index++) changed.add(named.optString(index));
             JSONObject session = new JSONObject()
                     .put("server", call.getString("server", ""))
                     .put("token", call.getString("token", ""))
                     .put("protocol", call.getString("protocol", ""));
             ReminderAlarms.sync(getContext(), account, call.getString("label", ""),
-                    Boolean.TRUE.equals(call.getBoolean("unsent", false)), session, new JSONArray(given.toString()));
+                    Boolean.TRUE.equals(call.getBoolean("unsent", false)), session, alarms,
+                    // An app from before it said so replaces the list, as it did.
+                    !Boolean.FALSE.equals(call.getBoolean("complete", true)), changed);
         } catch (JSONException unreadable) {
             call.reject("The reminders could not be read.");
             return;
@@ -166,6 +179,10 @@ public class RemindersPlugin extends Plugin {
         Intent intent;
         if ("exact".equals(page) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + packageName));
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && ReminderAlarms.channelBlocked(getContext())) {
+            intent = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, ReminderAlarms.channelId());
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, packageName);

@@ -4,6 +4,8 @@ import android.app.job.JobParameters;
 import android.app.job.JobService;
 import android.content.Context;
 import java.util.function.BooleanSupplier;
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -39,8 +41,13 @@ public class ReminderRefreshService extends JobService {
             if (!active.getAsBoolean()) return;
             try {
                 JSONObject answer = request.get(account.session, "/api/reminders/alarms", TIMEOUT_MS);
-                // Kept only if nothing newer reached the phone while it was asked for.
-                ReminderAlarms.refreshed(context, account.account, account.revision, answer.getJSONArray("alarms"));
+                JSONArray alarms = ReminderAlarms.validList(answer.opt("alarms"));
+                if (alarms == null) throw new JSONException("Not the server's alarms");
+                // A job Android stopped keeps nothing more.
+                if (!active.getAsBoolean()) return;
+                // Kept, with the alarm set for it, only if nothing newer reached the phone while it
+                // was asked for.
+                ReminderAlarms.refreshed(context, account.account, account.revision, alarms);
             } catch (ReminderServer.Expired expired) {
                 ReminderAlarms.expired(context, account.account, account.session.optString("token"));
             } catch (Exception unavailable) {

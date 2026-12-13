@@ -40,6 +40,8 @@ const plugin = registerPlugin<{
     protocol: string;
     unsent: boolean;
     alarms: ReminderAlarm[];
+    complete: boolean;
+    changed: string[];
   }): Promise<void>;
   retain(options: { accounts: string[] }): Promise<void>;
   clear(options: { account?: string }): Promise<void>;
@@ -124,12 +126,11 @@ export function watchNativeReminders() {
   void import('./reminderAlarms')
     .then(({ watchReminderAlarms }) => {
       if (!active) return;
-      let alarms: ReminderAlarm[] | null = null;
       const unsent = () => getPendingWriteIds().length > 0;
       let wasUnsent = unsent();
-      const tell = () => {
+      const watcher = watchReminderAlarms(({ alarms, complete, changed }) => {
         const token = getAuthToken();
-        if (!current() || !token || alarms === null) return;
+        if (!current() || !token) return;
         wasUnsent = unsent();
         void plugin
           .sync({
@@ -142,18 +143,18 @@ export function watchNativeReminders() {
             // list, and the phone neither asks it before ringing nor takes its refresh.
             unsent: wasUnsent,
             alarms,
+            complete,
+            changed,
           })
           .catch(failed);
-      };
-      const stopAlarms = watchReminderAlarms((next) => {
-        alarms = next;
-        tell();
       });
+      // A change made here is in the rows before it waits to be sent, so the phone hears of
+      // both at once: it must not ring, unasked, what the change took away.
       const stopFollowing = subscribeToSyncStatus(() => {
-        if (unsent() !== wasUnsent) tell();
+        if (unsent() !== wasUnsent) watcher.refresh();
       });
       stop = () => {
-        stopAlarms();
+        watcher.stop();
         stopFollowing();
       };
     })

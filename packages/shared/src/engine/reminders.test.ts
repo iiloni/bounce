@@ -295,6 +295,23 @@ describe('a due snooze', () => {
       );
     }
   });
+
+  it('does not ring once the next occurrence has taken over', () => {
+    const rent = tracker(monthly([1], { startsOn: '2026-10-01' }));
+    const unpaid = context(rent, taps(rent, '2026-10-01', '2026-11-01'));
+    const lateNight = '2026-12-31T23:55:00Z';
+    const beforeMidnight = due({
+      snoozedUntil: at('2026-12-31T23:59:00Z'),
+      snoozedFor: '2026-12-01',
+    });
+    expect(next(beforeMidnight, unpaid, lateNight)).toBe('2026-12-31T23:59:00.000Z for 2026-12-01');
+    // Into January, whose occurrence takes over from December's at midnight.
+    const pastMidnight = { ...beforeMidnight, snoozedUntil: at('2027-01-01T00:05:00Z') };
+    expect(next(pastMidnight, unpaid, lateNight)).toBe('2027-01-01T09:00:00.000Z for 2027-01-01');
+    expect(upcomingRings(pastMidnight, unpaid, at(lateNight), null, 1).map(({ at }) => at)).toEqual(
+      [at('2027-01-01T09:00:00Z')],
+    );
+  });
 });
 
 describe('a one-off reminder', () => {

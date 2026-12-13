@@ -53,7 +53,7 @@ vi.mock('./collections', async () => {
 });
 const { completionsCollection, homesCollection, remindersCollection, trackersCollection } =
   await import('./collections');
-const { RESET_HOLD_MS, reminderAlarms, watchReminderAlarms } = await import('./reminderAlarms');
+const { reminderAlarms, watchReminderAlarms } = await import('./reminderAlarms');
 
 const home: Home = {
   id: '00000000-0000-7000-8000-00000000a000',
@@ -131,54 +131,99 @@ describe('the alarms a phone sets', () => {
 describe('telling the phone', () => {
   const told = vi.fn();
   beforeEach(() => told.mockReset());
+  const last = () => told.mock.lastCall?.[0];
 
   it('waits for the device’s rows, then says once things settle', async () => {
     mocks.shown = false;
     homesCollection.insert(home);
     trackersCollection.insert(weekly);
     remindersCollection.insert(dayBefore);
-    const stop = watchReminderAlarms(told);
-    await vi.advanceTimersByTimeAsync(RESET_HOLD_MS * 2);
+    const { stop } = watchReminderAlarms(told);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(told).not.toHaveBeenCalled();
     mocks.shown = true;
     for (const listener of mocks.shownListeners) listener();
     await vi.advanceTimersByTimeAsync(300);
     expect(told).toHaveBeenCalledOnce();
-    expect(told.mock.lastCall?.[0]).toHaveLength(1);
+    // The rows as the device kept them vouch for nothing yet.
+    expect(last()).toMatchObject({ complete: true, changed: [] });
+    expect(last().alarms).toHaveLength(1);
     stop();
   });
 
-  it('holds an emptied list for a moment, as a reconnect empties it before its rows return', async () => {
+  it('says a reminder taken away at once, as gone', async () => {
     homesCollection.insert(home);
     trackersCollection.insert(weekly);
     remindersCollection.insert(dayBefore);
-    const stop = watchReminderAlarms(told);
+    const { stop } = watchReminderAlarms(told);
     await vi.advanceTimersByTimeAsync(300);
-    expect(told).toHaveBeenCalledOnce();
-
     remindersCollection.delete(dayBefore.id);
-    await vi.advanceTimersByTimeAsync(RESET_HOLD_MS / 2);
-    remindersCollection.insert(dayBefore);
-    await vi.advanceTimersByTimeAsync(RESET_HOLD_MS * 2);
+    await vi.advanceTimersByTimeAsync(300);
     expect(told).toHaveBeenCalledTimes(2);
-    expect(told.mock.lastCall?.[0]).toHaveLength(1);
-
-    remindersCollection.delete(dayBefore.id);
-    await vi.advanceTimersByTimeAsync(RESET_HOLD_MS - 500);
-    expect(told).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(told).toHaveBeenCalledTimes(3);
-    expect(told.mock.lastCall?.[0]).toEqual([]);
+    expect(last()).toMatchObject({ alarms: [], changed: [dayBefore.id] });
     stop();
   });
 
-  it('holds an empty list at first too, since the phone may hold alarms from before', async () => {
+  it('vouches for what changed while it watched, and says whether the rows caught up', async () => {
     homesCollection.insert(home);
-    const stop = watchReminderAlarms(told);
-    await vi.advanceTimersByTimeAsync(RESET_HOLD_MS - 500);
-    expect(told).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(told.mock.calls).toEqual([[[]]]);
+    trackersCollection.insert(weekly);
+    const other = relativeTracker('Change the filter', 30);
+    trackersCollection.insert(other);
+    const filter = dueReminder(other.id, { daysBefore: 0, time: '09:00' });
+    remindersCollection.insert(dayBefore);
+    remindersCollection.insert(filter);
+    const caughtUp = vi.spyOn(completionsCollection, 'isReady').mockReturnValue(false);
+    const { stop } = watchReminderAlarms(told);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last()).toMatchObject({ complete: false, changed: [] });
+
+    // A completion of the tracker changes its reminders, and only those.
+    completionsCollection.insert(done);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last()).toMatchObject({ complete: false, changed: [dayBefore.id] });
+    caughtUp.mockReturnValue(true);
+    trackersCollection.update(other.id, (draft) => {
+      draft.name = 'Change the water filter';
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last().complete).toBe(true);
+    expect(new Set(last().changed)).toEqual(new Set([dayBefore.id, filter.id]));
+    caughtUp.mockRestore();
+    stop();
+  });
+
+  it('vouches for every reminder once the home changes', async () => {
+    homesCollection.insert(home);
+    trackersCollection.insert(weekly);
+    remindersCollection.insert(dayBefore);
+    const { stop } = watchReminderAlarms(told);
+    await vi.advanceTimersByTimeAsync(300);
+    homesCollection.update(home.id, (draft) => {
+      draft.timeZone = 'Europe/Berlin';
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last().changed).toEqual([dayBefore.id]);
+    stop();
+  });
+
+  it('counts nothing as changed before the device’s rows show', async () => {
+    mocks.shown = false;
+    homesCollection.insert(home);
+    trackersCollection.insert(weekly);
+    const { stop } = watchReminderAlarms(told);
+    remindersCollection.insert(dayBefore);
+    mocks.shown = true;
+    for (const listener of mocks.shownListeners) listener();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last()).toMatchObject({ changed: [] });
+    stop();
+  });
+
+  it('says them at once when asked, as for a change made here', () => {
+    homesCollection.insert(home);
+    const { refresh, stop } = watchReminderAlarms(told);
+    refresh();
+    expect(told).toHaveBeenCalledOnce();
     stop();
   });
 
@@ -186,7 +231,7 @@ describe('telling the phone', () => {
     homesCollection.insert(home);
     trackersCollection.insert(weekly);
     remindersCollection.insert(dayBefore);
-    const stop = watchReminderAlarms(told);
+    const { stop } = watchReminderAlarms(told);
     await vi.advanceTimersByTimeAsync(300);
     await vi.waitFor(() => expect(mocks.resumed.size).toBe(1));
     for (const listener of mocks.resumed) listener();
@@ -194,7 +239,7 @@ describe('telling the phone', () => {
     expect(told).toHaveBeenCalledTimes(2);
     stop();
     remindersCollection.delete(dayBefore.id);
-    await vi.advanceTimersByTimeAsync(RESET_HOLD_MS * 2);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(told).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => expect(mocks.resumed.size).toBe(0));
     expect(mocks.shownListeners.size).toBe(0);

@@ -165,7 +165,8 @@ drives in place of Web Push and `lib/localData.ts` clears per account. `Reminder
 per account, in device-protected storage, and sets one exact alarm for the soonest; `ReminderReceiver`
 rings it after `ReminderCheck` asks `GET /api/reminders/:id/ring` whether it still stands, ringing
 whenever there is no answer, and `ReminderRefreshService` takes `GET /api/reminders/alarms` hourly. A
-list from the server lands only if the app gave the phone nothing newer. A tap opens the tracker as
+list from the server lands only if the app gave the phone nothing newer, and the page's own replaces
+the phone's only once its rows have caught up with the server. A tap opens the tracker as
 its account (`followNativeNotifications`). On Android, Settings › Notifications also opens Android's
 settings where notifications are blocked or alarms ring late.
 

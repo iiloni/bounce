@@ -103,11 +103,19 @@ and a stale server list never overwrites newer times set on the phone.
   the user's or on a deleted tracker answers that nothing stands, rather than 404.
 - Every answer short of "it no longer stands" rings: no network, a timeout, an error, an expired
   session. A reminder is never lost for want of an answer.
-- Each account's list on the phone has a revision that every list the app gives moves on. A list
-  from a check or the refresh lands only if the revision is still the one it was asked under, and
-  never while the app has changes waiting to be sent, during which the phone does not ask either.
+- Each account's list on the phone has a revision that every list moves on, from a random start
+  at each sign-in. A list from a check or the refresh lands only if the revision is still the one
+  it was asked under, and never while the app has changes waiting to be sent, during which the
+  phone does not ask either. An answer that comes too late to land rings, as no answer does, if the
+  reminder is still listed.
+- The app's list replaces the phone's only once its rows have caught up with the server since it
+  opened. Until then the phone takes from it only the reminders that changed while it was open,
+  so an app opened offline cannot take back what the refresh brought.
 - The phone remembers each ring it gave for a day, so an older list cannot ring it twice, and
-  drops a ring more than a day late, as the scheduler does.
+  drops a ring more than a day late, as the scheduler does. A ring that came due but was not
+  given yet survives a newer list without it, such as one worked out after the server rang it.
+- The check matches the ring the phone has, not the one the server rang: a phone whose alarm
+  came late, for a reminder moved and rung since, rings once rather than not at all.
 
 **Android notifications have Bounce and Snooze.** Bounce queues a completion natively with a
 UUIDv7 and the tap's instant and hands it to the web app when it next runs; the id keeps it

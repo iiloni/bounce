@@ -22,6 +22,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.LongSupplier;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -49,11 +50,14 @@ final class ReminderAlarms {
     private static final String PREFERENCES = "reminders";
     private static final String SESSIONS = "reminder-sessions";
     private static final String CHANNEL = "reminders";
-    /** Notifications are told apart by their reminder's id, as their tag. */
+    /** Notifications are told apart by their account and reminder, as their tag (`key`). */
     private static final int NOTIFICATION = 0;
     private static final String TEST = "test";
     private static final int REFRESH_JOB = 0xb0c28;
     private static final long REFRESH_MS = 60L * 60 * 1000;
+
+    /** What `checked` returns for a word it did not keep. No revision is ever this. */
+    static final long STALE = Long.MIN_VALUE;
 
     /** The clock, which tests set. */
     static volatile LongSupplier now = System::currentTimeMillis;
@@ -70,7 +74,7 @@ final class ReminderAlarms {
         final String title;
         final String body;
         final long at;
-        /** The account's alarms as they were when it came due; see `checked`. */
+        /** The account's list as it was when it came due; see `checked`. */
         final long revision;
         /** The account had changes the server had not taken yet. */
         final boolean unsent;
@@ -127,6 +131,40 @@ final class ReminderAlarms {
             // Only a non-finite number fails, and none is put.
             throw new IllegalStateException(error);
         }
+    }
+
+    /**
+     * A reminder as the phone tells it apart, for its notification and the rings it gave: two
+     * accounts' reminders never share one, whatever their ids.
+     */
+    static String key(String account, String reminderId) {
+        return account + "/" + reminderId;
+    }
+
+    /** An alarm as `reminderAlarmSchema` has it, so a garbled answer cannot stand in for one. */
+    static boolean valid(JSONObject alarm) {
+        if (!(alarm.opt(REMINDER) instanceof String) || alarm.optString(REMINDER).isEmpty()) return false;
+        if (!(alarm.opt(TRACKER) instanceof String) || !(alarm.opt("title") instanceof String)) return false;
+        if (!(alarm.opt("rings") instanceof JSONArray)) return false;
+        JSONArray rings = alarm.optJSONArray("rings");
+        for (int index = 0; index < rings.length(); index++) {
+            JSONObject ring = rings.optJSONObject(index);
+            if (ring == null || !(ring.opt("body") instanceof String)) return false;
+            Object at = ring.opt("at");
+            if (!(at instanceof Number) || ((Number) at).doubleValue() != ((Number) at).longValue()) return false;
+        }
+        return true;
+    }
+
+    /** A list of alarms, every one of them valid, or null. */
+    static JSONArray validList(Object list) {
+        if (!(list instanceof JSONArray)) return null;
+        JSONArray alarms = (JSONArray) list;
+        for (int index = 0; index < alarms.length(); index++) {
+            JSONObject alarm = alarms.optJSONObject(index);
+            if (alarm == null || !valid(alarm)) return null;
+        }
+        return alarms;
     }
 
     static boolean enabled(Context context) {
@@ -192,29 +230,97 @@ final class ReminderAlarms {
     }
 
     /** Every reminder in the list keeps its alarm, so one left out was removed: its notification goes. */
-    private static void withdrawLeft(Context context, JSONObject before, JSONArray alarms) {
+    private static void withdrawLeft(Context context, String account, JSONObject before, JSONArray alarms) {
         Set<String> kept = new HashSet<>();
         for (int index = 0; index < alarms.length(); index++) {
             JSONObject alarm = alarms.optJSONObject(index);
             if (alarm != null) kept.add(alarm.optString(REMINDER));
         }
         for (String id : reminderIds(before)) {
-            if (!kept.contains(id)) dismiss(context, id);
+            if (!kept.contains(id)) dismiss(context, account, id);
         }
     }
 
-    private static void replace(Context context, JSONObject accounts, String account, JSONObject entry, JSONArray alarms) {
-        withdrawLeft(context, entry, alarms);
-        put(entry, "alarms", alarms);
-        // Whatever was asked of the server before this list cannot replace it.
-        put(entry, "revision", entry.optLong("revision") + 1);
-        put(accounts, account, entry);
-        saveAccounts(context, accounts);
+    private static JSONObject find(JSONArray alarms, String reminderId) {
+        for (int index = 0; alarms != null && index < alarms.length(); index++) {
+            JSONObject alarm = alarms.optJSONObject(index);
+            if (alarm != null && reminderId.equals(alarm.optString(REMINDER))) return alarm;
+        }
+        return null;
     }
 
-    /** One account's alarms as the web app worked them out, replacing what the phone had. */
+    /**
+     * The new list, with each ring of the old one that has come due but was not handed out yet, for
+     * the reminders it still lists. An alarm Doze holds back must not lose its ring to a list worked
+     * out after the server rang it elsewhere, which moves the reminder on past it. The check before
+     * ringing still asks about it.
+     */
+    private static JSONArray withDue(Context context, String account, JSONArray before, JSONArray after) {
+        JSONObject rung = object(preferences(context), "rung");
+        long now = ReminderAlarms.now.getAsLong();
+        long late = now - ReminderTimes.LATE_MS;
+        JSONArray kept = new JSONArray();
+        for (int index = 0; index < after.length(); index++) {
+            JSONObject alarm = after.optJSONObject(index);
+            if (alarm == null) continue;
+            String id = alarm.optString(REMINDER);
+            JSONObject old = find(before, id);
+            long last = rung.optLong(key(account, id), Long.MIN_VALUE);
+            long came = old == null ? -1 : ReminderTimes.due(rings(old), Math.max(last, late), now);
+            long[] times = rings(alarm);
+            boolean listed = false;
+            for (long time : times) listed |= time == came;
+            if (came >= 0 && !listed) {
+                try {
+                    alarm = new JSONObject(alarm.toString());
+                    alarm.getJSONArray("rings").put(new JSONObject().put("at", came).put("body", body(old, came)));
+                } catch (JSONException unreadable) {
+                    // A list that was valid when kept stays so.
+                }
+            }
+            kept.put(alarm);
+        }
+        return kept;
+    }
+
+    /** A revision no list of this account had before, also across signing out and in again. */
+    private static long nextRevision(JSONObject entry) {
+        if (!entry.has("revision")) return ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE / 2);
+        return entry.optLong("revision") + 1;
+    }
+
+    /** Puts the account's new list in place and sets the alarm for it, returning its revision. */
+    private static long replace(Context context, JSONObject accounts, String account, JSONObject entry, JSONArray alarms) {
+        JSONArray before = entry.optJSONArray("alarms");
+        alarms = withDue(context, account, before, alarms);
+        withdrawLeft(context, account, entry, alarms);
+        put(entry, "alarms", alarms);
+        // Whatever was asked of the server before this list cannot replace it.
+        long revision = nextRevision(entry);
+        put(entry, "revision", revision);
+        put(accounts, account, entry);
+        saveAccounts(context, accounts);
+        // Set at once, so a list kept by a job that is then stopped still rings.
+        arm(context, accounts);
+        return revision;
+    }
+
+    /**
+     * One account's alarms as the web app worked them out. `complete` says its rows have caught up
+     * with the server since it opened, and the list replaces the phone's. Until then they may be
+     * older than the phone's, which the hourly refresh may have brought since: only the reminders
+     * `changed` while the app was open, by a change made there or one that reached it, are taken
+     * from the list, and one of them missing from it is gone.
+     */
     static synchronized void sync(
-            Context context, String account, String label, boolean unsent, JSONObject session, JSONArray alarms) {
+            Context context,
+            String account,
+            String label,
+            boolean unsent,
+            JSONObject session,
+            JSONArray alarms,
+            boolean complete,
+            Set<String> changed) {
         JSONObject accounts = accounts(context);
         JSONObject entry = accounts.optJSONObject(account);
         if (entry == null) entry = new JSONObject();
@@ -222,7 +328,20 @@ final class ReminderAlarms {
         // Changes waiting on the phone are ones the server cannot tell of, so until they are
         // sent its word must not replace the phone's.
         put(entry, "unsent", unsent);
-        replace(context, accounts, account, entry, alarms);
+        JSONArray list = alarms;
+        JSONArray before = entry.optJSONArray("alarms");
+        if (!complete && before != null) {
+            list = new JSONArray();
+            for (int index = 0; index < before.length(); index++) {
+                JSONObject kept = before.optJSONObject(index);
+                if (kept != null && !changed.contains(kept.optString(REMINDER))) list.put(kept);
+            }
+            for (int index = 0; index < alarms.length(); index++) {
+                JSONObject given = alarms.optJSONObject(index);
+                if (given != null && changed.contains(given.optString(REMINDER))) list.put(given);
+            }
+        }
+        replace(context, accounts, account, entry, list);
         saveSession(context, account, session);
     }
 
@@ -254,14 +373,16 @@ final class ReminderAlarms {
 
     /**
      * What the server said of one reminder as it came due, kept on the same terms as `refreshed`.
-     * A null alarm is a reminder that is gone, or whose tracker was deleted.
+     * A null alarm is a reminder that is gone, or whose tracker was deleted. Returns the account's
+     * revision with it kept, which the checks of its other rings due with it go on from, or
+     * `STALE`.
      */
-    static synchronized boolean checked(
+    static synchronized long checked(
             Context context, String account, long revision, String reminderId, JSONObject alarm) {
         JSONObject accounts = accounts(context);
         JSONObject entry = accounts.optJSONObject(account);
-        if (entry == null || entry.optLong("revision") != revision || entry.optBoolean("unsent")) return false;
-        if (alarm != null && !reminderId.equals(alarm.optString(REMINDER))) return false;
+        if (entry == null || entry.optLong("revision") != revision || entry.optBoolean("unsent")) return STALE;
+        if (alarm != null && !reminderId.equals(alarm.optString(REMINDER))) return STALE;
         JSONArray before = entry.optJSONArray("alarms");
         JSONArray after = new JSONArray();
         for (int index = 0; before != null && index < before.length(); index++) {
@@ -269,8 +390,7 @@ final class ReminderAlarms {
             if (other != null && !reminderId.equals(other.optString(REMINDER))) after.put(other);
         }
         if (alarm != null) after.put(alarm);
-        replace(context, accounts, account, entry, after);
-        return true;
+        return replace(context, accounts, account, entry, after);
     }
 
     /** The server turned the token down: the session has ended. Its alarms ring on until the app says otherwise. */
@@ -316,13 +436,23 @@ final class ReminderAlarms {
     }
 
     private static void forget(Context context, JSONObject accounts, Set<String> leaving) {
+        SharedPreferences preferences = preferences(context);
+        JSONObject rung = object(preferences, "rung");
         for (String account : leaving) {
-            for (String id : reminderIds(accounts.optJSONObject(account))) dismiss(context, id);
+            for (String id : reminderIds(accounts.optJSONObject(account))) dismiss(context, account, id);
             dismissAccount(context, account);
             accounts.remove(account);
             saveSession(context, account, null);
+            List<String> given = new ArrayList<>();
+            for (Iterator<String> keys = rung.keys(); keys.hasNext(); ) {
+                String key = keys.next();
+                if (key.startsWith(key(account, ""))) given.add(key);
+            }
+            for (String key : given) rung.remove(key);
         }
+        preferences.edit().putString("rung", rung.toString()).commit();
         saveAccounts(context, accounts);
+        arm(context, accounts);
     }
 
     private static long[] rings(JSONObject alarm) {
@@ -351,21 +481,16 @@ final class ReminderAlarms {
     }
 
     /**
-     * Sets the alarm for the soonest ring of every reminder, and returns the rings that have come
-     * due, each claimed: a ring is handed out once, whatever happens to it then. Run whenever
-     * anything changes: the reminders, the clock, the zone, a restart, an alarm going off.
+     * Hands out the rings that have come due, each claimed: a ring is handed out once, whatever
+     * happens to it then. Then sets the alarm for the soonest still to come. Run whenever anything
+     * changes: the reminders, the clock, the zone, a restart, an alarm going off.
      */
     static synchronized List<Due> schedule(Context context) {
-        AlarmManager manager = context.getSystemService(AlarmManager.class);
         List<Due> due = new ArrayList<>();
         JSONObject accounts = accounts(context);
-        boolean active = enabled(context) && accounts.length() > 0;
-        refreshInBackground(context, active);
-        long soonest = -1;
-        if (active) {
+        if (enabled(context) && accounts.length() > 0) {
             SharedPreferences preferences = preferences(context);
             JSONObject rung = object(preferences, "rung");
-            JSONObject kept = new JSONObject();
             long now = ReminderAlarms.now.getAsLong();
             long late = now - ReminderTimes.LATE_MS;
             boolean several = accounts.length() > 1;
@@ -376,28 +501,56 @@ final class ReminderAlarms {
                 for (int index = 0; alarms != null && index < alarms.length(); index++) {
                     JSONObject alarm = alarms.optJSONObject(index);
                     if (alarm == null || alarm.optString(REMINDER).isEmpty()) continue;
-                    String id = alarm.optString(REMINDER);
-                    long last = rung.optLong(id, Long.MIN_VALUE);
-                    long[] times = rings(alarm);
-                    long came = ReminderTimes.due(times, Math.max(last, late), now);
-                    if (came >= 0) {
-                        String label = several ? entry.optString("label") : "";
-                        due.add(new Due(account, label, alarm, came, entry.optLong("revision"), entry.optBoolean("unsent")));
-                        last = came;
-                    }
-                    long next = ReminderTimes.next(times, Math.max(last, now));
-                    if (next >= 0 && (soonest < 0 || next < soonest)) soonest = next;
-                    if (last > late) put(kept, id, last);
+                    String key = key(account, alarm.optString(REMINDER));
+                    long came = ReminderTimes.due(rings(alarm), Math.max(rung.optLong(key, Long.MIN_VALUE), late), now);
+                    if (came < 0) continue;
+                    String label = several ? entry.optString("label") : "";
+                    due.add(new Due(account, label, alarm, came, entry.optLong("revision"), entry.optBoolean("unsent")));
+                    put(rung, key, came);
                 }
             }
             // A ring is remembered for the day it could ring late in, also once its reminder has
             // left the list: an older copy, from the app opening offline, may bring it back.
-            for (Iterator<String> ids = rung.keys(); ids.hasNext(); ) {
-                String id = ids.next();
-                long at = rung.optLong(id);
-                if (!kept.has(id) && at > late) put(kept, id, at);
+            JSONObject kept = new JSONObject();
+            for (Iterator<String> keys = rung.keys(); keys.hasNext(); ) {
+                String key = keys.next();
+                long at = rung.optLong(key);
+                if (at > late) put(kept, key, at);
             }
             preferences.edit().putString("rung", kept.toString()).commit();
+        }
+        arm(context, accounts);
+        return due;
+    }
+
+    /**
+     * Sets the alarm for the soonest ring of every account: at once for one that has come due and
+     * was not handed out yet, which `schedule` then does.
+     */
+    private static void arm(Context context, JSONObject accounts) {
+        AlarmManager manager = context.getSystemService(AlarmManager.class);
+        boolean active = enabled(context) && accounts.length() > 0;
+        refreshInBackground(context, active);
+        long soonest = -1;
+        if (active) {
+            JSONObject rung = object(preferences(context), "rung");
+            long now = ReminderAlarms.now.getAsLong();
+            long late = now - ReminderTimes.LATE_MS;
+            for (Iterator<String> owners = accounts.keys(); owners.hasNext(); ) {
+                String account = owners.next();
+                JSONObject entry = accounts.optJSONObject(account);
+                JSONArray alarms = entry == null ? null : entry.optJSONArray("alarms");
+                for (int index = 0; alarms != null && index < alarms.length(); index++) {
+                    JSONObject alarm = alarms.optJSONObject(index);
+                    if (alarm == null || alarm.optString(REMINDER).isEmpty()) continue;
+                    long last = rung.optLong(key(account, alarm.optString(REMINDER)), Long.MIN_VALUE);
+                    long[] times = rings(alarm);
+                    long next = ReminderTimes.due(times, Math.max(last, late), now) >= 0
+                            ? now
+                            : ReminderTimes.next(times, Math.max(last, now));
+                    if (next >= 0 && (soonest < 0 || next < soonest)) soonest = next;
+                }
+            }
         }
         if (soonest < 0) {
             PendingIntent timer = timer(context, PendingIntent.FLAG_NO_CREATE);
@@ -410,7 +563,6 @@ final class ReminderAlarms {
         } else {
             manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, soonest, timer(context, PendingIntent.FLAG_UPDATE_CURRENT));
         }
-        return due;
     }
 
     /**
@@ -442,6 +594,17 @@ final class ReminderAlarms {
         NotificationChannel channel = new NotificationChannel(CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH);
         channel.setDescription("Reminders set on trackers");
         context.getSystemService(NotificationManager.class).createNotificationChannel(channel);
+    }
+
+    /** Whether the user turned the Reminders channel off, though the app may notify. */
+    static boolean channelBlocked(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false;
+        NotificationChannel channel = context.getSystemService(NotificationManager.class).getNotificationChannel(CHANNEL);
+        return channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE;
+    }
+
+    static String channelId() {
+        return CHANNEL;
     }
 
     private static NotificationCompat.Builder notification(Context context, String title, String body) {
@@ -480,12 +643,25 @@ final class ReminderAlarms {
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    /**
+     * Shows a ring that is still the phone's to give, once it has been asked about: notifications
+     * are on, its account is still signed in here, and its reminder is still in the account's
+     * list. Returns whether it showed.
+     */
+    static synchronized boolean deliver(Context context, Due due) {
+        if (!enabled(context)) return false;
+        JSONObject entry = accounts(context).optJSONObject(due.account);
+        if (entry == null || !reminderIds(entry).contains(due.reminderId)) return false;
+        post(context, due);
+        return true;
+    }
+
     /** Shows a ring. A later one of the same reminder replaces it. */
-    static void post(Context context, Due due) {
+    private static void post(Context context, Due due) {
         Bundle whose = new Bundle();
         whose.putString(ACCOUNT, due.account);
         whose.putString(REMINDER, due.reminderId);
-        notify(context, due.reminderId, notification(context, due.title, due.body)
+        notify(context, key(due.account, due.reminderId), notification(context, due.title, due.body)
                 .setSubText(due.label.isEmpty() ? null : due.label)
                 .setWhen(due.at)
                 .setShowWhen(true)
@@ -497,8 +673,8 @@ final class ReminderAlarms {
         notify(context, TEST, notification(context, "Bounce notifications are on", "Reminders will show up here."));
     }
 
-    static void dismiss(Context context, String reminderId) {
-        NotificationManagerCompat.from(context).cancel(reminderId, NOTIFICATION);
+    private static void dismiss(Context context, String account, String reminderId) {
+        NotificationManagerCompat.from(context).cancel(key(account, reminderId), NOTIFICATION);
     }
 
     /** Also what the lists no longer name, such as a ring of a reminder removed while it showed. */

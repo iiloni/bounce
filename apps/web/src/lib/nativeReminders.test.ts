@@ -1,5 +1,6 @@
 import type { ReminderAlarm } from '@bounce/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PhoneAlarms } from './reminderAlarms';
 
 const TRACKER = '00000000-0000-7000-8000-0000000000a1';
 const ada = { user: { id: 'ada', name: 'Ada', email: 'ada@example.com' }, token: 'a' };
@@ -11,7 +12,9 @@ const mocks = vi.hoisted(() => ({
   accounts: [] as (typeof ada)[],
   pending: [] as string[],
   syncListeners: new Set<() => void>(),
-  alarmListener: null as ((alarms: ReminderAlarm[]) => void) | null,
+  alarmListener: null as ((alarms: PhoneAlarms) => void) | null,
+  latest: null as PhoneAlarms | null,
+  refresh: vi.fn(),
   openListeners: new Set<(event: unknown) => void>(),
   loadPage: vi.fn(),
   plugin: {
@@ -49,10 +52,19 @@ vi.mock('./syncStatus', () => ({
   },
 }));
 vi.mock('./reminderAlarms', () => ({
-  watchReminderAlarms: (listener: (alarms: ReminderAlarm[]) => void) => {
-    mocks.alarmListener = listener;
-    return () => {
-      mocks.alarmListener = null;
+  watchReminderAlarms: (listener: (alarms: PhoneAlarms) => void) => {
+    mocks.alarmListener = (alarms) => {
+      mocks.latest = alarms;
+      listener(alarms);
+    };
+    mocks.refresh.mockImplementation(() => {
+      if (mocks.latest) listener(mocks.latest);
+    });
+    return {
+      refresh: mocks.refresh,
+      stop: () => {
+        mocks.alarmListener = null;
+      },
     };
   },
 }));
@@ -67,6 +79,7 @@ beforeEach(async () => {
   mocks.syncListeners.clear();
   mocks.openListeners.clear();
   mocks.alarmListener = null;
+  mocks.latest = null;
   vi.resetModules();
   native = await import('./nativeReminders');
 });
@@ -77,6 +90,7 @@ const alarm: ReminderAlarm = {
   title: 'Water the plants',
   rings: [{ at: Date.parse('2026-12-06T09:00:00.000Z'), body: 'Due tomorrow' }],
 };
+const caughtUp: PhoneAlarms = { alarms: [alarm], complete: true, changed: [] };
 
 /** The watcher, once it has loaded what works the alarms out. */
 async function watching() {
@@ -90,7 +104,7 @@ describe('handing the phone this account’s alarms', () => {
     const stop = await watching();
     expect(mocks.plugin.retain).toHaveBeenCalledWith({ accounts: ['ada', 'bob'] });
     expect(mocks.plugin.sync).not.toHaveBeenCalled();
-    mocks.alarmListener?.([alarm]);
+    mocks.alarmListener?.(caughtUp);
     expect(mocks.plugin.sync).toHaveBeenCalledWith({
       account: 'ada',
       label: 'Ada',
@@ -99,6 +113,8 @@ describe('handing the phone this account’s alarms', () => {
       protocol: '2',
       unsent: false,
       alarms: [alarm],
+      complete: true,
+      changed: [],
     });
     stop();
     expect(mocks.alarmListener).toBeNull();
@@ -107,11 +123,14 @@ describe('handing the phone this account’s alarms', () => {
 
   it('says when changes made here wait to be sent, and when they went', async () => {
     const stop = await watching();
-    mocks.alarmListener?.([alarm]);
+    mocks.alarmListener?.(caughtUp);
     for (const listener of mocks.syncListeners) listener();
     expect(mocks.plugin.sync).toHaveBeenCalledTimes(1);
+    expect(mocks.refresh).not.toHaveBeenCalled();
     mocks.pending = ['write-1'];
     for (const listener of mocks.syncListeners) listener();
+    // With the alarms worked out again, which already have the change.
+    expect(mocks.refresh).toHaveBeenCalledOnce();
     expect(mocks.plugin.sync).toHaveBeenLastCalledWith(expect.objectContaining({ unsent: true }));
     for (const listener of mocks.syncListeners) listener();
     expect(mocks.plugin.sync).toHaveBeenCalledTimes(2);
@@ -125,7 +144,7 @@ describe('handing the phone this account’s alarms', () => {
     const stop = await watching();
     await native.nativeReminders.clear('ada');
     expect(mocks.plugin.clear).toHaveBeenCalledWith({ account: 'ada' });
-    mocks.alarmListener?.([alarm]);
+    mocks.alarmListener?.(caughtUp);
     expect(mocks.plugin.sync).not.toHaveBeenCalled();
     stop();
   });
@@ -133,7 +152,7 @@ describe('handing the phone this account’s alarms', () => {
   it('keeps giving them when another account signs out, and clears all with the last', async () => {
     const stop = await watching();
     await native.nativeReminders.clear('bob');
-    mocks.alarmListener?.([alarm]);
+    mocks.alarmListener?.(caughtUp);
     expect(mocks.plugin.sync).toHaveBeenCalledOnce();
     await native.nativeReminders.clear(undefined);
     expect(mocks.plugin.clear).toHaveBeenLastCalledWith({});

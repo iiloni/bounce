@@ -85,6 +85,11 @@ still stands.
   sent (`lib/nativeReminders.ts`). `ReminderAlarms` keeps them per account and sets one alarm, with
   `setExactAndAllowWhileIdle`, for the soonest ring of every account signed in on the phone. An
   account's list reaches the phone while it is in use; the others' come from the refresh.
+- **Caught up.** The page's list replaces the phone's once its rows have caught up with the server
+  since it opened (every collection `isReady()`). Before then, as when it opens offline, its rows
+  may be older than what the refresh brought, so the phone takes only the reminders the page saw
+  change while open, by a change made there or one that reached it, and drops those of them it no
+  longer lists.
 - **The check.** `ReminderReceiver` takes the alarm with `goAsync`, and `ReminderCheck` asks
   `GET /api/reminders/<id>/ring?at=<ms>`, with four seconds for all the rings due. A ring the server
   says no longer stands (done, removed, moved later, or its tracker deleted) stays silent, and the
@@ -94,9 +99,13 @@ still stands.
 - **Refresh.** `ReminderRefreshService`, an hourly job kept across restarts, takes each account's
   list from `GET /api/reminders/alarms`, for changes made on other devices.
 - **Newer wins.** A list from the refresh or a check lands only if the app gave the phone nothing
-  since it was asked for (a revision per account), and never while the app has changes waiting to
-  be sent. The phone remembers each ring it gave for a day, so an older list cannot ring it again,
-  and drops a ring more than a day late.
+  since it was asked for (a revision per account, which starts anew at random for each sign-in),
+  and never while the app has changes waiting to be sent. The answers about rings due together
+  each land. An answer that came too late to land rings, if the reminder is still listed. The phone
+  remembers each ring it gave for a day, so an older list cannot ring it again, and drops a ring
+  more than a day late. A ring that came due but was not given yet, as when Doze holds the alarm
+  back, survives a new list that no longer has it, as one worked out after the server rang it: the
+  check still asks about it.
 - **Restarts, updates and clocks.** The receiver sets the alarm again on `LOCKED_BOOT_COMPLETED`,
   `BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, a change of time or zone, and a change of the
   exact-alarm permission. Alarms, account names and tracker names are in device-protected storage,
@@ -104,12 +113,14 @@ still stands.
   go unchecked.
 - **Exact.** `USE_EXACT_ALARM` lets Android 13 and later ring at the minute from install. On
   Android 12 the user can take `SCHEDULE_EXACT_ALARM` away, and the phone then rings some minutes
-  late, which Settings › Notifications offers to put right.
-- **Notifications.** One per reminder, tagged with its id, on the Reminders channel, named after its
-  account when several are signed in. A tap opens the tracker's detail as that account, loading
-  `/?account=<id>&tracker=<id>` when another is showing. A reminder that leaves the list takes its
-  notification with it. An emptied list reaches the phone only after five seconds, as a reconnect
-  empties the rows a moment before they return.
+  late, which Settings › Notifications offers to put right. Taking it away also cancels the alarm
+  that was set, with no word to the app: the next refresh, or opening the app, sets it again, so a
+  ring due before then is missed.
+- **Notifications.** One per reminder, tagged with its account and id, on the Reminders channel,
+  named after its account when several are signed in. A tap opens the tracker's detail as that
+  account, loading `/?account=<id>&tracker=<id>` when another is showing. A reminder that leaves
+  the list takes its notification with it. Turning the Reminders channel off in Android's settings
+  reads as blocked, and Settings opens that channel's page.
 - **Accounts.** Signing an account out, or its session ending, takes its alarms, token and
   notifications. The last account to sign out also turns notifications off, for whoever signs in
   next. At launch the phone forgets any account no longer signed in.
@@ -148,15 +159,18 @@ alarms differ. Use a bundled build (`--static`), so the page is not what rings. 
 
 1. In Settings > Notifications, turn notifications on (Android 13 and later asks) and send a test.
    It shows with Bounce's icon in its color.
-2. Set a one-off reminder two minutes ahead, then `adb shell am force-stop org.iloni.bounce.dev`. It
-   rings at its minute, and a tap opens the tracker's detail.
+2. Set a one-off reminder two minutes ahead, then swipe the app away from Recents. It rings at its
+   minute, and a tap opens the tracker's detail. Not `am force-stop`: from Android 15 that cancels
+   the app's alarms until it is opened again. Do force-stop it once, open it, and see
+   `dumpsys alarm` list the alarm again.
 3. Set another, then Bounce the tracker in a browser. The phone stays silent, and logcat says it
    no longer stands.
 4. Turn on airplane mode and set one: it rings at its minute, unchecked.
 5. Doze: set one five minutes ahead, turn the screen off and run
    `adb shell dumpsys battery unplug` then `adb shell dumpsys deviceidle force-idle`. It rings at its
    minute. Again with the chore done in a browser: logcat says whether Doze let the check through.
-   Undo with `adb shell dumpsys deviceidle unforce` and `adb shell dumpsys battery reset`.
+   Undo with `adb shell dumpsys deviceidle unforce` and `adb shell dumpsys battery reset`. Space
+   the reminders of one try well apart: Doze limits how often an app's alarms go off.
 6. Set one five minutes ahead and restart the phone without unlocking it: it rings on the lock
    screen. Install the app again over itself (`./scripts/dev.sh android --static`), and the alarm
    is still set.
