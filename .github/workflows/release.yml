@@ -288,16 +288,7 @@ jobs:
           EOF
       # The artifacts were built from this run's commit; a tag moved since must not name them.
       - name: Require the tag at the built commit
-        run: |
-          read -r type sha < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.type + " " + .object.sha')
-          for _ in 1 2 3 4 5; do
-            [[ "$type" == tag ]] || break
-            read -r type sha < <(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq '.object.type + " " + .object.sha')
-          done
-          if [[ "$type" != commit || "$sha" != "$GITHUB_SHA" ]]; then
-            echo "::error::$RELEASE_TAG no longer points at the built commit $GITHUB_SHA. Choose a new version."
-            exit 1
-          fi
+        run: scripts/require-release-tag.sh
       - name: Create or resume draft release
         run: |
           if ! gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
@@ -317,6 +308,7 @@ jobs:
       - name: Advance channel image aliases
         if: steps.promotion.outputs.promote == 'true'
         run: |
+          scripts/require-release-tag.sh
           tags=(--tag "$IMAGE:$CHANNEL")
           if [[ "$CHANNEL" == stable ]]; then
             tags+=(--tag "$IMAGE:latest")
@@ -326,6 +318,7 @@ jobs:
         env:
           PROMOTE: ${{ steps.promotion.outputs.promote }}
         run: |
+          scripts/require-release-tag.sh
           latest=false
           if [[ "$CHANNEL" == stable && "$PROMOTE" == true ]]; then
             latest=true

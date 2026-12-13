@@ -489,10 +489,11 @@ test('Release publishes only while its tag still points at the commit it built',
     */git/tags/${annotated}) echo "commit $TAG_TARGET" ;;
     *) echo "unexpected: $*" >&2; return 1 ;;
   esac
-}`;
-  const step = stepBody('release.yml', 'Require the tag at the built commit', 'run');
+}
+export -f gh`;
+  const script = fileURLToPath(new URL('./require-release-tag.sh', import.meta.url));
   const run = (refAnswer: string, tagTarget = built) =>
-    spawnSync('bash', ['-e', '-c', `${gh}\n${step}`], {
+    spawnSync('bash', ['-e', '-c', `${gh}\n"$0"`, script], {
       env: {
         PATH: process.env.PATH,
         GITHUB_REPOSITORY: 'iiloni/bounce',
@@ -519,6 +520,15 @@ test('Release publishes only while its tag still points at the commit it built',
     assert.match(result.stdout, /no longer points at the built commit/);
   }
 
+  // Checked before the draft, and again right before each step that publishes.
+  assert.equal(
+    stepBody('release.yml', 'Advance channel image aliases', 'run').split('\n')[0],
+    'scripts/require-release-tag.sh',
+  );
+  assert.equal(
+    stepBody('release.yml', 'Publish completed release', 'run').split('\n')[0],
+    'scripts/require-release-tag.sh',
+  );
   const workflow = readFileSync(
     new URL('../.github/workflows/release.yml', import.meta.url),
     'utf8',
@@ -526,7 +536,6 @@ test('Release publishes only while its tag still points at the commit it built',
   assert.ok(
     workflow.indexOf('- name: Require the tag at the built commit') <
       workflow.indexOf('- name: Create or resume draft release'),
-    'the tag is checked before any release or alias is published',
   );
 });
 

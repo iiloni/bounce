@@ -94,7 +94,9 @@ needs the owner's specific approval for each, and collects nothing through chat.
    ([GitHub's guide](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)).
    Releases must stay public too: the Android updater downloads them anonymously.
 5. Recommended: a tag ruleset that protects `v*` tags from being moved or deleted, while letting
-   the release workflows create them.
+   the release workflows create them. Release checks that its tag still names the commit it built
+   before each step that publishes, but only the ruleset covers the moments in between, and the
+   exact image version, which is pushed as it is built.
 
 Nothing else is required. Opening or merging the change that added this does not release, push
 a tag, create a secret or change a setting.

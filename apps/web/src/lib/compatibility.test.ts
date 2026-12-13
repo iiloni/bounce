@@ -29,6 +29,9 @@ describe('client compatibility transport', () => {
     updateSyncStatus({ signedOut: false });
     noteSessionRefused({ Authorization: 'Bearer replaced' });
     expect(getSyncStatus().signedOut).toBe(false);
+    // Sent before this sign-in, without a session, and answered after it.
+    noteSessionRefused({});
+    expect(getSyncStatus().signedOut).toBe(false);
     noteSessionRefused({ Authorization: 'Bearer token' });
     expect(getSyncStatus().signedOut).toBe(true);
   });
