@@ -18,8 +18,8 @@ Reviews are advisory. The `ai review` label does not approve functionality or
 design, request Docker E2E, or authorize merging. `merge on pass` retains those
 meanings from [the CI guide](ci.md). A successful **Request cubic review** job does
 not mean cubic finished or found no issues. Check the PR for the request comment;
-the job can also succeed after skipping an unauthorized, stale, or duplicate
-request. Do not make this job or cubic's check required in branch protection while
+the job can also succeed after skipping a fork PR or an unauthorized, stale, or
+duplicate request. Do not make this job or cubic's check required in branch protection while
 evaluating the reviewer.
 
 ## GitHub App setup
@@ -93,8 +93,11 @@ gh pr comment <number> --body '@cubic-dev-ai incremental review'
 
 Apply the label through the GitHub UI, a normal `gh` login, or a GitHub App/PAT.
 Labels applied with an Actions `GITHUB_TOKEN` do not start another Actions
-workflow. The workflow itself uses its built-in token only to check the requester and PR and to
-post the review request; it does not check out or execute PR code, including code from forks.
+workflow. The workflow uses its built-in token only to check the requester and
+PR and to post the review request. It does not check out or execute PR code.
+It runs on `pull_request` because GitHub blocks `pull_request_target` on public
+repositories by default. A PR from a fork gets a read-only token, so the workflow
+skips it with a notice and a maintainer posts `@cubic-dev-ai review this PR` by hand.
 Retries of the same workflow run do not post duplicate requests. Removing the
 label does not cancel a request already posted; use cubic's **Cancel AI review**
 control to stop a running review.
@@ -138,10 +141,13 @@ existing process for returning to draft and obtaining renewed approval.
 
 ## Troubleshooting
 
-- **No workflow run:** confirm the workflow is on `main`, the PR targets `main`,
-  and the label was newly added using an account other than Actions' built-in
-  token. Remove and reapply it. Check the workflow notices for permission or
-  stale-PR skips.
+- **No workflow run.** Confirm the PR targets `main`, has no merge conflicts
+  (`pull_request` runs need GitHub's merge commit), and the label was newly added
+  using an account other than Actions' built-in token. Remove and reapply it.
+  Check the workflow notices for fork, permission or stale-PR skips.
+- **Startup failure.** If a run fails before any job starts, check the annotations
+  on the run page. If GitHub reports that it restricts `pull_request_target`,
+  the workflow still uses that trigger. The label workflow must use `pull_request`.
 - **The request posted but cubic is silent:** confirm the App has access to Bounce,
   draft reviews are allowed, and there are no YAML validation or quota warnings
   in cubic's settings. The AI reviews switch can stay off for manual requests.
