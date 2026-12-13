@@ -18,7 +18,9 @@ has a failing `validation` check after successful E2E, with a message that appro
 required. A PR with neither label also has a failing `validation` check; its ordinary
 `check` job still reports whether development checks passed. Skipped E2E jobs do not satisfy
 the gate. Main pushes and manual CI requests run the full suite, unless a run on the exact commit
-already passed (`scripts/wait-for-ci.ts`). There is no release workflow yet.
+already passed (`scripts/wait-for-ci.ts`). Release waits for a verified full pass at its exact
+tagged commit, requesting one on the tag if needed; see [releases](releases.md) for signing,
+publication permissions and the opt-in `RELEASES_ENABLED` variable.
 
 A change confined to documentation is the exception: it runs `check` and skips E2E and the
 Android build, on its PR and on the push to `main` that follows. See
@@ -222,8 +224,8 @@ establishing a Bounce baseline.
 ## Native Android build
 
 For code changes, `android build` syncs and compiles the dev, stable and preview debug APKs on one
-runner with JDK 21 and SDK 36, and runs each flavor's Robolectric tests. It caches Gradle, and uses
-no emulator, signing key or secret. `validation` requires it, and documentation changes skip it.
+runner with JDK 21 and SDK 36, and runs each flavor's Robolectric tests (`AppIconsTest`,
+`AppUpdatesTest`). It caches Gradle, and uses no emulator, signing key or secret. `validation` requires it, and documentation changes skip it.
 The E2E `android` project is still Chromium with a phone viewport. [android.md](android.md) says
 what to check on a device.
 

@@ -1,3 +1,4 @@
+import { releaseChannelSchema } from '@bounce/shared';
 import { z } from 'zod';
 import { isProxyRange } from './lib/clientIp';
 
@@ -55,8 +56,9 @@ const envSchema = z.object({
     .or(z.literal('').transform(() => undefined)),
   /** Directory containing the built web app. Served when set. */
   WEB_DIST_DIR: z.string().optional(),
-  /** The release this image was built from, which backups record. Unset in development. */
+  /** The release this image was built from, which backups and /api/updates report. Unset in development. */
   BOUNCE_VERSION: z.string().optional(),
+  BOUNCE_CHANNEL: releaseChannelSchema.default('dev'),
   /** Where server backups and their schedule live (docs/backups.md). */
   BOUNCE_BACKUPS_DIR: z.string().default('/data/backups'),
   /** Whether startup backs up the database before migrations or a new release touch it. */

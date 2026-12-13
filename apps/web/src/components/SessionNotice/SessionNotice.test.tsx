@@ -11,6 +11,13 @@ const mocks = vi.hoisted(() => ({
   prepareToLeavePage: vi.fn(),
   reloadForWebUpdate: vi.fn(),
   updates: { target: null, reloading: false, error: null as string | null },
+  navigate: vi.fn(),
+  pathname: '/',
+}));
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => mocks.navigate,
+  useRouterState: ({ select }: { select: (state: unknown) => unknown }) =>
+    select({ location: { pathname: mocks.pathname } }),
 }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
 vi.mock('@/lib/compatibility', () => ({ checkCompatibility: mocks.checkCompatibility }));
@@ -27,6 +34,7 @@ vi.mock('@/lib/webUpdates', () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.native = false;
+  mocks.pathname = '/';
   mocks.checkCompatibility.mockResolvedValue(undefined);
   mocks.prepareToLeavePage.mockResolvedValue(undefined);
   mocks.updates = { target: null, reloading: false, error: null };
@@ -75,12 +83,19 @@ it('says which side is out of date, before anything about the session', () => {
   expect(screen.getByRole('alert')).toHaveTextContent('Connect and try again.');
 });
 
-it('asks for a newer Android app, which no reload brings', async () => {
+it('asks for a newer Android app, which no reload brings, and opens Update for it', async () => {
   mocks.native = true;
   updateSyncStatus({ incompatibility: 'client-too-old' });
-  render(<SessionNotice />);
+  const { unmount } = render(<SessionNotice />);
   expect(screen.getByRole('alert')).toHaveTextContent('Install a newer version');
   expect(screen.queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Open Update' }));
+  expect(mocks.navigate).toHaveBeenCalledWith({ to: '/settings/update' });
+  unmount();
+
+  // On the Update page itself, the notice checks the server again instead.
+  mocks.pathname = '/settings/update';
+  render(<SessionNotice />);
   mocks.checkCompatibility.mockRejectedValueOnce(new TypeError('Failed to fetch'));
   const check = screen.getByRole('button', { name: 'Check again' });
   fireEvent.click(check);
@@ -88,4 +103,22 @@ it('asks for a newer Android app, which no reload brings', async () => {
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Could not reach'));
   expect(mocks.checkCompatibility).toHaveBeenCalledWith(true);
   expect(mocks.reloadForWebUpdate).not.toHaveBeenCalled();
+});
+
+it('has an outdated Android app sign in again first, since finding its update needs a session', async () => {
+  mocks.native = true;
+  updateSyncStatus({ signedOut: true, incompatibility: 'client-too-old' });
+  const { unmount } = render(<SessionNotice />);
+  expect(screen.getByRole('alert')).toHaveTextContent('older than the Bounce server');
+  expect(screen.getByRole('alert')).toHaveTextContent('your session has ended');
+  expect(screen.queryByRole('button', { name: 'Open Update' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }));
+  await waitFor(() => expect(mocks.endExpiredSession).toHaveBeenCalledOnce());
+  unmount();
+
+  // A server that is too old is updated elsewhere, so the session can wait.
+  updateSyncStatus({ incompatibility: 'server-too-old' });
+  render(<SessionNotice />);
+  expect(screen.getByRole('alert')).toHaveTextContent('Update the server');
+  expect(screen.queryByRole('button', { name: 'Sign in again' })).not.toBeInTheDocument();
 });

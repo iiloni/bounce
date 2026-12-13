@@ -15,9 +15,11 @@ import { AccountSwitcher } from '@/components/AccountSwitcher/AccountSwitcher';
 import { BrandLockup } from '@/components/BrandLockup/BrandLockup';
 import { Hint } from '@/components/Hint/Hint';
 import { SyncIndicator } from '@/components/SyncIndicator/SyncIndicator';
+import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
 import { springs } from '@/lib/motion';
 import { usePageSurface } from '@/lib/pageSurface';
 import { pageBounceY } from '@/lib/scrollBounce';
+import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { cn } from '@/lib/utils';
 
 /**
@@ -216,6 +218,7 @@ export function PageHeader({
  * Settings and the account. Flat on the page at rest, they gain glass with the title's pill.
  */
 function HeaderToolbar({ glass, actions }: { glass: boolean; actions?: ReactNode }) {
+  const updateReady = useUpdateReady();
   return (
     <div className="absolute top-1 right-3 flex h-[50px] items-center gap-1 rounded-[var(--dock-radius)] p-1">
       <motion.span
@@ -243,12 +246,14 @@ function HeaderToolbar({ glass, actions }: { glass: boolean; actions?: ReactNode
                 <Link
                   to="/settings/appearance"
                   aria-label="Settings"
+                  aria-description={updateReady ? UPDATE_READY_DESCRIPTION : undefined}
                   className={cn(
                     'relative flex size-11 items-center justify-center rounded-full outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
                     'aria-[current=page]:bg-foreground/[0.07]',
                   )}
                 >
                   <Settings className="size-5" aria-hidden />
+                  <UpdateDot className="absolute top-2 right-2" />
                 </Link>
               </Hint>
               <span className="relative">
