@@ -42,6 +42,7 @@ public class ReminderAlarmsTest {
     private static final String SHEETS = "019bd4c0-0000-7000-8000-000000000001";
     private static final String FILTER = "019bd4c0-0000-7000-8000-000000000002";
     private static final String TRACKER = "019bd4c0-0000-7000-8000-0000000000aa";
+    private static final String CAR = "019bd4c0-0000-7000-8000-0000000000bb";
     private static final long NOW = 1_800_000_000_000L;
     private static final long MINUTE = 60_000L;
     private static final long HOUR = 60 * MINUTE;
@@ -69,9 +70,13 @@ public class ReminderAlarmsTest {
     }
 
     private static JSONObject alarm(String id, long... at) throws Exception {
+        return alarmOn(TRACKER, id, at);
+    }
+
+    private static JSONObject alarmOn(String tracker, String id, long... at) throws Exception {
         JSONArray rings = new JSONArray();
         for (long ring : at) rings.put(new JSONObject().put("at", ring).put("body", "Due today"));
-        return new JSONObject().put("reminderId", id).put("trackerId", TRACKER).put("title", "Bed sheets").put("rings", rings);
+        return new JSONObject().put("reminderId", id).put("trackerId", tracker).put("title", "Bed sheets").put("rings", rings);
     }
 
     private static JSONObject session(String account) throws Exception {
@@ -81,14 +86,19 @@ public class ReminderAlarmsTest {
     private void sync(String account, boolean unsent, JSONObject... alarms) throws Exception {
         JSONArray list = new JSONArray();
         for (JSONObject alarm : alarms) list.put(alarm);
-        ReminderAlarms.sync(context, account, account.toUpperCase(), unsent, session(account), list, true, Set.of());
+        ReminderAlarms.sync(context, account, account.toUpperCase(), unsent, session(account), list, true, Set.of(), Set.of());
     }
 
     /** A list from an app whose rows have not caught up with the server, vouching for `changed`. */
     private void syncCached(String account, Set<String> changed, JSONObject... alarms) throws Exception {
+        syncCached(account, changed, Set.of(), alarms);
+    }
+
+    private void syncCached(String account, Set<String> changed, Set<String> deleted, JSONObject... alarms)
+            throws Exception {
         JSONArray list = new JSONArray();
         for (JSONObject alarm : alarms) list.put(alarm);
-        ReminderAlarms.sync(context, account, account.toUpperCase(), false, session(account), list, false, changed);
+        ReminderAlarms.sync(context, account, account.toUpperCase(), false, session(account), list, false, changed, deleted);
     }
 
     private void sync(String account, JSONObject... alarms) throws Exception {
@@ -236,6 +246,15 @@ public class ReminderAlarmsTest {
             return new JSONObject().put("stands", true).put("alarm", alarm(SHEETS, NOW + HOUR));
         });
         assertEquals(0, notifications.size());
+
+        // Nor for one signed in again since, with the same reminder.
+        sync(ADA, alarm(SHEETS, NOW - MINUTE, NOW + HOUR));
+        ReminderAlarms.update(context, (session, path, timeout) -> {
+            ReminderAlarms.clear(context, ADA);
+            sync(ADA, alarm(SHEETS, NOW + HOUR));
+            return new JSONObject().put("stands", true).put("alarm", alarm(SHEETS, NOW + HOUR));
+        });
+        assertEquals(0, notifications.size());
     }
 
     @Test
@@ -248,6 +267,56 @@ public class ReminderAlarmsTest {
         });
         assertNotNull(shown(SHEETS));
         assertEquals(NOW + HOUR, nextTimer());
+
+        // Or heard only after it answered.
+        context.getSystemService(NotificationManager.class).cancelAll();
+        sync(ADA, alarm(FILTER, NOW - MINUTE, NOW + HOUR));
+        ReminderAlarms.update(context, (session, path, timeout) -> {
+            sync(ADA, true, alarm(FILTER, NOW - MINUTE, NOW + HOUR));
+            sync(ADA, false, alarm(FILTER, NOW - MINUTE, NOW + HOUR));
+            return new JSONObject().put("stands", false).put("alarm", JSONObject.NULL);
+        });
+        assertNotNull(shown(FILTER));
+    }
+
+    @Test
+    public void aListThatChangesNothingOfTheReminderLeavesTheServersWordStanding() throws Exception {
+        sync(ADA, alarm(SHEETS, NOW - MINUTE, NOW + HOUR), alarm(FILTER, NOW + 2 * HOUR));
+        ReminderAlarms.update(context, (session, path, timeout) -> {
+            // The app, opened offline, hands over what it has, as it does on every return.
+            syncCached(ADA, Set.of(), alarm(SHEETS, NOW + HOUR));
+            return new JSONObject().put("stands", false).put("alarm", alarm(SHEETS, NOW + 3 * HOUR));
+        });
+        assertNull(shown(SHEETS));
+        assertEquals(NOW + 2 * HOUR, nextTimer());
+
+        // A newer list of the reminder is kept over the answer, which still stands.
+        sync(ADA, alarm(SHEETS, NOW - MINUTE / 2, NOW + HOUR));
+        ReminderAlarms.update(context, (session, path, timeout) -> {
+            sync(ADA, alarm(SHEETS, NOW + 30 * MINUTE));
+            return new JSONObject().put("stands", false).put("alarm", alarm(SHEETS, NOW + 3 * HOUR));
+        });
+        assertNull(shown(SHEETS));
+        assertEquals(NOW + 30 * MINUTE, nextTimer());
+    }
+
+    @Test
+    public void checksOfOneAccountAtOnceDoNotUndoEachOther() throws Exception {
+        sync(ADA, alarm(SHEETS, NOW - MINUTE, NOW + 2 * HOUR), alarm(FILTER, NOW + 1000, NOW + HOUR));
+        ReminderAlarms.update(context, (session, path, timeout) -> {
+            asked.add(path);
+            // The alarm for the next ring goes off while this one is asked about.
+            ReminderAlarms.now = () -> NOW + 2000;
+            ReminderAlarms.update(context, (other, otherPath, otherTimeout) -> {
+                asked.add(otherPath);
+                return new JSONObject().put("stands", false).put("alarm", alarm(FILTER, NOW + 3 * HOUR));
+            });
+            return new JSONObject().put("stands", false).put("alarm", alarm(SHEETS, NOW + 2 * HOUR));
+        });
+        assertEquals(2, asked.size());
+        assertNull(shown(SHEETS));
+        assertNull(shown(FILTER));
+        assertEquals(NOW + 2 * HOUR, nextTimer());
     }
 
     @Test
@@ -316,6 +385,19 @@ public class ReminderAlarmsTest {
     }
 
     @Test
+    public void anAppWhoseRowsHaveNotCaughtUpStillDropsTheTrackersDeletedThere() throws Exception {
+        syncCached(ADA, Set.of());
+        ReminderRefreshService.refresh(context, () -> true, (session, path, timeout) ->
+                new JSONObject().put("alarms", new JSONArray()
+                        .put(alarmOn(TRACKER, SHEETS, NOW + 10 * MINUTE))
+                        .put(alarmOn(CAR, FILTER, NOW + 20 * MINUTE))));
+        assertEquals(NOW + 10 * MINUTE, nextTimer());
+        // The tracker was deleted there: its reminders go, also one the app has no row of.
+        syncCached(ADA, Set.of(), Set.of(TRACKER));
+        assertEquals(NOW + 20 * MINUTE, nextTimer());
+    }
+
+    @Test
     public void aRefreshFromBeforeSigningInAgainIsNotKept() throws Exception {
         sync(ADA, alarm(SHEETS, NOW + 10 * MINUTE));
         ReminderRefreshService.refresh(context, () -> true, (session, path, timeout) -> {
@@ -339,6 +421,22 @@ public class ReminderAlarmsTest {
         asks.set(0);
         ReminderRefreshService.refresh(context, () -> asks.incrementAndGet() < 3, server);
         assertEquals(NOW + 10 * MINUTE, nextTimer());
+    }
+
+    @Test
+    public void takesOnlyAlarmsAsTheAppAndTheServerMakeThem() throws Exception {
+        assertNotNull(ReminderAlarms.validList(new JSONArray().put(alarm(SHEETS, NOW, NOW + HOUR))));
+        long[] many = new long[17];
+        for (int index = 0; index < many.length; index++) many[index] = NOW + index * HOUR;
+        JSONObject[] garbled = {
+            alarm("../alarms?", NOW),
+            alarmOn("", SHEETS, NOW),
+            alarm(SHEETS, many),
+            alarm(SHEETS).put("rings", new JSONArray().put(new JSONObject().put("at", 1.5).put("body", ""))),
+            alarm(SHEETS).put("rings", new JSONArray().put(new JSONObject().put("at", 1e17).put("body", ""))),
+            alarm(SHEETS).put("title", JSONObject.NULL),
+        };
+        for (JSONObject alarm : garbled) assertNull(alarm.toString(), ReminderAlarms.validList(new JSONArray().put(alarm)));
     }
 
     @Test
@@ -492,6 +590,13 @@ public class ReminderAlarmsTest {
         assertEquals(-1, nextTimer());
         assertEquals(0, context.getSystemService(JobScheduler.class).getAllPendingJobs().size());
         assertTrue(ReminderAlarms.chosen(context));
+
+        // Turned on again, they ring what comes next, not what came due meanwhile.
+        ReminderAlarms.setEnabled(context, true);
+        ReminderAlarms.update(context, offline);
+        assertEquals(0, notifications.size());
+        assertTrue(asked.isEmpty());
+        assertEquals(NOW + HOUR, nextTimer());
     }
 
     @Test

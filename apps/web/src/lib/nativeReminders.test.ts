@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   accounts: [] as (typeof ada)[],
   pending: [] as string[],
   syncListeners: new Set<() => void>(),
-  alarmListener: null as ((alarms: PhoneAlarms) => void) | null,
+  alarmListener: null as ((alarms: PhoneAlarms) => Promise<boolean>) | null,
   latest: null as PhoneAlarms | null,
   refresh: vi.fn(),
   openListeners: new Set<(event: unknown) => void>(),
@@ -52,13 +52,13 @@ vi.mock('./syncStatus', () => ({
   },
 }));
 vi.mock('./reminderAlarms', () => ({
-  watchReminderAlarms: (listener: (alarms: PhoneAlarms) => void) => {
+  watchReminderAlarms: (listener: (alarms: PhoneAlarms) => Promise<boolean>) => {
     mocks.alarmListener = (alarms) => {
       mocks.latest = alarms;
-      listener(alarms);
+      return listener(alarms);
     };
     mocks.refresh.mockImplementation(() => {
-      if (mocks.latest) listener(mocks.latest);
+      if (mocks.latest) void listener(mocks.latest);
     });
     return {
       refresh: mocks.refresh,
@@ -90,7 +90,7 @@ const alarm: ReminderAlarm = {
   title: 'Water the plants',
   rings: [{ at: Date.parse('2026-12-06T09:00:00.000Z'), body: 'Due tomorrow' }],
 };
-const caughtUp: PhoneAlarms = { alarms: [alarm], complete: true, changed: [] };
+const caughtUp: PhoneAlarms = { alarms: [alarm], complete: true, changed: [], deleted: [] };
 
 /** The watcher, once it has loaded what works the alarms out. */
 async function watching() {
@@ -104,7 +104,8 @@ describe('handing the phone this account’s alarms', () => {
     const stop = await watching();
     expect(mocks.plugin.retain).toHaveBeenCalledWith({ accounts: ['ada', 'bob'] });
     expect(mocks.plugin.sync).not.toHaveBeenCalled();
-    mocks.alarmListener?.(caughtUp);
+    // Whether the phone took them, so what changed is told again until it does.
+    await expect(mocks.alarmListener?.(caughtUp)).resolves.toBe(true);
     expect(mocks.plugin.sync).toHaveBeenCalledWith({
       account: 'ada',
       label: 'Ada',
@@ -115,7 +116,13 @@ describe('handing the phone this account’s alarms', () => {
       alarms: [alarm],
       complete: true,
       changed: [],
+      deleted: [],
     });
+    mocks.plugin.sync.mockRejectedValueOnce(new Error('The reminders could not be read.'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(mocks.alarmListener?.(caughtUp)).resolves.toBe(false);
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
     stop();
     expect(mocks.alarmListener).toBeNull();
     expect(mocks.syncListeners.size).toBe(0);
@@ -134,6 +141,13 @@ describe('handing the phone this account’s alarms', () => {
     expect(mocks.plugin.sync).toHaveBeenLastCalledWith(expect.objectContaining({ unsent: true }));
     for (const listener of mocks.syncListeners) listener();
     expect(mocks.plugin.sync).toHaveBeenCalledTimes(2);
+    // Another change, among those still to send, is told at once too.
+    mocks.pending = ['write-1', 'write-2'];
+    for (const listener of mocks.syncListeners) listener();
+    expect(mocks.plugin.sync).toHaveBeenCalledTimes(3);
+    mocks.pending = ['write-2'];
+    for (const listener of mocks.syncListeners) listener();
+    expect(mocks.plugin.sync).toHaveBeenCalledTimes(3);
     mocks.pending = [];
     for (const listener of mocks.syncListeners) listener();
     expect(mocks.plugin.sync).toHaveBeenLastCalledWith(expect.objectContaining({ unsent: false }));
@@ -144,7 +158,7 @@ describe('handing the phone this account’s alarms', () => {
     const stop = await watching();
     await native.nativeReminders.clear('ada');
     expect(mocks.plugin.clear).toHaveBeenCalledWith({ account: 'ada' });
-    mocks.alarmListener?.(caughtUp);
+    await expect(mocks.alarmListener?.(caughtUp)).resolves.toBe(false);
     expect(mocks.plugin.sync).not.toHaveBeenCalled();
     stop();
   });

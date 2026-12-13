@@ -514,6 +514,20 @@ describe('a ring a phone is about to give', () => {
     expect(stands(spent, ring, '2026-11-15T09:30:03Z', doneSince)).toBe(false);
     const onceSpent = once({ firedAt: at('2026-11-20T18:00:01Z') });
     expect(stands(onceSpent, '2026-11-20T18:00:00Z', '2026-11-20T18:00:02Z')).toBe(true);
+    // A one-off moved on since it rang was put off: the ring was for the time it had.
+    const movedSince = once({
+      localAt: '2026-11-20T21:00',
+      setAt: at('2026-11-20T18:05:00Z'),
+      firedAt: at('2026-11-20T18:00:01Z'),
+    });
+    expect(stands(movedSince, '2026-11-20T18:00:00Z', '2026-11-20T18:10:00Z')).toBe(false);
+    // Set before it rang, for 17:58 and then snoozed to 18:00, which the scheduler spent.
+    const setBefore = once({
+      localAt: '2026-11-20T17:58',
+      setAt: at('2026-11-20T17:55:00Z'),
+      firedAt: at('2026-11-20T18:00:01Z'),
+    });
+    expect(stands(setBefore, '2026-11-20T18:00:00Z', '2026-11-20T18:10:00Z')).toBe(true);
     // A ring the scheduler gave before this one says nothing of it.
     const earlier = due({ firedAt: at('2026-11-15T09:00:01Z') });
     expect(stands(earlier, ring, '2026-11-15T09:30:03Z')).toBe(false);

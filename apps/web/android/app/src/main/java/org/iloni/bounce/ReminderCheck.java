@@ -4,9 +4,7 @@ import android.content.Context;
 import android.os.SystemClock;
 import android.util.Log;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -36,13 +34,11 @@ final class ReminderCheck {
 
     static void ring(Context context, List<ReminderAlarms.Due> due, ReminderServer.Request request) {
         long deadline = SystemClock.elapsedRealtime() + budgetMs;
-        // Per account, the revision its rings came due under and the one the answers kept left it at.
-        Map<String, long[]> kept = new HashMap<>();
         List<ReminderAlarms.Due> asking = due;
         for (int round = 0; round < ROUNDS && !asking.isEmpty(); round++) {
             boolean moved = false;
             for (ReminderAlarms.Due ring : asking) {
-                Answer answer = ask(context, ring, request, deadline, kept);
+                Answer answer = ask(context, ring, request, deadline);
                 moved |= answer.moved;
                 if (answer.rings) ReminderAlarms.deliver(context, ring);
             }
@@ -66,8 +62,7 @@ final class ReminderCheck {
 
     private static final Answer UNKNOWN = new Answer(true, false);
 
-    private static Answer ask(
-            Context context, ReminderAlarms.Due ring, ReminderServer.Request request, long deadline, Map<String, long[]> kept) {
+    private static Answer ask(Context context, ReminderAlarms.Due ring, ReminderServer.Request request, long deadline) {
         // The phone's own changes are newer than anything the server could say.
         if (ring.unsent) return unchecked("changes wait to be sent");
         JSONObject session = ReminderAlarms.session(context, ring.account);
@@ -79,13 +74,9 @@ final class ReminderCheck {
             JSONObject answer = within(request, session, path, left);
             boolean stands = stands(answer);
             JSONObject alarm = alarm(answer, ring.reminderId, stands);
-            // The answers about the account's other rings due with this one changed only those.
-            long[] chain = kept.get(ring.account);
-            long revision = chain != null && chain[0] == ring.revision ? chain[1] : ring.revision;
-            long after = ReminderAlarms.checked(context, ring.account, revision, ring.reminderId, alarm);
-            // The app handed over a list meanwhile, which may say otherwise: the ring is the phone's.
-            if (after == ReminderAlarms.STALE) return unchecked("the phone's list changed meanwhile");
-            kept.put(ring.account, new long[] {ring.revision, after});
+            // Changes made on the phone meanwhile, which the answer may be from before: the ring
+            // is the phone's.
+            if (!ReminderAlarms.checked(context, ring, alarm)) return unchecked("changes made on the phone meanwhile");
             Log.i(TAG, stands ? "Checked: it stands" : "Checked: it no longer stands");
             return new Answer(stands, true);
         } catch (ReminderServer.Expired expired) {

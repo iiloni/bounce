@@ -88,8 +88,9 @@ still stands.
 - **Caught up.** The page's list replaces the phone's once its rows have caught up with the server
   since it opened (every collection `isReady()`). Before then, as when it opens offline, its rows
   may be older than what the refresh brought, so the phone takes only the reminders the page saw
-  change while open, by a change made there or one that reached it, and drops those of them it no
-  longer lists.
+  change since it last handed a list over, by a change made there or one that reached it, and
+  drops those of them it no longer lists. It also drops every reminder of a tracker deleted since,
+  including one the page has no row of. The page hands over each change made there at once.
 - **The check.** `ReminderReceiver` takes the alarm with `goAsync`, and `ReminderCheck` asks
   `GET /api/reminders/<id>/ring?at=<ms>`, with four seconds for all the rings due. A ring the server
   says no longer stands (done, removed, moved later, or its tracker deleted) stays silent, and the
@@ -98,14 +99,18 @@ still stands.
   restart. Logcat's `BounceReminders` says which.
 - **Refresh.** `ReminderRefreshService`, an hourly job kept across restarts, takes each account's
   list from `GET /api/reminders/alarms`, for changes made on other devices.
-- **Newer wins.** A list from the refresh or a check lands only if the app gave the phone nothing
-  since it was asked for (a revision per account, which starts anew at random for each sign-in),
-  and never while the app has changes waiting to be sent. The answers about rings due together
-  each land. An answer that came too late to land rings, if the reminder is still listed. The phone
-  remembers each ring it gave for a day, so an older list cannot ring it again, and drops a ring
-  more than a day late. A ring that came due but was not given yet, as when Doze holds the alarm
-  back, survives a new list that no longer has it, as one worked out after the server rang it: the
-  check still asks about it.
+- **Newer wins.** A list from the refresh lands only if the app gave the phone nothing since it was
+  asked for (a revision per account, which starts anew at random for each sign-in), and never while
+  the app has changes waiting to be sent. A check's answer stands unless the phone made changes it
+  may not know of since the ring came due: changes still waiting, or sent meanwhile. It also fails
+  if the account signed out and in again. Then the ring rings, if the reminder is still listed.
+  Otherwise the answer replaces the reminder's alarm, unless a newer one of it reached the phone
+  meanwhile. Answers about other reminders, and lists that leave this one as it was, change
+  nothing of it. The phone remembers each ring it gave for a day, so an older list cannot ring it
+  again, and drops a ring more than a day late. A ring that came due but was not given yet, as
+  when Doze holds the alarm back, survives a new list that no longer has it, as one worked out
+  after the server rang it: the check still asks about it. So a chore done on the phone in those
+  minutes can still ring once.
 - **Restarts, updates and clocks.** The receiver sets the alarm again on `LOCKED_BOOT_COMPLETED`,
   `BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, a change of time or zone, and a change of the
   exact-alarm permission. Alarms, account names and tracker names are in device-protected storage,
@@ -127,7 +132,7 @@ still stands.
 - **Settings.** Settings › Notifications turns them on and off for every account on the phone, asks
   for `POST_NOTIFICATIONS` on Android 13 and later, opens Android's settings where they are
   blocked, and sends a test. Setting a first reminder turns them on unless they were turned off
-  before.
+  before. Turned on, they ring what comes next, not what came due while they were off.
 
 Bounce and Snooze buttons on the notification are still to come. `ReminderAlarms.post` builds the
 notification, and `ReminderReceiver` can take their intents.

@@ -42,6 +42,7 @@ const plugin = registerPlugin<{
     alarms: ReminderAlarm[];
     complete: boolean;
     changed: string[];
+    deleted: string[];
   }): Promise<void>;
   retain(options: { accounts: string[] }): Promise<void>;
   clear(options: { account?: string }): Promise<void>;
@@ -128,12 +129,13 @@ export function watchNativeReminders() {
       if (!active) return;
       const unsent = () => getPendingWriteIds().length > 0;
       let wasUnsent = unsent();
-      const watcher = watchReminderAlarms(({ alarms, complete, changed }) => {
+      let pending = new Set(getPendingWriteIds());
+      const watcher = watchReminderAlarms(async ({ alarms, complete, changed, deleted }) => {
         const token = getAuthToken();
-        if (!current() || !token) return;
+        if (!current() || !token) return false;
         wasUnsent = unsent();
-        void plugin
-          .sync({
+        try {
+          await plugin.sync({
             account: user.id,
             label: user.name || user.email,
             server: getServerUrl(),
@@ -145,13 +147,22 @@ export function watchNativeReminders() {
             alarms,
             complete,
             changed,
-          })
-          .catch(failed);
+            deleted,
+          });
+          return true;
+        } catch (error) {
+          failed(error);
+          return false;
+        }
       });
       // A change made here is in the rows before it waits to be sent, so the phone hears of
-      // both at once: it must not ring, unasked, what the change took away.
+      // both at once, also among others still to send: it must not ring, unasked, what the change
+      // took away. So does the last of them sent, after which the server's word counts again.
       const stopFollowing = subscribeToSyncStatus(() => {
-        if (unsent() !== wasUnsent) watcher.refresh();
+        const ids = getPendingWriteIds();
+        const made = ids.some((id) => !pending.has(id));
+        pending = new Set(ids);
+        if (made || unsent() !== wasUnsent) watcher.refresh();
       });
       stop = () => {
         watcher.stop();

@@ -270,7 +270,7 @@ export function upcomingRings(
 /**
  * Whether a ring a phone is about to give at `at` still stands: the reminder, as it is now, rings
  * then. The scheduler may have reached that ring first and spent its snooze; a ring it gave at or
- * after `at` stood then, and stands until the tracker is done.
+ * after `at` stood then, and stands until the tracker is done, or a one-off is set again.
  */
 export function ringStands(
   reminder: EngineReminder,
@@ -283,7 +283,10 @@ export function ringStands(
   if (ringAfter(reminder, context, new Date(time - 1), now)?.at.getTime() === time) return true;
   const { firedAt } = reminder;
   if (firedAt === null || firedAt.getTime() < time) return false;
-  if (reminder.kind === 'once' && isCancelled(reminder, context.completions)) return false;
+  if (reminder.kind === 'once') {
+    // Set again since it rang: that ring was for the time it had then.
+    if (firedAt < reminder.setAt || isCancelled(reminder, context.completions)) return false;
+  }
   return !context.completions.some(({ createdAt }) => createdAt.getTime() >= time);
 }
 

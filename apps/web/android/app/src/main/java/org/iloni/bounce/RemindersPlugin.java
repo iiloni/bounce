@@ -124,9 +124,8 @@ public class RemindersPlugin extends Plugin {
                 call.reject("The reminders could not be read.");
                 return;
             }
-            JSArray named = call.getArray("changed", new JSArray());
-            Set<String> changed = new HashSet<>();
-            for (int index = 0; index < named.length(); index++) changed.add(named.optString(index));
+            Set<String> changed = strings(call.getArray("changed", new JSArray()));
+            Set<String> deleted = strings(call.getArray("deleted", new JSArray()));
             JSONObject session = new JSONObject()
                     .put("server", call.getString("server", ""))
                     .put("token", call.getString("token", ""))
@@ -134,13 +133,19 @@ public class RemindersPlugin extends Plugin {
             ReminderAlarms.sync(getContext(), account, call.getString("label", ""),
                     Boolean.TRUE.equals(call.getBoolean("unsent", false)), session, alarms,
                     // An app from before it said so replaces the list, as it did.
-                    !Boolean.FALSE.equals(call.getBoolean("complete", true)), changed);
+                    !Boolean.FALSE.equals(call.getBoolean("complete", true)), changed, deleted);
         } catch (JSONException unreadable) {
             call.reject("The reminders could not be read.");
             return;
         }
         update();
         call.resolve();
+    }
+
+    private static Set<String> strings(JSArray given) {
+        Set<String> strings = new HashSet<>();
+        for (int index = 0; index < given.length(); index++) strings.add(given.optString(index));
+        return strings;
     }
 
     /** The accounts signed in on the phone. Any other it keeps was signed out without saying. */
@@ -151,9 +156,7 @@ public class RemindersPlugin extends Plugin {
             call.reject("No accounts were given.");
             return;
         }
-        Set<String> accounts = new HashSet<>();
-        for (int index = 0; index < given.length(); index++) accounts.add(given.optString(index));
-        ReminderAlarms.retain(getContext(), accounts);
+        ReminderAlarms.retain(getContext(), strings(given));
         update();
         call.resolve();
     }

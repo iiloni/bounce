@@ -129,9 +129,13 @@ describe('the alarms a phone sets', () => {
 });
 
 describe('telling the phone', () => {
-  const told = vi.fn();
-  beforeEach(() => told.mockReset());
-  const last = () => told.mock.lastCall?.[0];
+  const told = vi.fn<(alarms: unknown) => Promise<boolean>>();
+  beforeEach(() => {
+    told.mockReset();
+    told.mockResolvedValue(true);
+  });
+  // biome-ignore lint/suspicious/noExplicitAny: what the phone was told, as the tests read it.
+  const last = (): any => told.mock.lastCall?.[0];
 
   it('waits for the device’s rows, then says once things settle', async () => {
     mocks.shown = false;
@@ -181,14 +185,61 @@ describe('telling the phone', () => {
     completionsCollection.insert(done);
     await vi.advanceTimersByTimeAsync(300);
     expect(last()).toMatchObject({ complete: false, changed: [dayBefore.id] });
+    // Once the phone has those, only what changed since.
     caughtUp.mockReturnValue(true);
     trackersCollection.update(other.id, (draft) => {
       draft.name = 'Change the water filter';
     });
     await vi.advanceTimersByTimeAsync(300);
-    expect(last().complete).toBe(true);
-    expect(new Set(last().changed)).toEqual(new Set([dayBefore.id, filter.id]));
+    expect(last()).toMatchObject({ complete: true, changed: [filter.id], deleted: [] });
     caughtUp.mockRestore();
+    stop();
+  });
+
+  it('tells again what the phone did not take', async () => {
+    homesCollection.insert(home);
+    trackersCollection.insert(weekly);
+    remindersCollection.insert(dayBefore);
+    const { stop } = watchReminderAlarms(told);
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(mocks.resumed.size).toBe(1));
+    told.mockResolvedValueOnce(false);
+    remindersCollection.update(dayBefore.id, (draft) => {
+      if (draft.kind === 'due') draft.time = '10:00';
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last().changed).toEqual([dayBefore.id]);
+    for (const listener of mocks.resumed) listener();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last().changed).toEqual([dayBefore.id]);
+    for (const listener of mocks.resumed) listener();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last().changed).toEqual([]);
+    stop();
+  });
+
+  it('says which trackers were deleted, until one is restored', async () => {
+    homesCollection.insert(home);
+    trackersCollection.insert(weekly);
+    remindersCollection.insert(dayBefore);
+    const { stop } = watchReminderAlarms(told);
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(mocks.resumed.size).toBe(1));
+    trackersCollection.update(weekly.id, (draft) => {
+      draft.deletedAt = '2026-12-03T00:00:00.000Z';
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last()).toMatchObject({ alarms: [], changed: [dayBefore.id], deleted: [weekly.id] });
+    told.mockResolvedValueOnce(false);
+    trackersCollection.update(weekly.id, (draft) => {
+      draft.deletedAt = null;
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last()).toMatchObject({ changed: [dayBefore.id], deleted: [] });
+    // Not taken, and told again as restored.
+    for (const listener of mocks.resumed) listener();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last()).toMatchObject({ changed: [dayBefore.id], deleted: [] });
     stop();
   });
 
