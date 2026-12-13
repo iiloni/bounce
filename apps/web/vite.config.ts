@@ -31,6 +31,13 @@ const manifest = {
   ],
 } satisfies Partial<ManifestOptions>;
 
+/**
+ * The largest file the service worker precaches. The notes editor's lazy chunk, about 1 MB, is
+ * the largest, and must be precached for notes to be edited offline. Workbox would leave out a
+ * larger file with only a warning, so `precache-limit` fails the build instead.
+ */
+const PRECACHE_LIMIT = 2 * 1024 * 1024;
+
 // The app icon switcher (lib/appIcon.ts) points the page at one of these.
 function iconManifest(icon: 'stable' | 'preview' | 'dev') {
   return {
@@ -66,6 +73,20 @@ export default defineConfig(({ command }) => ({
       },
     },
     {
+      name: 'precache-limit',
+      apply: 'build',
+      generateBundle(_, bundle) {
+        for (const [fileName, output] of Object.entries(bundle)) {
+          const size = Buffer.byteLength(output.type === 'chunk' ? output.code : output.source);
+          if (/\.(js|css)$/.test(fileName) && size > PRECACHE_LIMIT) {
+            this.error(
+              `${fileName} is ${size} bytes, over the ${PRECACHE_LIMIT} the app precaches.`,
+            );
+          }
+        }
+      },
+    },
+    {
       name: 'channel-icons',
       transformIndexHtml(html) {
         return html
@@ -89,6 +110,7 @@ export default defineConfig(({ command }) => ({
       manifest: iconManifest(channel),
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,wasm,webmanifest}'],
+        maximumFileSizeToCacheInBytes: PRECACHE_LIMIT,
       },
     }),
   ],

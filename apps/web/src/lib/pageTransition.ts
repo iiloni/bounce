@@ -20,14 +20,19 @@ const PAGE_ORDER: Record<string, number> = {
   '/settings/account': 3.1,
   '/settings/update': 3.15,
   '/settings/home': 3.2,
+  '/settings/tags': 3.25,
   '/settings/admin/users': 3.3,
+  '/settings/admin/backups': 3.4,
 };
 
 const inSettings = (pathname: string) => pathname.startsWith('/settings/');
 
+/** The new tracker form opens from the main pages and comes before Settings. */
+const TRACKER_FORM = /^\/trackers\/new$/;
+
 function orderOf(pathname: string) {
   const path = pathname.length > 1 ? pathname.replace(/\/$/, '') : pathname;
-  return PAGE_ORDER[path];
+  return TRACKER_FORM.test(path) ? 2.5 : PAGE_ORDER[path];
 }
 
 function matches(query: string) {

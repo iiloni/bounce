@@ -8,12 +8,12 @@ import { onAccountNumberChange, pageAccountGone, routerRewrite } from './lib/aut
 import { finishSignOuts } from './lib/localData';
 import { loadPage } from './lib/pageLoad';
 import { pageTransition } from './lib/pageTransition';
+import { keepScrollAcrossTrackers } from './lib/trackerView';
 import { initializeWebUpdates } from './lib/webUpdates';
 import { routeTree } from './routeTree.gen';
 import './styles.css';
 
 document.documentElement.dataset.platform = Capacitor.getPlatform();
-
 const router = createRouter({
   routeTree,
   // A page of one of several accounts is at `/u/<number>/…` (Throw's ADR 0016); routes never say
@@ -25,6 +25,9 @@ const router = createRouter({
     ? { types: ({ fromLocation, toLocation }) => pageTransition(fromLocation, toLocation) }
     : false,
 });
+
+// Opening and closing a tracker leaves the page below where it was.
+keepScrollAcrossTrackers(router);
 
 // A rewrite the router has not seen makes it parse the address again and its links rebuild
 // theirs, now with the account's new number.

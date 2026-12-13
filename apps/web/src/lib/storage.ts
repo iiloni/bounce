@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { z } from 'zod';
 
 const listeners = new Set<() => void>();
@@ -66,15 +66,17 @@ export function usePersistentState<T extends z.ZodType>(
 ): [z.infer<T>, (value: z.infer<T>) => void] {
   const raw = useSyncExternalStore(subscribe, () => preferenceSnapshot(key));
 
-  let value: z.infer<T> = fallback;
-  if (raw !== null) {
+  // Parsed once per stored value, so it keeps its identity between renders.
+  const value = useMemo((): z.infer<T> => {
+    if (raw === null) return fallback;
     try {
       const parsed = schema.safeParse(JSON.parse(raw));
-      if (parsed.success) value = parsed.data;
+      if (parsed.success) return parsed.data;
     } catch {
       // Unparseable values fall back to the default.
     }
-  }
+    return fallback;
+  }, [raw, schema, fallback]);
 
   const setValue = useCallback((next: z.infer<T>) => writePreference(key, next), [key]);
 

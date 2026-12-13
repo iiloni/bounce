@@ -1,17 +1,26 @@
-import { ListChecks } from 'lucide-react';
-import { EmptyState } from '@/components/EmptyState/EmptyState';
+import { motion } from 'motion/react';
+import { useRef } from 'react';
 import { Page } from '@/components/Page/Page';
-import { useLaunchScreenReady } from '@/lib/launchScreen';
+import { TrackerCatalog } from '@/components/TrackerCatalog/TrackerCatalog';
+import { openTrackerDetail } from '@/components/TrackerDetail/TrackerDetail';
+import { useFilterPanelShift } from '@/lib/filterPanel';
 
-/** The catalog of every tracker, for management. A calm placeholder until it is built. */
+/** The catalog of every tracker, for management: grouped, filtered and searched. */
 export default function TrackersPage() {
-  // Nothing here waits for rows.
-  useLaunchScreenReady(true);
+  const page = useRef<HTMLDivElement>(null);
+  // Its content gives way to the search and filter panel beside the dock where the gutter is
+  // narrow: laid out beside it at once, and drawn along with the panel as it comes and goes.
+  const { shift, x } = useFilterPanelShift(page);
   return (
-    <Page title="Trackers">
-      <EmptyState icon={ListChecks} title="The catalog is on its way">
-        Every tracker, grouped and filtered, will be listed here. Pulse shows them for now.
-      </EmptyState>
-    </Page>
+    <motion.div ref={page} className="w-full" style={{ paddingLeft: shift, x }}>
+      <TrackerCatalog
+        onSelectTracker={openTrackerDetail}
+        frame={(content, selection) => (
+          <Page title="Trackers" gallery selection={selection}>
+            {content}
+          </Page>
+        )}
+      />
+    </motion.div>
   );
 }

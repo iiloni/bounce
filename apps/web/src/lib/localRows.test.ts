@@ -31,20 +31,20 @@ it('is ready once each collection has published its rows, even when it has none'
   const { trackLocalRows, useLocalRowsReady } = await load('android');
   let finish = () => {};
   const homes = collection('homes');
-  const categories = collection(
-    'categories',
+  const tags = collection(
+    'tags',
     new Promise<void>((resolve) => {
       finish = resolve;
     }),
   );
   const trackedHomes = trackLocalRows(homes);
-  const trackedCategories = trackLocalRows(categories);
+  const trackedTags = trackLocalRows(tags);
   expect(trackedHomes.sync.rowUpdateMode).toBe('full');
-  const { result } = renderHook(() => useLocalRowsReady('homes', 'categories'));
+  const { result } = renderHook(() => useLocalRowsReady('homes', 'tags'));
   expect(result.current).toBe(false);
   act(() => homes.start(trackedHomes));
   expect(result.current).toBe(false);
-  act(() => categories.start(trackedCategories));
+  act(() => tags.start(trackedTags));
   expect(result.current).toBe(false);
   await act(async () => finish());
   expect(result.current).toBe(true);

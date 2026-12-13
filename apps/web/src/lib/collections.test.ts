@@ -1,5 +1,7 @@
-import type { TxidResponse } from '@bounce/shared';
+import { TAG_COLOR_CONFLICT, type TxidResponse } from '@bounce/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { migrateTagWrites } from './tagMigration';
 
 const mocks = vi.hoisted(() => ({
   user: { id: 'user-1', name: 'Ada', email: 'ada@example.com' } as { id: string } | null,
@@ -52,15 +54,12 @@ vi.mock('./api', async (original) => ({
   ...(await original<typeof import('./api')>()),
   api: {
     updateHome: (body: object) => mocks.send('update home', body),
-    createCategory: (body: { name: string }) => mocks.send(`create ${body.name}`, body),
-    updateCategory: (id: string, body: object) => mocks.send(`update ${id}`, body),
-    deleteCategory: (id: string) => mocks.send(`delete ${id}`),
+    createTag: (body: { name: string }) => mocks.send(`create ${body.name}`, body),
+    updateTag: (id: string, body: object) => mocks.send(`update ${id}`, body),
+    deleteTag: (id: string) => mocks.send(`delete ${id}`),
     createTracker: (body: { name: string }) => mocks.send(`create ${body.name}`, body),
     updateTracker: (...args: string[]) => mocks.send('update tracker', ...args),
     removeTracker: (...args: string[]) => mocks.send('remove tracker', ...args),
-    createTag: (body: { name: string }) => mocks.send(`create ${body.name}`, body),
-    updateTag: (...args: string[]) => mocks.send('update tag', ...args),
-    deleteTag: (...args: string[]) => mocks.send('delete tag', ...args),
     addTrackerTag: (...args: string[]) => mocks.send('add tag', ...args),
     removeTrackerTag: (...args: string[]) => mocks.send('remove tag', ...args),
     createCompletion: (...args: string[]) => mocks.send('create completion', ...args),
@@ -109,9 +108,10 @@ async function load() {
 }
 
 const done: TxidResponse = { txid: null };
-const category = (id: string, name: string) => ({
+const sampleTag = (id: string, name: string) => ({
   id: `019bd4c0-0000-7000-8000-00000000000${id}`,
   name,
+  parentId: null,
   icon: null,
   color: null,
   position: `a${id}`,
@@ -119,12 +119,12 @@ const category = (id: string, name: string) => ({
   updatedAt: '2026-01-01T00:00:00.000Z',
 });
 const create = (id: string, name: string) =>
-  collections.write(() => collections.categoriesCollection.insert(category(id, name)));
+  collections.write(() => collections.tagsCollection.insert(sampleTag(id, name)));
 /** Writes settle only once stored, and their failures are the outbox's to handle. */
 const ignore = (transaction: { isPersisted: { promise: Promise<unknown> } }) =>
   transaction.isPersisted.promise.catch(() => {});
 const sent = () => mocks.send.mock.calls.map(([what]) => what);
-const names = () => [...collections.categoriesCollection.values()].map(({ name }) => name);
+const names = () => [...collections.tagsCollection.values()].map(({ name }) => name);
 
 beforeEach(async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -214,6 +214,45 @@ describe('what the outbox keeps', () => {
   });
 });
 
+it('replays both legacy categories when the first one already claimed their color', async () => {
+  mocks.send.mockRejectedValue(new TypeError('Offline'));
+  for (const [id, name] of [
+    ['1', 'Kitchen'],
+    ['2', 'Garden'],
+  ] as const) {
+    ignore(
+      collections.write(() =>
+        collections.tagsCollection.insert({ ...sampleTag(id, name), color: 'blue' }),
+      ),
+    );
+  }
+  await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+  for (const [key, current] of mocks.stored) {
+    const legacy = current
+      .replaceAll('"tags"', '"categories"')
+      .replaceAll('KEY::tags/', 'KEY::categories/');
+    mocks.stored.set(key, migrateTagWrites(legacy));
+  }
+
+  let claimed = false;
+  mocks.send
+    .mockReset()
+    .mockImplementation(async (_what: string, tag: { color: string | null }) => {
+      if (tag.color && claimed)
+        throw new errors.ApiError(409, JSON.stringify({ error: TAG_COLOR_CONFLICT }), true);
+      if (tag.color) claimed = true;
+      return done;
+    });
+  await load();
+  await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+  expect(mocks.send.mock.calls.map(([what, body]) => [what, body.color])).toEqual([
+    ['create Kitchen', 'blue'],
+    ['create Garden', 'blue'],
+    ['create Garden', null],
+  ]);
+  expect(mocks.toast).not.toHaveBeenCalled();
+});
+
 describe('what it drops', () => {
   it.each([
     [400, 'The server turned it down.'],
@@ -262,16 +301,16 @@ describe('what it drops', () => {
 describe('the order of the queue', () => {
   it('sends what was made offline in the order it was made, also after a reload', async () => {
     mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
-    const id = category('1', '').id;
+    const id = sampleTag('1', '').id;
     ignore(create('1', 'Kitchen'));
     ignore(
       collections.write(() =>
-        collections.categoriesCollection.update(id, (draft) => {
+        collections.tagsCollection.update(id, (draft) => {
           draft.name = 'Bathroom';
         }),
       ),
     );
-    ignore(collections.write(() => collections.categoriesCollection.delete(id)));
+    ignore(collections.write(() => collections.tagsCollection.delete(id)));
     ignore(create('2', 'Garden'));
     await vi.waitFor(() => expect(mocks.stored.size).toBe(4));
 
@@ -380,8 +419,8 @@ it('is not offline when the server itself turns a write down', async () => {
 it('sends the changes of one write in the order they were made', async () => {
   ignore(
     collections.write(() => {
-      collections.categoriesCollection.insert(category('2', 'Garden'));
-      collections.categoriesCollection.insert(category('3', 'Attic'));
+      collections.tagsCollection.insert(sampleTag('2', 'Garden'));
+      collections.tagsCollection.insert(sampleTag('3', 'Attic'));
     }),
   );
   await vi.waitFor(() => expect(sent()).toEqual(['create Garden', 'create Attic']));
@@ -407,7 +446,7 @@ describe('what is under a tracker', () => {
     id: sheets,
     name: 'Bed sheets',
     notes: null,
-    categoryId: null,
+    primaryTagId: null,
     scheduleType: 'relative' as const,
     schedule: { every: 14, unit: 'day' as const },
     leadDays: null,
@@ -422,6 +461,10 @@ describe('what is under a tracker', () => {
   const tag = {
     id: quick,
     name: 'Quick',
+    parentId: null,
+    icon: null,
+    color: null,
+    position: null,
     createdAt: tracker.createdAt,
     updatedAt: '2026-01-01T00:00:00.000Z',
   };
@@ -497,14 +540,17 @@ describe('what is under a tracker', () => {
     expect(mocks.send.mock.calls).toEqual([
       ['create Bed sheets', created],
       ['create completion', sheets, logged(tap, '2026-11-01')],
-      ['create Quick', { id: quick, name: 'Quick' }],
+      [
+        'create Quick',
+        { id: quick, name: 'Quick', parentId: null, icon: null, color: null, position: null },
+      ],
       ['add tag', sheets, { tagId: quick }],
       ['create completion', sheets, logged(next, '2026-11-20')],
       ['update completion', sheets, tap, { ...moved, note: 'Late' }],
       ['update tracker', sheets, { deleted: true }],
       ['remove tag', sheets, quick],
       ['remove completion', sheets, next],
-      ['delete tag', quick],
+      [`delete ${quick}`],
       ['remove tracker', sheets],
     ]);
     expect(mocks.toast).not.toHaveBeenCalled();
@@ -685,9 +731,9 @@ describe('a write', () => {
     ignore(create('1', 'Kitchen'));
     await vi.waitFor(() => expect(sent()).toHaveLength(1));
     expect(closing()).toBe(true);
-    finish(done);
+    finish({ txid: 7 });
     await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
-    await vi.waitFor(() => expect(closing()).toBe(false));
+    expect(closing()).toBe(false);
   });
 
   it.each([

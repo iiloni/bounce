@@ -1,13 +1,23 @@
 import type { MiddlewareHandler } from 'hono';
 
+/** Query parameters that carry a credential, such as a backup download ticket. */
+const SECRET_PARAMS = ['access'];
+
+/** The request's path and query, with credentials replaced, so a log line never holds one. */
+export function loggedPath(url: string) {
+  const { pathname, searchParams } = new URL(url);
+  for (const name of SECRET_PARAMS) if (searchParams.has(name)) searchParams.set(name, 'redacted');
+  const query = searchParams.toString();
+  return query ? `${pathname}?${query}` : pathname;
+}
+
 /**
  * Logs each request and its response, as Hono's logger does, built from the request rather
- * than from that logger's text, with the method, path and query only: no header, and so no
- * credential, reaches the log.
+ * than from that logger's text, with the method, path and query only: no header reaches the
+ * log, and a credential in the query is replaced.
  */
 export const requestLogger: MiddlewareHandler = async (c, next) => {
-  const { pathname, search } = new URL(c.req.url);
-  const path = pathname + search;
+  const path = loggedPath(c.req.url);
   const start = performance.now();
   console.log(`<-- ${c.req.method} ${path}`);
   await next();

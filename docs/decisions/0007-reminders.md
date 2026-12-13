@@ -1,7 +1,8 @@
 # 0007: Reminders and cancellation
 
 Status: accepted (2026-11-29), amended (2026-11-30): a `due` reminder also rings for the next
-occurrence while the one before is open.
+occurrence while the one before is open; amended (2026-12-13): how the Android app checks a ring
+and keeps newer times.
 
 ## Context
 
@@ -91,6 +92,37 @@ reboot or update. When one fires it asks the server for a few seconds whether th
 still stands, and rings anyway if it cannot reach it. An hourly refresh stays as a fallback,
 and a stale server list never overwrites newer times set on the phone.
 
+- The app works out each reminder's next 16 rings from the rows on the device, with the engine's
+  `upcomingRings` and the words of the Web Push message, so the phone rings what the server would.
+  A reminder with nothing left to ring is still listed: one missing from the list is gone, and its
+  notification is withdrawn.
+- The check is `GET /api/reminders/:id/ring?at=<ms>`, which answers whether that ring stands
+  (`ringStands`) and the reminder's coming rings. A ring stands while the engine would still give
+  it. One the server's scheduler already rang, spending a snooze, stands until a completion
+  reaches the server after it, or a one-off is set again, so the phone and the scheduler agree. A reminder that is gone, not
+  the user's or on a deleted tracker answers that nothing stands, rather than 404.
+- Every answer short of "it no longer stands" rings: no network, a timeout, an error, an expired
+  session. A reminder is never lost for want of an answer.
+- Each account's list on the phone has a revision that every list moves on, from a random start
+  at each sign-in. The refresh's list lands only if the revision is still the one it was asked
+  under, and never while the app has changes waiting to be sent, during which the phone does not
+  ask before ringing either.
+- A check's answer stands unless the phone made changes since the ring came due that the server
+  may have answered without: changes still waiting, or sent meanwhile. It also fails if the
+  account signed out and in again. An answer that does not stand rings, as no answer does, if the
+  reminder is still listed. One that stands decides the ring, and replaces that reminder's alarm
+  unless the app or the refresh handed over a list meanwhile, which may know more. Neither such a
+  list nor the answers about other reminders turn its "no" into a ring.
+- The app's list replaces the phone's only once its rows have caught up with the server since it
+  opened. Until then the phone takes from it only the reminders that changed since it last handed
+  a list over, and drops every reminder of a tracker deleted since, so an app opened offline
+  cannot take back what the refresh brought.
+- The phone remembers each ring it gave for a day, so an older list cannot ring it twice, and
+  drops a ring more than a day late, as the scheduler does. A ring that came due but was not
+  given yet survives a newer list without it, such as one worked out after the server rang it.
+- The check matches the ring the phone has, not the one the server rang: a phone whose alarm
+  came late, for a reminder moved and rung since, rings once rather than not at all.
+
 **Android notifications have Bounce and Snooze.** Bounce queues a completion natively with a
 UUIDv7 and the tap's instant and hands it to the web app when it next runs; the id keeps it
 from being logged twice. Both buttons work offline with the app closed, for the account that
@@ -98,8 +130,16 @@ set the reminder.
 
 ## Consequences
 
-- A phone that is offline can ring for a chore done elsewhere. Doze may block the check; the
-  hourly refresh then limits how long a phone stays wrong.
+- A phone that is offline can ring for a chore done elsewhere. An alarm that wakes a phone from
+  Doze lets the app use the network for a few seconds, but the network may not come up in time,
+  and the check then fails and the phone rings. The hourly refresh, which Doze also defers,
+  limits how long a phone stays wrong.
+- A phone not unlocked since a restart rings unchecked: its sessions are in storage that opens
+  with the first unlock. Its times and tracker names are not, so it can ring at all.
+- A chore done on the phone in the minutes Doze holds its alarm back can still ring once: the
+  held ring survives the app's newer list, and with the change still to send it rings unasked.
+  Offline, a change made on the phone takes over that tracker's reminders from the refresh, with
+  the times the device's rows had, until it is sent.
 - The server and each subscribed device ring independently. Dismissing on one does not
   dismiss on another.
 - iOS delivers Web Push only to a web app on the Home Screen, with no action buttons.

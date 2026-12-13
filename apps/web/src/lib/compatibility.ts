@@ -197,7 +197,12 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
       }
       return await shapeAnswer(response);
     } catch (error) {
-      if (!(error instanceof CompatibilityError)) throw error;
+      if (!(error instanceof CompatibilityError)) {
+        // The server could not be reached, or something else answered for it. Writes cannot say
+        // so while the one ahead of them waits for this stream to bring it back (`pushWrites`).
+        if (!signal?.aborted) updateSyncStatus({ offline: true });
+        throw error;
+      }
       await waitForSync(() => !getSyncStatus().incompatibility, signal);
     }
   }

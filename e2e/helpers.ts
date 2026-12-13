@@ -47,12 +47,64 @@ export async function createAccount(request: APIRequestContext, timeZone = 'UTC'
 
 export type TestAccount = Awaited<ReturnType<typeof createAccount>>;
 
-/** The home page shows whose it is, and the time zone the server keeps for their home. */
+/** Opens Trackers, the catalog of the home's trackers. */
+export async function openTrackers(page: Page) {
+  if (new URL(page.url()).pathname.endsWith('/trackers')) return;
+  // Settings is a page of its own, without the dock: Back leaves it in one step.
+  if (new URL(page.url()).pathname.includes('/settings/')) {
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(page).not.toHaveURL(/\/settings\//);
+    if (new URL(page.url()).pathname.endsWith('/trackers')) return;
+  }
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'Trackers', exact: true })
+    .click({ timeout: APP_LOAD_TIMEOUT });
+  await expect(page.getByRole('heading', { level: 1, name: 'Trackers' })).toBeVisible();
+}
+
+/** The page is the account's: the header names it, and it has the home the server keeps. */
 export async function expectHomeOf(page: Page, account: TestAccount) {
-  await expect(page.getByText(`Signed in as ${account.email}`)).toBeVisible({
+  const name = account.user.name || account.email;
+  await expect(page.getByRole('button', { name: `Account: ${name}`, exact: true })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
-  await expect(page.getByText(`Time zone: ${account.timeZone}`)).toBeVisible();
+  await expect
+    .poll(async () => (await shownRows(page, 'homes')).map(({ timeZone }) => timeZone), {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toEqual([account.timeZone]);
+}
+
+/** Opens a page of Settings by its name in the list, from wherever the page is, without a reload. */
+async function openSettingsPage(page: Page, name: string, path: string) {
+  if (new URL(page.url()).pathname.endsWith(path)) return;
+  if (!new URL(page.url()).pathname.includes('/settings/')) {
+    await page.getByRole('link', { name: 'Settings' }).click({ timeout: APP_LOAD_TIMEOUT });
+    await expect(page).toHaveURL(/\/settings\//);
+  }
+  const pages = page.getByRole('navigation', { name: 'Settings pages' });
+  if (test.info().project.use.isMobile) {
+    await page.getByRole('button', { name: /^Settings page: / }).click();
+    await pages.getByRole('button', { name, exact: true }).click();
+  } else {
+    await pages.getByRole('link', { name, exact: true }).click();
+  }
+  await expect(page).toHaveURL(new RegExp(`${path}$`));
+}
+
+/** Opens Settings › Tags, the home's tags, from wherever the page is and without a reload. */
+export async function openTags(page: Page) {
+  await openSettingsPage(page, 'Tags', '/settings/tags');
+  await expect(tagsSection(page)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+}
+
+/** The page is the account's: Settings › Home shows its time zone, and then its tags are open. */
+export async function openHomeOf(page: Page, account: TestAccount) {
+  await expectHomeOf(page, account);
+  await openSettingsPage(page, 'Home', '/settings/home');
+  await expect(page.getByText(account.timeZone.replaceAll('_', ' ')).first()).toBeVisible();
+  await openTags(page);
 }
 
 /**
@@ -111,40 +163,60 @@ export async function shapeRows(request: APIRequestContext, shape: string, accou
   throw new Error(`The ${shape} shape never caught up`);
 }
 
-/** The names of an account's categories on the server, sorted. */
-export async function categoryNames(request: APIRequestContext, account: TestAccount) {
-  const rows = await shapeRows(request, 'categories', account);
+/** The names of an account's tags on the server, sorted. */
+export async function tagNames(request: APIRequestContext, account: TestAccount) {
+  const rows = await shapeRows(request, 'tags', account);
   return rows.map(({ name }) => String(name)).sort();
 }
 
 /** Long enough for a queued write to be retried and streamed back. */
 export const SYNC_TIMEOUT = 45_000;
 
-/** Waits until these are all the categories the server has for an account. */
-export async function expectCategories(page: Page, account: TestAccount, names: string[]) {
+/** Waits until these are all the tags the server has for an account. */
+export async function expectTags(page: Page, account: TestAccount, names: string[]) {
   await expect
-    .poll(() => categoryNames(page.request, account), { timeout: SYNC_TIMEOUT })
+    .poll(() => tagNames(page.request, account), { timeout: SYNC_TIMEOUT })
     .toEqual([...names].sort());
 }
 
-export const category = (page: Page, name: string) => page.getByText(name, { exact: true });
+/** Settings › Tags' list of the home's tags. */
+export const tagsSection = (page: Page) => page.getByRole('region', { name: 'Tags', exact: true });
 
-export async function addCategory(page: Page, name: string) {
-  await page.getByLabel('New category').fill(name);
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(category(page, name)).toBeVisible();
+/** A tag in Settings › Tags, which must be open (`openTags`) for its absence to mean anything. */
+export const tag = (page: Page, name: string) => tagsSection(page).getByText(name, { exact: true });
+
+/** The open sheet or dialog of tag management, by its title. */
+export const tagSheet = (page: Page, title: string) => page.getByRole('dialog', { name: title });
+
+/** Fills the open tag form and saves it. */
+export async function saveTagForm(page: Page, title: string, name: string) {
+  const form = tagSheet(page, title);
+  await form.getByLabel('Name', { exact: true }).fill(name);
+  await form.getByRole('button', { name: 'Save tag', exact: true }).click();
 }
 
-export async function renameCategory(page: Page, name: string, next: string) {
-  await page.getByRole('button', { name: `Rename ${name}`, exact: true }).click();
-  await page.getByLabel(`Name of ${name}`, { exact: true }).fill(next);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(category(page, next)).toBeVisible();
+export async function addTag(page: Page, name: string) {
+  await openTags(page);
+  await tagsSection(page).getByRole('button', { name: 'New tag', exact: true }).click();
+  await saveTagForm(page, 'New tag', name);
+  await expect(tagSheet(page, 'New tag')).toHaveCount(0);
+  await expect(tag(page, name)).toBeVisible();
 }
 
-export async function deleteCategory(page: Page, name: string) {
-  await page.getByRole('button', { name: `Delete ${name}`, exact: true }).click();
-  await expect(category(page, name)).toHaveCount(0);
+export async function renameTag(page: Page, name: string, next: string) {
+  await openTags(page);
+  await page.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
+  await saveTagForm(page, 'Edit tag', next);
+  await expect(tag(page, next)).toBeVisible();
+}
+
+/** Deletes a tag and its branch through its menu and the confirmation. */
+export async function deleteTag(page: Page, name: string) {
+  await openTags(page);
+  await page.getByRole('button', { name: `More for ${name}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await tagSheet(page, `Delete ${name}?`).getByRole('button', { name: 'Delete tag' }).click();
+  await expect(tag(page, name)).toHaveCount(0);
 }
 
 /** What the header says about sync: nothing when all is well. */
@@ -152,7 +224,6 @@ export const syncStatus = (page: Page) => page.locator('[data-sync-indicator]').
 
 export type Collection =
   | 'homes'
-  | 'categories'
   | 'tags'
   | 'trackers'
   | 'trackerTags'
@@ -222,7 +293,7 @@ const sorted = (rows: Record<string, unknown>[]) => {
 export async function expectAgreement(
   page: Page,
   account: TestAccount,
-  collections: Collection[] = ['categories', 'tags', 'trackers', 'trackerTags', 'completions'],
+  collections: Collection[] = ['tags', 'trackers', 'trackerTags', 'completions'],
 ) {
   for (const collection of collections) {
     await expect(async () => {
@@ -235,27 +306,101 @@ export async function expectAgreement(
 export const tracker = (page: Page, name: string) =>
   page.getByRole('article', { name, exact: true });
 
+/** Chooses one of a form's pill options, as a tap on its label does. */
+export const choose = (scope: Locator, name: string) =>
+  scope
+    .locator('label')
+    .filter({ has: scope.page().getByRole('radio', { name, exact: true }) })
+    .click();
+
+/** Picks a date on or before today in a date picker, turning back through the months. */
+export async function pickDate(scope: Locator, date: string) {
+  const day = scope.locator(`[data-date="${date}"]`);
+  for (let turns = 0; turns < 24 && !(await day.isVisible()); turns += 1) {
+    await scope.getByRole('button', { name: 'Previous month' }).click();
+  }
+  await day.click();
+}
+
 /**
- * Adds a tracker from the dock's New tracker, which Pulse's placeholder then
- * lists: every so many days, after a day it was done.
+ * The new tracker form's way on: below its step on a desktop, in the dock on a phone, so it is
+ * found on the page rather than in the form.
+ */
+export const nextStep = (page: Page) =>
+  page.getByRole('button', { name: 'Next', exact: true }).click();
+export const createTracker = (page: Page) =>
+  page.getByRole('button', { name: 'Create tracker', exact: true }).click();
+
+/**
+ * Adds a tracker from the dock's New tracker: every so many days after it was done, on a past
+ * date or, without one, never. A fresh one is shown on Pulse only once Fresh is opened.
  */
 export async function addTracker(page: Page, name: string, days: number, lastDone?: string) {
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
-  const form = page.getByRole('dialog', { name: 'New tracker' });
+  const form = page.getByRole('form', { name: 'New tracker' });
   await form.getByLabel('Name', { exact: true }).fill(name);
-  await form.getByLabel('Days', { exact: true }).fill(String(days));
-  if (lastDone) await form.getByLabel('Last done (optional)').fill(lastDone);
-  await form.getByRole('button', { name: 'Create tracker' }).click();
+  await nextStep(page);
+  await choose(form, 'Other interval');
+  await form.getByLabel('Every', { exact: true }).fill(String(days));
+  await choose(form, 'Days');
+  await nextStep(page);
+  if (lastDone) {
+    await choose(form, 'Pick a past date');
+    await pickDate(form, lastDone);
+  } else {
+    await choose(form, 'Unknown / Never');
+  }
+  await createTracker(page);
   await expect(form).toBeHidden();
-  await expect(tracker(page, name)).toBeVisible();
+  await expect
+    .poll(async () => (await shownRows(page, 'trackers')).map((row) => row.name))
+    .toContain(name);
 }
 
-export const completeTracker = (page: Page, name: string) =>
-  page.getByRole('button', { name: `Complete ${name}`, exact: true }).click();
+/** One-tap Bounce on a tracker's card, in Pulse or Trackers. */
+export const bounceTracker = (page: Page, name: string) =>
+  tracker(page, name)
+    .getByRole('button', { name: `Bounce ${name}`, exact: true })
+    .click();
 
-/** A tracker's history as the page lists it, latest first. */
-export const trackerHistory = (page: Page, name: string) =>
-  tracker(page, name).getByRole('listitem', { includeHidden: true });
+/**
+ * A tracker's view: in the pane beside the page where the screen splits, over the whole screen on
+ * a phone.
+ */
+export const trackerDetail = (page: Page, name: string) =>
+  page
+    .getByRole('complementary', { name, exact: true })
+    .or(page.getByRole('dialog', { name, exact: true }));
+
+/** A panel the open tracker's dock has grown: Tags, Reminders, Log past date or Edit entry. */
+export const dockPanel = (detail: Locator, name: string) =>
+  detail.getByRole('region', { name, exact: true });
+
+/** Opens a tracker's detail from its card's name, in Pulse or Trackers. */
+export const openTrackerDetail = (page: Page, name: string) =>
+  tracker(page, name).getByRole('button', { name, exact: true }).click();
+
+/** The entries of the history in an open tracker's detail, latest first. */
+export const historyEntries = (detail: Locator) =>
+  detail
+    .getByRole('region', { name: 'History' })
+    .getByRole('list', { name: 'Entries' })
+    .getByRole('listitem');
+
+/** Deletes a tracker from its card's menu in Trackers. */
+export async function deleteTrackerFromCard(page: Page, name: string) {
+  await tracker(page, name)
+    .getByRole('button', { name: `More for ${name}`, exact: true })
+    .click();
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+}
+
+/** Restores a deleted tracker from the catalog's Deleted section, opening it first. */
+export async function restoreTrackerFromCatalog(page: Page, name: string) {
+  const deleted = page.getByRole('button', { name: /^Deleted/ });
+  if ((await deleted.getAttribute('aria-expanded')) === 'false') await deleted.click();
+  await page.getByRole('button', { name: `Restore ${name}`, exact: true }).click();
+}
 
 /**
  * Waits until a collection's rows are in the device's database. A streamed row is shown before
@@ -279,10 +424,19 @@ export async function expectStored(page: Page, collection: Collection, count: nu
  * Cuts a browser off from the API, not from the app's own files: the development server has no
  * service worker to open the app without them. `scripts/production-offline.mjs` covers that.
  * Returns what connects it again.
+ *
+ * That keeps the route and lets requests through. Removing it would turn Chromium's request
+ * interception off, which strands the requests a loading page has made meanwhile: a page that
+ * had just navigated never gets its modules, and stays blank.
  */
 export async function disconnect(context: BrowserContext, url: string | RegExp = '**/api/**') {
-  await context.route(url, (route) => route.abort('connectionrefused'));
-  return () => context.unroute(url);
+  let connected = false;
+  await context.route(url, (route) =>
+    connected ? route.fallback() : route.abort('connectionrefused'),
+  );
+  return async () => {
+    connected = true;
+  };
 }
 
 /** The writes a browser sends, as `POST Kitchen` with the token it sent them with. */
@@ -290,7 +444,7 @@ export function watchWrites(context: BrowserContext) {
   const writes: { what: string; token: string | undefined }[] = [];
   context.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if (!path.startsWith('/api/categories')) return;
+    if (!path.startsWith('/api/tags')) return;
     const body: unknown = request.postDataJSON();
     const name = z.object({ name: z.string() }).safeParse(body).data?.name;
     writes.push({

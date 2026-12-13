@@ -1,4 +1,10 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import {
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 export function useMedia(query: string) {
   const subscribe = useCallback(
@@ -20,4 +26,20 @@ export const DESKTOP_QUERY = '(width >= 48rem)';
 
 export function useDesktop() {
   return useMedia(DESKTOP_QUERY);
+}
+
+/**
+ * An element's width as it changes, in CSS pixels, padding included; 0 until it is measured.
+ */
+export function useElementWidth(element: RefObject<HTMLElement | null>) {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const target = element.current;
+    if (!target || typeof ResizeObserver === 'undefined') return;
+    setWidth(target.getBoundingClientRect().width);
+    const observer = new ResizeObserver(() => setWidth(target.getBoundingClientRect().width));
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [element]);
+  return width;
 }

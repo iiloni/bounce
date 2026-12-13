@@ -28,7 +28,7 @@ const calendar = {
 const fields = {
   name: 'Bed sheets',
   notes: null,
-  categoryId: null,
+  primaryTagId: null,
   leadDays: null,
   escalation: 'standard',
   priority: 'normal',
@@ -58,7 +58,7 @@ describe('trackers', () => {
     [{ name: ' ' }],
     [{ name: 'x'.repeat(201) }],
     [{ notes: undefined }],
-    [{ categoryId: 'kitchen' }],
+    [{ primaryTagId: 'kitchen' }],
     [{ leadDays: 366 }],
     [{ leadDays: 1.5 }],
     [{ escalation: 'slow' }],

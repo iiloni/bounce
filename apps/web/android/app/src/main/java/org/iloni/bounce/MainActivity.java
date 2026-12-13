@@ -32,8 +32,10 @@ public class MainActivity extends BridgeActivity {
         mainThread.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS);
         registerPlugin(LaunchScreenPlugin.class);
         registerPlugin(HapticFeedbackPlugin.class);
+        registerPlugin(RingerModePlugin.class);
         registerPlugin(KeyboardInsetsPlugin.class);
         registerPlugin(AppIconsPlugin.class);
+        registerPlugin(RemindersPlugin.class);
         registerPlugin(AppUpdatesPlugin.class);
         super.onCreate(savedInstanceState);
         // Nested CSS scrollers own the page's scrollbars.

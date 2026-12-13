@@ -1,4 +1,4 @@
-export * from './categories';
+export * from './backups';
 export * from './colors';
 export * from './completions';
 export * from './engine';

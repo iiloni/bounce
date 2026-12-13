@@ -3,7 +3,6 @@ import { uuidv7 } from 'uuidv7';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   expectTxid,
-  newCategory,
   newCompletion,
   newTag,
   newTracker,
@@ -41,14 +40,7 @@ describe.skipIf(!testPostgres)('trackers and tags against Postgres', { timeout: 
   const all = (table: string) => sql`SELECT *, xmin::text FROM ${sql(table)} ORDER BY 1, 2, 3`;
   const everything = () =>
     Promise.all(
-      [
-        'categories',
-        'tags',
-        'trackers',
-        'tracker_tags',
-        'completions',
-        'completion_tombstones',
-      ].map(all),
+      ['tags', 'trackers', 'tracker_tags', 'completions', 'completion_tombstones'].map(all),
     );
 
   async function tracker(as: TestAccount, changes: Record<string, unknown> = {}) {
@@ -59,11 +51,6 @@ describe.skipIf(!testPostgres)('trackers and tags against Postgres', { timeout: 
   async function tag(as: TestAccount, changes: Record<string, unknown> = {}) {
     const values = newTag(changes);
     await expectTxid(create(as, 'tags', values), 201);
-    return values;
-  }
-  async function category(as: TestAccount, changes: Record<string, unknown> = {}) {
-    const values = newCategory(changes);
-    await expectTxid(create(as, 'categories', values), 201);
     return values;
   }
   const setTag = (as: TestAccount, trackerId: string, tagId: string) =>
@@ -179,10 +166,10 @@ describe.skipIf(!testPostgres)('trackers and tags against Postgres', { timeout: 
     ];
 
     it('are stored as they were sent, and read back as JSON', async () => {
-      const kitchen = await category(ada);
+      const kitchen = await tag(ada);
       const body = await tracker(ada, {
         notes,
-        categoryId: kitchen.id,
+        primaryTagId: kitchen.id,
         scheduleType: 'fixed_calendar',
         schedule: monthly,
         leadDays: 5,
@@ -193,7 +180,7 @@ describe.skipIf(!testPostgres)('trackers and tags against Postgres', { timeout: 
       });
       const stored = await row(ada, 'trackers', body.id);
       expect(stored).toMatchObject({
-        category_id: kitchen.id,
+        primary_tag_id: kitchen.id,
         schedule_type: 'fixed_calendar',
         schedule: monthly,
         lead_days: 5,
@@ -255,7 +242,7 @@ describe.skipIf(!testPostgres)('trackers and tags against Postgres', { timeout: 
       [{ deleted: 'yes' }],
       [{ createdAt: '2026-01-01T00:00:00.000Z' }],
       [{ notes: 'text' }],
-      [{ categoryId: 'kitchen' }],
+      [{ primaryTagId: 'kitchen' }],
       [{ leadDays: 0 }],
       [{ durationMinutes: 1441 }],
       [{ energy: 'extreme' }],
@@ -287,60 +274,123 @@ describe.skipIf(!testPostgres)('trackers and tags against Postgres', { timeout: 
     });
   });
 
-  describe('a category', () => {
+  describe('tag trees', () => {
+    it('serializes competing colors and opposing moves within a home', async () => {
+      const left = newTag({ color: 'amber' });
+      const right = newTag({ color: 'amber' });
+      const colors = await Promise.all([left, right].map((body) => create(ada, 'tags', body)));
+      expect(colors.map((reply) => reply.status).sort()).toEqual([201, 409]);
+      expect(await colors.find((reply) => reply.status === 409)!.json()).toEqual({
+        error: 'That color is already linked to another tag',
+      });
+      await tag(bob, { color: 'amber' });
+
+      const a = await tag(ada);
+      const b = await tag(ada);
+      const moves = await Promise.all([
+        update(ada, `tags/${a.id}`, { parentId: b.id }),
+        update(ada, `tags/${b.id}`, { parentId: a.id }),
+      ]);
+      expect(moves.map((reply) => reply.status).sort()).toEqual([200, 409]);
+    });
+
+    it('validates the resulting row under the tree lock and scopes parents to the home', async () => {
+      const root = await tag(ada, { color: 'blue', icon: 'house' });
+      const parent = await tag(ada);
+      const foreign = await tag(bob);
+      const path = `tags/${root.id}`;
+      for (const patch of [
+        { parentId: parent.id },
+        { parentId: parent.id, color: null },
+        { parentId: foreign.id, color: null, icon: null },
+      ]) {
+        expect((await update(ada, path, patch)).status).toBe(409);
+      }
+      await expectTxid(update(ada, path, { parentId: parent.id, color: null, icon: null }));
+      expect(await row(ada, 'tags', root.id)).toMatchObject({
+        parent_id: parent.id,
+        position: null,
+      });
+      await expectTxid(update(ada, path, { position: 'a1' }));
+      expect(await row(ada, 'tags', root.id)).toMatchObject({ position: 'a1' });
+      expect((await update(ada, path, { icon: 'car' })).status).toBe(409);
+    });
+
+    it('deletes a branch and both kinds of assignment without deleting trackers', async () => {
+      const root = await tag(ada);
+      const child = await tag(ada, { parentId: root.id });
+      const leaf = await tag(ada, { parentId: child.id });
+      const kept = await tracker(ada, { primaryTagId: leaf.id });
+      const archived = await tracker(ada, { primaryTagId: child.id });
+      for (const tagId of [root.id, child.id, leaf.id])
+        await expectTxid(setTag(ada, kept.id, tagId), 201);
+      await expectTxid(update(ada, `trackers/${archived.id}`, { deleted: true }));
+      await expectTxid(remove(ada, `tags/${child.id}`));
+      for (const id of [child.id, leaf.id]) expect(await row(ada, 'tags', id)).toBeUndefined();
+      for (const id of [kept.id, archived.id])
+        expect(await row(ada, 'trackers', id)).toMatchObject({ primary_tag_id: null });
+      expect(await tagsOf(ada, kept.id)).toEqual([root.id]);
+      expect(await expectTxid(remove(ada, `tags/${child.id}`))).toBeNull();
+    });
+  });
+
+  describe('a primary tag', () => {
     it('that is deleted leaves its trackers without one, deleted ones too', async () => {
-      const [kitchen, other] = [await category(ada), await category(ada)];
-      const kept = await tracker(ada, { categoryId: kitchen.id });
-      const deleted = await tracker(ada, { categoryId: kitchen.id });
-      const elsewhere = await tracker(ada, { categoryId: other.id });
+      const [kitchen, other] = [await tag(ada), await tag(ada)];
+      const kept = await tracker(ada, { primaryTagId: kitchen.id });
+      const deleted = await tracker(ada, { primaryTagId: kitchen.id });
+      const elsewhere = await tracker(ada, { primaryTagId: other.id });
       await expectTxid(update(ada, `trackers/${deleted.id}`, { deleted: true }));
       const before = await row(ada, 'trackers', kept.id);
-      // Another home has a category, and a tracker in it, of the same ids.
-      await category(bob, { id: kitchen.id });
-      await tracker(bob, { id: kept.id, categoryId: kitchen.id });
+      // Another home has a primary tag, and a tracker in it, of the same ids.
+      await tag(bob, { id: kitchen.id });
+      await tracker(bob, { id: kept.id, primaryTagId: kitchen.id });
 
-      const txid = await expectTxid(remove(ada, `categories/${kitchen.id}`));
+      const txid = await expectTxid(remove(ada, `tags/${kitchen.id}`));
       for (const { id } of [kept, deleted]) {
         const after = await row(ada, 'trackers', id);
-        expect(after).toMatchObject({ category_id: null, xmin: String(txid) });
+        expect(after).toMatchObject({ primary_tag_id: null, xmin: String(txid) });
       }
       expect((await row(ada, 'trackers', deleted.id))!.deleted_at).not.toBeNull();
       expect((await row(ada, 'trackers', kept.id))!.updated_at).not.toBe(before!.updated_at);
-      expect(await row(ada, 'trackers', elsewhere.id)).toMatchObject({ category_id: other.id });
-      expect(await row(bob, 'trackers', kept.id)).toMatchObject({ category_id: kitchen.id });
-      expect(await expectTxid(remove(ada, `categories/${kitchen.id}`))).toBeNull();
+      expect(await row(ada, 'trackers', elsewhere.id)).toMatchObject({ primary_tag_id: other.id });
+      expect(await row(bob, 'trackers', kept.id)).toMatchObject({ primary_tag_id: kitchen.id });
+      expect(await expectTxid(remove(ada, `tags/${kitchen.id}`))).toBeNull();
     });
 
     it('that is gone, or another home’s, is stored as none', async () => {
-      const gone = await category(ada);
-      const bobs = await category(bob);
-      await expectTxid(remove(ada, `categories/${gone.id}`));
-      for (const categoryId of [gone.id, bobs.id, randomUUID()]) {
-        const { id } = await tracker(ada, { categoryId });
-        expect(await row(ada, 'trackers', id)).toMatchObject({ category_id: null });
-        const own = await category(ada);
-        await expectTxid(update(ada, `trackers/${id}`, { categoryId: own.id }));
-        expect(await row(ada, 'trackers', id)).toMatchObject({ category_id: own.id });
-        await expectTxid(update(ada, `trackers/${id}`, { categoryId, name: 'Kept' }));
-        expect(await row(ada, 'trackers', id)).toMatchObject({ category_id: null, name: 'Kept' });
+      const gone = await tag(ada);
+      const bobs = await tag(bob);
+      await expectTxid(remove(ada, `tags/${gone.id}`));
+      for (const primaryTagId of [gone.id, bobs.id, randomUUID()]) {
+        const { id } = await tracker(ada, { primaryTagId });
+        expect(await row(ada, 'trackers', id)).toMatchObject({ primary_tag_id: null });
+        const own = await tag(ada);
+        await expectTxid(update(ada, `trackers/${id}`, { primaryTagId: own.id }));
+        expect(await row(ada, 'trackers', id)).toMatchObject({ primary_tag_id: own.id });
+        await expectTxid(update(ada, `trackers/${id}`, { primaryTagId, name: 'Kept' }));
+        expect(await row(ada, 'trackers', id)).toMatchObject({
+          primary_tag_id: null,
+          name: 'Kept',
+        });
       }
     });
 
     it('is never named once it is gone, by a write that races its delete', async () => {
       for (let round = 0; round < 15; round += 1) {
-        const { id: categoryId } = await category(ada);
+        const { id: primaryTagId } = await tag(ada);
         const before = await tracker(ada);
-        const placed = await tracker(ada, { categoryId });
-        const made = newTracker({ categoryId });
+        const placed = await tracker(ada, { primaryTagId });
+        const made = newTracker({ primaryTagId });
         const answers = await Promise.all([
           create(ada, 'trackers', made),
-          update(ada, `trackers/${before.id}`, { categoryId }),
-          remove(ada, `categories/${categoryId}`),
-          update(ada, `trackers/${placed.id}`, { categoryId, name: 'Renamed' }),
+          update(ada, `trackers/${before.id}`, { primaryTagId }),
+          remove(ada, `tags/${primaryTagId}`),
+          update(ada, `trackers/${placed.id}`, { primaryTagId, name: 'Renamed' }),
         ]);
         expect(answers.map(({ status }) => status)).toEqual([201, 200, 200, 200]);
         for (const { id } of [made, before, placed]) {
-          expect(await row(ada, 'trackers', id)).toMatchObject({ category_id: null });
+          expect(await row(ada, 'trackers', id)).toMatchObject({ primary_tag_id: null });
         }
       }
     });

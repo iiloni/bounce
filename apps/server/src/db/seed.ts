@@ -1,5 +1,4 @@
 import {
-  createCategorySchema,
   createCompletionSchema,
   createTagSchema,
   createTrackerSchema,
@@ -13,8 +12,8 @@ import { uuidv7 } from 'uuidv7';
 import { auth } from '../auth';
 import { addCompletion } from '../lib/completions';
 import { sql as connection, db } from './client';
-import { DEMO_CATEGORIES, DEMO_TAGS, demoTrackers } from './demo';
-import { categories, homeMembers, homes, tags, trackers, trackerTags, user } from './schema';
+import { DEMO_PRIMARY_TAGS, DEMO_TAGS, demoTrackers } from './demo';
+import { homeMembers, homes, tags, trackers, trackerTags, user } from './schema';
 
 /**
  * Idempotent development fixtures, chosen by `BOUNCE_SEED_PROFILE`. `basic` creates the admin
@@ -55,22 +54,22 @@ async function ensureTrackers({ body }: (typeof ACCOUNTS)[keyof typeof ACCOUNTS]
     const { id: homeId, zone, userId } = home;
     // Deleted ones too: a home someone has used is not seeded again, or its names would repeat.
     const used = await Promise.all(
-      [trackers, categories, tags].map((table) => tx.$count(table, eq(table.homeId, homeId))),
+      [trackers, tags].map((table) => tx.$count(table, eq(table.homeId, homeId))),
     );
     if (used.some((count) => count > 0)) return;
 
-    const positions = positionsBetween(null, null, DEMO_CATEGORIES.length);
-    const categoryRows = DEMO_CATEGORIES.map((values, index) =>
-      createCategorySchema.parse({ ...values, id: uuidv7(), position: positions[index] }),
+    const positions = positionsBetween(null, null, DEMO_PRIMARY_TAGS.length);
+    const primaryTagRows = DEMO_PRIMARY_TAGS.map((values, index) =>
+      createTagSchema.parse({ ...values, id: uuidv7(), position: positions[index] }),
     );
-    await tx.insert(categories).values(categoryRows.map((row) => ({ ...row, homeId })));
+    await tx.insert(tags).values(primaryTagRows.map((row) => ({ ...row, homeId })));
     const tagRows = DEMO_TAGS.map((name) => createTagSchema.parse({ id: uuidv7(), name }));
     await tx.insert(tags).values(tagRows.map((row) => ({ ...row, homeId })));
 
     for (const demo of demoTrackers(dateInZone(now, zone), zone)) {
-      const { category, tags: names, done, deleted, ...values } = demo;
-      const categoryId = categoryRows.find(({ name }) => name === category)?.id ?? null;
-      const tracker = createTrackerSchema.parse({ ...values, id: uuidv7(), categoryId });
+      const { primaryTag, tags: names, done, deleted, ...values } = demo;
+      const primaryTagId = primaryTagRows.find(({ name }) => name === primaryTag)?.id ?? null;
+      const tracker = createTrackerSchema.parse({ ...values, id: uuidv7(), primaryTagId });
       await tx.insert(trackers).values({ ...tracker, homeId, deletedAt: deleted ? now : null });
       for (const { id: tagId } of tagRows.filter(({ name }) => names.includes(name))) {
         await tx.insert(trackerTags).values({ homeId, trackerId: tracker.id, tagId });

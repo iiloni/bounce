@@ -1,6 +1,17 @@
 import { z } from 'zod';
-import { calendarDateSchema, timeOfDaySchema } from './engine/dates';
-import { localDateTimeSchema, MAX_DAYS_BEFORE } from './engine/reminders';
+import {
+  type CalendarDate,
+  calendarDateSchema,
+  daysBetween,
+  timeOfDaySchema,
+} from './engine/dates';
+import {
+  type EngineReminder,
+  localDateTimeSchema,
+  MAX_DAYS_BEFORE,
+  type ReminderContext,
+  upcomingRings,
+} from './engine/reminders';
 import { timeZoneSchema } from './homes';
 import { idSchema, timestampSchema } from './sync';
 
@@ -131,4 +142,72 @@ export function fitsKind(kind: ReminderKind, changes: UpdateReminder) {
   if (has(changes, REMINDER_ONCE_FIELDS)) return false;
   // A due snooze always says which due date it is for.
   return snoozedUntil === undefined || (snoozedUntil === null) === (snoozedFor === null);
+}
+
+/** What a reminder says, beside the tracker's name: when the due date it rang for is. */
+export function dueText(dueOn: CalendarDate | null, today: CalendarDate) {
+  if (dueOn === null) return 'Reminder';
+  const days = daysBetween(today, dueOn);
+  if (days === 0) return 'Due today';
+  if (days === 1) return 'Due tomorrow';
+  if (days > 1) return `Due in ${days} days`;
+  if (days === -1) return 'Overdue since yesterday';
+  return `Overdue by ${-days} days`;
+}
+
+/**
+ * How many of a reminder's coming rings a phone is told of. It rings them without the app or the
+ * server, so a repeat nobody opens the app for, and that the hourly refresh cannot reach, stops
+ * after this many.
+ */
+export const ALARM_RINGS = 16;
+
+/**
+ * A reminder as the Android app's alarms need it (ADR 0007): the instants it rings at, worked out
+ * by the engine, and what each says. Every reminder of the user's on a tracker that is not deleted
+ * has one, with no rings when it has nothing left to ring for: a reminder the phone no longer
+ * hears of was removed, and its notification is withdrawn.
+ */
+export const reminderAlarmSchema = z.object({
+  reminderId: idSchema,
+  trackerId: idSchema,
+  /** The tracker's name. */
+  title: z.string(),
+  /** Soonest first, in milliseconds since the epoch. */
+  rings: z.array(z.object({ at: z.number().int(), body: z.string() })).max(ALARM_RINGS),
+});
+export type ReminderAlarm = z.infer<typeof reminderAlarmSchema>;
+
+export const reminderAlarmsSchema = z.object({ alarms: z.array(reminderAlarmSchema) });
+export type ReminderAlarms = z.infer<typeof reminderAlarmsSchema>;
+
+/**
+ * The server's answer to a phone about to ring: whether that ring still stands, and the reminder's
+ * alarm as it is now, null when it is gone or its tracker deleted.
+ */
+export const reminderRingCheckSchema = z.object({
+  stands: z.boolean(),
+  alarm: reminderAlarmSchema.nullable(),
+});
+export type ReminderRingCheck = z.infer<typeof reminderRingCheckSchema>;
+
+/**
+ * A reminder's alarm: its coming rings from the one it waits for (`waiting`, the server's
+ * `fire_at`, which a device does not know), with the words the server's notification has.
+ */
+export function reminderAlarm(
+  ids: { id: string; trackerId: string },
+  title: string,
+  reminder: EngineReminder,
+  context: ReminderContext,
+  now: Date,
+  waiting: Date | null = null,
+): ReminderAlarm {
+  const rings = upcomingRings(reminder, context, now, waiting, ALARM_RINGS);
+  return {
+    reminderId: ids.id,
+    trackerId: ids.trackerId,
+    title,
+    rings: rings.map(({ at, dueOn, on }) => ({ at: at.getTime(), body: dueText(dueOn, on) })),
+  };
 }

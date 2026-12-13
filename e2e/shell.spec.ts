@@ -36,6 +36,7 @@ async function swipe(page: Page, dx: number) {
 test('Pulse opens first, and the dock moves between the three pages', async ({ page }) => {
   await signUp(page);
   await expect(heading(page, 'Pulse')).toBeVisible();
+  await expect(page.getByText('Nothing to bounce yet')).toBeVisible();
   await expect(pages(page).getByRole('link', { name: 'Pulse' })).toHaveAttribute(
     'aria-current',
     'page',
@@ -54,15 +55,29 @@ test('Pulse opens first, and the dock moves between the three pages', async ({ p
   await expect(heading(page, 'Pulse')).toHaveCount(0);
 });
 
-test('New tracker opens its form over any page, and the tracker is on Pulse', async ({ page }) => {
+test('New tracker is a page of its own from any page, and the tracker is on Pulse', async ({
+  page,
+  isMobile,
+}) => {
   await signUp(page);
   await pages(page).getByRole('link', { name: 'Insights' }).click();
   await expect(heading(page, 'Insights')).toBeVisible();
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
-  const form = page.getByRole('dialog', { name: 'New tracker' });
+  await expect(page).toHaveURL(/\/trackers\/new$/);
+  await expect(heading(page, 'New tracker')).toBeVisible();
+  const form = page.getByRole('form', { name: 'New tracker' });
   await expect(form.getByLabel('Name', { exact: true })).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(form).toBeHidden();
+  // The side dock's button is Back there, as on Settings; a phone's dock is the form's own,
+  // with Cancel in place of its tabs and Next where New tracker was.
+  if (isMobile) {
+    await expect(pages(page).getByRole('link', { name: 'Insights' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeVisible();
+  }
+  await page.getByRole('button', { name: isMobile ? 'Cancel' : 'Back', exact: true }).click();
+  await expect(heading(page, 'Insights')).toBeVisible();
+  await page.getByRole('button', { name: 'New tracker', exact: true }).click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(heading(page, 'Insights')).toBeVisible();
   await pages(page).getByRole('link', { name: 'Pulse' }).click();
   await addTracker(page, 'Water filter', 60);
   await expect(tracker(page, 'Water filter')).toBeVisible();
@@ -119,7 +134,6 @@ test('the keyboard reaches the content, the dock and New tracker', async ({ page
   const create = page.getByRole('button', { name: 'New tracker', exact: true });
   await expect(create).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('dialog', { name: 'New tracker' })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(create).toBeFocused();
+  const form = page.getByRole('form', { name: 'New tracker' });
+  await expect(form.getByLabel('Name', { exact: true })).toBeFocused();
 });

@@ -1,10 +1,11 @@
 # The Android app
 
 A [Capacitor](https://capacitorjs.com) shell around the web app, in `apps/web/android`. It is
-Throw's, without the parts Bounce has no use for yet: notifications, sharing and widgets, along
-with their permissions. Stable and preview builds are signed and published by the release
-workflows once the owner enables them, and update themselves from GitHub Releases
-([releases.md](releases.md)). Android 7 (API 24) is the minimum.
+Throw's, without the parts Bounce has no use for yet: sharing and widgets, along with their
+permissions. It rings reminders itself, as Catch's app does ([Reminders](#reminders)). Stable and
+preview builds are signed and published by the release workflows once the owner enables them, and
+update themselves from GitHub Releases ([releases.md](releases.md)). Android 7 (API 24) is the
+minimum.
 
 | Channel | Name | Application ID |
 | --- | --- | --- |
@@ -69,6 +70,8 @@ the updater's checks.
   `lib/localRows.ts`). Other pages let go at once.
 - **Keyboard and bars.** The WebView draws edge to edge and never resizes. `KeyboardInsets` reports
   the insets, as `--keyboard` and the `--safe-*` tokens.
+- **Feedback.** `HapticFeedback` plays the device's tuned haptics. The WebView's sounds play at
+  media volume, which silent and vibrate leave on, so `lib/sound.ts` asks `RingerMode` first.
 - **Back.** Closes the newest overlay, then goes back, then leaves the app open in the background.
   An overlay registers with `useBackHandler` (`lib/backButton.ts`).
 - **Resume.** `ResumeRepaint` makes the WebView draw again after the app returns from the
@@ -80,6 +83,71 @@ the updater's checks.
   `REQUEST_INSTALL_PACKAGES`; Android still asks the owner to allow it and to confirm. Settings ›
   Update installs it, a prompt offers it, and the page notice opens Update when the server
   requires it. Dev builds get none.
+- **Notifications.** No Web Push: the app rings its own alarms, below.
+
+## Reminders
+
+The phone rings reminders with exact alarms of its own ([ADR 0007](decisions/0007-reminders.md)),
+offline, with the app closed and after a restart, and asks the server before each ring whether it
+still stands.
+
+- **Alarms.** The page works out its account's coming rings from the rows on the device, as the
+  server does, with the words of its Web Push (`lib/reminderAlarms.ts`), and hands them to
+  `RemindersPlugin` with the server's address, the session's token and whether changes wait to be
+  sent (`lib/nativeReminders.ts`). `ReminderAlarms` keeps them per account and sets one alarm, with
+  `setExactAndAllowWhileIdle`, for the soonest ring of every account signed in on the phone. An
+  account's list reaches the phone while it is in use; the others' come from the refresh.
+- **Caught up.** The page's list replaces the phone's once its rows have caught up with the server
+  since it opened (every collection `isReady()`). Before then, as when it opens offline, its rows
+  may be older than what the refresh brought, so the phone takes only the reminders the page saw
+  change since it last handed a list over, by a change made there or one that reached it, and
+  drops those of them it no longer lists. It also drops every reminder of a tracker deleted since,
+  including one the page has no row of. The page hands over each change made there at once.
+- **The check.** `ReminderReceiver` takes the alarm with `goAsync`, and `ReminderCheck` asks
+  `GET /api/reminders/<id>/ring?at=<ms>`, with four seconds for all the rings due. A ring the server
+  says no longer stands (done, removed, moved later, or its tracker deleted) stays silent, and the
+  phone takes the reminder's coming rings from the answer. No answer rings: no network, a timeout,
+  an error, an expired session, changes still waiting to be sent, or a phone not unlocked since a
+  restart. Logcat's `BounceReminders` says which.
+- **Refresh.** `ReminderRefreshService`, an hourly job kept across restarts, takes each account's
+  list from `GET /api/reminders/alarms`, for changes made on other devices.
+- **Newer wins.** A list from the refresh lands only if the app gave the phone nothing since it was
+  asked for (a revision per account, which starts anew at random for each sign-in), and never while
+  the app has changes waiting to be sent. A check's answer stands unless the phone made changes it
+  may not know of since the ring came due: changes still waiting, or sent meanwhile. It also fails
+  if the account signed out and in again. Then the ring rings, if the reminder is still listed.
+  Otherwise the answer replaces the reminder's alarm, unless the app or the refresh handed over a
+  list meanwhile, which may know more. Either way the answer decides the ring: answers about other
+  reminders, and lists that leave this one as it was, do not turn a "no" into a ring. The phone remembers each ring it gave for a day, so an older list cannot ring it
+  again, and drops a ring more than a day late. A ring that came due but was not given yet, as
+  when Doze holds the alarm back, survives a new list that no longer has it, as one worked out
+  after the server rang it: the check still asks about it. So a chore done on the phone in those
+  minutes can still ring once.
+- **Restarts, updates and clocks.** The receiver sets the alarm again on `LOCKED_BOOT_COMPLETED`,
+  `BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, a change of time or zone, and a change of the
+  exact-alarm permission. Alarms, account names and tracker names are in device-protected storage,
+  so they ring before the first unlock. Tokens are in credential-encrypted storage, so those rings
+  go unchecked.
+- **Exact.** `USE_EXACT_ALARM` lets Android 13 and later ring at the minute from install. On
+  Android 12 the user can take `SCHEDULE_EXACT_ALARM` away, and the phone then rings some minutes
+  late, which Settings › Notifications offers to put right. Taking it away also cancels the alarm
+  that was set, with no word to the app: the next refresh, or opening the app, sets it again, so a
+  ring due before then is missed.
+- **Notifications.** One per reminder, tagged with its account and id, on the Reminders channel,
+  named after its account when several are signed in. A tap opens the tracker's detail as that
+  account, loading `/?account=<id>&tracker=<id>` when another is showing. A reminder that leaves
+  the list takes its notification with it. Turning the Reminders channel off in Android's settings
+  reads as blocked, and Settings opens that channel's page.
+- **Accounts.** Signing an account out, or its session ending, takes its alarms, token and
+  notifications. The last account to sign out also turns notifications off, for whoever signs in
+  next. At launch the phone forgets any account no longer signed in.
+- **Settings.** Settings › Notifications turns them on and off for every account on the phone, asks
+  for `POST_NOTIFICATIONS` on Android 13 and later, opens Android's settings where they are
+  blocked, and sends a test. Setting a first reminder turns them on unless they were turned off
+  before. Turned on, they ring what comes next, not what came due while they were off.
+
+Bounce and Snooze buttons on the notification are still to come. `ReminderAlarms.post` builds the
+notification, and `ReminderReceiver` can take their intents.
 
 ## Validate it
 
@@ -87,8 +155,8 @@ CI does not run the app. The `android` project of the E2E suite is Chromium with
 After changing the shell, the native driver or the launch, install a bundled build and go through
 this on a phone, or on an emulator of API 36:
 
-1. Install it beside another channel. Sign in, and add a category.
-2. Stop the stack, or remove the port forward. Add another category, force-stop the app and open
+1. Install it beside another channel. Sign in, and add a tag.
+2. Stop the stack, or remove the port forward. Add another tag, force-stop the app and open
    it. Both are there, and the sync indicator counts one waiting change.
 3. Bring the server back. The change is sent, and another browser shows it.
 4. Add a second account, switch between them and sign one out. Only its database goes:
@@ -100,6 +168,35 @@ this on a phone, or on an emulator of API 36:
 7. Leave the app for a minute and return. The page is there at once, in both themes.
 8. In Settings > Appearance, choose each app icon. The launcher shows one Bounce entry with the
    chosen icon, and launching from it shows that icon on the launch screen.
+
+After changing reminders on the phone, go through this on a phone, as an emulator's Doze and
+alarms differ. Use a bundled build (`--static`), so the page is not what rings. Follow
+`adb logcat -s BounceReminders`, and see the alarm with
+`adb shell dumpsys alarm | grep -A4 org.iloni.bounce.dev`.
+
+1. In Settings > Notifications, turn notifications on (Android 13 and later asks) and send a test.
+   It shows with Bounce's icon in its color.
+2. Set a one-off reminder two minutes ahead, then swipe the app away from Recents. It rings at its
+   minute, and a tap opens the tracker's detail. Not `am force-stop`: from Android 15 that cancels
+   the app's alarms until it is opened again. Do force-stop it once, open it, and see
+   `dumpsys alarm` list the alarm again.
+3. Set another, then Bounce the tracker in a browser. The phone stays silent, and logcat says it
+   no longer stands.
+4. Turn on airplane mode and set one: it rings at its minute, unchecked.
+5. Doze: set one five minutes ahead, turn the screen off and run
+   `adb shell dumpsys battery unplug` then `adb shell dumpsys deviceidle force-idle`. It rings at its
+   minute. Again with the chore done in a browser: logcat says whether Doze let the check through.
+   Undo with `adb shell dumpsys deviceidle unforce` and `adb shell dumpsys battery reset`. Space
+   the reminders of one try well apart: Doze limits how often an app's alarms go off.
+6. Set one five minutes ahead and restart the phone without unlocking it: it rings on the lock
+   screen. Install the app again over itself (`./scripts/dev.sh android --static`), and the alarm
+   is still set.
+7. Change the phone's time zone: the alarm moves with the home's zone, not the phone's.
+8. Sign in a second account and set reminders on both. Each notification names its account, and
+   a tap on the other's switches to it. Sign one out: its notifications and alarms go, and the
+   other's still ring.
+9. Set a reminder in a browser, then run the hourly refresh now:
+   `adb shell cmd jobscheduler run -f org.iloni.bounce.dev 724008`. The alarm appears.
 
 An emulator draws with software, where the launch screen's animation alone can hold the page up past
 the three seconds. Turn animations off to tell that from a real delay:

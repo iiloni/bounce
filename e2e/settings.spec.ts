@@ -4,8 +4,10 @@ import {
   disconnect,
   expectAgreement,
   expectStored,
+  openTrackers,
   SYNC_TIMEOUT,
   serverRows,
+  shownRows,
   signUp,
   syncStatus,
 } from './helpers';
@@ -118,9 +120,7 @@ test('the theme is this device’s and outlasts a reload', async ({ page }) => {
   await expect(root).not.toHaveAttribute('data-theme');
 });
 
-test('the home’s time zone changes from Settings, and what Pulse shows follows', async ({
-  page,
-}) => {
+test('the home’s time zone changes from Settings, and the app follows', async ({ page }) => {
   const account = await signUp(page, 'Europe/Lisbon');
   await page.goto('/settings/home');
   await expect(page.getByText(/^Europe\/Lisbon \(GMT(\+1)?\)$/)).toBeVisible({
@@ -137,8 +137,10 @@ test('the home’s time zone changes from Settings, and what Pulse shows follows
       timeout: SYNC_TIMEOUT,
     })
     .toBe('Asia/Tokyo');
+  // The device has it at once, and every page's dates follow the home's.
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(page.getByText('Time zone: Asia/Tokyo')).toBeVisible();
+  await openTrackers(page);
+  expect((await shownRows(page, 'homes')).map(({ timeZone }) => timeZone)).toEqual(['Asia/Tokyo']);
 });
 
 test('Show Home Freshness % is the account’s, and changes offline', async ({ page, context }) => {
@@ -171,4 +173,37 @@ test('Show Home Freshness % is the account’s, and changes offline', async ({ p
   expect(await serverRows(page.request, account, 'userSettings')).toMatchObject([
     { showHomeFreshness: true },
   ]);
+});
+
+test('Sound is the account’s, and changes offline', async ({ page, context }) => {
+  const account = await signUp(page);
+  await page.goto('/settings/appearance');
+  const toggle = page.getByRole('switch', { name: 'Sound' });
+  // On until the user turns it off: nobody has a row yet.
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expectAgreement(page, account, ['userSettings']);
+  expect(await serverRows(page.request, account, 'userSettings')).toMatchObject([
+    { userId: account.user.id, showHomeFreshness: true, sound: false },
+  ]);
+  await expectStored(page, 'userSettings', 1);
+
+  const reconnect = await disconnect(context);
+  await page.reload();
+  await expect(toggle).not.toBeChecked({ timeout: APP_LOAD_TIMEOUT });
+  // Turning it on plays it once, which must never get in the way offline.
+  const errors: Error[] = [];
+  page.on('pageerror', (error) => errors.push(error));
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
+  await page.reload();
+  await expect(toggle).toBeChecked({ timeout: APP_LOAD_TIMEOUT });
+
+  await reconnect();
+  await expectAgreement(page, account, ['userSettings']);
+  await expect(syncStatus(page)).toHaveCount(0);
+  expect(await serverRows(page.request, account, 'userSettings')).toMatchObject([{ sound: true }]);
+  expect(errors).toEqual([]);
 });

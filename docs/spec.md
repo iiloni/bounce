@@ -31,10 +31,10 @@ happened ("3 days after due") and never scolds.
 
 Feedback is tactile polish only:
 
-- a crisp, spring-physics reset of the row indicator;
-- subtle haptics and sound, which can be turned off. Nothing plays for a synced change or
-  another device's completion;
-- the row leaving the queue at once;
+- a crisp, spring-physics reset of the card's indicator;
+- subtle haptics, and a short, springy sound that marks each Bounce as a small win, both of which
+  can be turned off. Nothing plays for a synced change or another device's completion;
+- the card leaving the queue as soon as its indicator has reset, under a second;
 - Home Freshness % rising with the freshness gained.
 
 There is no gamification: no XP, points, badges, streaks or playful mascots.
@@ -70,7 +70,7 @@ Each tracker has an explicit `schedule_type`. The first version has two; a later
 | `relative` (Bounce timer) | N days, weeks or months after the date it was actually done | Yes |
 | `fixed_calendar` | The next date of a calendar rule (the 1st of every month, every Sunday) | No |
 
-Both types share one row indicator, with their own calculations behind it. Plain subtext and
+Both types share one indicator, with their own calculations behind it. Plain subtext and
 a subtle schedule-type mark tell the user which one a tracker has and whether delaying it
 shifts the next cycle.
 
@@ -90,10 +90,10 @@ not too early. The exact rules are in
   Dec 17. The first tracked occurrence is open from the start. The late window runs to the
   next occurrence.
 - A tap before the early window, set or default, is logged but satisfies nothing. The app says
-  which date is still due, and the row does not reset.
+  which date is still due, and the card does not reset.
 - After a tightened late window the tracker shows "Missed Dec 1". A tap still attaches to
   that occurrence, flagged as outside its window, until the next early window opens.
-- Once the next occurrence takes over from one that was not done, its own status leads the row
+- Once the next occurrence takes over from one that was not done, its own status leads the card
   and "Missed Dec 1" stands on the line below until the next completion that satisfies an
   occurrence. After several misses in a row it names the latest.
 - Misses are derived from the schedule and the history. They are not stored.
@@ -132,16 +132,18 @@ registers honestly and a fresh one adds no daily noise. A tracker that has never
 is left out until its first completion, and so is a deleted one. When nothing counts, no
 percentage is shown.
 
-Freshness is never shown as a number on a row.
+Freshness is never shown as a number on a card.
 
 ## Completion
 
 **One-tap Bounce** logs `completed_at = now` at once, with tactile feedback and an Undo
-toast. A tap that satisfies nothing is logged the same way; the row stays, and the toast says
-which date is still due. Undo restores the row exactly. An optional short note can be added
-after the tap or in the tracker's detail, so the tap itself asks for nothing.
+toast. A tap that satisfies nothing is logged the same way; the card stays, and the toast says
+which date is still due. Undo restores the card exactly. An optional short note can be added
+after the tap, from the toast's Add note, or in the tracker's detail, so the tap itself asks for
+nothing.
 
-**Log past date** is a secondary action on long-press, in the row menu and in tracker detail.
+**Log past date** is a secondary action on long-press, in tracker detail and, for a mouse or
+keyboard, a button on the card.
 The time of day is optional. The next cycle recalculates from that date at once, also
 offline.
 
@@ -161,19 +163,20 @@ Snooze exists only on a reminder's notification.
 
 ## Organization
 
-- **Category.** A tracker has at most one, so grouped views never repeat a row. Categories
-  are flat and user-defined (Kitchen, Maintenance, Admin, Car), each with an icon and a
-  color. There are no opinionated "Spaces". A tracker can be created without one and is then
-  grouped under "No category" **(default)**.
-- **Tags.** Any number per tracker: flat, freeform, optional, for cross-cutting filters.
+- **Tags.** A home has one tag tree. A root can have a bundled icon and one palette color.
+  Each color belongs to at most one root in that home. Any number of roots can be uncolored.
+  Descendants inherit their root's appearance. Siblings can be ordered and names can repeat.
+- **Assignments.** A tracker can have one primary tag and any number of secondary tags.
+  Any tag in the tree can serve either role or both on the same tracker.
 - **Notes.** Rich reference text in BlockNote, such as part numbers, purchase links and
   instructions. Text only: no attachments and no code blocks. Detail shows a static preview
   and loads the editor only when editing starts.
 - **Duration and Energy.** Optional, low-key fields at creation and edit. The catalog can
   filter by them.
 
-Creating a tracker needs only a name and a schedule. Categories and tags can be made inline.
-Deleting a category or tag leaves its trackers intact and first says how many it affects.
+Creating a tracker needs only a name and a schedule. Tags can be made inline.
+Deleting a branch clears its primary and secondary assignments and keeps every tracker. Settings › Tags manages
+the tree, and confirms a deletion first with how many trackers it affects.
 
 ## Views
 
@@ -185,7 +188,7 @@ awareness surface. From top to bottom:
 1. **Home Freshness %**, calm. A per-user setting hides it; it is shown by default, and the
    page reads well without it.
 2. **Needs Bounce**, ranked by severity and urgency. The rank is severity times the priority
-   weight, then priority, then the earliest due date, then name; rows that read as never
+   weight, then priority, then the earliest due date, then name; trackers that read as never
    logged come last **(default)**.
 3. **Coming Up**, filled by each tracker's lead time, soonest due first **(default)**.
 4. **Fresh**, collapsed.
@@ -193,9 +196,23 @@ awareness surface. From top to bottom:
 Section headings carry counts. State refreshes on a clock tick, when the app resumes and at
 the home's midnight.
 
-### Rows
+### Cards
 
-A row leads with a bold, plain status:
+Pulse is a focused, lower-density radar, not a list of settings rows: each tracker is a spacious
+card in one centred column, at a comfortable reading width on a desktop and with generous
+padding on a phone. A card leads with the tracker's name and a bold plain status, beside an
+unmistakable one-tap Bounce button at least 44 px tall; then the meter at full width (its due
+line at the same x on every card, down the column); then one quiet line, wrapping as it must,
+pairing relative time with concrete dates, with a miss and a pending reminder beside them. A tap
+on the card opens its tracker, and the card stays marked while it is open beside the page. Log past
+date, for a mouse or keyboard, is a button that shows on hover or focus, as in the tracker view's
+dock; a touch screen has none, so the text keeps the card's width, and a long-press logs a past
+date. Severe cards
+in Needs Bounce carry more surface and border contrast; low-consequence drift stays calm. Coming
+Up's cards are quieter and lighter, and Fresh's, behind a disclosure bar with its count, are
+muted. Tag colors never tint a full Pulse card. Severity drives its emphasis.
+
+A card leads with a bold, plain status:
 
 | State | Status |
 | --- | --- |
@@ -209,35 +226,36 @@ A row leads with a bold, plain status:
 A never-logged calendar tracker reads as overdue or missed once its first occurrence is
 **(default)**, so a real deadline is not hidden. It gets the Missed line too.
 
-Below it, a `relative` row shows elapsed time and the interval with the last date
-(`17d / 14d · Last Nov 12`). A calendar row shows its rule and next date, with "Missed Dec 1"
+Below it, a `relative` card shows elapsed time and the interval with the last date
+(`17d / 14d · Last Nov 12`). A calendar card shows its rule and due date, with "Missed Dec 1"
 while the occurrence before the active one is a miss: rent unpaid since Dec 1 reads "Due
 today" on Jan 1 with "Missed Dec 1" below. The line changes neither the status nor its
 severity, meter or rank. A pending one-off reminder shows quietly ("Reminder Tue 5:00 PM").
 
-### The row indicator
+### The indicator
 
-Pulse, the catalog and tracker detail share one due-line meter. It reads only `lead` and
-`severity`; the row's state chooses the marker.
+Pulse, the catalog and tracker detail share one due-line meter. It reads only `lead`,
+`severity` and whether the tracker was ever logged; the card's own text names the state.
 
 | State | Meter |
 | --- | --- |
-| All but never logged | A hairline track with a due line at the same x on every row, starting at 40%. |
-| Before due | A thin (4 px) lead-color fill ending at the due line. Its left edge moves right as `lead` falls. Full and faint when fresh. |
-| Due today | A diamond on the due line. |
-| Overdue | A thicker (8 px) severity fill growing right from the due line by `severity`. |
-| Missed | The severity fill, plus a crossed circle on the due line. Never grayed out. |
-| Never logged | A dashed track with no due line or fill. |
+| All but never logged | A rounded track that contains both fills, crossed by a thick due line at the same x on every card, 40% along. |
+| Before due | A thin (6 px) lead-color fill ending at the due line. Its left edge moves right as `lead` falls. Full and faint when fresh. |
+| Due today | Neither fill: the track is empty on both sides of the due line. |
+| Overdue | A thicker (12 px) severity fill, filling the track, growing right from the due line by `severity`. |
+| Missed | The severity fill, as overdue. Never grayed out; the card's text says it was missed. |
+| Never logged | A dashed, rounded track with no due line or fill. |
 
-**Reset.** On completion the severity retracts to the due line, then the lead side springs
-back to full and settles to faint. An on-time completion gets the same refill; a tap that
-satisfies nothing plays none. With reduced motion this is a short crossfade.
+**Reset.** On completion the severity retracts to the due line, then the lead side fills back
+to full and settles to faint. Neither fill overshoots: a fill is a measure. An on-time completion
+gets the same refill; a tap that satisfies nothing plays none. With reduced motion this is a short crossfade. The card holds its
+place, already showing its new state, until the refill lands (or the crossfade ends), then moves to
+its new section. Home Freshness % rises at once.
 
-- Phase is never shown by color alone. Side of the line, thickness, marker and text carry
-  it too.
+- Phase is never shown by color alone. Side of the line, thickness and text carry it too.
 - Severity gains contrast against the background in light and dark; it does not simply get
-  darker. Priority softens or strengthens it, and the strongest color is for severe rows
-  only. Non-text contrast is at least 3:1.
+  darker. Priority softens or strengthens it, and the strongest color is for severe
+  cards only. Non-text contrast is at least 3:1.
 - There are no Gentle or Steep tags, no visible "Urgent" label and no idle motion.
 - Each state has a screen-reader phrase, and escalation is never called priority. A
   completion is announced politely, with Undo reachable.
@@ -246,8 +264,10 @@ satisfies nothing plays none. With reduced motion this is a short crossfade.
 
 ### Trackers
 
-The catalog is the full list, for management. It groups by Category, Schedule Type or
-Priority, filters by Category, Tags, Energy and Duration, and searches by name. Grouping and
+The catalog is the full list, for management. It groups by the primary tag’s root, Schedule Type or
+Priority. Trackers without a primary tag group under “No primary tag”. A tag filter matches
+a primary or secondary assignment anywhere in the selected subtree. The catalog also filters
+by Energy and Duration and searches by name. Grouping and
 filters are remembered per device. Multi-select edits or deletes many trackers, with Undo.
 A deleted tracker keeps its history and can be restored or permanently removed.
 
@@ -262,16 +282,19 @@ Insights is purely descriptive and non-judgmental: no scores and no advice.
   behind each average. Early completions count as negative days **(default)**.
 - **Completion rhythm:** when trackers are actually completed, by day of week and time of
   day. Completions with no known time are left out of time of day.
-- **History:** a cross-tracker log and month calendar, filtered by category, tag and tracker.
+- **History:** a cross-tracker log and month calendar, filtered by tag subtree and tracker.
 
-Second completions on one date and the entry made at creation are left out of averages.
+Second completions on one date and the entry made at creation are left out of averages and of
+rhythm, which counts each day a tracker was done once. Drift and rhythm leave out deleted trackers.
+Time of day is read in the zone a completion's date was read in.
 Everything is computed on the device and works offline.
 
 ## Platform
 
 - **Ergonomics.** Phones are for fast one-tap logging; desktops are for comfortable setup,
   bulk management and reviewing Insights. Phones use a floating dock and swipe pager;
-  desktops use the same dock on its side at the left, and a split pane
+  desktops use the same dock on its side at the left, and a split pane. A tracker opens in one
+  view, beside the page on a desktop and over it on a phone, with its actions on a dock of its own
   ([ADR 0008](decisions/0008-app-shell.md)).
 - **Offline.** Reading, completing, editing and Insights work offline and sync later. The
   sync design is Throw's. The app is an installable PWA and an Android app.

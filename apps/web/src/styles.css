@@ -37,6 +37,36 @@
   --brand: light-dark(#1b4c96, #79b6f6);
   --brand-foreground: light-dark(#fff9f0, #292b2d);
 
+  /*
+   * What needs a bounce urgently: a warm hue that gains contrast against the background in
+   * either scheme, darker on light and lighter on dark, and is kept for severe cards.
+   */
+  --attention: light-dark(oklch(0.53 0.15 45), oklch(0.78 0.12 55));
+
+  /*
+   * The due-line meter (`lib/meter.ts`). The lead side is the cobalt, and faint is its fresh
+   * fill: nearer the surface in either scheme, yet 3:1 on every card and on the page. The severity
+   * ramp gains contrast against the surface as it rises, darker on light and lighter on dark, and
+   * its strongest step, `--attention`, is kept for severe cards. The track that contains them is a
+   * light tint on light and a darker well on dark, and every fill keeps 3:1 against it too.
+   */
+  --meter-lead: var(--brand);
+  --meter-lead-faint: light-dark(oklch(0.6 0.1 258), oklch(0.58 0.08 252));
+  --severity-calm: light-dark(oklch(0.6 0.1 65), oklch(0.62 0.08 65));
+  --severity-raised: light-dark(oklch(0.575 0.13 52), oklch(0.7 0.11 60));
+  --severity-severe: var(--attention);
+  --meter-track: light-dark(oklch(0.24 0.016 70 / 0.06), oklch(0.12 0.01 70 / 0.45));
+
+  /*
+   * Insights' charts (`RhythmChart`, `DriftList`): one series in the cobalt, which keeps well over
+   * 3:1 on the card and the page in either scheme. The due line is the muted ink, at 3:1 or more
+   * too; the baseline and the stub of an empty column are recessive and carry no data alone.
+   */
+  --chart-mark: var(--brand);
+  --chart-due: var(--muted-foreground);
+  --chart-baseline: var(--border);
+  --chart-empty: light-dark(oklch(0.82 0.01 85), oklch(0.4 0.012 70));
+
   /* Frosted material for floating surfaces. */
   --glass: light-dark(oklch(0.99 0.005 85 / 0.66), oklch(0.29 0.012 70 / 0.6));
   /* For surfaces that carry text over busy content: sheets, menus and tooltips. */
@@ -145,6 +175,19 @@
   --color-ring: var(--ring);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
+  --color-tint: var(--tint);
+  --color-tint-accent: var(--tint-accent);
+  --color-attention: var(--attention);
+  --color-meter-lead: var(--meter-lead);
+  --color-meter-lead-faint: var(--meter-lead-faint);
+  --color-severity-calm: var(--severity-calm);
+  --color-severity-raised: var(--severity-raised);
+  --color-severity-severe: var(--severity-severe);
+  --color-meter-track: var(--meter-track);
+  --color-chart-mark: var(--chart-mark);
+  --color-chart-due: var(--chart-due);
+  --color-chart-baseline: var(--chart-baseline);
+  --color-chart-empty: var(--chart-empty);
 }
 
 @utility glass {
@@ -175,23 +218,111 @@
   }
 }
 
+/* A tag's chip, Throw's: glass, or its root's tint where it has a color. */
+@utility glass-badge {
+  background-color: var(--badge-glass, var(--glass));
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    0 1px 2px color-mix(in oklab, var(--glass-shadow) 50%, transparent);
+
+  @media (prefers-reduced-transparency: reduce) {
+    background-color: var(--badge-solid, var(--popover));
+    backdrop-filter: none;
+  }
+}
+
 /*
  * The chosen one among a setting's options, Catch's: glass, so the brand color is left to the
  * action that saves. The ring is drawn inside so a chosen option is the same size as the others.
  */
 @utility glass-chosen {
-  background-color: color-mix(in oklab, var(--card) 72%, transparent);
+  background-color: color-mix(in oklab, var(--chosen-bg, var(--card)) 72%, transparent);
   backdrop-filter: blur(24px) saturate(180%);
   color: var(--foreground);
   box-shadow:
-    inset 0 0 0 1px color-mix(in oklab, var(--foreground) 45%, transparent),
+    inset 0 0 0 1px color-mix(in oklab, var(--chosen-accent, var(--foreground)) 45%, transparent),
     inset 0 1px 0 var(--glass-highlight),
     0 1px 2px color-mix(in oklab, var(--glass-shadow) 50%, transparent);
 
   @media (prefers-reduced-transparency: reduce) {
-    background-color: var(--card);
+    background-color: var(--chosen-bg, var(--card));
     backdrop-filter: none;
   }
+}
+
+/*
+ * Chosen options in their tracker's color, as Catch's reminder panel tints them in its note's:
+ * on an element with data-color, the options it holds are chosen in that color's tint.
+ */
+@utility chosen-tint {
+  --chosen-bg: var(--tint);
+  --chosen-accent: var(--tint-accent);
+}
+
+/*
+ * Category colors, set with data-color: Throw's, and COLORS in @bounce/shared. Hues share one
+ * lightness and chroma per theme, so text contrast is the same on every color.
+ */
+[data-color] {
+  --tint: light-dark(oklch(0.925 0.06 var(--tint-hue, 0)), oklch(0.35 0.07 var(--tint-hue, 0)));
+  /* The color at full strength, for a mark drawn on it or beside it. */
+  --tint-accent: light-dark(
+    oklch(from var(--tint) 0.5 calc(c * 2) h),
+    oklch(from var(--tint) 0.78 calc(c * 1.5) h)
+  );
+}
+[data-color="red"] {
+  --tint-hue: 25;
+}
+[data-color="orange"] {
+  --tint-hue: 50;
+}
+[data-color="amber"] {
+  --tint-hue: 72;
+}
+[data-color="yellow"] {
+  --tint: light-dark(oklch(0.95 0.085 100), oklch(0.39 0.075 90));
+}
+[data-color="lime"] {
+  --tint-hue: 125;
+}
+[data-color="green"] {
+  --tint-hue: 150;
+}
+[data-color="mint"] {
+  --tint-hue: 168;
+}
+[data-color="teal"] {
+  --tint-hue: 190;
+}
+[data-color="cyan"] {
+  --tint-hue: 215;
+}
+[data-color="blue"] {
+  --tint-hue: 245;
+}
+[data-color="dark-blue"] {
+  --tint-hue: 270;
+}
+[data-color="violet"] {
+  --tint-hue: 292;
+}
+[data-color="purple"] {
+  --tint-hue: 312;
+}
+[data-color="magenta"] {
+  --tint-hue: 334;
+}
+[data-color="pink"] {
+  --tint-hue: 355;
+}
+[data-color="brown"] {
+  --tint: light-dark(oklch(0.91 0.03 70), oklch(0.34 0.035 60));
+}
+[data-color="gray"] {
+  --tint: light-dark(oklch(0.915 0.006 255), oklch(0.33 0.008 255));
 }
 
 /*
@@ -215,6 +346,108 @@
 
 .page-bottom-blur {
   mask-image: linear-gradient(to top, black 0%, black 35%, transparent 100%);
+}
+
+/*
+ * A tracker's notes: the preview (DescriptionPreview) and the editor it turns into
+ * (DescriptionEditor) set text alike, so starting to edit moves nothing. BlockNote's own
+ * stylesheet loads with the editor's chunk.
+ */
+.notes-preview,
+.bn-container.notes-editor-view .bn-editor {
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.notes-preview-block > :first-child {
+  padding-block: 3px;
+}
+.notes-preview-children {
+  padding-left: 1.5rem;
+}
+.notes-preview-item {
+  display: flex;
+  gap: 0.5rem;
+}
+.notes-preview-marker {
+  min-width: 1rem;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.notes-preview-check {
+  position: relative;
+  top: 0.2em;
+  width: 1.125rem;
+  height: 1.125rem;
+  flex-shrink: 0;
+  border: 1.5px solid var(--muted-foreground);
+  border-radius: 0.3rem;
+}
+.notes-preview-check[data-checked] {
+  border-color: var(--brand);
+  background: var(--brand);
+}
+.notes-preview-check[data-checked]::after {
+  content: "";
+  position: absolute;
+  inset: 0.125rem 0.3rem 0.2rem;
+  border: solid var(--brand-foreground);
+  border-width: 0 2px 2px 0;
+  rotate: 45deg;
+}
+.notes-preview-heading,
+.bn-container.notes-editor-view [data-content-type="heading"] {
+  font-family: var(--font-display);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.notes-preview-heading {
+  font-size: 1.05em;
+}
+.notes-preview-block > .notes-preview-heading {
+  padding-top: 0.5rem;
+}
+.notes-preview-heading[data-level="1"] {
+  font-size: 1.35em;
+}
+.notes-preview-heading[data-level="2"] {
+  font-size: 1.2em;
+}
+.bn-container.notes-editor-view .bn-block-content[data-content-type="heading"] {
+  --level: 1.05em;
+}
+.bn-container.notes-editor-view .bn-block-content[data-content-type="heading"][data-level="1"] {
+  --level: 1.35em;
+}
+.bn-container.notes-editor-view .bn-block-content[data-content-type="heading"][data-level="2"] {
+  --level: 1.2em;
+}
+.notes-link,
+.bn-container.notes-editor-view a {
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.bn-root.notes-editor-view[data-color-scheme] {
+  --bn-colors-editor-background: transparent;
+  --bn-colors-editor-text: var(--foreground);
+  --bn-font-family: var(--font-sans);
+}
+.bn-container.notes-editor-view .bn-default-styles {
+  font-family: var(--font-sans);
+}
+.bn-container.notes-editor-view .bn-editor {
+  padding: 0;
+  min-height: 6rem;
+}
+/* BlockNote's stylesheet resets .bn-block-outer to 1.5, which would shift the text from the preview's. */
+.bn-container.notes-editor-view .bn-block-outer {
+  line-height: inherit;
+}
+.bn-container.notes-editor-view [data-content-type="checkListItem"] input {
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--brand);
 }
 
 /* Toasts are as wide as their text and centered, where Sonner gives them one fixed width. */

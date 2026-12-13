@@ -199,7 +199,13 @@ export function ringAfter(
   if (reminder.kind === 'due') {
     base = dueRingAfter(reminder, context, today, threshold);
     const { snoozedFor } = reminder;
-    if (snoozeAhead && snoozedFor !== null && isOpen(context, today, snoozedFor)) {
+    // Open now and still when it rings: the next occurrence may take over before then.
+    if (
+      snoozeAhead &&
+      snoozedFor !== null &&
+      isOpen(context, today, snoozedFor) &&
+      isOpen(context, toDay(dateInZone(snoozedUntil, context.timeZone)), snoozedFor)
+    ) {
       snooze = { at: snoozedUntil, dueOn: snoozedFor };
     }
   } else {
@@ -234,6 +240,54 @@ export function nextReminderRing(
   }
   const still = ringAfter(reminder, context, new Date(kept - 1), now);
   return still?.at.getTime() === kept ? still : next;
+}
+
+/** A ring as a phone's alarm needs it: also the home's date it falls on, which its words read from. */
+export interface AlarmRing extends ReminderRing {
+  on: CalendarDate;
+}
+
+/**
+ * The rings a phone sets its alarms for, soonest first: the one the reminder waits for, as
+ * `nextReminderRing` finds it, and those after it as long as nothing changes. At most `limit`.
+ */
+export function upcomingRings(
+  reminder: EngineReminder,
+  context: ReminderContext,
+  now: Date,
+  waiting: Date | null,
+  limit: number,
+): AlarmRing[] {
+  const rings: AlarmRing[] = [];
+  let ring = nextReminderRing(reminder, context, now, waiting);
+  while (ring !== null && rings.length < limit) {
+    rings.push({ ...ring, on: dateInZone(ring.at, context.timeZone) });
+    ring = ringAfter(reminder, context, ring.at, now);
+  }
+  return rings;
+}
+
+/**
+ * Whether a ring a phone is about to give at `at` still stands: the reminder, as it is now, rings
+ * then. The scheduler may have reached that ring first and spent its snooze; a ring it gave at or
+ * after `at` stood then, and stands until the tracker is done, or a one-off is set again.
+ */
+export function ringStands(
+  reminder: EngineReminder,
+  context: ReminderContext,
+  at: Date,
+  now: Date,
+): boolean {
+  if (context.deleted) return false;
+  const time = at.getTime();
+  if (ringAfter(reminder, context, new Date(time - 1), now)?.at.getTime() === time) return true;
+  const { firedAt } = reminder;
+  if (firedAt === null || firedAt.getTime() < time) return false;
+  if (reminder.kind === 'once') {
+    // Set again since it rang: that ring was for the time it had then.
+    if (firedAt < reminder.setAt || isCancelled(reminder, context.completions)) return false;
+  }
+  return !context.completions.some(({ createdAt }) => createdAt.getTime() >= time);
 }
 
 /**

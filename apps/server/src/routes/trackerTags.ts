@@ -21,17 +21,17 @@ export const trackerTagRoutes = new Hono<HomeEnv>()
     const { tagId } = c.req.valid('json');
     const answer = await db.transaction(async (tx) => {
       // Held, so neither goes before the row that names them is there.
+      const [tag] = await tx
+        .select({ id: tags.id })
+        .from(tags)
+        .where(and(eq(tags.homeId, homeId), eq(tags.id, tagId)))
+        .for('key share');
       const [tracker] = await tx
         .select({ id: trackers.id })
         .from(trackers)
         .where(trackerIn(homeId, trackerId))
         .for('key share');
       if (!tracker) return 'Tracker not found';
-      const [tag] = await tx
-        .select({ id: tags.id })
-        .from(tags)
-        .where(and(eq(tags.homeId, homeId), eq(tags.id, tagId)))
-        .for('key share');
       if (!tag) return 'Tag not found';
       const added = await tx
         .insert(trackerTags)

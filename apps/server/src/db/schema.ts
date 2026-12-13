@@ -8,6 +8,8 @@ import type {
   RemovedCompletion,
   ScheduleType,
   SnoozeMinutes,
+  TagColor,
+  TagIconName,
   TrackerSchedule,
 } from '@bounce/shared';
 import { sql } from 'drizzle-orm';
@@ -23,6 +25,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -142,25 +145,6 @@ export const homeMembers = pgTable(
   (table) => [primaryKey({ columns: [table.homeId, table.userId] }), index().on(table.userId)],
 );
 
-export const categories = pgTable(
-  'categories',
-  {
-    homeId: uuid()
-      .notNull()
-      .references(() => homes.id, { onDelete: 'cascade' }),
-    id: uuid().notNull(),
-    name: text().notNull(),
-    icon: text(),
-    color: text(),
-    position: text().notNull(),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
-  },
-  // Devices make the ids. Within the home, so one used in another home is neither visible nor in
-  // the way, and a row that names a category can only name one of its own home.
-  (table) => [primaryKey({ columns: [table.homeId, table.id] })],
-);
-
 export const tags = pgTable(
   'tags',
   {
@@ -169,10 +153,28 @@ export const tags = pgTable(
       .references(() => homes.id, { onDelete: 'cascade' }),
     id: uuid().notNull(),
     name: text().notNull(),
+    parentId: uuid(),
+    icon: text().$type<TagIconName>(),
+    color: text().$type<TagColor>(),
+    position: text(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (table) => [primaryKey({ columns: [table.homeId, table.id] })],
+  (table) => [
+    primaryKey({ columns: [table.homeId, table.id] }),
+    foreignKey({
+      columns: [table.homeId, table.parentId],
+      foreignColumns: [table.homeId, table.id],
+    }).onDelete('cascade'),
+    index().on(table.homeId, table.parentId),
+    uniqueIndex('tags_home_color_unique')
+      .on(table.homeId, table.color)
+      .where(sql`${table.color} IS NOT NULL`),
+    check(
+      'tags_root_appearance',
+      sql`${table.parentId} IS NULL OR (${table.icon} IS NULL AND ${table.color} IS NULL)`,
+    ),
+  ],
 );
 
 export const trackers = pgTable(
@@ -184,7 +186,7 @@ export const trackers = pgTable(
     id: uuid().notNull(),
     name: text().notNull(),
     notes: jsonb().$type<Notes>(),
-    categoryId: uuid(),
+    primaryTagId: uuid(),
     /** With `schedule`, one field: they are written together. */
     scheduleType: text().$type<ScheduleType>().notNull(),
     schedule: jsonb().$type<TrackerSchedule['schedule']>().notNull(),
@@ -199,12 +201,12 @@ export const trackers = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.homeId, table.id] }),
-    // Deleting a category clears it from its trackers first (routes/categories.ts).
+    // Branch deletion clears primary_tag_id first, preserving the composite key’s home_id.
     foreignKey({
-      columns: [table.homeId, table.categoryId],
-      foreignColumns: [categories.homeId, categories.id],
+      columns: [table.homeId, table.primaryTagId],
+      foreignColumns: [tags.homeId, tags.id],
     }),
-    index().on(table.homeId, table.categoryId),
+    index().on(table.homeId, table.primaryTagId),
   ],
 );
 

@@ -135,9 +135,33 @@ export function daysBetween(from: CalendarDate, to: CalendarDate): number {
   return toDay(to) - toDay(from);
 }
 
+/**
+ * A month (1 to 12) and day of the month as a date in the year of `from`, or in the first year
+ * after it that has that day (February 29). A yearly rule takes its anchor from it.
+ */
+export function monthDayDate(month: number, dayOfMonth: number, from: CalendarDate): CalendarDate {
+  let { year } = dateParts(toDay(from));
+  while (dayOfMonth > daysInMonth(year, month)) year += 1;
+  return fromDay(dayNumber(year, month, dayOfMonth));
+}
+
 /** The weekday of a date: 0 is Sunday. */
 export function weekdayOf(date: CalendarDate): Weekday {
   return dayWeekday(toDay(date));
+}
+
+/** The year, month (1 to 12) and day of the month of a date. */
+export function partsOf(date: CalendarDate) {
+  return dateParts(toDay(date));
+}
+
+/**
+ * Which of its month's weekdays a date is, as a monthly rule names it: the first to the fourth,
+ * or the last (-1) for one past the 28th, which no month has a later one of.
+ */
+export function weekdayOrdinalOf(date: CalendarDate): 1 | 2 | 3 | 4 | -1 {
+  const week = Math.ceil(partsOf(date).dayOfMonth / 7);
+  return week > 4 ? -1 : (week as 1 | 2 | 3 | 4);
 }
 
 /**
@@ -240,6 +264,30 @@ export function instantInZone(date: CalendarDate, time: string, timeZone: string
   ) as [number, number];
   const shown = [before, after].filter((instant) => wallClock(instant, timeZone) === wall);
   return new Date(shown.length > 0 ? Math.min(...shown) : Math.max(before, after));
+}
+
+/**
+ * The time of day (`HH:MM`, 24-hour) a zone's clocks show at an instant, to the minute. With
+ * `instantInZone` it gives back the instant, but for a time shown twice or skipped.
+ *
+ * Throws a `RangeError` for an unknown zone.
+ */
+export function timeInZone(instant: Date | number, timeZone: string): string {
+  const minutes = Math.floor(
+    (((wallClock(Number(instant), timeZone) % DAY_MS) + DAY_MS) % DAY_MS) / (60 * SECOND_MS),
+  );
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}
+
+/** The first date of the month a date is in. */
+export function monthStart(date: CalendarDate): CalendarDate {
+  return `${date.slice(0, 7)}-01`;
+}
+
+/** The first date of the month `months` from the one a date is in. */
+export function addMonths(date: CalendarDate, months: number): CalendarDate {
+  return fromDay(addMonthsToDay(toDay(monthStart(date)), months));
 }
 
 const offsetFormats = new Map<string, Intl.DateTimeFormat>();

@@ -6,8 +6,9 @@ import {
   RouterProvider,
 } from '@tanstack/react-router';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { newTrackerOpen, pageSwipePosition } from '@/lib/dockState';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { pageSwipePosition } from '@/lib/dockState';
+import { FILTER_PANEL_ID, filterPanel, filterPanelOpen } from '@/lib/filterPanel';
 import { Dock, SideDock } from './Dock';
 
 beforeEach(() => {
@@ -17,7 +18,6 @@ beforeEach(() => {
     removeEventListener: () => {},
   })) as unknown as typeof window.matchMedia;
 });
-afterEach(() => act(() => newTrackerOpen.set(false)));
 
 async function open(path: string, component = Dock) {
   const root = createRootRoute({ component });
@@ -28,6 +28,7 @@ async function open(path: string, component = Dock) {
     '/settings/account',
     '/settings/appearance',
     '/settings/home',
+    '/trackers/new',
   ].map((page) => createRoute({ getParentRoute: () => root, path: page }));
   const router = createRouter({
     routeTree: root.addChildren(routes),
@@ -49,12 +50,12 @@ it('marks the open page and replaces it on a tab, so Back leaves the app', async
   expect(pageSwipePosition.get()).toBeNull();
 });
 
-it('opens the new tracker form from its button', async () => {
-  await open('/');
-  const create = screen.getByRole('button', { name: 'New tracker' });
-  fireEvent.click(create);
-  expect(newTrackerOpen.get()).toBe(true);
-  expect(create).toHaveAttribute('aria-expanded', 'true');
+it('opens the new tracker page from its button, which is Back there', async () => {
+  const router = await open('/trackers');
+  fireEvent.click(screen.getByRole('button', { name: 'New tracker' }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe('/trackers/new'));
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe('/trackers'));
 });
 
 it('stands on its side for a desktop, naming each page under its icon', async () => {
@@ -65,7 +66,34 @@ it('stands on its side for a desktop, naming each page under its icon', async ()
   fireEvent.keyDown(tabs.getByRole('link', { name: 'Trackers' }), { key: 'Enter' });
   await vi.waitFor(() => expect(router.state.location.pathname).toBe('/trackers'));
   fireEvent.click(screen.getByRole('button', { name: 'New tracker' }));
-  expect(newTrackerOpen.get()).toBe(true);
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe('/trackers/new'));
+});
+
+it('shows the filter button below New tracker only on the page that offers a panel', async () => {
+  filterPanel.set({ page: '/trackers', count: 2 });
+  try {
+    const router = await open('/trackers', SideDock);
+    const button = screen.getByRole('button', { name: 'Search and filter, 2 on' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(button).not.toHaveAttribute('aria-controls');
+    fireEvent.click(button);
+    expect(filterPanelOpen.get()).toBe(true);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(button).toHaveAttribute('aria-controls', FILTER_PANEL_ID);
+    fireEvent.click(button);
+    expect(filterPanelOpen.get()).toBe(false);
+
+    fireEvent.keyDown(screen.getByRole('link', { name: 'Insights' }), { key: 'Enter' });
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe('/insights'));
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^Search and filter/ })).toBeNull(),
+    );
+  } finally {
+    act(() => {
+      filterPanel.set(null);
+      filterPanelOpen.set(false);
+    });
+  }
 });
 
 it('picks the tab under a finger dragged down the desktop dock', async () => {

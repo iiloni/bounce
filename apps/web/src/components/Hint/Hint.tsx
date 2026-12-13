@@ -1,7 +1,8 @@
 import { Capacitor } from '@capacitor/core';
 import { Slot } from 'radix-ui';
 import type { HTMLAttributes, ReactElement, Ref } from 'react';
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 export type HintSide = 'top' | 'right' | 'bottom' | 'left';
@@ -19,6 +20,8 @@ export function Hint({
   children,
   side = 'top',
   disabled = false,
+  whenTruncated = false,
+  describe = false,
   ref,
   onPointerMove,
   onFocus,
@@ -31,20 +34,60 @@ export function Hint({
   side?: HintSide;
   /** Leaves the hint out while keeping the element mounted, so a focused one keeps focus. */
   disabled?: boolean;
+  /** Shows only while the element, or a `.truncate` inside it, cuts its text short. */
+  whenTruncated?: boolean;
+  /**
+   * Also makes the hint the element's accessible description, for a hint that says more than
+   * the element's name and visible text.
+   */
+  describe?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLElement | null>(null);
+  const refs = (node: HTMLElement | null) => {
+    trigger.current = node;
+    if (typeof ref === 'function') ref(node);
+    else if (ref) ref.current = node;
+  };
+  const id = useId();
+  // Radix describes the trigger by the tooltip only while it is open. Passing no prop at all
+  // when there is nothing to add keeps that.
+  const description = describe ? { 'aria-describedby': id } : {};
+  // In the body, not beside the element, so the element's text stays its own.
+  const hidden =
+    describe &&
+    createPortal(
+      <span id={id} hidden>
+        {label}
+      </span>,
+      document.body,
+    );
   if (Capacitor.getPlatform() === 'android')
     return (
-      <Slot.Root {...props} onPointerMove={onPointerMove} onFocus={onFocus} ref={ref}>
-        {children}
-      </Slot.Root>
+      <>
+        <Slot.Root
+          {...props}
+          {...description}
+          onPointerMove={onPointerMove}
+          onFocus={onFocus}
+          ref={ref}
+        >
+          {children}
+        </Slot.Root>
+        {hidden}
+      </>
     );
   return (
-    <Tooltip open={open && !disabled} onOpenChange={(next) => setOpen(next && !disabled)}>
+    <Tooltip
+      open={open && !disabled}
+      onOpenChange={(next) =>
+        setOpen(next && !disabled && (!whenTruncated || truncated(trigger.current)))
+      }
+    >
       <TooltipTrigger
         {...props}
         asChild
-        ref={ref as Ref<HTMLButtonElement>}
+        ref={refs}
         // Holding a button down is a drag, which must not stop to explain it.
         onPointerMove={(event) => {
           onPointerMove?.(event);
@@ -56,10 +99,20 @@ export function Hint({
           onFocus?.(event);
           if (!event.currentTarget.matches(':focus-visible')) event.preventDefault();
         }}
+        {...description}
       >
         {children}
       </TooltipTrigger>
       <TooltipContent side={side}>{label}</TooltipContent>
+      {hidden}
     </Tooltip>
+  );
+}
+
+function truncated(element: HTMLElement | null) {
+  if (!element) return false;
+  const clipping = [element, ...element.querySelectorAll<HTMLElement>('.truncate')];
+  return clipping.some(
+    (node) => node.classList.contains('truncate') && node.scrollWidth > node.clientWidth,
   );
 }

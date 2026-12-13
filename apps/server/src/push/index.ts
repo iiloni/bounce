@@ -27,6 +27,11 @@ export async function vapidKeys(): Promise<VapidKeys> {
   return cachedKeys;
 }
 
+/** A restore may bring back another server's key pair. */
+export function forgetVapidKeys() {
+  cachedKeys = null;
+}
+
 /**
  * Who a push service can write to about this server. Apple refuses tokens whose contact is
  * not a real-looking address, so an HTTP development server falls back to a mailbox.

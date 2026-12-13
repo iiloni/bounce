@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { expect, it, vi } from 'vitest';
-import { requestLogger } from './requestLogger';
+import { loggedPath, requestLogger } from './requestLogger';
 
 it('logs the request and its status without its headers', async () => {
   const app = new Hono().use(requestLogger).get('/api/home', (c) => c.text('Denied', 401));
@@ -14,4 +14,13 @@ it('logs the request and its status without its headers', async () => {
   } finally {
     log.mockRestore();
   }
+});
+
+it('replaces a backup download ticket in the query', () => {
+  expect(
+    loggedPath('http://localhost/api/admin/backups/b.zip/download?access=ticket.signature'),
+  ).toBe('/api/admin/backups/b.zip/download?access=redacted');
+  expect(loggedPath('http://localhost/api/shapes/homes?offset=-1&handle=h')).toBe(
+    '/api/shapes/homes?offset=-1&handle=h',
+  );
 });

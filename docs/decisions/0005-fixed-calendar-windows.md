@@ -69,9 +69,9 @@ judged on its own date, using only earlier completions.
 
 **A tap that satisfies nothing** is logged, and the app says which date is still due ("Logged.
 Jan 1 is still due."), with Undo. It is not blocked and asks nothing, and it plays no reset.
-The date named is the tracker's due date now, also for a backdated tap. The row keeps its
+The date named is the tracker's due date now, also for a backdated tap. The card keeps its
 status, section and indicator, except that a never-logged tracker now counts as logged. An
-early window that is not open yet does not change how a row reads: after a late completion,
+early window that is not open yet does not change how a card reads: after a late completion,
 or with a long lead, "Due in 2d" can come before it.
 
 **Later changes.** Undo, edits, backdated taps and offline taps recompute `due_on` as
@@ -97,7 +97,7 @@ stays in Needs Bounce, and its severity keeps growing.
 writes one.
 
 **The Missed line.** While the occurrence just before the active one is a miss, "Missed Dec 1"
-stands on the line below the row's status. It applies with any windows and to never-logged
+stands on the line below the card's status. It applies with any windows and to never-logged
 trackers.
 
 - The status, severity, meter, rank and Home Freshness % stay the active occurrence's own. On

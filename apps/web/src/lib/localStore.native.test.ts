@@ -115,21 +115,21 @@ const resume = (offset: string) => ({
   requiresTagState: false,
 });
 
-async function openCategories(userId: string, schemaVersion = 1) {
+async function openTags(userId: string, schemaVersion = 1) {
   const local = await store.openLocalDatabase(userId);
   const adapter = local?.persistence.resolvePersistenceForCollection?.({
-    collectionId: 'categories',
+    collectionId: 'tags',
     mode: 'sync-present',
     schemaVersion,
   }).adapter;
   if (!local || !adapter) throw new Error('Database failed to open');
-  let seq = (await adapter.getStreamPosition?.('categories'))?.latestSeq ?? 0;
+  let seq = (await adapter.getStreamPosition?.('tags'))?.latestSeq ?? 0;
   return {
     local,
     adapter,
     save: (offset: string, names: Record<string, string>, truncate = false) => {
       seq += 1;
-      return adapter.applyCommittedTx('categories', {
+      return adapter.applyCommittedTx('tags', {
         txId: `${offset}-${seq}`,
         term: 1,
         seq,
@@ -147,28 +147,65 @@ async function openCategories(userId: string, schemaVersion = 1) {
     },
     rows: async () =>
       Object.fromEntries(
-        ((await adapter.scanRows?.('categories')) ?? []).map(({ value }) => [value.id, value.name]),
+        ((await adapter.scanRows?.('tags')) ?? []).map(({ value }) => [value.id, value.name]),
       ),
     offset: async () =>
-      (await adapter.loadCollectionMetadata?.('categories'))?.find(
-        ({ key }) => key === 'electric:resume',
-      )?.value,
+      (await adapter.loadCollectionMetadata?.('tags'))?.find(({ key }) => key === 'electric:resume')
+        ?.value,
   };
 }
 
 describe('the Android app’s database', () => {
+  it('drops the retired category cache and resume state while keeping unrelated rows', async () => {
+    const old = await openTags('ada');
+    await old.save('0_inf', { t: 'Kept' }, true);
+    const retired = old.local.persistence.resolvePersistenceForCollection?.({
+      collectionId: 'categories',
+      mode: 'sync-present',
+      schemaVersion: 1,
+    });
+    if (!retired) throw new Error('Missing category cache');
+    await retired.adapter.applyCommittedTx('categories', {
+      txId: 'old-category',
+      term: 1,
+      seq: 1,
+      rowVersion: 1,
+      truncate: true,
+      mutations: [{ type: 'insert', key: 'old', value: { id: 'old' } }],
+      collectionMetadataMutations: [
+        { type: 'set', key: 'electric:resume', value: resume('0_inf') },
+      ],
+    });
+    const db = device.files.get('bounce-ada')!;
+    const tables = db
+      .prepare(
+        "SELECT table_name, tombstone_table_name FROM collection_registry WHERE collection_id='categories'",
+      )
+      .get();
+    expect(tables).toBeDefined();
+    await load();
+    const current = await openTags('ada');
+    expect(await current.rows()).toEqual({ t: 'Kept' });
+    for (const table of Object.values(tables!)) {
+      expect(db.prepare('SELECT name FROM sqlite_master WHERE name=?').get(table)).toBeUndefined();
+    }
+    expect(
+      db.prepare("SELECT 1 FROM collection_metadata WHERE collection_id='categories'").get(),
+    ).toBeUndefined();
+  });
+
   it('keeps rows and where they are in their log across a page load', async () => {
-    const first = await openCategories('ada');
+    const first = await openTags('ada');
     await first.save('0_inf', { a: 'A' }, true);
     await first.save('5_0', { b: 'B' });
     await load();
-    const next = await openCategories('ada');
+    const next = await openTags('ada');
     expect(await next.rows()).toEqual({ a: 'A', b: 'B' });
     expect(await next.offset()).toMatchObject({ offset: '5_0' });
   });
 
   it('saves one at a time and never goes back in the log, without Web Locks', async () => {
-    const page = await openCategories('ada');
+    const page = await openTags('ada');
     await page.save('0_inf', { a: 'A' }, true);
     await Promise.all([
       page.save('5_0', { a: 'A1' }),
@@ -181,7 +218,7 @@ describe('the Android app’s database', () => {
 
   it('claims no rows past a save that failed', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const page = await openCategories('ada');
+    const page = await openTags('ada');
     await page.save('0_inf', { a: 'A' }, true);
     const file = device.files.get('bounce-ada');
     file?.exec('PRAGMA query_only = 1');
@@ -194,28 +231,28 @@ describe('the Android app’s database', () => {
 
   // The fix in `patches/`, which is to the code both drivers share.
   it('forgets where a collection was in its shape when its schema changes', async () => {
-    const old = await openCategories('ada', 1);
+    const old = await openTags('ada', 1);
     await old.save('5_0', { a: 'A' }, true);
     await load();
-    const upgraded = await openCategories('ada', 2);
+    const upgraded = await openTags('ada', 2);
     expect(await upgraded.rows()).toEqual({});
     expect(await upgraded.offset()).toBeUndefined();
   });
 
   it('starts clean after a page that closed in the middle of a save', async () => {
-    const page = await openCategories('ada');
+    const page = await openTags('ada');
     await page.save('0_inf', { a: 'A' }, true);
     device.files.get('bounce-ada')?.exec('BEGIN IMMEDIATE');
     await load();
-    const next = await openCategories('ada');
+    const next = await openTags('ada');
     await next.save('5_0', { b: 'B' });
     expect(await next.rows()).toEqual({ a: 'A', b: 'B' });
   });
 
   it('deletes another account’s database without closing the one in use', async () => {
-    await (await openCategories('bob')).save('0_inf', { b: 'B' }, true);
+    await (await openTags('bob')).save('0_inf', { b: 'B' }, true);
     await load();
-    const page = await openCategories('ada');
+    const page = await openTags('ada');
     await page.save('0_inf', { a: 'A' }, true);
     await store.deleteLocalDatabase('bob');
     expect([...device.files.keys()]).toEqual(['bounce-ada']);
@@ -224,7 +261,7 @@ describe('the Android app’s database', () => {
   });
 
   it('is deleted when its account signs out, and is new after signing in again', async () => {
-    const page = await openCategories('ada');
+    const page = await openTags('ada');
     await page.save('0_inf', { a: 'A' }, true);
     await page.local.destroy();
     expect(device.files.size).toBe(0);
@@ -233,7 +270,7 @@ describe('the Android app’s database', () => {
     // As every later start asks: it must not make the file only to delete it.
     expect(device.opened).toBe(0);
     await load();
-    expect(await (await openCategories('ada')).rows()).toEqual({});
+    expect(await (await openTags('ada')).rows()).toEqual({});
   });
 });
 

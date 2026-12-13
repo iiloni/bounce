@@ -30,7 +30,7 @@ export const DEFAULT_USER_SETTINGS = {
 const fields = {
   /** Pulse shows Home Freshness %. */
   showHomeFreshness: z.boolean(),
-  /** Reminders ring with a sound. */
+  /** Bounce and Undo play a quiet sound, and reminders ring with one. */
   sound: z.boolean(),
   snoozeMinutes: snoozeMinutesSchema,
   /** Null uses `DEFAULT_REMINDER_TIMES`. */

@@ -1,4 +1,5 @@
-import { Bell, BellRing } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { AlarmClock, Bell, BellRing } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
@@ -8,9 +9,11 @@ import { haptics } from '@/lib/haptics';
 import {
   disablePush,
   enablePush,
+  openPhoneSettings,
   type PushState,
   refreshPushState,
   sendTestPush,
+  useExactAlarms,
   usePushState,
 } from '@/lib/push';
 
@@ -20,6 +23,11 @@ const HELP: Partial<Record<PushState, string>> = {
     'On iPhone or iPad, use Share to add Bounce to your Home Screen. Open Bounce from there to turn on notifications.',
   blocked:
     "Notifications are blocked. Allow them in your browser's site settings, then turn them on here.",
+};
+
+/** The Android app's, whose settings it can open. */
+const PHONE_HELP: Partial<Record<PushState, string>> = {
+  blocked: "Notifications are blocked. Allow them in Android's settings, then turn them on here.",
 };
 
 const message = (error: unknown) =>
@@ -32,6 +40,7 @@ const message = (error: unknown) =>
  */
 export function NotificationSettings() {
   const state = usePushState();
+  const exact = useExactAlarms();
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     void refreshPushState();
@@ -48,7 +57,8 @@ export function NotificationSettings() {
   }, []);
 
   if (state === null || state === 'unsupported') return null;
-  const help = HELP[state];
+  const phone = Capacitor.isNativePlatform();
+  const help = (phone ? PHONE_HELP : HELP)[state];
 
   async function toggle(on: boolean) {
     haptics.toggle();
@@ -63,6 +73,15 @@ export function NotificationSettings() {
       await refreshPushState();
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** Android's settings, which the page hears it come back from (`refresh`). */
+  async function openSettings(page: 'notifications' | 'exact') {
+    try {
+      await openPhoneSettings(page);
+    } catch (error) {
+      toast.error('Settings could not be opened', { description: message(error) });
     }
   }
 
@@ -84,7 +103,17 @@ export function NotificationSettings() {
       description={help ?? 'They are on or off for every account signed in here.'}
     >
       {help ? (
-        <SettingsRow icon={Bell} label="Notifications" description="Off" />
+        <SettingsRow icon={Bell} label="Notifications" description="Off">
+          {phone && (
+            <Button
+              variant="secondary"
+              className="h-11 rounded-full"
+              onClick={() => openSettings('notifications')}
+            >
+              Settings
+            </Button>
+          )}
+        </SettingsRow>
       ) : (
         <SettingsRow icon={Bell} label="Notifications">
           <Switch
@@ -93,6 +122,21 @@ export function NotificationSettings() {
             disabled={busy}
             onCheckedChange={toggle}
           />
+        </SettingsRow>
+      )}
+      {state === 'on' && !exact && (
+        <SettingsRow
+          icon={AlarmClock}
+          label="Ring on time"
+          description="Reminders may ring some minutes late."
+        >
+          <Button
+            variant="secondary"
+            className="h-11 rounded-full"
+            onClick={() => openSettings('exact')}
+          >
+            Allow
+          </Button>
         </SettingsRow>
       )}
       {state === 'on' && (

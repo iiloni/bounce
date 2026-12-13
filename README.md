@@ -6,8 +6,9 @@ come around every few days to every few months. It is a companion to
 [Throw](https://github.com/iiloni/throw) (projects), and it is meant to keep working on your
 phone or laptop when you are offline.
 
-Bounce is at its very start. Accounts, invites, user administration and offline sync work; there
-is nothing to track in them yet. There is no release to install yet.
+Bounce is at its very start. Accounts, invites, user administration, server backups and offline
+sync work; there is nothing to track in them yet. There is no release to install yet. Admins back
+up and restore the server as [Server backups](docs/backups.md) describes.
 
 ## Who can make an account
 

@@ -4,7 +4,10 @@ import type { PushState } from '@/lib/push';
 import { NotificationSettings } from './NotificationSettings';
 
 const push = vi.hoisted(() => ({
+  native: false,
   state: 'off' as PushState | null,
+  exact: true,
+  openPhoneSettings: vi.fn(),
   enablePush: vi.fn(),
   disablePush: vi.fn(),
   sendTestPush: vi.fn(),
@@ -13,8 +16,17 @@ const push = vi.hoisted(() => ({
 
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
+vi.mock('@capacitor/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@capacitor/core')>();
+  return {
+    ...actual,
+    Capacitor: { ...actual.Capacitor, isNativePlatform: () => push.native },
+  };
+});
 vi.mock('@/lib/push', () => ({
   usePushState: () => push.state,
+  useExactAlarms: () => push.exact,
+  openPhoneSettings: push.openPhoneSettings,
   refreshPushState: push.refreshPushState,
   enablePush: push.enablePush,
   disablePush: push.disablePush,
@@ -22,7 +34,10 @@ vi.mock('@/lib/push', () => ({
 }));
 
 beforeEach(() => {
+  push.native = false;
   push.state = 'off';
+  push.exact = true;
+  push.openPhoneSettings.mockReset().mockResolvedValue(undefined);
   push.enablePush.mockReset().mockImplementation(async () => {
     push.state = 'on';
   });
@@ -99,6 +114,42 @@ describe('NotificationSettings', () => {
     unmount();
     window.dispatchEvent(new Event('focus'));
     expect(push.refreshPushState).toHaveBeenCalledTimes(3);
+  });
+
+  it('opens Android’s settings where the app’s notifications are blocked', () => {
+    push.native = true;
+    push.state = 'blocked';
+    render(<NotificationSettings />);
+    expect(screen.getByText(/Allow them in Android's settings/)).toBeInTheDocument();
+    expect(screen.queryByRole('switch')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(push.openPhoneSettings).toHaveBeenCalledWith('notifications');
+  });
+
+  it('offers to ring on time where Android rings late', async () => {
+    push.native = true;
+    push.state = 'on';
+    push.exact = false;
+    const { rerender } = render(<NotificationSettings />);
+    expect(screen.getByText('Reminders may ring some minutes late.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+    expect(push.openPhoneSettings).toHaveBeenCalledWith('exact');
+    push.openPhoneSettings.mockRejectedValue(new Error('This phone has no such settings.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('Settings could not be opened', {
+        description: 'This phone has no such settings.',
+      }),
+    );
+    push.exact = true;
+    rerender(<NotificationSettings />);
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
+  });
+
+  it('has no settings to open in a browser', () => {
+    push.state = 'blocked';
+    render(<NotificationSettings />);
+    expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull();
   });
 
   it.each([null, 'unsupported'] as const)('shows nothing while %s', (state) => {

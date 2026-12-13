@@ -1,6 +1,5 @@
 import {
   addDays,
-  createCategorySchema,
   createTagSchema,
   createTrackerSchema,
   dateInZone,
@@ -11,20 +10,20 @@ import {
 import { uuidv7 } from 'uuidv7';
 import { expect, it } from 'vitest';
 import { apply } from '../../../../packages/shared/src/engine/testing/builders';
-import { DEMO_CATEGORIES, DEMO_TAGS, demoTrackers } from './demo';
+import { DEMO_PRIMARY_TAGS, DEMO_TAGS, demoTrackers } from './demo';
 
 const zone = 'America/New_York';
 
 /** The demo home on a day, with its completions judged as they are when seeded. */
 function demo(today: string) {
   return demoTrackers(today, zone).map((each) => {
-    const { name, schedule, category, tags, done, deleted, ...values } = each;
+    const { name, schedule, primaryTag, tags, done, deleted, ...values } = each;
     const row = createTrackerSchema.parse({
       ...values,
       name,
       schedule,
       id: uuidv7(),
-      categoryId: null,
+      primaryTagId: null,
     });
     let history: EngineCompletion[] = [];
     for (const { completedOn, completedAt, initial } of done) {
@@ -36,7 +35,7 @@ function demo(today: string) {
       row,
       history,
       done,
-      category,
+      primaryTag,
       tags,
       deleted,
       state: trackerState(row, history, today),
@@ -68,22 +67,22 @@ it('shows everything there is to see, whatever the day', () => {
     expect(home.filter(({ history }) => history.some(({ initial }) => initial))).toHaveLength(1);
     expect(shown.filter(({ history }) => history.length === 0)).toHaveLength(1);
 
-    for (const { done, category, tags } of home) {
+    for (const { done, primaryTag, tags } of home) {
       const days = done.map(({ completedOn }) => completedOn);
       expect([...days].sort()).toEqual(days);
       for (const { completedOn, completedAt } of done) {
         expect(completedOn < today).toBe(true);
         if (completedAt) expect(dateInZone(completedAt, zone)).toBe(completedOn);
       }
-      if (category) expect(DEMO_CATEGORIES.map(({ name }) => name)).toContain(category);
+      if (primaryTag) expect(DEMO_PRIMARY_TAGS.map(({ name }) => name)).toContain(primaryTag);
       expect(DEMO_TAGS).toEqual(expect.arrayContaining(tags));
     }
   }
 });
 
-it('names categories and tags the app takes', () => {
-  for (const values of DEMO_CATEGORIES) {
-    createCategorySchema.parse({ ...values, id: uuidv7(), position: 'a0' });
+it('names tags and tags the app takes', () => {
+  for (const values of DEMO_PRIMARY_TAGS) {
+    createTagSchema.parse({ ...values, id: uuidv7(), position: 'a0' });
   }
   for (const name of DEMO_TAGS) createTagSchema.parse({ id: uuidv7(), name });
 });

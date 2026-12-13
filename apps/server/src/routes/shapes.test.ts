@@ -16,7 +16,7 @@ describe('openInTurn', () => {
   it('runs calls with the same key one at a time, in order, past a failure', async () => {
     const events: string[] = [];
     const open = (name: string, fails = false) =>
-      openInTurn('user/categories', signal, async () => {
+      openInTurn('user/tags', signal, async () => {
         events.push(`${name} starts`);
         await Promise.resolve();
         events.push(`${name} ends`);
@@ -31,7 +31,7 @@ describe('openInTurn', () => {
   it('does not hold one key back for another', async () => {
     let release = () => {};
     const held = openInTurn(
-      'user/categories',
+      'user/tags',
       signal,
       () => new Promise<void>((resolve) => (release = resolve)),
     );
@@ -44,7 +44,7 @@ describe('openInTurn', () => {
     vi.useFakeTimers();
     const started: string[] = [];
     const open = (name: string, { signal }: AbortController) =>
-      openInTurn('user/categories', signal, () => {
+      openInTurn('user/tags', signal, () => {
         started.push(name);
         return name === 'first' ? new Promise<string>(() => {}) : Promise.resolve(name);
       });
@@ -84,7 +84,7 @@ describe('a client that goes away', () => {
     async (query) => {
       const asked = electric();
       const client = new AbortController();
-      const answer = shapeRoutes.request(`/categories?${query}`, { signal: client.signal });
+      const answer = shapeRoutes.request(`/tags?${query}`, { signal: client.signal });
       await vi.waitFor(() => expect(asked).toHaveBeenCalledOnce());
       client.abort();
       expect((await answer).status).toBe(499);
@@ -102,6 +102,6 @@ describe('a client that goes away', () => {
   it('is told apart from an Electric that cannot be reached', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
-    expect((await shapeRoutes.request('/categories?offset=5_0&handle=h')).status).toBe(500);
+    expect((await shapeRoutes.request('/tags?offset=5_0&handle=h')).status).toBe(500);
   });
 });

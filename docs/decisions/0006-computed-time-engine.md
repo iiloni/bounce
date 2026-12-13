@@ -63,7 +63,7 @@ same until its first tracked occurrence is overdue; from then its due date, seve
 Missed state are shown like any other's, so a real deadline is not hidden. It stays out of
 Home Freshness % until its first completion.
 
-From then the status and `lead` are the active occurrence's too, and the row is ranked by its
+From then the status and `lead` are the active occurrence's too, and the card is ranked by its
 severity. It stays `needsBounce`, also while the next occurrence's set early window is open and
 its date still ahead. The active occurrence and its window are known all along: a tap can
 satisfy it, and reminders hang on it ([0007](0007-reminders.md)).

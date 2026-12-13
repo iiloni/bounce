@@ -8,8 +8,8 @@ import {
   weekdayOf,
 } from '@bounce/shared';
 
-export interface DemoTracker extends Omit<CreateTracker, 'id' | 'categoryId' | 'schedule'> {
-  category: string | null;
+export interface DemoTracker extends Omit<CreateTracker, 'id' | 'primaryTagId' | 'schedule'> {
+  primaryTag: string | null;
   tags: string[];
   schedule: RelativeSchedule | FixedCalendarSchedule;
   /** When it was done, earliest first. */
@@ -25,7 +25,7 @@ export interface DemoCompletion {
   note: string | null;
 }
 
-export const DEMO_CATEGORIES = [
+export const DEMO_PRIMARY_TAGS = [
   { name: 'Kitchen', icon: 'cooking-pot', color: 'amber' },
   { name: 'Bedroom', icon: 'bed', color: 'violet' },
   { name: 'Car', icon: 'car', color: 'blue' },
@@ -56,7 +56,7 @@ export function demoTrackers(today: CalendarDate, zone: string): DemoTracker[] {
   });
   const base = {
     notes: null,
-    category: null,
+    primaryTag: null,
     tags: [],
     leadDays: null,
     escalation: 'standard',
@@ -87,7 +87,7 @@ export function demoTrackers(today: CalendarDate, zone: string): DemoTracker[] {
       ...base,
       ...every(14, 'day'),
       name: 'Bed sheets',
-      category: 'Bedroom',
+      primaryTag: 'Bedroom',
       tags: ['Upstairs'],
       durationMinutes: 20,
       energy: 'medium',
@@ -123,7 +123,7 @@ export function demoTrackers(today: CalendarDate, zone: string): DemoTracker[] {
           children: [],
         },
       ],
-      category: 'Kitchen',
+      primaryTag: 'Kitchen',
       priority: 'high',
       escalation: 'gentle',
       done: [onDay(40, { initial: true })],
@@ -140,7 +140,7 @@ export function demoTrackers(today: CalendarDate, zone: string): DemoTracker[] {
       ...base,
       ...weeks(1, 32),
       name: 'Recycling bins',
-      category: 'Kitchen',
+      primaryTag: 'Kitchen',
       tags: ['Outdoors', 'Quick'],
       // The one before last was missed, and the last was a day late.
       done: done(32, 25, 18, 3),
@@ -149,14 +149,14 @@ export function demoTrackers(today: CalendarDate, zone: string): DemoTracker[] {
       ...base,
       ...weeks(4, 79),
       name: 'Check the tire pressure',
-      category: 'Car',
+      primaryTag: 'Car',
       done: done(79, 51, 23),
     },
     {
       ...base,
       ...weeks(4, 76, 3),
       name: 'Descale the kettle',
-      category: 'Kitchen',
+      primaryTag: 'Kitchen',
       escalation: 'gentle',
       // Missed, and the next one is not open yet.
       done: done(76, 49),

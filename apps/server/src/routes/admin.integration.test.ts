@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
   API_PROTOCOL_HEADER,
+  API_PROTOCOL_VERSION,
   createInviteResponseSchema,
   INVITE_HEADER,
   invitesResponseSchema,
@@ -30,7 +31,7 @@ describe.skipIf(!testPostgres)('admin API against Postgres', { timeout: 30_000 }
     return app.request(`http://localhost:3000/api/${path}`, {
       method,
       headers: {
-        [API_PROTOCOL_HEADER]: '1',
+        [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION),
         'Content-Type': 'application/json',
         Origin: 'http://localhost:3000',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),

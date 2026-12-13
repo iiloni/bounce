@@ -8,10 +8,11 @@ including while it is a draft. The
 
 Agents may recommend a review using the criteria in
 [AGENTS.md](../AGENTS.md#ai-code-review), but need explicit developer approval
-before applying or reapplying `ai review`, or posting a direct cubic review
-request. A developer's review request or label application authorizes that review.
-Further full or incremental reviews need approval unless explicitly covered by
-the earlier approval.
+before applying or reapplying `ai review`, or posting
+`@cubic-dev-ai review this PR`. A developer's review request or label application
+authorizes that review and the follow-up incremental reviews
+(`@cubic-dev-ai incremental review`) that agents request after meaningful fixes.
+Every additional full review still needs explicit developer approval.
 
 Reviews are advisory. The `ai review` label does not approve functionality or
 design, request Docker E2E, or authorize merging. `merge on pass` retains those
@@ -75,9 +76,11 @@ See cubic's [quickstart](https://docs.cubic.dev/ai-review/quickstart),
    in the review discussion. Wait for the review before deciding whether to apply
    `merge on pass`; normal CI does not wait for cubic.
 4. After substantial fixes, post `@cubic-dev-ai incremental review` to review only
-   changes since the previous completed review. For another full review, remove
-   and reapply `ai review`, or post `@cubic-dev-ai review this PR` yourself.
-   Keeping the label present does not trigger reviews on subsequent pushes.
+   changes since the previous completed review. Approving the PR's review covers
+   these follow-ups, so agents request them without asking again. For another full
+   review, remove and reapply `ai review`, or post `@cubic-dev-ai review this PR`;
+   agents need your explicit approval for each one. Keeping the label present does
+   not trigger reviews on subsequent pushes.
 5. Approve functionality and design separately, then follow the existing
    `merge on pass` process. Recheck meaningful changes made after the last review.
 
@@ -103,9 +106,11 @@ when you request or approve a review, or apply the label. They recommend a revie
 for changes to the higher-risk areas listed there (API compatibility, auth
 and security, the schema, the outbox and local persistence, CI and deployment),
 and skip it for docs, tests, styling and small contained fixes unless you ask.
-They wait for your approval before requesting a review. A requested or approved
-review must complete before merging. Review remains optional unless you require
-it; a label still present after a push does not authorize another review.
+They wait for your approval before requesting a review; that approval also
+covers incremental reviews after meaningful fixes, but not another full review.
+A requested or approved review must complete before merging. Review remains
+optional unless you require it; a label still present after a push does not
+authorize another full review.
 
 Read cubic's completed summary, inline findings and follow-up discussion, and
 confirm the reviewed revision. `gh pr view <number> --comments` shows the PR
@@ -123,9 +128,9 @@ evidence: fixed, already addressed, false positive, or deferred with its remaini
 impact. A thread should reflect the actual outcome, not be resolved merely to
 clear the review. Material scope or design changes need the maintainer's decision.
 
-Run relevant checks after fixes. Agents recommend an incremental review for
-meaningful changes and obtain approval before requesting it, unless already
-authorized. Summarize the reviewed commit, fixes, rejected findings and outstanding
+Run relevant checks after fixes. Agents request an incremental review for
+meaningful changes without asking again, since the approval of the PR's review
+covers it, and obtain explicit approval before any further full review. Summarize the reviewed commit, fixes, rejected findings and outstanding
 risks in the PR description and final update. If cubic cannot complete a review,
 report it as pending and use the troubleshooting below. A clean AI review does
 not authorize merging; fixes that change approved behavior still follow Bounce's

@@ -13,9 +13,15 @@ test.describe('a device in Kathmandu', () => {
     await page.getByLabel('Email').fill(freshEmail());
     await page.getByLabel('Password').fill('password123');
     await page.getByRole('button', { name: 'Create account', exact: true }).click();
-    await expect(page.getByText('Signed in as Ada')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-    // Browsers still report the zone by its old name, which names the same one.
-    await expect(page.getByText(/^Time zone: Asia\/(Kathmandu|Katmandu)$/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Account: Ada' })).toBeVisible({
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    // Settings › Home names it. Browsers still report the zone by its old name, which names the
+    // same one.
+    await page.goto('/settings/home');
+    await expect(page.getByText(/^Asia\/Kath?mandu \(GMT\+5:45\)$/)).toBeVisible({
+      timeout: APP_LOAD_TIMEOUT,
+    });
   });
 });
 
@@ -82,7 +88,9 @@ test('a name and a password are changed from the account page', async ({ page })
   await page.getByLabel('Email').fill(account.email);
   await page.getByLabel('Password').fill('password456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByText('Signed in as Grace')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(page.getByRole('button', { name: 'Account: Grace' })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
 });
 
 test('a page the server has outgrown says so, and recovers by reloading', async ({ page }) => {
@@ -102,7 +110,7 @@ test('a page the server has outgrown says so, and recovers by reloading', async 
   await expect(notice).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await page.unroute('**/api/shapes/**');
   await notice.getByRole('button', { name: 'Reload' }).click();
-  await expect(page.getByText(/^Time zone: /)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(page.getByText('Nothing to bounce yet')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await expect(notice).toHaveCount(0);
 });
 

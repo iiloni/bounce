@@ -2,6 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   addDays,
+  addMonths,
   calendarDateSchema,
   dateInZone,
   dateParts,
@@ -9,9 +10,14 @@ import {
   daysBetween,
   fromDay,
   instantInZone,
+  monthDayDate,
+  monthStart,
+  partsOf,
+  timeInZone,
   timeZoneOffset,
   toDay,
   weekdayOf,
+  weekdayOrdinalOf,
 } from './dates';
 import { dates, holds } from './testing/arbitraries';
 import { between, plus } from './testing/reference';
@@ -91,6 +97,13 @@ describe('calendar dates', () => {
       }),
     );
   });
+});
+
+it('puts a month and day in the year given, or the next that has it', () => {
+  expect(monthDayDate(3, 4, '2026-12-02')).toBe('2026-03-04');
+  expect(monthDayDate(12, 31, '2026-01-01')).toBe('2026-12-31');
+  expect(monthDayDate(2, 29, '2026-12-02')).toBe('2028-02-29');
+  expect(monthDayDate(2, 29, '2028-06-01')).toBe('2028-02-29');
 });
 
 describe('the date in a zone', () => {
@@ -249,6 +262,17 @@ describe('the instant of a time of day in a zone', () => {
   });
 });
 
+describe('partsOf and weekdayOrdinalOf', () => {
+  it('reads a date’s parts, and which of its month’s weekdays it is', () => {
+    expect(partsOf('2028-02-29')).toEqual({ year: 2028, month: 2, dayOfMonth: 29 });
+    expect(weekdayOrdinalOf('2026-12-01')).toBe(1);
+    expect(weekdayOrdinalOf('2026-12-28')).toBe(4);
+    // A weekday past the 28th is the month's last.
+    expect(weekdayOrdinalOf('2026-12-29')).toBe(-1);
+    expect(weekdayOrdinalOf('2026-12-31')).toBe(-1);
+  });
+});
+
 describe('the offset of a zone', () => {
   it('reads as people write it, with daylight saving', () => {
     expect(timeZoneOffset('Asia/Kathmandu', new Date('2026-01-15T12:00:00Z'))).toBe('GMT+5:45');
@@ -260,4 +284,46 @@ describe('the offset of a zone', () => {
   it('is empty for a zone this runtime does not know', () => {
     expect(timeZoneOffset('Mars/Olympus', 0)).toBe('');
   });
+});
+
+describe('the time of day in a zone', () => {
+  it.each([
+    ['2026-07-01T13:00:00.000Z', 'America/New_York', '09:00'],
+    ['2026-01-01T03:30:59.000Z', 'Asia/Kolkata', '09:00'],
+    ['2026-12-02T10:59:00.000Z', 'Pacific/Pago_Pago', '23:59'],
+    ['2026-11-30T10:00:00.000Z', 'Pacific/Kiritimati', '00:00'],
+    ['1960-06-01T12:34:00.000Z', 'UTC', '12:34'],
+  ])('%s in %s is %s', (instant, zone, time) => {
+    expect(timeInZone(new Date(instant), zone)).toBe(time);
+  });
+
+  it('gives back the time a zone’s instant was made from', () => {
+    holds(
+      fc.property(
+        fc.constantFrom('UTC', 'Europe/Berlin', 'Asia/Kathmandu', 'America/St_Johns'),
+        fc.integer({ min: toDay('1980-01-01'), max: toDay('2037-12-31') }),
+        fc.integer({ min: 0, max: 23 * 60 + 59 }),
+        (zone, day, minutes) => {
+          const pad = (value: number) => String(value).padStart(2, '0');
+          const time = `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+          const instant = instantInZone(fromDay(day), time, zone).getTime();
+          // A time a clock change skipped reads as the one after it.
+          const shown = timeInZone(instant, zone);
+          if (dateInZone(instant, zone) === fromDay(day)) expect(shown >= time).toBe(true);
+        },
+      ),
+      500,
+    );
+  });
+
+  it('refuses an unknown zone', () => {
+    expect(() => timeInZone(0, 'Mars/Olympus')).toThrow(RangeError);
+  });
+});
+
+it('moves between months by their first dates', () => {
+  expect(monthStart('2026-02-17')).toBe('2026-02-01');
+  expect(addMonths('2026-01-31', 1)).toBe('2026-02-01');
+  expect(addMonths('2026-01-15', -1)).toBe('2025-12-01');
+  expect(addMonths('2026-12-04', 13)).toBe('2028-01-01');
 });

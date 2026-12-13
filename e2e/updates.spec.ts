@@ -1,5 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
-import { addCategory, category, signUp, syncStatus } from './helpers';
+import { API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
+import { addTag, signUp, syncStatus, tag } from './helpers';
 
 const current = '00000000-0000-4000-8000-000000000001';
 const newer = '00000000-0000-4000-8000-000000000002';
@@ -110,14 +111,17 @@ test('Settings › Update names the server’s release and lists its channel’s
 
 test('an update the server requires says so, and work goes on without it', async ({ page }) => {
   await signUp(page);
-  await page.route('**/api/compatibility', (route) => route.fulfill({ json: { min: 2, max: 2 } }));
+  const nextVersion = API_PROTOCOL_VERSION + 1;
+  await page.route('**/api/compatibility', (route) =>
+    route.fulfill({ json: { min: nextVersion, max: nextVersion } }),
+  );
   await check(page);
   const notice = page.getByRole('alert').filter({ hasText: 'older than the Bounce server' });
   await expect(notice).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await addCategory(page, 'Kitchen');
+  await addTag(page, 'Kitchen');
   await expect(syncStatus(page)).toHaveText('Update the app to sync · 1 unsaved');
-  await expect(category(page, 'Kitchen')).toBeVisible();
+  await expect(tag(page, 'Kitchen')).toBeVisible();
 
   // Version discovery skips the protocol gate, so the Update page still knows the server.
   await page.goto('/settings/update');

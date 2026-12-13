@@ -1,6 +1,5 @@
 import {
   type AddTrackerTag,
-  type CreateCategory,
   type CreateCompletion,
   type CreateReminder,
   type CreateTag,
@@ -11,7 +10,6 @@ import {
   type TxidResponse,
   testPushResponseSchema,
   txidResponseSchema,
-  type UpdateCategory,
   type UpdateCompletion,
   type UpdateHome,
   type UpdateReminder,
@@ -36,6 +34,14 @@ export class ApiError extends Error {
     readonly refused = false,
   ) {
     super(message);
+  }
+
+  isRefusal(status: number, reason: string) {
+    return (
+      this.refused &&
+      this.status === status &&
+      refusalReason.safeParse(parseJson(this.message)).data?.error === reason
+    );
   }
 }
 
@@ -148,9 +154,6 @@ export const api = {
   versionInfo: () => bootstrap('/updates', versionInfoSchema),
   releases: () => bootstrap('/updates/releases', releasesResponseSchema),
   updateHome: (body: UpdateHome) => write('PATCH', '/home', body),
-  createCategory: (body: CreateCategory) => write('POST', '/categories', body),
-  updateCategory: (id: string, body: UpdateCategory) => write('PATCH', `/categories/${id}`, body),
-  deleteCategory: (id: string) => write('DELETE', `/categories/${id}`),
   createTag: (body: CreateTag) => write('POST', '/tags', body),
   updateTag: (id: string, body: UpdateTag) => write('PATCH', `/tags/${id}`, body),
   deleteTag: (id: string) => write('DELETE', `/tags/${id}`),

@@ -2,11 +2,16 @@ import {
   type CalendarDate,
   type Completion,
   type CompletionChange,
+  type CompletionOutcome,
   completionDates,
+  completionOutcome,
   completionSchema,
+  dateInZone,
   type EngineCompletion,
+  instantInZone,
   type RemovedCompletion,
   recomputeCompletions,
+  timeInZone,
 } from '@bounce/shared';
 import { uuidv7 } from 'uuidv7';
 import { getSignedInUser } from './auth';
@@ -20,6 +25,19 @@ export function homeZone(): string {
   const [home] = homesCollection.values();
   if (!home) throw new Error('The home has not synced to this device yet.');
   return home.timeZone;
+}
+
+/**
+ * When something was done, from a date and, if it is known, a time of day (`HH:MM`) in the home's
+ * zone. Without one it was done some time that day (`docs/data-model.md`).
+ */
+export function doneOn(on: CalendarDate, time: string | null): Done {
+  return time === null ? { on } : { at: instantInZone(on, time, homeZone()) };
+}
+
+/** The time of day a completion was logged at, in the zone it was read in, or null if unknown. */
+export function completionTime(row: Pick<Completion, 'completedAt' | 'timeKnown' | 'zone'>) {
+  return row.timeKnown ? timeInZone(new Date(row.completedAt), row.zone) : null;
 }
 
 /** The dates of a completion as the server will have them, unless the device's clock is ahead. */
@@ -107,6 +125,18 @@ export function complete(trackerId: string, done?: Done, note: string | null = n
   const now = new Date();
   const completion = { ...completionAt(trackerId, done ?? { at: now }, now), note };
   return insert(completion, { type: 'add', completion: engineRow(completion) });
+}
+
+/**
+ * What a completion did, such as a tap that satisfies nothing and the date still due. Null when
+ * it or its tracker is gone.
+ */
+export function outcomeOf(id: string): CompletionOutcome | null {
+  const row = completionsCollection.get(id);
+  const tracker = row && trackersCollection.get(row.trackerId);
+  if (!tracker) return null;
+  const today = dateInZone(new Date(), homeZone());
+  return completionOutcome(tracker, historyOf(tracker.id), id, today);
 }
 
 /** Changes when a completion was done, its note, or both. */

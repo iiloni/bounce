@@ -27,6 +27,9 @@ function Toaster(props: ToasterProps) {
           description: 'text-muted-foreground text-xs',
           actionButton:
             'h-11 shrink-0 cursor-pointer rounded-full px-3 font-semibold text-brand outline-none hover:bg-foreground/5 focus-visible:ring-[3px] focus-visible:ring-ring/50',
+          // A second, quieter action beside it, such as Add note after a Bounce.
+          cancelButton:
+            'h-11 shrink-0 cursor-pointer rounded-full px-3 font-medium text-muted-foreground outline-none hover:bg-foreground/5 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50',
           closeButton:
             'order-last grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground outline-none hover:bg-foreground/5 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50',
         },

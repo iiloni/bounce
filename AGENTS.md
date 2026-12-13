@@ -19,12 +19,14 @@ The stack, CI, accounts and offline sync, ported from Throw. The server has Bett
 bearer tokens, registration (`open` or `closed`), invite links, user administration, the protocol
 gate and the hidden home: signup makes the account, its `homes` row and its membership in one
 transaction (`auth.ts`). The web app has sign-in and sign-up, several accounts per device at
-`/u/<n>` with the switcher, and Settings (`SettingsLayout`): Account, Appearance (the device's
-theme, `lib/theme.ts`, and Show Home Freshness %), Update (`AppUpdate`), Home (its time zone,
-`TimeZonePicker`) and the admin's Users. A desktop lists the pages beside the open one; a phone's dock picks between them
-(`SettingsTabPicker`).
+`/u/<n>` with the switcher, and Settings (`SettingsLayout`): Appearance (the device's
+theme, `lib/theme.ts`, its time format, `ClockPicker` and `useClockPreference` in `lib/clock.ts`,
+and Show Home Freshness %), Account, Notifications (the device's notifications and the reminder
+preferences), Update (`AppUpdate`), Home (its time zone, `TimeZonePicker`), Tags (the home's tags)
+and the admin's Users. A desktop lists the pages beside the open one; a phone's dock picks between
+them (`SettingsTabPicker`).
 
-Eight collections sync: `homes`, whose time zone can be edited, `categories`, `tags`, `trackers`,
+Seven collections sync: `homes`, whose time zone can be edited, hierarchical `tags`, `trackers`,
 `trackerTags`, `completions`, and each user's own `reminders` and `userSettings`. A user has no
 settings row until their first change, which `PATCH /api/user-settings` makes; until then
 `useUserSettings()` (`lib/userSettings.ts`) reads the defaults. The server has the shape proxy and
@@ -32,9 +34,9 @@ their write routes; the device has a SQLite database and an outbox per account, 
 indicator (`docs/sync.md`). The app is a PWA that opens offline and offers updates.
 
 The Android app is the same web app in a Capacitor shell (`docs/android.md`), with a native SQLite
-database and `/setup` for the server's address. It has no notifications. Stable and preview builds
-update themselves from GitHub Releases (`AppUpdatesPlugin`), and their release builds are signed
-only in the Release workflow.
+database and `/setup` for the server's address. It rings reminders with its own exact alarms.
+Stable and preview builds update themselves from GitHub Releases (`AppUpdatesPlugin`), and their
+release builds are signed only in the Release workflow.
 
 Releases are Throw's pipeline (ADR 0010, `docs/releases.md`), with publishing off until the owner
 sets `RELEASES_ENABLED`: `tag-release.yml`, `promote-release.yml` and `release.yml` tag, build the
@@ -58,29 +60,158 @@ Completions are judged with it on both sides, by `lib/completions.ts` of the ser
 app.
 
 The app shell is Catch's (ADR 0008): a floating dock and a swipe pager (`MainPagePager`) between
-Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of a
-desktop (`SideDock`), and on a desktop a detail pane beside the page (`lib/splitView.ts`) that
-nothing opens yet. The dock has New tracker, which opens a stand-in form with a name, a schedule
-and Last Done. Pulse, the default page, is a placeholder: the home's time zone, and the plainest
-lists that can complete, undo, delete and restore trackers and add, rename and delete categories.
-Trackers and Insights are empty states. Editing a tracker, its category and its tags have
-operations (`lib/trackers.ts`, `lib/tags.ts`) and no screen.
+Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of
+a desktop (`SideDock`). The dock has New tracker, which opens the tracker form (`TrackerForm`) on a
+page of its own, `/trackers/new`, one step at a time: a name, a schedule of either type (the common
+intervals as pills, Other for any) and Last Done, beside a live preview of the tracker's card
+(`TrackerPreview`), which wears its primary tag's color as the form's chosen options do. Under Last
+Done, Tags, Duration & energy and Timing & Severity open the optional details, one group at a time,
+with secondary tags and a primary tag that can be made in place. On a phone the dock carries the
+form's Cancel or Back and its step dots in place of the tabs, and New tracker widens into Next and
+then Create (`lib/trackerFormDock.ts`); a desktop has them under the step. Enter moves on, Escape
+goes back a step and Ctrl or Cmd+Enter creates from any step. Leaving a form with anything in it
+does not ask: a toast says it was discarded, with Undo to carry on where it was
+(`TrackerFormPage`). Every field is shared with the tracker view's panels (`TrackerFields`). Tracker detail (`openTrackerDetail`, `TrackerDetailHost`),
+opened from a tracker's name, is one view in two places: in a pane beside the page where the screen
+splits (`DetailPane`, `lib/splitView.ts`, at least 672 × 480 px), where the page stays usable and
+its cards reflow, and over the whole screen on a phone, Catch's open note, where the page below is
+inert. On a phone it grows out of the card it opened from and shrinks back into it
+(`lib/trackerTransition.ts`), and the main dock turns into its own in the same glass, as Catch's turns to a note's: the tabs give way to its actions and New tracker widens into Bounce; in the pane another tracker
+fades in over the last. It is in the address as `?tracker=<id>` on any page (`lib/trackerView.ts`), so Back, Escape,
+Close or the page's own tab close it, the dock's other tabs keep it open beside the next page, a
+reload keeps it and a notification's link opens it; the page keeps its scroll. Its details sit beside
+its notes and history where the view is wide enough (a container query). It wears its primary
+tag's color, has Catch's glass toolbars at the top with Close and Delete, and shows
+the name, changed where it stands (`TrackerTitle`), the status and due-line meter, and the
+details (`TrackerFacts`) on cards, with Due and Last done as far off as they are (`relativeDate`),
+whose schedule, duration and energy, and Timing & Severity each open their fields in a panel of the
+dock (`TrackerSectionForm`, the new tracker form's fields; `/trackers/<id>/edit` redirects to the
+view), each with Close in its corner, in the dock's glass, its chosen options in the tracker's color as Catch's reminder panel's are in its note's (`chosen-tint`); Timing & Severity explains its fields behind a help toggle
+(`TimingHelp`). The view waits for the home, as Pulse does, since Bounce writes to it. Its own dock (`TrackerDock`, Catch's note toolbar), at the foot of the pane, or in
+place of the phone's while it covers the screen, has Tags, Reminders and Log past date, each growing a panel upward out of the dock, and Bounce
+where the main dock keeps New tracker; a deleted tracker's dock only
+restores it. What it does offers Undo in a toast. Its notes (`TrackerNotes`) are drawn by `DescriptionPreview`, with Add notes when there are none, and
+edited in Throw's BlockNote editor narrowed to text (`DescriptionEditor`: headings, paragraphs,
+lists, checklists, bold, italic, underline, strikethrough and links; no code blocks, so no Shiki),
+whose chunk `LazyDescriptionEditor` loads only once editing starts, with `FormattingBar` above it.
+`lib/notes.ts` reads any stored notes, plain text and unknown blocks included, into what both
+draw. Each change is a draft on the device (`lib/noteDrafts.ts`) until Done, Escape or closing the
+tracker saves the notes alone (`saveNotes`); a draft left by a reload opens again, with its tracker. The build fails if a
+file outgrows what the service worker precaches (`vite.config.ts`), so notes edit offline. Its history (`CompletionHistory`) is a month calendar of the
+days done and a log of each entry with its target, drift in words and note. Log past date and an
+entry's correction share one form (`CompletionForm`): a date, an optional time of day and a note,
+and the entry's removal, whose Undo restores it (`restoreCompletion`). The view's dock shows it in a
+panel, and the cards' menus in a sheet (`CompletionSheet`). Pulse, the default page (`components/Pulse`), is the radar:
+Home Freshness %, Needs Bounce ranked by `compareNeedsBounce`, Coming Up and a collapsed Fresh, as
+cards with one-tap Bounce, an Undo toast and Add note (`lib/bounce.ts`; its words are in
+`lib/pulse.ts`), and Log past date from a long-press (`useLongPress`, `lib/longPress.ts`) or,
+for a mouse or keyboard, a button on the card, which shows on hover or focus and not on a touch
+screen, also with an Undo toast. A card wears the view's section card (`VIEW_CARD`), with its
+name and status beside Bounce, the meter, then one quiet line of its dates, a miss and a pending
+reminder; a tap on it opens its tracker, and it stays marked while that is open in the pane. Home Freshness % is hidden when the user turns off Show Home Freshness %.
+`lib/clock.ts` gives Pulse the home's date, read on a tick, when the app comes back and at the
+home's midnight. Each card shows the due-line meter (`components/DueLineMeter`, its geometry,
+motion and words in `lib/meter.ts`), which the catalog's cards and tracker detail share. After a
+completion that satisfies an occurrence, Pulse holds the card in place, with its new state, while
+the meter resets (`placeHeld`), then moves it on.
+
+Trackers is the catalog (`components/TrackerCatalog`, worked out by `lib/catalog.ts`): every
+tracker once, grouped by its primary tag's root (those without one under No primary tag), Schedule
+Type or Priority, filtered by tags (any or all of them, each with its whole subtree, primary or
+secondary), by Energy and by Duration bands, each option with how many it would leave, and
+searched by name. Search and filters are Throw's (`CatalogSearch`, sections in `CatalogFilters`):
+on a desktop, a Search and filter button below the side dock's New tracker opens a full-height
+glass panel beside the dock with every section, the active filters and the search field at its
+foot; the page gives up only the width its gutter lacks, laid out once and sliding with the panel
+and its header on one spring (`filterPanelReveal` in `lib/filterPanel.ts`, which other pages can
+offer too). On a phone, a glass field and filter button float at the catalog's foot, above the
+dock, whose button raises a card of tabbed sections (`SegmentedTabs`), with the active filters to
+take off above the field. The grouping and filters are kept per account on
+the device and cleared with its data. Each group is a gallery of Catch's warm cards (`CatalogCard`),
+each in its primary tag's root color as Throw's are: one column on a phone, two or three as the
+page's width allows, by container queries. A card has the name, the status and the due-line meter, the
+schedule and last date, its tags, duration and energy, one-tap Bounce with its Undo toast, and a
+menu with Log past date, Details and Delete; a tap on the card opens its detail. Cards are
+selected together as Catch's notes are (`lib/catalogSelection.ts`): Catch's corner check
+(`SelectCheck`), which a mouse finds on hover, and border mark a selected card; Ctrl or Cmd and
+Shift for a range, Ctrl or Cmd+A, or on a phone a long-press and then taps. Escape, Back or leaving
+the page lets them go. A selection outlives a search that hides some of it but never holds a
+deleted tracker. While selecting, the page header's corners (`HeaderSelection`, Catch's) turn into
+the count and the actions (`SelectionToolbar` in `BulkActions`): Select all, Tags (the tracker form's tag
+fields, New tag included, with what they do not share marked Mixed) and Priority & timing, sheets
+whose Apply sets primary and secondary tags, priority, escalation and lead time in
+one write, and Delete, each with Undo (`editTrackers`, `undoBulkEdit`, `deleteTrackers` in
+`lib/trackers.ts`). Deleted trackers are in a collapsed Deleted section
+(`Trash`), to open, restore or remove for good after a confirmation, one at a time or chosen
+together.
+
+The tag UI is Throw's (its `docs/tags.md`): `TagTree`, a searchable, collapsible tree with ancestry
+guides whose collapsed branches the device remembers (`useCollapsedTags`); `TagBadge`, a tag's name
+with its root's color and icon and its path on hover, focus or a tap; `TrackerTags`, a tracker's
+tags with its primary first, which tracker detail and the catalog's cards show; `ColorTagPicker`, the primary tag by its
+root's color swatch and then its children; and `TagPicker`, the secondary tags as checkboxes in
+the tree. Settings › Tags, under Home, has the tags (`TagManager`): create, rename, color and icon a root
+(`TagEditor` in `TagForm`, with `ColorPicker`), move under another tag, order siblings (`moveTag`,
+`lib/tagTree.ts`) and delete a branch after a confirmation that counts the trackers it affects.
+The tracker form's pickers make a tag in place (`NewTag`). Every change is a write in `lib/tags.ts`.
+Insights (`components/Insights`, worked out by `lib/insights.ts`
+with the engine's `driftRanking` and `completionRhythm`) has Drift, the trackers by average
+lateness with the completions behind each, which open their detail (`DriftList`), and Completion
+Rhythm, the days done by day of week and by hour, as hand-built SVG charts (`RhythmChart`) with a
+table for screen readers, and History (`InsightsHistory`, worked out by `lib/history.ts`): every
+entry across trackers, newest first by day, a page at a time, filtered by a tag's subtree (primary
+or secondary, picked in `TagTree`), by tracker and by a day picked on its month calendar, which opens
+on the newest entry's month. An entry opens its tracker. The calendar is `HistoryCalendar`, which
+tracker detail's history shares. Insights leaves out deleted trackers.
 
 Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` keeps each user's
 browser subscriptions, and `lib/push.ts` subscribes the device for every account signed in on it and
-takes an account off as it signs out. The service worker shows a message and opens its account.
-The account page can turn notifications on and send a test. The Android app has no Web Push and
-does not offer it.
+takes an account off as it signs out. The service worker shows a message, and a tap opens its account on its tracker's detail, Bounce
+one tap away: a new window at `/?account=<id>&tracker=<id>` (`lib/notificationLink.ts`), or a
+message to a window already showing the account. The link is the view's own address, which the
+router reads; `lib/trackerLinks.ts` hears the message, and `_app.tsx` opens the detail. Settings › Notifications
+(`NotificationSettings`) turns notifications on and sends a test. The Android app has no Web Push: it
+rings its own exact alarms (ADR 0007, `docs/android.md`). The page works out its account's coming
+rings from the device's rows (`lib/reminderAlarms.ts`, the engine's `upcomingRings`) and hands them,
+with the server and a token, to `RemindersPlugin` (`lib/nativeReminders.ts`), which `lib/push.ts`
+drives in place of Web Push and `lib/localData.ts` clears per account. `ReminderAlarms` keeps them
+per account, in device-protected storage, and sets one exact alarm for the soonest; `ReminderReceiver`
+rings it after `ReminderCheck` asks `GET /api/reminders/:id/ring` whether it still stands, ringing
+whenever there is no answer, and `ReminderRefreshService` takes `GET /api/reminders/alarms` hourly. A
+list from the server lands only if the app gave the phone nothing newer, and the page's own replaces
+the phone's only once its rows have caught up with the server. A tap opens the tracker as
+its account (`followNativeNotifications`). On Android, Settings › Notifications also opens Android's
+settings where notifications are blocked or alarms ring late.
 
 Reminders (ADR 0007) have `/api/reminders`, with snooze, and operations in the web app's
-`lib/reminders.ts`, but no screen. The server keeps when each rings next as `fire_at`, never
+`lib/reminders.ts`. Tracker detail lists a tracker's reminders under its details (`TrackerReminders`,
+each a `ReminderChip` saying what it is set to and when it rings next) and sets, changes, snoozes
+and removes them, with Undo, in its dock's Reminders panel (`RemindersPanel`, `ReminderPanel`): before each due date (days before, a quick
+time or one on the dial, `TimePicker`, and Every day until done), or just once (Today, Tomorrow or
+a custom day). None is on by default. Setting the first one asks for notification permission
+(`askForPushOnReminder` in `lib/push.ts`) in a browser never asked; a device that will not ring
+says so quietly under the list. When one rings next, and its words, are in `lib/reminderText.ts`,
+from the engine, in the home's zone; Pulse's quiet "Reminder Tue 5:00 PM" line uses it too.
+Settings › Notifications sets the user's snooze length (`SnoozePicker`, `snoozeMinutes`) and quick
+times (`reminderTimes`, `ReminderSettings`), which go with the account through
+`lib/userSettings.ts`. The server keeps when each rings next as `fire_at`, never
 synced, and recomputes it (`lib/reminders.ts`) in the transaction of every write it depends on,
 under the tracker's lock. `apps/server/src/reminders` is the scheduler, which rings them through
 Web Push.
 
+Server backups (ADR 0009, `docs/backups.md`) are Throw's: `apps/server/src/backups` makes, checks,
+schedules and restores `bounce-backup` archives of the whole database but its sessions, under
+`/api/admin/backups`, and the admin's Settings page Backups (`ServerBackups`) drives them. The image
+ships the Postgres client tools and `dist/backups/cli.mjs`, which `scripts/backup.sh` runs on a
+deployment's host. Startup backs up before migrations. A restore pauses the reminder scheduler, drops
+the cached push keys and works out every reminder again.
+
 The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of the collections,
-`completion_tombstones`, `push_subscriptions` and `push_keys`. Nothing reads `sound`,
-`snoozeMinutes` or `reminderTimes` of the user settings yet, and there is no search. Update this section as those land, rather than describing what is planned.
+`completion_tombstones`, `push_subscriptions` and `push_keys`. A Bounce, a tap that satisfies
+nothing and an Undo each have their own haptic (`lib/haptics.ts`) and short WebAudio sound
+(`lib/sound.ts`), played by `feel` (`lib/feedback.ts`) from the taps on Pulse and in a tracker's
+detail alone, never for a completion that syncs in. The sound follows the user's `sound` setting (Appearance's Sound), and the Android app is quiet
+on silent or vibrate (`RingerModePlugin`). There is no search beyond the catalog's. Update this section as those land, rather than describing what is planned.
 
 ## Layout
 
@@ -93,7 +224,7 @@ The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of 
 | `e2e` | Playwright tests that drive the real app against the dev stack. |
 | `scripts` | Development stacks, worktrees and the CI gate, with their tests. |
 | `bounce-brand` | The brand source package: geometry, tokens, lettering and its own tools. Never edited by hand. |
-| `docs` | The spec, decisions, data model, and the sync, Android, branding, release, CI and review guides. |
+| `docs` | The spec, decisions, data model, and the sync, Android, backups, branding, release, CI and review guides. |
 
 ## Names
 
@@ -104,7 +235,7 @@ The only tables are Better Auth's, `invites`, `homes`, `home_members`, those of 
 | Compose projects | `bounce` in production, `bounce_<branch>_<hash>` per worktree |
 | Development ports | 16080 to 20000, one per worktree |
 | Production port | 3200 |
-| Protocol header | `X-Bounce-Protocol`, protocol 1 |
+| Protocol header | `X-Bounce-Protocol`, protocol 2 |
 | Release channels | `stable`, `preview`, `dev` (`BOUNCE_CHANNEL`; unset is `dev`) |
 | Android application ID | `org.iloni.bounce`, plus `.preview` and `.dev` on those channels |
 
@@ -123,6 +254,8 @@ checkout's stack. Never hard-code container or project names.
 - `./scripts/dev.sh e2e <file> [--grep <pattern>]`: targeted Playwright tests
   against this worktree's stack. Select the affected specs or cases; see the E2E policy below.
 - `./scripts/dev.sh android [--static] [--usb]`: install Bounce Dev on a phone or emulator.
+- `./scripts/dev.sh backup <command>`: the server backup CLI against this stack, keeping backups
+  in the checkout's ignored `.backups/`.
 - `./scripts/dev.sh generate`: create a migration after editing `apps/server/src/db/schema.ts`.
   Commit the generated SQL, snapshot and journal.
 - `./scripts/dev.sh production-smoke`: build and boot a disposable production image, and use it
@@ -245,16 +378,17 @@ checkout's stack. Never hard-code container or project names.
   explain in a progress update whether you recommend a review and why.
 - Follow `docs/ai-reviews.md`. Finish the implementation and local checks before
   recommending a review, and explain which criteria it meets. Applying or reapplying
-  `ai review` requires explicit developer approval for that review. Direct cubic
-  review comments require the same approval. A developer's request for a review
-  authorizes it; if they already applied the label, inspect that request before
-  creating another. Do not request a review on every push or treat a label left on
-  a PR as approval for another review.
+  `ai review`, or posting `@cubic-dev-ai review this PR`, requires explicit developer
+  approval for that full review. A developer's request for a review, or their
+  applying the label, authorizes it and the follow-up incremental reviews below; if
+  they already applied the label, inspect that request before creating another. Do
+  not request a review on every push or treat a label left on a PR as approval for
+  another full review.
 - Recommend at most one full review per PR on your own initiative, before asking
-  for merge approval. Further full or incremental reviews require developer approval
-  unless their earlier approval explicitly covered them. A developer-requested or
-  approved review must complete before merging; report it as pending if cubic has
-  not completed after a reasonable wait.
+  for merge approval. Every further full review needs the developer's explicit
+  approval; follow-up incremental reviews after meaningful fixes do not. A
+  developer-requested or approved review must complete before merging; report it as
+  pending if cubic has not completed after a reasonable wait.
 - Wait for cubic's completed review and read its summary, inline comments and discussion
   replies. A green request workflow or an acknowledgement is not a completed review.
   Check which commit was reviewed; findings from an older revision must be checked
@@ -269,10 +403,12 @@ checkout's stack. Never hard-code container or project names.
   deferred (with the reason and remaining impact). Do not silently dismiss findings,
   resolve a thread just to clear it, or expand the task into unrelated refactoring.
   Ask the user about a valid finding that requires a material scope or design change.
-- After meaningful fixes, recommend one incremental review, obtain developer approval
-  unless already authorized, then request it and evaluate its results.
-  A full rerun is for a deliberate fresh review or when incremental review cannot
-  establish a safe range. Do not keep requesting full reviews to obtain a clean result.
+- After meaningful fixes, request one incremental review
+  (`@cubic-dev-ai incremental review`) and evaluate its results. The approval of the
+  PR's review covers it, so it needs no second approval; say in a progress update
+  that you requested it. A full rerun is for a deliberate fresh review or when
+  incremental review cannot establish a safe range, and needs explicit developer
+  approval. Do not keep requesting full reviews to obtain a clean result.
   Summarize the reviewed commit, fixes, rejected findings and unresolved risks in the
   PR description and final update.
 - If cubic is unavailable, silent or quota-limited, use the documented troubleshooting
@@ -343,12 +479,18 @@ a shared package: the apps release independently.
   accounts. Production is `closed`, which `production-smoke` covers.
 - Every route under `/api` except `/api/auth`, `/api/compatibility`, `/api/health` and the reads
   of `/api/updates` answers 426 without `X-Bounce-Protocol`, unknown routes included. Clients go
-  through `compatibleFetch`, except version discovery (`bootstrap` in `lib/api.ts`).
+  through `compatibleFetch`, except version discovery (`bootstrap` in `lib/api.ts`). A backup's
+  download is the one other exception: a plain link, it carries a signed ticket instead.
+- While a backup restores, every `/api` route but `/api/health` answers 503 with `Retry-After`.
+  Server work that writes on its own, as the reminder scheduler does, must pause meanwhile.
+- A backup holds every table but `session`. A new table needs no change there, but one that holds
+  a credential belongs in `CREDENTIAL_TABLES` (`backups/postgres.ts`), and server state kept in
+  memory must be dropped after a restore, as `forgetVapidKeys` drops the push keys.
 - The release workflows' job outputs must not contain "bounce": the signing key's alias is a
   secret with that value, and GitHub drops any output holding a secret. Name images and APKs in
   `env` instead, as `release.yml` does.
 - Completions change only through the two `lib/completions.ts`. The server's holds the tracker's row
-  (`lockTracker`) for the whole write; a write that takes more locks goes category, trackers by id,
+  (`lockTracker`) for the whole write; a write that takes more locks takes the tree lock for structural writes, then tags by id, trackers by id,
   then the rest, or it deadlocks.
 - A row read from a collection also has the collection's own `$` fields. Parse it with its schema
   before keeping or comparing it.

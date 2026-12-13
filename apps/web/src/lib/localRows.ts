@@ -42,12 +42,18 @@ export function trackLocalRows<T extends { id?: string }>(options: T): T {
   return { ...options, sync: { ...sync, sync: follow } };
 }
 
-function subscribe(listener: () => void) {
+/** Calls back as each collection comes to show this device's rows. */
+export function onLocalRowsShown(listener: () => void) {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 /** Whether these collections show this device's rows. Always, where nothing waits for them. */
+export const localRowsShown = (...collections: string[]) =>
+  !collections.some((id) => loading.has(id));
+
 export function useLocalRowsReady(...collections: string[]) {
-  return useSyncExternalStore(subscribe, () => !collections.some((id) => loading.has(id)));
+  return useSyncExternalStore(onLocalRowsShown, () => localRowsShown(...collections));
 }

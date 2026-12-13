@@ -33,6 +33,7 @@ describe('pageTransition', () => {
       'forward',
     ]);
     expect(pageTransition(at('/settings/home'), at('/settings/appearance'))).toEqual(['back']);
+    expect(pageTransition(at('/settings/home'), at('/settings/tags'))).toEqual(['forward']);
   });
 
   it('keeps a desktop’s list of settings pages still, changing only the page beside it', () => {
@@ -42,6 +43,12 @@ describe('pageTransition', () => {
     expect(pageTransition(at('/settings/account'), at('/settings/home'))).toBe(false);
     expect(pageTransition(at('/'), at('/settings/home'))).toEqual(['forward']);
     expect(pageTransition(at('/settings/home'), at('/trackers'))).toEqual(['back']);
+  });
+
+  it('slides the new tracker form in from any main page, and back out', () => {
+    prefersReducedMotion(false);
+    expect(pageTransition(at('/insights'), at('/trackers/new'))).toEqual(['forward']);
+    expect(pageTransition(at('/trackers/new'), at('/'))).toEqual(['back']);
   });
 
   it('changes in place for a first load, a redirect or the same page', () => {

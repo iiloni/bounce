@@ -9,6 +9,18 @@ does not apply: here the last write wins per field
 
 ## How it works
 
+The seven collections are `homes`, `tags`, `trackerTags`, `trackers`, `completions`,
+`reminders` and `userSettings`. A tracker’s primary tag is a nullable field. Each secondary
+assignment has its own key. Moving a tag changes only its row. An offline branch delete hides
+the local subtree and clears its assignments optimistically. Its queued transaction sends only
+the selected tag id, so the server deletes the branch as it exists when the write arrives.
+
+Protocol 2 introduces the tag tree. Protocol 1 clients pause at the compatibility gate.
+On upgrade the device drops the retired category cache and fetches fresh version-2 tag and
+tracker shapes. The outbox translates queued category operations and tracker references using
+the same id mapping as the server migration. Existing flat tags become uncolored roots.
+When several stored categories shared a color, the first by position and id keeps it. If a queued category write requests a color already claimed when it reaches the server, it replays without the color and keeps the other fields.
+
 **Down.** The server's shape proxy (`apps/server/src/routes/shapes.ts`) chooses the table, the
 columns and the filter; a request chooses only where to resume. Each tab streams every shape,
 and saves what it streamed to the account's SQLite database on OPFS (`lib/localStore.ts`).
@@ -29,7 +41,9 @@ at a time, in the order they were made:
 | The change was applied already | Takes `{ txid: null }` for an answer. |
 
 A change leaves the outbox when the server has it. Its optimistic row stays until Electric
-streams the transaction the server named.
+streams the transaction the server named, and the changes after it wait meanwhile. So the stream
+also says when the server cannot be reached: a shape request that gets no answer, or one that is
+not Electric's, shows the device offline until the stream or a write gets through again.
 
 **Tabs.** One tab per account keeps the outbox (`lib/outboxLeader.ts`), and the next in line
 takes it over when that one closes, and reads what was left in it before it sends anything new.
@@ -47,16 +61,16 @@ it is `localhost`; the native driver does not use them.
 
 **Accounts.** A page belongs to one account. Its database, its outbox and its lock are named
 after the user id, and its requests carry that account's token and no cookie. Signing out marks
-the account as leaving, so nothing is written for it any more, then deletes its data
-(`lib/localData.ts`). A sign-out that was cut short is finished before the next page opens
-anything.
+the account as leaving, so nothing is written for it any more and no tab saves its session again
+from an answer that arrives meanwhile, then deletes its data (`lib/localData.ts`). A sign-out
+that was cut short is finished before the next page opens anything.
 
 Known limits:
 
 - An edit whose answer was lost is sent again, and counts as arriving then: it wins over one that
   another device made in between. A create sent again after another device deleted the row brings
   the row back. The server keeps no list of changes it has seen.
-- A row can name another that is gone: a tracker's category or tag that was just deleted, or a
+- A row can name another that is gone: a tracker's primary tag that was just deleted, or a
   completion whose tracker was. Each shape streams on its own, too. Readers take it for none.
 - A second tab's changes are not ordered with those the first has queued.
 - A change leaves the outbox a moment before it streams back. A page that reloads in that moment
@@ -84,7 +98,7 @@ Known limits:
    `writableCollections` and its requests in `writers`. Build requests in `lib/writeRequests.ts`
    from the mutation's fields alone: the outbox keeps nothing else of it, so what a request needs
    besides the row's own columns is an optional field of the device's row (`restores`).
-6. **Operations.** Add `lib/<name>.ts` with functions that call `write()`, as `lib/categories.ts`
+6. **Operations.** Add `lib/<name>.ts` with functions that call `write()`, as `lib/tags.ts`
    does, with ids from `uuidv7()`. Make one change per `write()` where you can: changes in one
    `write()` are sent as separate requests, and the device undoes them all when one is refused.
    A change the server makes by itself, such as another completion's new `dueOn`, belongs in the
@@ -111,7 +125,9 @@ Import `lib/collections` only from components the router loads lazily, never fro
 ## Test it
 
 - `e2e/sync*.spec.ts` and `trackers.spec.ts` drive the development stack. It has no service worker,
-  so they cut off `/api` and leave the app's files reachable.
+  so they cut off `/api` and leave the app's files reachable. `disconnect` keeps its route once
+  it reconnects: removing a route turns Chromium's request interception off, which strands the
+  requests of a page that is loading.
 - `./scripts/dev.sh production-smoke` also runs `scripts/production-offline.mjs` against the
   production image: opening offline, queueing, a lost answer, an update and the content security
   policy, over HTTP/2 with a certificate made by `openssl`. Add `E2E_FIREFOX=1` to run it in
@@ -121,4 +137,4 @@ Import `lib/collections` only from components the router loads lazily, never fro
   outbox, and the app does not open offline. Use `http://localhost:<port>` to try those.
 - Over HTTP, development polls shapes once a second, because long polls would use up the
   browser's six connections to the server. Production holds them open, so serve it over HTTP/2:
-  over HTTP/1.1 the eight shapes leave no connection, and a write waits up to 20 seconds for one.
+  over HTTP/1.1 the seven shapes leave no connection, and a write waits up to 20 seconds for one.
