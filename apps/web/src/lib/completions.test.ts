@@ -19,6 +19,7 @@ import {
 import {
   complete,
   editCompletion,
+  logNotificationBounce,
   type Removal,
   removeCompletion,
   restoreCompletion,
@@ -285,6 +286,39 @@ describe('completing', () => {
   it('does nothing for a tracker that is gone', () => {
     trackersCollection.delete(SHEETS);
     expect(complete(SHEETS)).toBeNull();
+    expect(pushed).toEqual([]);
+  });
+});
+
+describe('a Bounce from an Android notification', () => {
+  const PHONE_ID = '019bd4c0-0000-7000-8000-0000000000c1';
+  const tapped = new Date('2026-11-30T19:58:00.000Z');
+
+  it('is logged under the phone’s id, at the tap, on the home’s date', () => {
+    expect(logNotificationBounce(PHONE_ID, SHEETS, tapped)).not.toBeNull();
+    expect(stored(PHONE_ID)).toMatchObject({
+      trackerId: SHEETS,
+      completedAt: tapped.toISOString(),
+      timeKnown: true,
+      completedOn: '2026-12-01',
+      zone: 'Asia/Kathmandu',
+      initial: false,
+      note: null,
+    });
+    expectAgreement(server);
+  });
+
+  it('is logged once, however often the phone hands it over', () => {
+    logNotificationBounce(PHONE_ID, SHEETS, tapped);
+    expect(logNotificationBounce(PHONE_ID, SHEETS, tapped)).toBe('logged');
+    expect(pushed).toHaveLength(1);
+  });
+
+  it('waits while the tracker or the home is not on the device', () => {
+    trackersCollection.delete(SHEETS);
+    expect(logNotificationBounce(PHONE_ID, SHEETS, tapped)).toBeNull();
+    homesCollection.delete(HOME);
+    expect(logNotificationBounce(PHONE_ID, SHEETS, tapped)).toBeNull();
     expect(pushed).toEqual([]);
   });
 });

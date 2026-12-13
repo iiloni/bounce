@@ -100,14 +100,14 @@ export function moveOnceReminder(id: string, localAt: string, timeZone = homeZon
  */
 export function snoozeReminder(id: string, until: Date, dueOn: CalendarDate | null) {
   const row = remindersCollection.get(id);
-  if (!row) return;
+  if (!row) return undefined;
   if (row.kind === 'due' && dueOn === null) throw new Error('A due snooze names its due date.');
   const snooze = {
     snoozedUntil: until.toISOString(),
     snoozedFor: row.kind === 'due' ? dueOn : null,
   };
   updateReminderSchema.parse(snooze);
-  write(() =>
+  return write(() =>
     remindersCollection.update(id, (draft) => {
       Object.assign(draft, snooze);
     }),

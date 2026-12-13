@@ -16,12 +16,19 @@ const mocks = vi.hoisted(() => ({
   latest: null as PhoneAlarms | null,
   refresh: vi.fn(),
   openListeners: new Set<(event: unknown) => void>(),
+  actionListeners: new Set<(event: unknown) => void>(),
   loadPage: vi.fn(),
   plugin: {
     status: vi.fn(),
-    sync: vi.fn(async () => {}),
+    sync: vi.fn(async (_options: Record<string, unknown>) => {}),
     retain: vi.fn(async () => {}),
     clear: vi.fn(async () => {}),
+    pendingActions: vi.fn(async (): Promise<unknown> => ({ completions: [], snoozes: [] })),
+  },
+  actions: {
+    settleBounce: vi.fn(),
+    settleSnooze: vi.fn(),
+    stored: vi.fn(async () => {}),
   },
 }));
 vi.mock('@capacitor/core', () => ({
@@ -31,9 +38,10 @@ vi.mock('@capacitor/core', () => ({
   },
   registerPlugin: () => ({
     ...mocks.plugin,
-    addListener: async (_event: 'open', listener: (event: unknown) => void) => {
-      mocks.openListeners.add(listener);
-      return { remove: async () => void mocks.openListeners.delete(listener) };
+    addListener: async (event: 'open' | 'action', listener: (event: unknown) => void) => {
+      const listeners = event === 'open' ? mocks.openListeners : mocks.actionListeners;
+      listeners.add(listener);
+      return { remove: async () => void listeners.delete(listener) };
     },
   }),
 }));
@@ -51,6 +59,7 @@ vi.mock('./syncStatus', () => ({
     return () => void mocks.syncListeners.delete(listener);
   },
 }));
+vi.mock('./notificationActions', () => mocks.actions);
 vi.mock('./reminderAlarms', () => ({
   watchReminderAlarms: (listener: (alarms: PhoneAlarms) => Promise<boolean>) => {
     mocks.alarmListener = (alarms) => {
@@ -58,7 +67,7 @@ vi.mock('./reminderAlarms', () => ({
       return listener(alarms);
     };
     mocks.refresh.mockImplementation(() => {
-      if (mocks.latest) void listener(mocks.latest);
+      if (mocks.latest) return listener(mocks.latest);
     });
     return {
       refresh: mocks.refresh,
@@ -78,6 +87,8 @@ beforeEach(async () => {
   mocks.pending = [];
   mocks.syncListeners.clear();
   mocks.openListeners.clear();
+  mocks.actionListeners.clear();
+  mocks.plugin.pendingActions.mockResolvedValue({ completions: [], snoozes: [] });
   mocks.alarmListener = null;
   mocks.latest = null;
   vi.resetModules();
@@ -88,9 +99,18 @@ const alarm: ReminderAlarm = {
   reminderId: '00000000-0000-7000-8000-0000000000b1',
   trackerId: TRACKER,
   title: 'Water the plants',
-  rings: [{ at: Date.parse('2026-12-06T09:00:00.000Z'), body: 'Due tomorrow' }],
+  rings: [
+    { at: Date.parse('2026-12-06T09:00:00.000Z'), body: 'Due tomorrow', dueOn: '2026-12-07' },
+  ],
 };
-const caughtUp: PhoneAlarms = { alarms: [alarm], complete: true, changed: [], deleted: [] };
+const caughtUp: PhoneAlarms = {
+  alarms: [alarm],
+  complete: true,
+  changed: [],
+  deleted: [],
+  timeZone: 'Europe/Berlin',
+  snoozeMinutes: 15,
+};
 
 /** The watcher, once it has loaded what works the alarms out. */
 async function watching() {
@@ -117,6 +137,10 @@ describe('handing the phone this account’s alarms', () => {
       complete: true,
       changed: [],
       deleted: [],
+      timeZone: 'Europe/Berlin',
+      snoozeMinutes: 15,
+      bounced: [],
+      snoozed: [],
     });
     mocks.plugin.sync.mockRejectedValueOnce(new Error('The reminders could not be read.'));
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -182,6 +206,110 @@ describe('handing the phone this account’s alarms', () => {
     native.watchNativeReminders()();
     expect(mocks.plugin.retain).not.toHaveBeenCalled();
     expect(mocks.plugin.clear).not.toHaveBeenCalled();
+  });
+});
+
+describe('a notification’s Bounce and Snooze', () => {
+  const COMPLETION = '019bd4c0-0000-7000-8000-0000000000c1';
+  const bounce = { id: COMPLETION, trackerId: TRACKER, at: Date.parse('2026-12-06T09:01:00Z') };
+  const snooze = {
+    reminderId: alarm.reminderId,
+    trackerId: TRACKER,
+    until: Date.parse('2026-12-06T09:31:00Z'),
+    dueOn: '2026-12-07',
+    ringAt: Date.parse('2026-12-06T09:00:00Z'),
+  };
+  const write = { id: 'write-1' };
+  const kept = (given: { completions?: unknown[]; snoozes?: unknown[] }) =>
+    mocks.plugin.pendingActions.mockResolvedValue({ completions: [], snoozes: [], ...given });
+  const lastSync = () => mocks.plugin.sync.mock.lastCall?.[0];
+  const act = (userId: string) => {
+    for (const listener of mocks.actionListeners) listener({ userId });
+  };
+
+  /** As the phone does: what a list acknowledges, it no longer keeps. */
+  const acknowledging = () =>
+    mocks.plugin.sync.mockImplementation(async (options) => {
+      if ((options.bounced as string[]).includes(COMPLETION)) kept({});
+    });
+
+  it('takes a Bounce into the outbox, and acknowledges it with a list worked out after', async () => {
+    kept({ completions: [bounce] });
+    acknowledging();
+    mocks.actions.settleBounce.mockReturnValue(write);
+    const stop = await watching();
+    await mocks.alarmListener?.(caughtUp);
+    await vi.waitFor(() => expect(lastSync()).toMatchObject({ bounced: [COMPLETION] }));
+    expect(mocks.refresh).toHaveBeenCalledWith({ trackers: [TRACKER] });
+    expect(mocks.plugin.pendingActions).toHaveBeenCalledWith({ account: 'ada' });
+    expect(mocks.actions.settleBounce).toHaveBeenCalledWith(bounce);
+    expect(mocks.actions.stored).toHaveBeenCalledWith(write, expect.any(Function));
+    // Taken: the next list says nothing of it.
+    await mocks.alarmListener?.(caughtUp);
+    expect(lastSync()).toMatchObject({ bounced: [], snoozed: [] });
+    expect(mocks.actions.settleBounce).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it('tells the phone again of a Bounce it did not take', async () => {
+    kept({ completions: [bounce] });
+    mocks.actions.settleBounce.mockReturnValue('done');
+    const stop = await watching();
+    await vi.waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.plugin.sync.mockRejectedValueOnce(new Error('The reminders could not be read.'));
+    await expect(mocks.alarmListener?.(caughtUp)).resolves.toBe(false);
+    expect(lastSync()).toMatchObject({ bounced: [COMPLETION] });
+    acknowledging();
+    await mocks.alarmListener?.(caughtUp);
+    expect(lastSync()).toMatchObject({ bounced: [COMPLETION] });
+    logged.mockRestore();
+    stop();
+  });
+
+  it('leaves what the page cannot take yet, and tries again when a button is tapped', async () => {
+    kept({ completions: [bounce], snoozes: [snooze, { reminderId: 'garbled' }] });
+    mocks.actions.settleBounce.mockReturnValue(null);
+    mocks.actions.settleSnooze.mockReturnValue(null);
+    const stop = await watching();
+    await vi.waitFor(() => expect(mocks.actions.settleSnooze).toHaveBeenCalledOnce());
+    expect(mocks.actions.settleSnooze).toHaveBeenCalledWith(snooze);
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    // Another account's button is that account's page's to take.
+    act('bob');
+    await Promise.resolve();
+    expect(mocks.plugin.pendingActions).toHaveBeenCalledOnce();
+    mocks.actions.settleSnooze.mockReturnValue(write);
+    act('ada');
+    await vi.waitFor(() =>
+      expect(mocks.refresh).toHaveBeenCalledWith({ reminders: [alarm.reminderId] }),
+    );
+    await mocks.alarmListener?.(caughtUp);
+    expect(lastSync()).toMatchObject({
+      snoozed: [{ reminderId: alarm.reminderId, until: snooze.until }],
+    });
+    stop();
+    await vi.waitFor(() => expect(mocks.actionListeners.size).toBe(0));
+  });
+
+  it('takes each once while it is being stored', async () => {
+    kept({ snoozes: [snooze] });
+    let store = () => {};
+    mocks.actions.stored.mockReturnValue(
+      new Promise<void>((resolve) => {
+        store = resolve;
+      }),
+    );
+    mocks.actions.settleSnooze.mockReturnValue(write);
+    const stop = await watching();
+    await vi.waitFor(() => expect(mocks.actions.settleSnooze).toHaveBeenCalledOnce());
+    act('ada');
+    await vi.waitFor(() => expect(mocks.plugin.pendingActions).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    expect(mocks.actions.settleSnooze).toHaveBeenCalledOnce();
+    store();
+    await vi.waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
+    stop();
   });
 });
 

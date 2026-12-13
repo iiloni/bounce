@@ -2,6 +2,7 @@ import {
   createReminderSchema,
   fitsKind,
   idSchema,
+  notificationSnoozeSchema,
   type ReminderAlarms,
   type ReminderRingCheck,
   type TxidResponse,
@@ -168,6 +169,44 @@ export const reminderRoutes = new Hono<HomeEnv>()
     });
     if (answer === 'missing') return c.json({ error: 'Reminder not found' }, 404);
     if (answer === 'unfit') return c.json({ error: 'Not a field of this kind of reminder' }, 400);
+    return c.json({ txid: answer } satisfies TxidResponse);
+  })
+  /**
+   * A Snooze tapped on an Android notification, which the phone sends while the app may be
+   * closed, and again until it gets an answer. It only moves the snooze later: a late or repeated
+   * delivery never pulls one set since earlier, brings back one spent, or snoozes a one-off set
+   * again after the ring it put off. Those answer a null txid; the web app's own write follows.
+   */
+  .post('/:id/snooze', idParam, zValidator('json', notificationSnoozeSchema), async (c) => {
+    const homeId = c.get('homeId');
+    const userId = c.get('user')!.id;
+    const { id } = c.req.valid('param');
+    const { until, snoozedFor, ringAt } = c.req.valid('json');
+    const answer = await db.transaction(async (tx) => {
+      const locked = await lockReminder(tx, homeId, userId, id);
+      if (!locked) return 'missing';
+      const { row, context } = locked;
+      if (!fitsKind(row.kind, { snoozedUntil: until, snoozedFor })) return 'unfit';
+      const now = new Date();
+      const ends = new Date(until);
+      if (
+        ends <= now ||
+        (row.snoozedUntil !== null && row.snoozedUntil >= ends) ||
+        (row.firedAt !== null && row.firedAt >= ends) ||
+        (row.setAt !== null && row.setAt > new Date(ringAt))
+      ) {
+        return null;
+      }
+      const set = { snoozedUntil: ends, snoozedFor };
+      const ring = ringOf({ ...row, ...set }, context, now);
+      await tx
+        .update(reminders)
+        .set({ ...set, fireAt: ring?.at ?? null })
+        .where(reminderIn(homeId, id));
+      return currentTxid(tx);
+    });
+    if (answer === 'missing') return c.json({ error: 'Reminder not found' }, 404);
+    if (answer === 'unfit') return c.json({ error: 'Not a snooze of this kind of reminder' }, 400);
     return c.json({ txid: answer } satisfies TxidResponse);
   })
   /** Answers a null txid when it is gone already: the same delete, sent again. */

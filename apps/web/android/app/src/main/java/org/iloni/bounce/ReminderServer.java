@@ -3,14 +3,16 @@ package org.iloni.bounce;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 
 /**
- * Asks the server about an account's reminders while the app may be closed, with the server's
- * address, the session's token and the protocol the web app handed over (`ReminderAlarms.sync`).
+ * Asks the server about an account's reminders while the app may be closed, and sends it what a
+ * notification's buttons did, with the server's address, the session's token and the protocol the
+ * web app handed over (`ReminderAlarms.sync`).
  */
 final class ReminderServer {
     /** A larger answer is not the server's alarms. */
@@ -26,19 +28,47 @@ final class ReminderServer {
         JSONObject get(JSONObject session, String path, int timeoutMs) throws Exception;
     }
 
-    static final Request HTTP = ReminderServer::get;
+    interface Post {
+        /** The status of a POST of `body` to `path`: an answer, which may be a refusal. Throws for none. */
+        int post(JSONObject session, String path, JSONObject body, int timeoutMs) throws Exception;
+    }
 
-    private static JSONObject get(JSONObject session, String path, int timeoutMs) throws Exception {
+    static final Request HTTP = ReminderServer::get;
+    static final Post HTTP_POST = ReminderServer::post;
+
+    private static HttpURLConnection open(JSONObject session, String path, int timeoutMs) throws Exception {
         HttpURLConnection connection =
                 (HttpURLConnection) new URL(session.getString("server") + path).openConnection();
+        connection.setInstanceFollowRedirects(false);
+        connection.setUseCaches(false);
+        connection.setConnectTimeout(timeoutMs);
+        connection.setReadTimeout(timeoutMs);
+        connection.setRequestProperty("Accept", "application/json");
+        connection.setRequestProperty("Authorization", "Bearer " + session.getString("token"));
+        connection.setRequestProperty("X-Bounce-Protocol", session.getString("protocol"));
+        return connection;
+    }
+
+    private static int post(JSONObject session, String path, JSONObject body, int timeoutMs) throws Exception {
+        HttpURLConnection connection = open(session, path, timeoutMs);
         try {
-            connection.setInstanceFollowRedirects(false);
-            connection.setUseCaches(false);
-            connection.setConnectTimeout(timeoutMs);
-            connection.setReadTimeout(timeoutMs);
-            connection.setRequestProperty("Accept", "application/json");
-            connection.setRequestProperty("Authorization", "Bearer " + session.getString("token"));
-            connection.setRequestProperty("X-Bounce-Protocol", session.getString("protocol"));
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json");
+            try (OutputStream stream = connection.getOutputStream()) {
+                stream.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int status = connection.getResponseCode();
+            if (status == 401) throw new Expired();
+            return status;
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static JSONObject get(JSONObject session, String path, int timeoutMs) throws Exception {
+        HttpURLConnection connection = open(session, path, timeoutMs);
+        try {
             int status = connection.getResponseCode();
             if (status == 401) throw new Expired();
             // A server being restored, an older one, or something in front of it: no word.

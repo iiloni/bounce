@@ -596,6 +596,14 @@ if (user) {
   });
 }
 
+/**
+ * Whether a write is past being lost with the page: in the device's outbox, or taken by the
+ * server, or refused by it. A write made by this page and not yet stored is not.
+ */
+export function isWriteStored(id: string) {
+  return !unstoredWrites.has(id);
+}
+
 /** A reload must wait for in-flight writes to reach durable storage or the server. */
 export async function waitForPendingWritesStored(): Promise<void> {
   const deadline = Date.now() + 10_000;

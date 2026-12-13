@@ -463,6 +463,88 @@ describe.skipIf(!testPostgres)('reminders against Postgres', { timeout: 60_000 }
     });
   });
 
+  describe('a Snooze from an Android notification', () => {
+    const snooze = (id: string, body: object, as = ada) =>
+      request(`reminders/${id}/snooze`, { body, as });
+    const later = (hours: number) => new Date(Date.now() + hours * HOUR).toISOString();
+
+    it('snoozes a due reminder for the due date of the ring it put off', async () => {
+      const { id, dueOn } = await sheets();
+      const until = later(1);
+      const body = { until, snoozedFor: dueOn, ringAt: later(-1) };
+      await expectTxid(snooze(id, body));
+      expect(await row(id)).toMatchObject({ snoozed_for: dueOn });
+      expect(await fireAt(id)).toBe(until);
+      // Sent again, as a phone that heard no answer does: nothing more to write.
+      expect(await expectTxid(snooze(id, body))).toBeNull();
+    });
+
+    it('only ever moves a snooze later', async () => {
+      const { id, dueOn } = await sheets();
+      const newer = later(2);
+      await expectTxid(edit(id, { snoozedUntil: newer, snoozedFor: dueOn }));
+      const before = await everything();
+      expect(
+        await expectTxid(snooze(id, { until: later(1), snoozedFor: dueOn, ringAt: later(-1) })),
+      ).toBeNull();
+      expect(
+        await expectTxid(snooze(id, { until: later(-0.5), snoozedFor: dueOn, ringAt: later(-1) })),
+      ).toBeNull();
+      expect(await everything()).toEqual(before);
+      const latest = later(3);
+      await expectTxid(snooze(id, { until: latest, snoozedFor: dueOn, ringAt: later(-1) }));
+      expect(await fireAt(id)).toBe(latest);
+    });
+
+    it('does not bring back a snooze the scheduler spent', async () => {
+      const { id, dueOn } = await sheets();
+      const until = later(1);
+      await sql`UPDATE reminders SET fired_at=${later(1.5)} WHERE home_id=${ada.homeId} AND id=${id}`;
+      expect(
+        await expectTxid(snooze(id, { until, snoozedFor: dueOn, ringAt: later(-1) })),
+      ).toBeNull();
+      expect(await row(id)).toMatchObject({ snoozed_until: null });
+    });
+
+    it('snoozes a one-off, unless it was set again since the ring', async () => {
+      const trackerId = await tracker(ada);
+      const body = onceReminder(trackerId, `${addDays(today(), 2)}T17:00`);
+      await expectTxid(create(body), 201);
+      const set = new Date((await row(body.id))!.set_at as string).getTime();
+      const ring = (offset: number) => new Date(set + offset).toISOString();
+      const until = later(1);
+      // A ring from before it was set: it was moved since.
+      expect(
+        await expectTxid(snooze(body.id, { until, snoozedFor: null, ringAt: ring(-60_000) })),
+      ).toBeNull();
+      expect(await row(body.id)).toMatchObject({ snoozed_until: null });
+      await expectTxid(snooze(body.id, { until, snoozedFor: null, ringAt: ring(60_000) }));
+      expect(await fireAt(body.id)).toBe(until);
+    });
+
+    it('refuses a snooze that does not fit the kind of reminder, changing nothing', async () => {
+      const { trackerId, id } = await sheets();
+      const once = onceReminder(trackerId, `${addDays(today(), 2)}T17:00`);
+      await expectTxid(create(once), 201);
+      const before = await everything();
+      const ringAt = later(-1);
+      expect((await snooze(id, { until: later(1), snoozedFor: null, ringAt })).status).toBe(400);
+      expect((await snooze(once.id, { until: later(1), snoozedFor: today(), ringAt })).status).toBe(
+        400,
+      );
+      expect((await snooze(id, { until: 'soon', snoozedFor: today(), ringAt })).status).toBe(400);
+      expect(await everything()).toEqual(before);
+    });
+
+    it('answers 404 for a reminder that is gone or another user’s', async () => {
+      const { id, dueOn } = await sheets();
+      const body = { until: later(1), snoozedFor: dueOn, ringAt: later(-1) };
+      expect((await snooze(id, body, bob)).status).toBe(404);
+      await expectTxid(remove(id));
+      expect((await snooze(id, body)).status).toBe(404);
+    });
+  });
+
   describe('an edit or delete', () => {
     it('names the transaction of an edit that changes nothing, which still syncs', async () => {
       const { id } = await sheets();
@@ -495,12 +577,12 @@ describe.skipIf(!testPostgres)('reminders against Postgres', { timeout: 60_000 }
     };
 
     it('lists the user’s own reminders with their coming rings and words', async () => {
-      const { trackerId, id } = await sheets({ repeatDaily: true });
+      const { trackerId, id, dueOn } = await sheets({ repeatDaily: true });
       const listed = (await alarms()).find((alarm) => alarm.reminderId === id);
       expect(listed).toMatchObject({ trackerId, title: 'Bed sheets' });
       expect(listed!.rings.slice(0, 2)).toEqual([
-        { at: Date.parse(ringAt(addDays(today(), 10), '09:00')), body: 'Due tomorrow' },
-        { at: Date.parse(ringAt(addDays(today(), 11), '09:00')), body: 'Due today' },
+        { at: Date.parse(ringAt(addDays(today(), 10), '09:00')), body: 'Due tomorrow', dueOn },
+        { at: Date.parse(ringAt(addDays(today(), 11), '09:00')), body: 'Due today', dueOn },
       ]);
       expect((await alarms(bob)).some((alarm) => alarm.reminderId === id)).toBe(false);
     });
@@ -516,11 +598,11 @@ describe.skipIf(!testPostgres)('reminders against Postgres', { timeout: 60_000 }
     });
 
     it('says whether a ring still stands, with the reminder as it is now', async () => {
-      const { trackerId, id } = await sheets();
+      const { trackerId, id, dueOn } = await sheets();
       const ring = ringAt(addDays(today(), 10), '09:00');
       expect(await check(id, ring)).toMatchObject({
         stands: true,
-        alarm: { reminderId: id, rings: [{ at: Date.parse(ring), body: 'Due tomorrow' }] },
+        alarm: { reminderId: id, rings: [{ at: Date.parse(ring), body: 'Due tomorrow', dueOn }] },
       });
       expect((await check(id, Date.parse(ring) + 60_000)).stands).toBe(false);
       await log(trackerId, today());

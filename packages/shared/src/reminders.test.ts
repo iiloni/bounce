@@ -47,9 +47,13 @@ describe('a phone’s alarm for a reminder', () => {
       title: 'Bed sheets',
     });
     expect(alarm.rings.slice(0, 3)).toEqual([
-      { at: at('2026-11-14T08:00:00Z').getTime(), body: 'Due tomorrow' },
-      { at: at('2026-11-15T08:00:00Z').getTime(), body: 'Due today' },
-      { at: at('2026-11-16T08:00:00Z').getTime(), body: 'Overdue since yesterday' },
+      { at: at('2026-11-14T08:00:00Z').getTime(), body: 'Due tomorrow', dueOn: '2026-11-15' },
+      { at: at('2026-11-15T08:00:00Z').getTime(), body: 'Due today', dueOn: '2026-11-15' },
+      {
+        at: at('2026-11-16T08:00:00Z').getTime(),
+        body: 'Overdue since yesterday',
+        dueOn: '2026-11-15',
+      },
     ]);
     expect(alarm.rings).toHaveLength(ALARM_RINGS);
   });

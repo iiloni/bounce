@@ -27,9 +27,8 @@ vi.mock('./localRows', () => ({
 // In memory, as the device's rows.
 vi.mock('./collections', async () => {
   const { createCollection, localOnlyCollectionOptions } = await import('@tanstack/react-db');
-  const { completionSchema, homeSchema, reminderSchema, trackerSchema } = await import(
-    '@bounce/shared'
-  );
+  const { completionSchema, homeSchema, reminderSchema, trackerSchema, userSettingsSchema } =
+    await import('@bounce/shared');
   return {
     homesCollection: createCollection(
       localOnlyCollectionOptions({ id: 'homes', schema: homeSchema, getKey: ({ id }) => id }),
@@ -51,10 +50,22 @@ vi.mock('./collections', async () => {
         getKey: ({ id }) => id,
       }),
     ),
+    userSettingsCollection: createCollection(
+      localOnlyCollectionOptions({
+        id: 'userSettings',
+        schema: userSettingsSchema,
+        getKey: ({ userId }) => userId,
+      }),
+    ),
   };
 });
-const { completionsCollection, homesCollection, remindersCollection, trackersCollection } =
-  await import('./collections');
+const {
+  completionsCollection,
+  homesCollection,
+  remindersCollection,
+  trackersCollection,
+  userSettingsCollection,
+} = await import('./collections');
 const { reminderAlarms, watchReminderAlarms } = await import('./reminderAlarms');
 
 const home: Home = {
@@ -75,6 +86,7 @@ function clear() {
     trackersCollection,
     completionsCollection,
     remindersCollection,
+    userSettingsCollection,
   ] as const) {
     const keys = [...collection.keys()];
     if (keys.length > 0) collection.delete(keys);
@@ -106,7 +118,9 @@ describe('the alarms a phone sets', () => {
         reminderId: dayBefore.id,
         trackerId: weekly.id,
         title: 'Water the plants',
-        rings: [{ at: Date.parse('2026-12-06T09:00:00.000Z'), body: 'Due tomorrow' }],
+        rings: [
+          { at: Date.parse('2026-12-06T09:00:00.000Z'), body: 'Due tomorrow', dueOn: '2026-12-07' },
+        ],
       },
     ]);
   });
@@ -329,6 +343,46 @@ describe('telling the phone', () => {
     const { refresh, stop } = watchReminderAlarms(told);
     refresh();
     expect(told).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it('vouches for what a refresh names, as a Bounce taken from a notification', () => {
+    homesCollection.insert(home);
+    trackersCollection.insert(weekly);
+    remindersCollection.insert(dayBefore);
+    const other = dueReminder(weekly.id, { daysBefore: 0, time: '18:00' });
+    remindersCollection.insert(other);
+    const { refresh, stop } = watchReminderAlarms(told);
+    refresh({ trackers: [weekly.id] });
+    expect(new Set(last().changed)).toEqual(new Set([dayBefore.id, other.id]));
+    refresh({ reminders: [other.id] });
+    expect(last().changed).toEqual([other.id]);
+    stop();
+  });
+
+  it('gives the home’s zone and the user’s snooze length, and says them again when it changes', async () => {
+    homesCollection.insert(home);
+    const { stop } = watchReminderAlarms(told);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last()).toMatchObject({ timeZone: 'UTC', snoozeMinutes: 30 });
+    userSettingsCollection.insert({
+      userId: 'ada',
+      showHomeFreshness: true,
+      sound: true,
+      snoozeMinutes: 15,
+      reminderTimes: null,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(told).toHaveBeenCalledTimes(2);
+    expect(last()).toMatchObject({ snoozeMinutes: 15 });
+    // A length this device does not offer reads as the default.
+    userSettingsCollection.update('ada', (draft) => {
+      draft.snoozeMinutes = 45;
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last()).toMatchObject({ snoozeMinutes: 30 });
     stop();
   });
 

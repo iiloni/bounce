@@ -180,7 +180,12 @@ rings it after `ReminderCheck` asks `GET /api/reminders/:id/ring` whether it sti
 whenever there is no answer, and `ReminderRefreshService` takes `GET /api/reminders/alarms` hourly. A
 list from the server lands only if the app gave the phone nothing newer, and the page's own replaces
 the phone's only once its rows have caught up with the server. A tap opens the tracker as
-its account (`followNativeNotifications`). On Android, Settings › Notifications also opens Android's
+its account (`followNativeNotifications`). Its Bounce and Snooze work offline with the app closed
+(`ReminderActions`): the phone keeps each for the account, silencing what a Bounce did and
+ringing a snooze after the user's length, sends it for a few seconds online (a completion under a
+UUIDv7 made there, and `POST /api/reminders/:id/snooze`, which only moves a snooze later), and the
+page takes it into the outbox (`lib/notificationActions.ts`, at once when open) and acknowledges
+it with its next list. On Android, Settings › Notifications also opens Android's
 settings where notifications are blocked or alarms ring late.
 
 Reminders (ADR 0007) have `/api/reminders`, with snooze, and operations in the web app's

@@ -13,6 +13,7 @@ import {
   recomputeCompletions,
   timeInZone,
 } from '@bounce/shared';
+import type { Transaction } from '@tanstack/react-db';
 import { uuidv7 } from 'uuidv7';
 import { getSignedInUser } from './auth';
 import { completionsCollection, homesCollection, trackersCollection, write } from './collections';
@@ -107,14 +108,20 @@ function writeTargets(others: NonNullable<ReturnType<typeof recompute>>['others'
   }
 }
 
-function insert(completion: Omit<Completion, 'dueOn' | 'outsideWindow'>, change: CompletionChange) {
+function insertWrite(
+  completion: Omit<Completion, 'dueOn' | 'outsideWindow'>,
+  change: CompletionChange,
+): Transaction | null {
   const result = recompute(completion.trackerId, change);
   if (!result) return null;
-  write(() => {
+  return write(() => {
     completionsCollection.insert({ ...completion, ...result.own! });
     writeTargets(result.others);
   });
-  return completion.id;
+}
+
+function insert(completion: Omit<Completion, 'dueOn' | 'outsideWindow'>, change: CompletionChange) {
+  return insertWrite(completion, change) && completion.id;
 }
 
 /**
@@ -125,6 +132,24 @@ export function complete(trackerId: string, done?: Done, note: string | null = n
   const now = new Date();
   const completion = { ...completionAt(trackerId, done ?? { at: now }, now), note };
   return insert(completion, { type: 'add', completion: engineRow(completion) });
+}
+
+/**
+ * Logs a Bounce tapped on an Android notification, under the id the phone made for it and at the
+ * tap's instant. The phone may hand it over again, and the server may have it already from the
+ * phone, so one this device has is left as it is. Returns the write, `logged` when there is
+ * nothing to write, or null while the tracker or the home is not on the device.
+ */
+export function logNotificationBounce(
+  id: string,
+  trackerId: string,
+  at: Date,
+): Transaction | 'logged' | null {
+  if (completionsCollection.has(id)) return 'logged';
+  if (homesCollection.size === 0) return null;
+  const now = new Date();
+  const completion = { ...completionAt(trackerId, { at }, now), id };
+  return insertWrite(completion, { type: 'add', completion: engineRow(completion) });
 }
 
 /**

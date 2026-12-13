@@ -3,6 +3,7 @@ package org.iloni.bounce;
 import android.app.job.JobParameters;
 import android.app.job.JobService;
 import android.content.Context;
+import android.os.SystemClock;
 import java.util.function.BooleanSupplier;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -11,7 +12,8 @@ import org.json.JSONObject;
 /**
  * Asks the server for each account's alarms every hour, so what was set or done on another device
  * reaches a phone whose app stays closed (GET /api/reminders/alarms). The check before each ring
- * catches the rest.
+ * catches the rest. First it sends what a notification's Bounce or Snooze did that the server has
+ * not had yet, from a phone that was offline then.
  */
 public class ReminderRefreshService extends JobService {
     private static final int TIMEOUT_MS = 20_000;
@@ -22,7 +24,7 @@ public class ReminderRefreshService extends JobService {
     public boolean onStartJob(JobParameters job) {
         running = job;
         new Thread(() -> {
-            refresh(this, () -> running == job, ReminderServer.HTTP);
+            refresh(this, () -> running == job, ReminderServer.HTTP, ReminderServer.HTTP_POST);
             if (running == job) jobFinished(job, false);
         }, "Bounce reminder refresh").start();
         return true;
@@ -36,7 +38,17 @@ public class ReminderRefreshService extends JobService {
     }
 
     static void refresh(Context context, BooleanSupplier active, ReminderServer.Request request) {
+        refresh(context, active, request, (session, path, body, timeout) -> {
+            throw new java.io.IOException("Nothing sends");
+        });
+    }
+
+    static void refresh(Context context, BooleanSupplier active, ReminderServer.Request request, ReminderServer.Post post) {
         if (!ReminderAlarms.enabled(context)) return;
+        for (String account : ReminderAlarms.withUnsent(context)) {
+            if (!active.getAsBoolean()) return;
+            ReminderActions.send(context, account, post, SystemClock.elapsedRealtime() + TIMEOUT_MS);
+        }
         for (ReminderAlarms.Snapshot account : ReminderAlarms.refreshable(context)) {
             if (!active.getAsBoolean()) return;
             try {
