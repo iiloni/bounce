@@ -5,6 +5,7 @@ import {
   expect,
   type Locator,
   type Page,
+  type Request,
   test,
 } from '@playwright/test';
 import { z } from 'zod';
@@ -63,12 +64,18 @@ export async function openTrackers(page: Page) {
   await expect(page.getByRole('heading', { level: 1, name: 'Trackers' })).toBeVisible();
 }
 
+function accountButton(page: Page, account: TestAccount) {
+  const name = account.user.name || account.email;
+  return page.getByRole('button', { name: `Account: ${name}`, exact: true });
+}
+
 /** The page is the account's: the header names it, and it has the home the server keeps. */
 export async function expectHomeOf(page: Page, account: TestAccount) {
-  const name = account.user.name || account.email;
-  await expect(page.getByRole('button', { name: `Account: ${name}`, exact: true })).toBeVisible({
-    timeout: APP_LOAD_TIMEOUT,
-  });
+  await expect(accountButton(page, account)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expectHomeTimeZone(page, account);
+}
+
+async function expectHomeTimeZone(page: Page, account: TestAccount) {
   await expect
     .poll(async () => (await shownRows(page, 'homes')).map(({ timeZone }) => timeZone), {
       timeout: APP_LOAD_TIMEOUT,
@@ -127,9 +134,48 @@ export async function signUp(page: Page, timeZone?: string) {
       },
     ],
   });
-  await page.goto('/');
-  await expectHomeOf(page, account);
+  await openApp(page, '/', accountButton(page, account));
+  await expectHomeTimeZone(page, account);
   return account;
+}
+
+// The app's own requests, which it retries itself.
+const dataRequests = new Set(['fetch', 'xhr', 'eventsource', 'websocket']);
+
+/**
+ * Opens the app at `url` and waits for `loaded`, starting the load over if the network dropped
+ * part of it. Chromium fails every request in flight when the host's addresses change, as they
+ * do whenever Docker adds or removes a network for another stack. A module lost that way while
+ * the app starts leaves the page blank for good: its imports never finish, so not even the
+ * error page renders.
+ */
+async function openApp(page: Page, url: string, loaded: Locator) {
+  let dropped = false;
+  const onFailed = (request: Request) => {
+    if (
+      request.failure()?.errorText === 'net::ERR_NETWORK_CHANGED' &&
+      !dataRequests.has(request.resourceType())
+    ) {
+      dropped = true;
+    }
+  };
+  const load = () =>
+    page.goto(url).catch((error: unknown) => {
+      if (!dropped) throw error;
+    });
+  page.on('requestfailed', onFailed);
+  try {
+    await load();
+    await expect(async () => {
+      if (dropped) {
+        dropped = false;
+        await load();
+      }
+      await expect(loaded).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: APP_LOAD_TIMEOUT });
+  } finally {
+    page.off('requestfailed', onFailed);
+  }
 }
 
 const shapeMessages = z.array(
