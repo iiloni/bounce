@@ -4,7 +4,8 @@ vi.mock('./serverUrl', () => ({ getServerUrl: () => 'https://bounce.example' }))
 const auth = vi.hoisted(() => ({ token: 'token' as string | null }));
 vi.mock('./auth', () => ({ getAuthToken: () => auth.token }));
 const compatibleFetch = vi.hoisted(() => vi.fn());
-vi.mock('./compatibility', () => ({ compatibleFetch }));
+const noteSessionRefused = vi.hoisted(() => vi.fn());
+vi.mock('./compatibility', () => ({ compatibleFetch, noteSessionRefused }));
 
 import { ApiError, api } from './api';
 
@@ -20,8 +21,28 @@ const failure = (sent: Promise<unknown>) =>
 beforeEach(() => {
   auth.token = 'token';
   compatibleFetch.mockReset();
+  noteSessionRefused.mockReset();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it('finds the server’s version without the protocol header, and hears a 401 as an ended session', async () => {
+  const fetcher = vi.fn(async () => json({ version: '1.2.0', channel: 'stable' }));
+  vi.stubGlobal('fetch', fetcher);
+  expect(await api.versionInfo()).toEqual({ version: '1.2.0', channel: 'stable' });
+  expect(fetcher).toHaveBeenCalledWith(
+    'https://bounce.example/api/updates',
+    expect.objectContaining({ credentials: 'omit', headers: { Authorization: 'Bearer token' } }),
+  );
+  expect(compatibleFetch).not.toHaveBeenCalled();
+  expect(noteSessionRefused).not.toHaveBeenCalled();
+
+  fetcher.mockResolvedValueOnce(json({ error: 'Unauthorized' }, 401));
+  await expect(api.versionInfo()).rejects.toMatchObject({ status: 401 });
+  expect(noteSessionRefused).toHaveBeenCalledExactlyOnceWith({ Authorization: 'Bearer token' });
+});
 
 it('sends a write as this page’s account alone and returns its transaction', async () => {
   compatibleFetch.mockResolvedValueOnce(json({ txid: 7 }));

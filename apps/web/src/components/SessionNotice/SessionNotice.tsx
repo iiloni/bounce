@@ -1,9 +1,11 @@
 import { Capacitor } from '@capacitor/core';
+import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { endExpiredSession } from '@/lib/auth';
 import { checkCompatibility } from '@/lib/compatibility';
 import { prepareToLeavePage, StayError } from '@/lib/leavePage';
+import { UPDATE_SETTINGS_PATH } from '@/lib/settings';
 import { useSyncStatus } from '@/lib/syncStatus';
 import { reloadForWebUpdate, useWebUpdates } from '@/lib/webUpdates';
 
@@ -12,6 +14,11 @@ export function SessionNotice() {
   const { signedOut, incompatibility } = useSyncStatus();
   if (incompatibility) {
     const outdated = incompatibility === 'client-too-old';
+    // Finding the version to install needs a session, unlike a browser's reload.
+    if (outdated && signedOut && Capacitor.isNativePlatform())
+      return (
+        <SignInNotice text="This app is older than the Bounce server, and your session has ended. Sign in again to find the update. Your changes stay on this device." />
+      );
     return Capacitor.isNativePlatform() ? (
       <AppUpdateNotice outdated={outdated} />
     ) : (
@@ -39,10 +46,17 @@ function UpdateNotice({ outdated }: { outdated: boolean }) {
   );
 }
 
-/** The Android app brings its own files, so loading it again changes nothing. */
+/**
+ * The Android app brings its own files, so loading it again changes nothing: Settings › Update
+ * installs the server's version.
+ */
 function AppUpdateNotice({ outdated }: { outdated: boolean }) {
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const onUpdatePage = useRouterState({
+    select: (state) => state.location.pathname === UPDATE_SETTINGS_PATH,
+  });
 
   async function check() {
     setChecking(true);
@@ -64,14 +78,18 @@ function AppUpdateNotice({ outdated }: { outdated: boolean }) {
           : 'This app is newer than the Bounce server. Update the server. Your changes stay on this device until then.'
       }
       error={error}
-      action="Check again"
-      busy={checking}
-      onAction={() => void check()}
+      {...(outdated && !onUpdatePage
+        ? {
+            action: 'Open Update',
+            busy: false,
+            onAction: () => void navigate({ to: UPDATE_SETTINGS_PATH }),
+          }
+        : { action: 'Check again', busy: checking, onAction: () => void check() })}
     />
   );
 }
 
-function SignInNotice() {
+function SignInNotice({ text = 'Your session has ended.' }: { text?: string }) {
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A page restored from the back/forward cache comes back with the button still disabled.
@@ -101,7 +119,7 @@ function SignInNotice() {
 
   return (
     <Notice
-      text="Your session has ended."
+      text={text}
       error={error}
       action="Sign in again"
       busy={leaving}

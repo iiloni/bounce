@@ -28,7 +28,14 @@ describe('api', () => {
   });
 
   it('rejects requests without a session', async () => {
-    for (const path of ['admin/users', 'admin/invites', 'shapes/homes', 'shapes/nothing']) {
+    for (const path of [
+      'admin/users',
+      'admin/invites',
+      'shapes/homes',
+      'shapes/nothing',
+      'updates',
+      'updates/releases',
+    ]) {
       expect((await request(`/api/${path}`)).status, path).toBe(401);
     }
     for (const [method, path] of [
@@ -89,5 +96,15 @@ describe('protocol gate', () => {
         protocol: SUPPORTED_API_PROTOCOLS,
       });
     }
+  });
+
+  it('lets an app of any protocol find the version to update to', async () => {
+    for (const path of ['/api/updates', '/api/updates/releases']) {
+      // Past the gate, the routes still want a session.
+      expect((await app.request(path)).status, path).toBe(401);
+      const header = { [API_PROTOCOL_HEADER]: String(SUPPORTED_API_PROTOCOLS.max + 1) };
+      expect((await app.request(path, { headers: header })).status, path).toBe(401);
+    }
+    expect((await app.request('/api/updates', { method: 'POST' })).status).toBe(426);
   });
 });

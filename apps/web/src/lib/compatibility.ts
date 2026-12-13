@@ -69,12 +69,12 @@ let refusedToken: string | null = null;
 
 /**
  * Says the session has ended, unless the request went with a token this device has since
- * replaced, as a password change does: its 401 is about that old session.
+ * replaced, as a password change does, or with none: its 401 is about that old session.
  */
 function noteRefusal(headers: Headers) {
   const sent = headers.get('authorization');
   const token = getAuthToken();
-  if (sent !== null && token !== null && sent !== `Bearer ${token}`) return;
+  if (token !== null && sent !== `Bearer ${token}`) return;
   refusedToken = token;
   updateSyncStatus({ signedOut: true });
 }
@@ -98,6 +98,15 @@ function headersOf(input: Parameters<typeof fetch>[0], init?: RequestInit) {
     headers.set(key, value);
   });
   return headers;
+}
+
+/**
+ * A 401 to a request that went around `compatibleFetch`, as version discovery does: an app the
+ * server has outgrown hears of an ended session from nothing else, since the protocol gate
+ * answers its other requests first.
+ */
+export function noteSessionRefused(headers: HeadersInit) {
+  noteRefusal(new Headers(headers));
 }
 
 export const compatibleFetch: typeof fetch = async (input, init) => {

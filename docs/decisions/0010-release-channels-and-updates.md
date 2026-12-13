@@ -1,0 +1,55 @@
+# 0010: Release channels and app updates
+
+Status: accepted (2026-12-03)
+
+## Context
+
+Bounce had three build channels (`BOUNCE_CHANNEL`, three Android application IDs) but nothing
+that tagged, built, signed or published a release, and no way for a client to learn that the
+server had moved on. Throw has all of it (its ADR 0010, after Catch's ADR 0009), with the same
+stack and the same channel rules.
+
+## Decision
+
+Bounce ports Throw's pipeline and updaters, keeping their file paths so a fix carries between the
+apps as a small patch ([releases.md](../releases.md)):
+
+- Explicit stable and preview tags; dev builds are never published. GHCR multi-platform images
+  hold the web build; signed APKs and their SHA-256 files go on GitHub Releases. Release waits
+  for full CI at the exact tagged commit. Tagging and preview promotion are manual workflows that
+  never run checked-out code with write permissions.
+- **Publishing is off until the owner turns it on**: every workflow refuses to build, tag or
+  publish unless the repository variable `RELEASES_ENABLED` is `true`, which needs the signing
+  secrets first. No secret, key or setting is part of the code.
+- Bounce has its own signing key, artifact names, package IDs and workflow queues
+  (`bounce-release`, `bounce-tag-release`). Android version codes are **1,100,000,000 plus the
+  Release run number** (1,100,000,001–1,199,999,999), clear of Catch's unoffset run numbers and
+  Throw's 1,000,000,000 range.
+- Version discovery (`/api/updates`, `/api/updates/releases`) is authenticated but outside the
+  protocol gate, so a client the server has outgrown can still find its update. It changes no
+  protocol or synced collection.
+- Web prompts compare uncached build IDs and reload only after writes are durable. The Android
+  app installs only the server's exact, newer version in its own channel, and only after checking
+  the checksum, package, version, increasing code and signing certificate.
+
+Differences from Throw:
+
+- `AppUpdatesPlugin` follows redirects itself and refuses any hop that leaves HTTPS,
+  `github.com/iiloni/bounce/releases/download/` or GitHub's release asset hosts, where Throw
+  trusts Java's automatic redirects. The checksum and certificate checks are Throw's.
+- A required update is said by `SessionNotice` on every page, as Bounce already did, rather than
+  by a dialog; the Android prompt offers only an optional update, and the notice opens
+  Settings › Update for a required one.
+- There is no combined deployment example, update helper or backup-before-migrate step here:
+  Bounce documents building and running its own image (DEVELOPMENT.md), and server backups are
+  their own decision.
+
+## Consequences
+
+- The owner must create and back up a signing key, enter four secrets, set `RELEASES_ENABLED`,
+  and make the GHCR package public after the first publication. Losing the key strands installed
+  apps on their version.
+- A later backport can carry a higher version code than a newer release, as in Catch and Throw;
+  a forward release fixes that, and published APKs are never replaced.
+- GitHub's release asset hosts are part of the updater's allowlist. If GitHub moves downloads to
+  another host, updates fail closed until the allowlist follows.

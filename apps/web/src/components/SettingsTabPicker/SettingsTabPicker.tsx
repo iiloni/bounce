@@ -1,6 +1,7 @@
 import { ChevronUp } from 'lucide-react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { type PointerEvent, type RefObject, useEffect, useRef } from 'react';
+import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
 import { haptics } from '@/lib/haptics';
 import { HOLD_MS, LONG_PRESS_TOLERANCE, swallowNextClick } from '@/lib/longPress';
 import { springs } from '@/lib/motion';
@@ -9,7 +10,9 @@ import {
   type SettingsPage,
   type SettingsPath,
   settingsSectionsFor,
+  UPDATE_SETTINGS_PATH,
 } from '@/lib/settings';
+import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { cn } from '@/lib/utils';
 
 /**
@@ -58,6 +61,7 @@ export function SettingsTabPicker({
 }: PickerProps) {
   const shown = hovered ?? current?.path;
   const card = useRef<HTMLElement>(null);
+  const updateReady = useUpdateReady();
 
   // Opened from the keyboard, focus goes to the open page so arrows and Tab start there.
   useEffect(() => {
@@ -99,12 +103,14 @@ export function SettingsTabPicker({
               {section.pages.map((page) => {
                 const Icon = page.icon;
                 const selected = shown === page.path;
+                const update = page.path === UPDATE_SETTINGS_PATH;
                 return (
                   <motion.button
                     key={page.path}
                     type="button"
                     data-settings-tab={page.path}
                     aria-current={current?.path === page.path ? 'page' : undefined}
+                    aria-description={update && updateReady ? UPDATE_READY_DESCRIPTION : undefined}
                     onClick={() => onSelect(page.path)}
                     animate={{ scale: hovered === page.path ? 1.03 : 1 }}
                     transition={springs.snappy}
@@ -123,6 +129,7 @@ export function SettingsTabPicker({
                     )}
                     <Icon className="size-5" aria-hidden />
                     {page.label}
+                    {update && <UpdateDot className="ml-auto" />}
                   </motion.button>
                 );
               })}
@@ -229,6 +236,8 @@ export function SettingsTabSelector({
   }
 
   const Icon = current?.icon;
+  // Elsewhere in Settings, the selector says an update waits on a page it lists.
+  const updateElsewhere = useUpdateReady() && current?.path !== UPDATE_SETTINGS_PATH;
   return (
     <motion.div
       className="absolute inset-0 p-1"
@@ -243,6 +252,7 @@ export function SettingsTabSelector({
         data-settings-selector=""
         aria-label={current ? `Settings page: ${current.label}` : 'Settings pages'}
         aria-expanded={open}
+        aria-description={updateElsewhere ? UPDATE_READY_DESCRIPTION : undefined}
         onClick={() => {
           haptics.toggle();
           onOpenChange(!open);
@@ -261,6 +271,7 @@ export function SettingsTabSelector({
       >
         {Icon && <Icon className="size-5 text-muted-foreground" aria-hidden />}
         <span className="min-w-0 flex-1 truncate text-left">{current?.label ?? 'Settings'}</span>
+        {updateElsewhere && <UpdateDot />}
         <motion.span animate={{ rotate: open ? 180 : 0 }} transition={springs.snappy}>
           <ChevronUp className="size-5 text-muted-foreground" aria-hidden />
         </motion.span>
