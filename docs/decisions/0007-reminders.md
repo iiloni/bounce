@@ -110,9 +110,9 @@ and a stale server list never overwrites newer times set on the phone.
 - A check's answer stands unless the phone made changes since the ring came due that the server
   may have answered without: changes still waiting, or sent meanwhile. It also fails if the
   account signed out and in again. An answer that does not stand rings, as no answer does, if the
-  reminder is still listed. One that stands replaces that reminder's alarm, unless a newer one of
-  it reached the phone meanwhile. A list that leaves the reminder as it was, and the answers about
-  other reminders, do not undo it.
+  reminder is still listed. One that stands decides the ring, and replaces that reminder's alarm
+  unless the app or the refresh handed over a list meanwhile, which may know more. Neither such a
+  list nor the answers about other reminders turn its "no" into a ring.
 - The app's list replaces the phone's only once its rows have caught up with the server since it
   opened. Until then the phone takes from it only the reminders that changed since it last handed
   a list over, and drops every reminder of a tracker deleted since, so an app opened offline

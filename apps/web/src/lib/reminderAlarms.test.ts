@@ -4,6 +4,8 @@ import { completion, dueReminder, onceReminder, relativeTracker } from '@/test/t
 
 const mocks = vi.hoisted(() => ({
   shown: true,
+  /** Collections whose rows are still loading, while others show. */
+  loading: new Set<string>(),
   shownListeners: new Set<() => void>(),
   resumed: new Set<() => void>(),
 }));
@@ -16,7 +18,7 @@ vi.mock('@capacitor/app', () => ({
   },
 }));
 vi.mock('./localRows', () => ({
-  localRowsShown: () => mocks.shown,
+  localRowsShown: (...ids: string[]) => mocks.shown && !ids.some((id) => mocks.loading.has(id)),
   onLocalRowsShown: (listener: () => void) => {
     mocks.shownListeners.add(listener);
     return () => void mocks.shownListeners.delete(listener);
@@ -85,6 +87,7 @@ beforeEach(() => {
     toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'],
   });
   mocks.shown = true;
+  mocks.loading.clear();
   mocks.shownListeners.clear();
   mocks.resumed.clear();
   clear();
@@ -267,6 +270,57 @@ describe('telling the phone', () => {
     for (const listener of mocks.shownListeners) listener();
     await vi.advanceTimersByTimeAsync(300);
     expect(last()).toMatchObject({ changed: [] });
+    stop();
+  });
+
+  it('counts a change made while other rows still load, once they show', async () => {
+    homesCollection.insert(home);
+    trackersCollection.insert(weekly);
+    remindersCollection.insert(dayBefore);
+    mocks.loading.add('reminders');
+    const { stop } = watchReminderAlarms(told);
+    // Deleted from the catalog, whose trackers show before the reminders do.
+    trackersCollection.update(weekly.id, (draft) => {
+      draft.deletedAt = '2026-12-03T00:00:00.000Z';
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(told).not.toHaveBeenCalled();
+    mocks.loading.clear();
+    for (const listener of mocks.shownListeners) listener();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last()).toMatchObject({ alarms: [], changed: [dayBefore.id], deleted: [weekly.id] });
+    stop();
+  });
+
+  it('does not tell a deletion again once the tracker is restored', async () => {
+    homesCollection.insert(home);
+    trackersCollection.insert(weekly);
+    remindersCollection.insert(dayBefore);
+    const { stop } = watchReminderAlarms(told);
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(mocks.resumed.size).toBe(1));
+    let settle: (taken: boolean) => void = () => {};
+    told.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          settle = resolve;
+        }),
+    );
+    trackersCollection.update(weekly.id, (draft) => {
+      draft.deletedAt = '2026-12-03T00:00:00.000Z';
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last()).toMatchObject({ deleted: [weekly.id] });
+    // Restored, and that is told, before the phone turns the deletion down.
+    trackersCollection.update(weekly.id, (draft) => {
+      draft.deletedAt = null;
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    settle(false);
+    await vi.advanceTimersByTimeAsync(0);
+    for (const listener of mocks.resumed) listener();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last()).toMatchObject({ changed: [dayBefore.id], deleted: [] });
     stop();
   });
 

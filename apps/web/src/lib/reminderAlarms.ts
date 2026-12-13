@@ -16,7 +16,7 @@ import { engineReminder } from './reminderText';
  * the page is the signed-in app's.
  */
 
-const SOURCES = ['homes', 'trackers', 'completions', 'reminders'];
+const SOURCES = ['homes', 'trackers', 'completions', 'reminders'] as const;
 const SETTLE_MS = 250;
 
 /** The alarms, or null until the home is on the device. */
@@ -77,7 +77,10 @@ export interface PhoneAlarms {
 export function watchReminderAlarms(listener: (alarms: PhoneAlarms) => Promise<boolean>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const shown = () => localRowsShown(...SOURCES);
-  // What changed since the phone last took a list; the rows' first showing is not a change.
+  // What changed since the phone last took a list; the rows' first showing is not a change. Each
+  // collection's changes count once its own rows show, so one made while others still load, as a
+  // tracker deleted from the catalog, is told once they have.
+  const counts = (collection: (typeof SOURCES)[number]) => localRowsShown(collection);
   const reminders = new Set<string>();
   const trackers = new Set<string>();
   const deleted = new Set<string>();
@@ -114,8 +117,13 @@ export function watchReminderAlarms(listener: (alarms: PhoneAlarms) => Promise<b
       remindersCollection,
     ].every((collection) => collection.isReady());
     const giveBack = () => {
-      // Unless it changed again since, which said whether it is deleted.
-      for (const id of sent.deleted) if (!trackers.has(id)) deleted.add(id);
+      // Unless it changed again since, or was restored, which a list told meanwhile may have said.
+      for (const id of sent.deleted) {
+        const tracker = trackersCollection.get(id);
+        if (!trackers.has(id) && (tracker === undefined || tracker.deletedAt !== null)) {
+          deleted.add(id);
+        }
+      }
       for (const id of sent.reminders) reminders.add(id);
       for (const id of sent.trackers) trackers.add(id);
       home ||= sent.home;
@@ -132,11 +140,11 @@ export function watchReminderAlarms(listener: (alarms: PhoneAlarms) => Promise<b
   const everyChange = { includeInitialState: false } as const;
   const subscriptions = [
     homesCollection.subscribeChanges(() => {
-      if (shown()) home = true;
+      if (counts('homes')) home = true;
       changed();
     }, everyChange),
     trackersCollection.subscribeChanges((changes) => {
-      if (shown()) {
+      if (counts('trackers')) {
         for (const { key, type, value } of changes) {
           const id = String(key);
           trackers.add(id);
@@ -147,11 +155,11 @@ export function watchReminderAlarms(listener: (alarms: PhoneAlarms) => Promise<b
       changed();
     }, everyChange),
     completionsCollection.subscribeChanges((changes) => {
-      if (shown()) for (const { value } of changes) trackers.add(value.trackerId);
+      if (counts('completions')) for (const { value } of changes) trackers.add(value.trackerId);
       changed();
     }, everyChange),
     remindersCollection.subscribeChanges((changes) => {
-      if (shown()) for (const { key } of changes) reminders.add(String(key));
+      if (counts('reminders')) for (const { key } of changes) reminders.add(String(key));
       changed();
     }, everyChange),
   ];

@@ -104,9 +104,9 @@ still stands.
   the app has changes waiting to be sent. A check's answer stands unless the phone made changes it
   may not know of since the ring came due: changes still waiting, or sent meanwhile. It also fails
   if the account signed out and in again. Then the ring rings, if the reminder is still listed.
-  Otherwise the answer replaces the reminder's alarm, unless a newer one of it reached the phone
-  meanwhile. Answers about other reminders, and lists that leave this one as it was, change
-  nothing of it. The phone remembers each ring it gave for a day, so an older list cannot ring it
+  Otherwise the answer replaces the reminder's alarm, unless the app or the refresh handed over a
+  list meanwhile, which may know more. Either way the answer decides the ring: answers about other
+  reminders, and lists that leave this one as it was, do not turn a "no" into a ring. The phone remembers each ring it gave for a day, so an older list cannot ring it
   again, and drops a ring more than a day late. A ring that came due but was not given yet, as
   when Doze holds the alarm back, survives a new list that no longer has it, as one worked out
   after the server rang it: the check still asks about it. So a chore done on the phone in those

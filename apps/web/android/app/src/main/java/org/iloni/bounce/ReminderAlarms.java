@@ -58,7 +58,9 @@ final class ReminderAlarms {
     private static final long REFRESH_MS = 60L * 60 * 1000;
 
     /** An id as `idSchema` has it, so a garbled one never reaches a request's path. */
-    private static final Pattern ID = Pattern.compile("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
+    private static final Pattern ID = Pattern.compile(
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}"
+                    + "|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff");
     /** As `ALARM_RINGS`. */
     private static final int MOST_RINGS = 16;
     /** JavaScript's `Number.MAX_SAFE_INTEGER`, the most an instant from the app can be. */
@@ -84,6 +86,7 @@ final class ReminderAlarms {
         /** The account as it was when it came due, and the reminder's alarm then; see `checked`. */
         final long incarnation;
         final long sent;
+        final long lists;
         final String seen;
 
         Due(String account, String label, JSONObject alarm, long at, JSONObject entry) {
@@ -97,6 +100,7 @@ final class ReminderAlarms {
             this.unsent = entry.optBoolean("unsent");
             this.incarnation = entry.optLong("incarnation");
             this.sent = entry.optLong("sent");
+            this.lists = entry.optLong("lists");
             this.seen = alarm.toString();
         }
     }
@@ -352,6 +356,7 @@ final class ReminderAlarms {
         // sent its word must not replace the phone's. Once sent, it may have answered from before.
         if (entry.optBoolean("unsent") && !unsent) put(entry, "sent", entry.optLong("sent") + 1);
         put(entry, "unsent", unsent);
+        handedOver(entry);
         JSONArray list = alarms;
         JSONArray before = entry.optJSONArray("alarms");
         if (!complete && before != null) {
@@ -392,8 +397,14 @@ final class ReminderAlarms {
         JSONObject accounts = accounts(context);
         JSONObject entry = accounts.optJSONObject(account);
         if (entry == null || entry.optLong("revision") != revision || entry.optBoolean("unsent")) return false;
+        handedOver(entry);
         replace(context, accounts, account, entry, alarms);
         return true;
+    }
+
+    /** A list from the app or the refresh, which an answer asked for before it must not replace. */
+    private static void handedOver(JSONObject entry) {
+        put(entry, "lists", entry.optLong("lists") + 1);
     }
 
     /**
@@ -401,8 +412,9 @@ final class ReminderAlarms {
      * gone or its tracker was deleted. Its word stands unless the phone made changes it may not
      * know of: changes still to send, or sent since the ring came due, which it may have answered
      * from before. Nor does it for an account signed out and in again meanwhile. Then the alarm
-     * replaces the reminder's, unless a newer one of it reached the phone meanwhile. Returns
-     * whether the word stands.
+     * replaces the reminder's, unless a list from the app or the refresh reached the phone
+     * meanwhile, which may know more: another check's answer does not count. Returns whether the
+     * word stands.
      */
     static synchronized boolean checked(Context context, Due ring, JSONObject alarm) {
         JSONObject accounts = accounts(context);
@@ -412,7 +424,9 @@ final class ReminderAlarms {
         if (alarm != null && !ring.reminderId.equals(alarm.optString(REMINDER))) return false;
         JSONArray before = entry.optJSONArray("alarms");
         JSONObject current = find(before, ring.reminderId);
-        if (current == null || !current.toString().equals(ring.seen)) return true;
+        if (entry.optLong("lists") != ring.lists || current == null || !current.toString().equals(ring.seen)) {
+            return true;
+        }
         JSONArray after = new JSONArray();
         for (int index = 0; index < before.length(); index++) {
             JSONObject other = before.optJSONObject(index);

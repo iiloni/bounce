@@ -288,7 +288,8 @@ public class ReminderAlarmsTest {
             return new JSONObject().put("stands", false).put("alarm", alarm(SHEETS, NOW + 3 * HOUR));
         });
         assertNull(shown(SHEETS));
-        assertEquals(NOW + 2 * HOUR, nextTimer());
+        // The phone keeps its own alarm all the same: a list it was handed may know more.
+        assertEquals(NOW + HOUR, nextTimer());
 
         // A newer list of the reminder is kept over the answer, which still stands.
         sync(ADA, alarm(SHEETS, NOW - MINUTE / 2, NOW + HOUR));
@@ -298,6 +299,19 @@ public class ReminderAlarmsTest {
         });
         assertNull(shown(SHEETS));
         assertEquals(NOW + 30 * MINUTE, nextTimer());
+    }
+
+    @Test
+    public void anAnswerFromBeforeAListThatLooksTheSameIsNotKept() throws Exception {
+        sync(ADA, alarm(SHEETS, NOW - MINUTE, NOW + HOUR));
+        ReminderAlarms.update(context, (session, path, timeout) -> {
+            // The tracker was deleted elsewhere as the server answered, and restored just after.
+            sync(ADA);
+            sync(ADA, alarm(SHEETS, NOW - MINUTE, NOW + HOUR));
+            return new JSONObject().put("stands", false).put("alarm", JSONObject.NULL);
+        });
+        assertNull(shown(SHEETS));
+        assertEquals(NOW + HOUR, nextTimer());
     }
 
     @Test
@@ -430,6 +444,7 @@ public class ReminderAlarmsTest {
         for (int index = 0; index < many.length; index++) many[index] = NOW + index * HOUR;
         JSONObject[] garbled = {
             alarm("../alarms?", NOW),
+            alarm("11111111-1111-0111-1111-111111111111", NOW),
             alarmOn("", SHEETS, NOW),
             alarm(SHEETS, many),
             alarm(SHEETS).put("rings", new JSONArray().put(new JSONObject().put("at", 1.5).put("body", ""))),
