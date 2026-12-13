@@ -14,6 +14,7 @@ import {
   signUp,
   syncStatus,
   tracker,
+  trackerDetail,
 } from './helpers';
 
 /** The zone of the tests' homes, where midnight is hours away. */
@@ -217,6 +218,51 @@ test('one tap bounces a tracker offline, raises Home Freshness, and Undo restore
   await reconnect();
   await expect(syncStatus(page)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
 });
+
+test('a tap on a card opens its tracker, and Log past date on it is for a mouse or keyboard', async ({
+  page,
+  isMobile,
+}) => {
+  await signUp(page, ZONE);
+  await addTracker(page, 'Bed sheets', 14, daysAgo(20));
+  await addOnceReminderTomorrow(page, 'Bed sheets');
+  const card = tracker(page, 'Bed sheets');
+  await expect(card).toContainText(/Reminder tomorrow /);
+  const logPast = card.getByRole('button', { name: 'Log past date for Bed sheets', exact: true });
+  if (isMobile) {
+    await expect(logPast).toHaveCount(0);
+  } else {
+    // Out of sight until the card is hovered or focus enters it.
+    await expect(logPast).toHaveCSS('opacity', '0');
+    await card.hover();
+    await expect(logPast).toHaveCSS('opacity', '1');
+    await page.mouse.move(0, 0);
+    await expect(logPast).toHaveCSS('opacity', '0');
+    await logPast.focus();
+    await expect(logPast).toHaveCSS('opacity', '1');
+    await page.keyboard.press('Enter');
+    const sheet = page.getByRole('dialog', { name: 'Log past date' });
+    await expect(sheet.getByText('When was Bed sheets done?')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+  }
+  await card.getByText(`20d / 14d · Last ${written(daysAgo(20))}`).click();
+  await expect(trackerDetail(page, 'Bed sheets', isMobile)).toBeVisible();
+  // Beside the page, its card stays marked while it is open.
+  if (!isMobile) await expect(card).toHaveAttribute('data-open', 'true');
+});
+
+/** Sets a one-off reminder for tomorrow evening through the app's own operation. */
+async function addOnceReminderTomorrow(page: Page, name: string) {
+  const id = (await shownRows(page, 'trackers')).find((row) => row.name === name)?.id;
+  await page.evaluate(
+    async ({ id, at }) => {
+      const { addOnceReminder } = await import(/* @vite-ignore */ '/src/lib/reminders.ts');
+      addOnceReminder(id, at);
+    },
+    { id: id ?? '', at: `${addDays(today(), 1)}T18:00` },
+  );
+}
 
 test('a tap before a calendar tracker’s window is logged, and says which date is still due', async ({
   page,

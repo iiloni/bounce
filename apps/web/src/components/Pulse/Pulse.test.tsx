@@ -1,7 +1,8 @@
 import type { Completion, Home, Reminder, Tracker } from '@bounce/shared';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { updateSyncStatus } from '@/lib/syncStatus';
+import { openTrackerId } from '@/lib/trackerView';
 import { byTracker, completion, onceReminder, relativeTracker } from '@/test/trackers';
 import { Pulse } from './Pulse';
 
@@ -209,13 +210,30 @@ it('holds the launch screen until the device’s rows are on the page', () => {
   expect(launch.ready).toHaveBeenLastCalledWith(true);
 });
 
-it('logs a past date from a card’s menu, with Undo', () => {
+it('logs a past date from a card’s button, with Undo', () => {
   render(<Pulse />);
-  fireEvent.keyDown(screen.getByRole('button', { name: 'More for Bed sheets' }), { key: 'Enter' });
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Log past date' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Log past date for Bed sheets' }));
   fireEvent.click(screen.getByRole('button', { name: 'Log Bed sheets' }));
   const [message, { action }] = toast.mock.lastCall!;
   expect(message).toBe('Logged Bed sheets for Nov 30');
   action.onClick();
   expect(removeCompletion).toHaveBeenCalledWith('completion-past');
+});
+
+it('marks the card of the tracker open beside the page', () => {
+  openTrackerId.set(fridge.id);
+  try {
+    render(<Pulse />);
+    expect(screen.getByRole('article', { name: 'Fridge' })).toHaveAttribute('data-open', 'true');
+    expect(screen.getByRole('article', { name: 'Bed sheets' })).not.toHaveAttribute('data-open');
+  } finally {
+    act(() => openTrackerId.set(null));
+  }
+});
+
+it('opens a tracker’s detail from a tap on its card', () => {
+  const onSelectTracker = vi.fn();
+  render(<Pulse onSelectTracker={onSelectTracker} />);
+  fireEvent.click(within(screen.getByRole('article', { name: 'Fridge' })).getByText('Due in 3d'));
+  expect(onSelectTracker).toHaveBeenCalledExactlyOnceWith(fridge.id);
 });
