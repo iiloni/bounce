@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { forgetAccount, getAccounts, removedKey, withAccountStorage } from './auth';
 import { catalogViewKey } from './catalog';
 import { deleteLocalDatabase, deleteOutbox } from './localStore';
@@ -11,9 +12,17 @@ export function registerLocalData(userId: string, clear: () => Promise<void>) {
   open = { userId, clear };
 }
 
+/** The Android app's alarms and token for the account (`nativeReminders.ts`). */
+async function clearPhoneReminders(userId: string) {
+  if (!Capacitor.isNativePlatform()) return;
+  const { nativeReminders } = await import('./nativeReminders');
+  await nativeReminders.clear(userId);
+}
+
 /**
  * Deletes what this device keeps for an account besides its session: its copy of the synced
- * data, its unsent writes, its notes drafts and how it views the catalog. Signing out calls it,
+ * data, its unsent writes, its notes drafts, how it views the catalog and, on Android, the
+ * alarms the phone rings for it. Signing out calls it,
  * with new sign-ins as the same account held back until it is done. Rejects while another tab has the database open; that tab deletes it
  * as it leaves, or else the next page to load does (`finishSignOuts`).
  */
@@ -21,6 +30,9 @@ export async function clearLocalData(userId: string) {
   localStorage.removeItem(pushEnabledKey(userId));
   localStorage.removeItem(catalogViewKey(userId));
   clearNoteDrafts(userId);
+  await clearPhoneReminders(userId).catch((error: unknown) => {
+    console.warn("A signed-out account's reminders may still ring on this phone.", error);
+  });
   if (open?.userId === userId) return open.clear();
   // Both are tried: what cannot be deleted must not keep the rest.
   const results = await Promise.allSettled([deleteOutbox(userId), deleteLocalDatabase(userId)]);

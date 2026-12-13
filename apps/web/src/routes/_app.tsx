@@ -6,6 +6,7 @@ import { GpuWarmup } from '@/components/GpuWarmup/GpuWarmup';
 import { openTrackerDetail } from '@/components/TrackerDetail/TrackerDetail';
 import { arrivedBySwitching, followAccountChanges } from '@/lib/accounts';
 import { getAuthToken, getSignedInUser } from '@/lib/auth';
+import { followNativeNotifications, watchNativeReminders } from '@/lib/nativeReminders';
 import { answerAccountQueries, syncPush } from '@/lib/push';
 import { needsServerUrl } from '@/lib/serverUrl';
 import { followTrackerLinks } from '@/lib/trackerLinks';
@@ -33,6 +34,9 @@ function App() {
   // A reminder's notification opens its tracker in a window already showing the account, with
   // Bounce one tap away. One it opens names the tracker in its address.
   useEffect(() => followTrackerLinks(openTrackerDetail), []);
+  // The Android app rings reminders itself, and its notifications come to the page in its stead.
+  useEffect(watchNativeReminders, []);
+  useEffect(() => followNativeNotifications(openTrackerDetail), []);
   useEffect(() => {
     // The pages look much the same for every account, so a switch says whose they are now.
     const user = getSignedInUser();

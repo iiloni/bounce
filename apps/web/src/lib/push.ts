@@ -9,15 +9,29 @@ import { createStore } from './store';
  * device subscribes with its push service and gives the server the subscription, for every
  * account signed in on it.
  *
+ * The Android app has no Web Push: it rings its own exact alarms (`nativeReminders.ts`), on or
+ * off for every account signed in on the phone in the same way.
+ *
  * - `needs-install`: iOS only allows push to a web app added to the Home Screen.
- * - `unsupported`: no push in this browser, or no service worker (the dev server has none).
- *   The Android app is one too: its WebView has no Web Push, and it will ring its own alarms.
+ * - `unsupported`: no push in this browser, or no service worker (the dev server has none), or
+ *   an Android app built before it rang its own.
  * - `blocked`: the user turned notifications down in the browser or for the app.
  */
 export type PushState = 'needs-install' | 'unsupported' | 'blocked' | 'off' | 'on';
 
 const state = createStore<PushState | null>(null);
 export const usePushState = state.use;
+
+const exactAlarms = createStore(true);
+/** False where Android rings reminders some minutes late, until the app may ring exactly. */
+export const useExactAlarms = exactAlarms.use;
+
+/** The Android app's own reminders, where its build has them. Loaded only there. */
+async function native() {
+  if (!Capacitor.isNativePlatform()) return null;
+  const { nativeReminders, nativeRemindersAvailable } = await import('./nativeReminders');
+  return nativeRemindersAvailable() ? nativeReminders : null;
+}
 
 /** Whether an account turned notifications on here. Deleted with its data (`localData.ts`). */
 export const pushEnabledKey = (userId: string) => `bounce-push:${userId}`;
@@ -70,8 +84,23 @@ async function registration() {
 const supported = () =>
   !Capacitor.isNativePlatform() && 'PushManager' in window && 'Notification' in window;
 
+/** On the phone, runs `act` with its reminders, or throws for an app built before it had them. */
+async function onPhone<T>(
+  act: (reminders: NonNullable<Awaited<ReturnType<typeof native>>>) => Promise<T>,
+) {
+  const reminders = await native();
+  if (!reminders) throw new Error('This app cannot show notifications. Update it to have them.');
+  return act(reminders);
+}
+
 async function detect(): Promise<PushState> {
-  if (Capacitor.isNativePlatform()) return 'unsupported';
+  if (Capacitor.isNativePlatform()) {
+    const reminders = await native();
+    if (!reminders) return 'unsupported';
+    const status = await reminders.status();
+    exactAlarms.set(status.exact);
+    return status.state;
+  }
   if (isIos() && !isInstalled()) return 'needs-install';
   if (!supported()) return 'unsupported';
   const worker = await registration();
@@ -174,6 +203,12 @@ function inTurn<T>(task: () => Promise<T>): Promise<T> {
 
 /** Asks for permission and subscribes. Call from a tap: browsers only ask then. */
 export async function enablePush() {
+  if (Capacitor.isNativePlatform()) {
+    return onPhone(async (reminders) => {
+      await reminders.enable();
+      await refreshPushState();
+    });
+  }
   if (!supported()) throw new Error('This browser cannot receive notifications.');
   // Asked before anything is awaited: Safari only shows the prompt while the tap is live.
   const asked = Notification.requestPermission();
@@ -197,10 +232,21 @@ export async function enablePush() {
  * Returns null when nothing was asked.
  */
 export function askForPushOnReminder(): Promise<void> | null {
+  if (Capacitor.isNativePlatform()) return askOnPhone();
   if (!supported() || (isIos() && !isInstalled())) return null;
   if (Notification.permission !== 'default') return null;
   // Synchronously within the tap, which `enablePush` keeps by asking before anything awaits.
   return enablePush();
+}
+
+/** The Android app asks once too: a choice made in Settings, either way, stands. */
+async function askOnPhone() {
+  const reminders = await native();
+  if (!reminders) return;
+  const { chosen, state: current } = await reminders.status();
+  if (chosen || current !== 'off') return;
+  await reminders.enable();
+  await refreshPushState();
 }
 
 const forgetEnabled = () => {
@@ -209,6 +255,12 @@ const forgetEnabled = () => {
 
 /** Turns notifications off for the device: every account signed in on it stops ringing here. */
 export function disablePush() {
+  if (Capacitor.isNativePlatform()) {
+    return onPhone(async (reminders) => {
+      await reminders.disable();
+      await refreshPushState();
+    });
+  }
   const accounts = getAccounts();
   const enabled = accounts.filter(({ user }) => isEnabled(user.id));
   forgetEnabled();
@@ -241,6 +293,7 @@ export function disablePush() {
  * answers must not hold up leaving. The accounts that stay keep ringing.
  */
 export function leavePush(account: Account) {
+  if (Capacitor.isNativePlatform()) return leavePhone(account);
   if (!supported()) return Promise.resolve();
   const { id } = account.user;
   const wanted = deviceWantsPush();
@@ -291,6 +344,16 @@ export function leavePush(account: Account) {
   });
 }
 
+/**
+ * The phone keeps alarms and a token of its own for the account. The last account to leave
+ * takes everything with it, and notifications are off for whoever signs in next.
+ */
+async function leavePhone(account: Account) {
+  const reminders = await native();
+  const staying = getAccounts().some(({ user }) => user.id !== account.user.id);
+  await reminders?.clear(staying ? account.user.id : undefined);
+}
+
 /** For a sign-out that knows no account to leave: the browser stops taking anyone's pushes. */
 export async function dropPushSubscription() {
   if (!supported()) return;
@@ -314,6 +377,7 @@ export function dropLeftSubscription() {
  * then), a restored server backup may not hold this one, and an account may have been added.
  */
 export function syncPush() {
+  if (Capacitor.isNativePlatform()) return refreshPushState();
   return inTurn(async () => {
     try {
       const worker = await registration();
@@ -334,6 +398,7 @@ export function syncPush() {
 }
 
 export async function sendTestPush() {
+  if (Capacitor.isNativePlatform()) return onPhone((reminders) => reminders.test());
   const subscription = await (await registration())?.pushManager.getSubscription();
   if (!subscription) throw new Error('Notifications are not on for this device.');
   const { sent } = await api.testPush(subscription.endpoint);
@@ -354,4 +419,9 @@ export function answerAccountQueries() {
   };
   navigator.serviceWorker.addEventListener('message', listener);
   return () => navigator.serviceWorker.removeEventListener('message', listener);
+}
+
+/** Android's settings for the app's notifications, or for ringing at the minute. */
+export async function openPhoneSettings(page: 'notifications' | 'exact') {
+  await (await native())?.openSettings(page);
 }

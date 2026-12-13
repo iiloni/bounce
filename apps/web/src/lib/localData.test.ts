@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   lock: vi.fn(async (_userId: string) => {}),
   dropLeftSubscription: vi.fn(async () => {}),
   accounts: [] as { user: { id: string } }[],
+  native: false,
+  clearPhone: vi.fn(async (_userId: string | undefined) => {}),
   // What a development build pinned to a server puts before the id.
   server: '',
 }));
@@ -14,6 +16,8 @@ vi.mock('./localStore', () => ({
   deleteLocalDatabase: mocks.deleteLocalDatabase,
   deleteOutbox: mocks.deleteOutbox,
 }));
+vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
+vi.mock('./nativeReminders', () => ({ nativeReminders: { clear: mocks.clearPhone } }));
 vi.mock('./push', () => ({
   dropLeftSubscription: mocks.dropLeftSubscription,
   pushEnabledKey: (userId: string) => `bounce-push:${userId}`,
@@ -34,6 +38,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   mocks.server = '';
   mocks.accounts = [];
+  mocks.native = false;
   vi.resetModules();
   localData = await import('./localData');
 });
@@ -64,6 +69,20 @@ describe('clearing an account’s data', () => {
     await localData.clearLocalData('bob');
     expect(localStorage.getItem('bounce-push:bob')).toBeNull();
     expect(localStorage.getItem('bounce-push:ada')).toBe('true');
+  });
+
+  it('takes its reminders off the Android app, which keeps ringing on a failure', async () => {
+    await localData.clearLocalData('bob');
+    expect(mocks.clearPhone).not.toHaveBeenCalled();
+    mocks.native = true;
+    await localData.clearLocalData('bob');
+    expect(mocks.clearPhone.mock.calls).toEqual([['bob']]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.clearPhone.mockRejectedValueOnce(new Error('No plugin'));
+    await localData.clearLocalData('bob');
+    expect(mocks.deleteLocalDatabase).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
   });
 
   it('forgets its notes drafts, and only its own', async () => {

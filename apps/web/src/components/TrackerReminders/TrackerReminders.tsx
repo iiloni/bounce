@@ -1,4 +1,5 @@
 import type { CalendarDate, Completion, Reminder, Tracker } from '@bounce/shared';
+import { Capacitor } from '@capacitor/core';
 import { BellOff, BellPlus, ChevronLeft } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
@@ -21,6 +22,12 @@ const QUIET: Partial<Record<PushState, string>> = {
   'needs-install':
     'On iPhone or iPad, add Bounce to your Home Screen and open it from there to hear reminders.',
   unsupported: 'This device does not show notifications. Reminders ring where you turned them on.',
+};
+
+/** The Android app's own words, where they differ. */
+const PHONE_QUIET: Partial<Record<PushState, string>> = {
+  blocked:
+    "Notifications are blocked here. Allow them in Android's settings to hear reminders on this phone.",
 };
 
 /** Which reminder the panel shows: a new one, or one already set. Null lists them. */
@@ -80,7 +87,10 @@ export function TrackerReminders({
 function QuietNotice() {
   const push = usePushState();
   const [turningOn, setTurningOn] = useState(false);
-  const quiet = push === null ? undefined : QUIET[push];
+  const quiet =
+    push === null
+      ? undefined
+      : ((Capacitor.isNativePlatform() ? PHONE_QUIET[push] : undefined) ?? QUIET[push]);
   if (!quiet || turningOn) return null;
 
   async function turnOn() {
