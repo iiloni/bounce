@@ -382,9 +382,17 @@ const EXPIRED_KEY = 'bounce-expired-user';
  * Ends a session the server turned down while keeping the account's data on the device, and
  * goes to sign in, so the same account picks it up again. Signing in returns to the page it was on. The device's other accounts stay signed in.
  */
-export function endExpiredSession() {
+export async function endExpiredSession() {
   const id = getSignedInUser()?.id;
   if (id) localStorage.setItem(sessionKey(EXPIRED_KEY), id);
+  // The account leaves this device's accounts, so the phone stops ringing its reminders until
+  // it signs in again.
+  if (id && Capacitor.isNativePlatform()) {
+    const { nativeReminders } = await import('./nativeReminders');
+    await nativeReminders.clear(id).catch((error: unknown) => {
+      console.error('Could not clear Android reminders', error);
+    });
+  }
   clearAuthToken();
   const { search, hash } = window.location;
   const params = new URLSearchParams({ redirect: currentPath() + search });

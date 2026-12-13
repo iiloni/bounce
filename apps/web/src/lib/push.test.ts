@@ -19,6 +19,39 @@ vi.mock('./auth', () => ({
   getAccounts: () => mocks.accounts,
   getSignedInUser: () => mocks.accounts[0]?.user ?? null,
 }));
+/** The Android app's own notifications (`nativeReminders.ts`), as the phone keeps them. */
+const phone = vi.hoisted(() => ({
+  available: true,
+  enabled: false,
+  chosen: false,
+  permission: 'prompt' as 'granted' | 'prompt' | 'denied',
+  exact: true,
+  enable: vi.fn(),
+  disable: vi.fn(),
+  test: vi.fn(),
+  clear: vi.fn(),
+  openSettings: vi.fn(),
+}));
+vi.mock('./nativeReminders', () => ({
+  nativeRemindersAvailable: () => phone.available,
+  nativeReminders: {
+    status: async () => ({
+      state:
+        phone.permission === 'denied'
+          ? 'blocked'
+          : phone.enabled && phone.permission === 'granted'
+            ? 'on'
+            : 'off',
+      chosen: phone.chosen,
+      exact: phone.exact,
+    }),
+    enable: phone.enable,
+    disable: phone.disable,
+    test: phone.test,
+    clear: phone.clear,
+    openSettings: phone.openSettings,
+  },
+}));
 vi.mock('./api', () => ({
   api: {
     pushKey: async () => ({ publicKey: KEY }),
@@ -36,9 +69,11 @@ import {
   dropLeftSubscription,
   enablePush,
   leavePush,
+  openPhoneSettings,
   refreshPushState,
   sendTestPush,
   syncPush,
+  useExactAlarms,
   usePushState,
 } from './push';
 
@@ -112,6 +147,23 @@ beforeEach(() => {
   mocks.save.mockResolvedValue({ ok: true });
   mocks.remove.mockResolvedValue({ ok: true });
   mocks.test.mockResolvedValue({ sent: 1 });
+  Object.assign(phone, {
+    available: true,
+    enabled: false,
+    chosen: false,
+    permission: 'prompt',
+    exact: true,
+  });
+  phone.enable.mockImplementation(async () => {
+    if (phone.permission === 'prompt') phone.permission = 'granted';
+    Object.assign(phone, { enabled: phone.permission === 'granted', chosen: true });
+  });
+  phone.disable.mockImplementation(async () => {
+    Object.assign(phone, { enabled: false, chosen: true });
+  });
+  phone.test.mockResolvedValue(undefined);
+  phone.clear.mockResolvedValue(undefined);
+  phone.openSettings.mockResolvedValue(undefined);
 });
 
 describe('notifications for every account on the device', () => {
@@ -352,9 +404,6 @@ describe('asking when a reminder is first set', () => {
 
   it('asks nothing where there are no notifications to give', () => {
     const { notification } = browser({ permission: 'default' });
-    mocks.native = true;
-    expect(askForPushOnReminder()).toBeNull();
-    mocks.native = false;
     vi.stubGlobal('navigator', { ...navigator, userAgent: 'iPhone', standalone: false });
     expect(askForPushOnReminder()).toBeNull();
     expect(notification.requestPermission).not.toHaveBeenCalled();
@@ -362,20 +411,77 @@ describe('asking when a reminder is first set', () => {
 });
 
 describe('the Android app', () => {
-  it('offers no Web Push and leaves the browser’s push alone', async () => {
+  it('rings its own reminders, on and off for every account, with no Web Push', async () => {
     const { pushManager, show } = browser();
     mocks.native = true;
     const close = show({ trackerId: null, userId: 'bob' });
-    localStorage.setItem('bounce-push:ada', 'true');
+    const { result } = renderHook(() => usePushState());
+    await syncPush();
+    await vi.waitFor(() => expect(result.current).toBe('off'));
+    await enablePush();
+    expect(phone.enable).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(result.current).toBe('on'));
+    await sendTestPush();
+    expect(phone.test).toHaveBeenCalledOnce();
+    await disablePush();
+    await vi.waitFor(() => expect(result.current).toBe('off'));
+    expect(pushManager.subscribe).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.test).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('says when Android blocks notifications or rings late, and opens its settings', async () => {
+    mocks.native = true;
+    phone.permission = 'denied';
+    const { result } = renderHook(() => [usePushState(), useExactAlarms()] as const);
+    await refreshPushState();
+    await vi.waitFor(() => expect(result.current).toEqual(['blocked', true]));
+    Object.assign(phone, { permission: 'granted', enabled: true, exact: false });
+    await refreshPushState();
+    await vi.waitFor(() => expect(result.current).toEqual(['on', false]));
+    await openPhoneSettings('exact');
+    expect(phone.openSettings).toHaveBeenCalledWith('exact');
+    phone.exact = true;
+    await refreshPushState();
+    await vi.waitFor(() => expect(result.current).toEqual(['on', true]));
+  });
+
+  it('asks once, when the first reminder is set, and keeps a choice made in Settings', async () => {
+    mocks.native = true;
+    await askForPushOnReminder();
+    expect(phone.enable).toHaveBeenCalledOnce();
+    expect(phone.enabled).toBe(true);
+    await disablePush();
+    await askForPushOnReminder();
+    expect(phone.enable).toHaveBeenCalledOnce();
+    expect(phone.enabled).toBe(false);
+  });
+
+  it('takes a leaving account’s alarms, and everything with the last one', async () => {
+    const { show } = browser();
+    mocks.native = true;
+    const close = show({ trackerId: null, userId: 'bob' });
+    await leavePush(bob);
+    expect(phone.clear).toHaveBeenLastCalledWith('bob');
+    mocks.accounts = [bob];
+    await leavePush(bob);
+    expect(phone.clear).toHaveBeenLastCalledWith(undefined);
+    expect(mocks.remove).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('says to update an app built before it rang its own reminders', async () => {
+    mocks.native = true;
+    phone.available = false;
     const { result } = renderHook(() => usePushState());
     await syncPush();
     await vi.waitFor(() => expect(result.current).toBe('unsupported'));
+    await expect(enablePush()).rejects.toThrow('cannot show notifications');
+    await askForPushOnReminder();
     await leavePush(bob);
-    await expect(enablePush()).rejects.toThrow('cannot receive');
-    expect(pushManager.subscribe).not.toHaveBeenCalled();
-    expect(mocks.save).not.toHaveBeenCalled();
-    expect(mocks.remove).not.toHaveBeenCalled();
-    expect(close).not.toHaveBeenCalled();
+    expect(phone.enable).not.toHaveBeenCalled();
+    expect(phone.clear).not.toHaveBeenCalled();
   });
 });
 

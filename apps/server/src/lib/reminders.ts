@@ -1,10 +1,14 @@
 import {
   type EngineReminder,
   nextReminderRing,
+  type ReminderAlarm,
+  type ReminderCompletion,
   type ReminderContext,
+  reminderAlarm,
+  ringStands,
   trackerScheduleSchema,
 } from '@bounce/shared';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Db, Transaction } from '../db/client';
 import { completions, homes, reminders, trackers } from '../db/schema';
 import { lockTracker, trackerIn } from './trackers';
@@ -173,4 +177,93 @@ export async function rescheduleEverything(database: Db, now: Date) {
       await rescheduleReminders(tx, homeId, trackerId, now, { keepWaiting: false });
     });
   }
+}
+
+/**
+ * A user's reminders in a home with what they depend on, for the Android app's alarms: on
+ * trackers that are not deleted, or the one asked for. Read without locks: a phone's alarms are a
+ * copy, and the server's own ringing does not use them.
+ */
+async function alarmRows(database: Db, homeId: string, userId: string, id?: string) {
+  const rows = await database
+    .select({
+      reminder: reminders,
+      name: trackers.name,
+      scheduleType: trackers.scheduleType,
+      schedule: trackers.schedule,
+      timeZone: homes.timeZone,
+    })
+    .from(reminders)
+    .innerJoin(
+      trackers,
+      and(eq(trackers.homeId, reminders.homeId), eq(trackers.id, reminders.trackerId)),
+    )
+    .innerJoin(homes, eq(homes.id, reminders.homeId))
+    .where(
+      and(
+        eq(reminders.homeId, homeId),
+        eq(reminders.userId, userId),
+        isNull(trackers.deletedAt),
+        id === undefined ? undefined : eq(reminders.id, id),
+      ),
+    )
+    .orderBy(asc(reminders.id));
+  const trackerIds = [...new Set(rows.map(({ reminder }) => reminder.trackerId))];
+  const history = new Map<string, ReminderCompletion[]>();
+  if (trackerIds.length > 0) {
+    const found = await database
+      .select({
+        trackerId: completions.trackerId,
+        completedOn: completions.completedOn,
+        dueOn: completions.dueOn,
+        createdAt: completions.createdAt,
+      })
+      .from(completions)
+      .where(and(eq(completions.homeId, homeId), inArray(completions.trackerId, trackerIds)));
+    for (const { trackerId, ...completion } of found) {
+      const list = history.get(trackerId);
+      if (list) list.push(completion);
+      else history.set(trackerId, [completion]);
+    }
+  }
+  return rows.map(({ reminder, name, timeZone, ...schedule }) => ({
+    row: reminder,
+    name,
+    context: {
+      tracker: trackerScheduleSchema.parse(schedule),
+      deleted: false,
+      completions: history.get(reminder.trackerId) ?? [],
+      timeZone,
+    } satisfies ReminderContext,
+  }));
+}
+
+const alarmOf = (
+  { row, name, context }: Awaited<ReturnType<typeof alarmRows>>[number],
+  now: Date,
+): ReminderAlarm => reminderAlarm(row, name, engineReminder(row), context, now, row.fireAt);
+
+/** Every alarm the Android app sets for a user's reminders in a home (ADR 0007). */
+export async function reminderAlarms(database: Db, homeId: string, userId: string, now: Date) {
+  return (await alarmRows(database, homeId, userId)).map((found) => alarmOf(found, now));
+}
+
+/**
+ * Whether a ring the Android app is about to give at `at` still stands, and the reminder's alarm
+ * as it is now. A reminder that is gone, or whose tracker is deleted, rings nothing.
+ */
+export async function checkRing(
+  database: Db,
+  homeId: string,
+  userId: string,
+  id: string,
+  at: Date,
+  now: Date,
+) {
+  const [found] = await alarmRows(database, homeId, userId, id);
+  if (!found) return { stands: false, alarm: null };
+  return {
+    stands: ringStands(engineReminder(found.row), found.context, at, now),
+    alarm: alarmOf(found, now),
+  };
 }

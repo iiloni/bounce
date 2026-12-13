@@ -1,0 +1,165 @@
+import { API_PROTOCOL_VERSION, type ReminderAlarm } from '@bounce/shared';
+import { Capacitor, type PluginListenerHandle, registerPlugin } from '@capacitor/core';
+import { z } from 'zod';
+import { getAccounts, getAuthToken, getSignedInUser } from './auth';
+import { notificationPath } from './notificationLink';
+import { loadPage } from './pageLoad';
+import { getServerUrl } from './serverUrl';
+import { getPendingWriteIds, subscribeToSyncStatus } from './syncStatus';
+
+/**
+ * The Android app rings reminders itself (ADR 0007, `ReminderAlarms.java`): the web app hands
+ * the phone each reminder's coming rings, and the phone sets exact alarms for them, so they ring
+ * offline, with the app closed and after a restart. It is also given the server and a token, to
+ * ask before each ring whether it still stands and to refresh the alarms every hour. It keeps
+ * these for every account signed in on the device, so each one's reminders ring whichever is in
+ * use. This file opens no account's data: the alarms are worked out in `reminderAlarms.ts`.
+ */
+
+const statusSchema = z.object({
+  enabled: z.boolean(),
+  /** Whether notifications were ever turned on or off here. */
+  chosen: z.boolean(),
+  permission: z.enum(['granted', 'prompt', 'denied']),
+  /** Whether Android lets the app ring at the minute. */
+  exact: z.boolean(),
+});
+const openSchema = z.object({ trackerId: z.uuid(), userId: z.string().min(1) });
+
+const plugin = registerPlugin<{
+  status(): Promise<unknown>;
+  enable(): Promise<unknown>;
+  disable(): Promise<unknown>;
+  test(): Promise<void>;
+  openSettings(options: { page: 'notifications' | 'exact' }): Promise<void>;
+  sync(options: {
+    account: string;
+    label: string;
+    server: string;
+    token: string;
+    protocol: string;
+    unsent: boolean;
+    alarms: ReminderAlarm[];
+  }): Promise<void>;
+  retain(options: { accounts: string[] }): Promise<void>;
+  clear(options: { account?: string }): Promise<void>;
+  addListener(event: 'open', listener: (event: unknown) => void): Promise<PluginListenerHandle>;
+}>('Reminders');
+
+/** Live reload can serve this page to an APK built before the plugin was registered. */
+export const nativeRemindersAvailable = () =>
+  Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('Reminders');
+
+export interface NativeStatus {
+  state: 'on' | 'off' | 'blocked';
+  /** Whether notifications were ever turned on or off here, as a browser asks only once. */
+  chosen: boolean;
+  /** Whether reminders ring at their minute rather than some minutes late. */
+  exact: boolean;
+}
+
+// The watcher outlives the sign-out that clears the phone, and would hand the token back.
+let cleared = false;
+
+export const nativeReminders = {
+  async status(): Promise<NativeStatus> {
+    const { enabled, chosen, permission, exact } = statusSchema.parse(await plugin.status());
+    const state =
+      permission === 'denied' ? 'blocked' : enabled && permission === 'granted' ? 'on' : 'off';
+    return { state, chosen, exact };
+  },
+  /** Asks for permission where Android has not been asked yet. */
+  enable: () => plugin.enable(),
+  disable: () => plugin.disable(),
+  test: () => plugin.test(),
+  openSettings: (page: 'notifications' | 'exact') => plugin.openSettings({ page }),
+  /**
+   * An account signing out: the phone forgets its alarms and token, and withdraws its
+   * notifications. Without one, the last account is leaving, and everything goes, with
+   * notifications off for whoever signs in next. Nothing more is told to the phone for this
+   * page's account until the page loads again.
+   */
+  async clear(userId: string | undefined) {
+    if (!userId || userId === getSignedInUser()?.id) cleared = true;
+    if (nativeRemindersAvailable()) await plugin.clear(userId ? { account: userId } : {});
+  },
+  /** A tapped notification, including the one that launched the app. */
+  onOpen(open: (trackerId: string, userId: string) => void) {
+    if (!nativeRemindersAvailable()) return () => {};
+    const listening = plugin.addListener('open', (event) => {
+      const parsed = openSchema.safeParse(event);
+      if (parsed.success) open(parsed.data.trackerId, parsed.data.userId);
+    });
+    return () => void listening.then((listener) => listener.remove());
+  },
+};
+
+/**
+ * Opens the tracker of each notification tapped: here when it is this page's account's, or as
+ * another account signed in on the device, with a full load. Returns what stops listening.
+ */
+export function followNativeNotifications(open: (trackerId: string) => void) {
+  return nativeReminders.onOpen((trackerId, userId) => {
+    if (userId === getSignedInUser()?.id) open(trackerId);
+    else if (getAccounts().some(({ user }) => user.id === userId)) {
+      loadPage(notificationPath(userId, trackerId));
+    }
+  });
+}
+
+/**
+ * Keeps the phone's alarms for this page's account in step with its reminders while the app
+ * runs. Only this account's: the page has only its rows. The others' were handed over when they
+ * were last in use, and the phone's hourly refresh keeps them.
+ */
+export function watchNativeReminders() {
+  const user = getSignedInUser();
+  if (!nativeRemindersAvailable() || !user) return () => {};
+  const failed = (error: unknown) => console.error('Reminders did not reach the phone', error);
+  let active = true;
+  const current = () => active && !cleared && getSignedInUser()?.id === user.id;
+  // Accounts signed out without the phone hearing of it, as by a page closed halfway.
+  void plugin.retain({ accounts: getAccounts().map((account) => account.user.id) }).catch(failed);
+  let stop = () => {};
+  void import('./reminderAlarms')
+    .then(({ watchReminderAlarms }) => {
+      if (!active) return;
+      let alarms: ReminderAlarm[] | null = null;
+      const unsent = () => getPendingWriteIds().length > 0;
+      let wasUnsent = unsent();
+      const tell = () => {
+        const token = getAuthToken();
+        if (!current() || !token || alarms === null) return;
+        wasUnsent = unsent();
+        void plugin
+          .sync({
+            account: user.id,
+            label: user.name || user.email,
+            server: getServerUrl(),
+            token,
+            protocol: String(API_PROTOCOL_VERSION),
+            // While changes made here wait to be sent, the server's word is older than this
+            // list, and the phone neither asks it before ringing nor takes its refresh.
+            unsent: wasUnsent,
+            alarms,
+          })
+          .catch(failed);
+      };
+      const stopAlarms = watchReminderAlarms((next) => {
+        alarms = next;
+        tell();
+      });
+      const stopFollowing = subscribeToSyncStatus(() => {
+        if (unsent() !== wasUnsent) tell();
+      });
+      stop = () => {
+        stopAlarms();
+        stopFollowing();
+      };
+    })
+    .catch(failed);
+  return () => {
+    active = false;
+    stop();
+  };
+}

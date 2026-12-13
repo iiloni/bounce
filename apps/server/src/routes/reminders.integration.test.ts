@@ -3,6 +3,8 @@ import {
   type CalendarDate,
   dateInZone,
   instantInZone,
+  reminderAlarmsSchema,
+  reminderRingCheckSchema,
   type TrackerSchedule,
   weekdayOf,
 } from '@bounce/shared';
@@ -477,6 +479,83 @@ describe.skipIf(!testPostgres)('reminders against Postgres', { timeout: 60_000 }
       expect(await row(id)).toBeUndefined();
       expect(await expectTxid(remove(id))).toBeNull();
       expect((await edit(id, { time: '10:00' })).status).toBe(404);
+    });
+  });
+
+  describe('the Android app’s alarms', () => {
+    const alarms = async (as = ada) => {
+      const response = await request('reminders/alarms', { as });
+      expect(response.status).toBe(200);
+      return reminderAlarmsSchema.strict().parse(await response.json()).alarms;
+    };
+    const check = async (id: string, at: string | number, as = ada) => {
+      const response = await request(`reminders/${id}/ring?at=${new Date(at).getTime()}`, { as });
+      expect(response.status, await response.clone().text()).toBe(200);
+      return reminderRingCheckSchema.strict().parse(await response.json());
+    };
+
+    it('lists the user’s own reminders with their coming rings and words', async () => {
+      const { trackerId, id } = await sheets({ repeatDaily: true });
+      const listed = (await alarms()).find((alarm) => alarm.reminderId === id);
+      expect(listed).toMatchObject({ trackerId, title: 'Bed sheets' });
+      expect(listed!.rings.slice(0, 2)).toEqual([
+        { at: Date.parse(ringAt(addDays(today(), 10), '09:00')), body: 'Due tomorrow' },
+        { at: Date.parse(ringAt(addDays(today(), 11), '09:00')), body: 'Due today' },
+      ]);
+      expect((await alarms(bob)).some((alarm) => alarm.reminderId === id)).toBe(false);
+    });
+
+    it('keeps a reminder with nothing left to ring, and leaves out a deleted tracker’s', async () => {
+      const trackerId = await tracker(ada);
+      const body = onceReminder(trackerId, `${addDays(today(), 2)}T17:00`);
+      await expectTxid(create(body), 201);
+      await log(trackerId, today());
+      expect((await alarms()).find((alarm) => alarm.reminderId === body.id)?.rings).toEqual([]);
+      await patchTracker(trackerId, { deleted: true });
+      expect((await alarms()).some((alarm) => alarm.reminderId === body.id)).toBe(false);
+    });
+
+    it('says whether a ring still stands, with the reminder as it is now', async () => {
+      const { trackerId, id } = await sheets();
+      const ring = ringAt(addDays(today(), 10), '09:00');
+      expect(await check(id, ring)).toMatchObject({
+        stands: true,
+        alarm: { reminderId: id, rings: [{ at: Date.parse(ring), body: 'Due tomorrow' }] },
+      });
+      expect((await check(id, Date.parse(ring) + 60_000)).stands).toBe(false);
+      await log(trackerId, today());
+      const moved = await check(id, ring);
+      expect(moved.stands).toBe(false);
+      expect(moved.alarm?.rings[0]?.at).toBe(Date.parse(ringAt(addDays(today(), 13), '09:00')));
+    });
+
+    it('stands for a snooze the server rang first, spending it', async () => {
+      const { id, dueOn } = await sheets();
+      const until = new Date(Date.now() + HOUR);
+      await expectTxid(edit(id, { snoozedUntil: until.toISOString(), snoozedFor: dueOn }));
+      expect((await check(id, until.toISOString())).stands).toBe(true);
+      // As the scheduler leaves it, having rung a second after the snooze came.
+      const firedAt = new Date(until.getTime() + 1000).toISOString();
+      await sql`UPDATE reminders SET snoozed_until=NULL, snoozed_for=NULL, fired_at=${firedAt}
+        WHERE home_id=${ada.homeId} AND id=${id}`;
+      expect((await check(id, until.toISOString())).stands).toBe(true);
+    });
+
+    it('answers that a reminder gone, another user’s or on a deleted tracker rings nothing', async () => {
+      const { trackerId, id } = await sheets();
+      const ring = ringAt(addDays(today(), 10), '09:00');
+      expect(await check(id, ring, bob)).toEqual({ stands: false, alarm: null });
+      await patchTracker(trackerId, { deleted: true });
+      expect(await check(id, ring)).toEqual({ stands: false, alarm: null });
+      await patchTracker(trackerId, { deleted: false });
+      expect((await check(id, ring)).stands).toBe(true);
+      await expectTxid(remove(id));
+      expect(await check(id, ring)).toEqual({ stands: false, alarm: null });
+    });
+
+    it.each(['', 'soon', '-1', '1e12', '9999999999999999'])('refuses a ring at %j', async (at) => {
+      const { id } = await sheets();
+      expect((await request(`reminders/${id}/ring?at=${at}`, { as: ada })).status).toBe(400);
     });
   });
 

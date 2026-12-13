@@ -47,6 +47,7 @@ export {
 } from './insights';
 export { occurrenceAfter, occurrenceAtOrBefore, occurrencesBetween } from './occurrences';
 export {
+  type AlarmRing,
   type DueReminder,
   type EngineReminder,
   localDateTimeSchema,
@@ -59,6 +60,8 @@ export {
   type ReminderContext,
   type ReminderRing,
   ringAfter,
+  ringStands,
+  upcomingRings,
 } from './reminders';
 export * from './schedule';
 export {

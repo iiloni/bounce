@@ -2,6 +2,8 @@ import {
   createReminderSchema,
   fitsKind,
   idSchema,
+  type ReminderAlarms,
+  type ReminderRingCheck,
   type TxidResponse,
   updateReminderSchema,
 } from '@bounce/shared';
@@ -11,12 +13,30 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { db, type Transaction } from '../db/client';
 import { reminders } from '../db/schema';
-import { type ReminderRow, reminderContext, reminderIn, ringOf } from '../lib/reminders';
+import {
+  checkRing,
+  type ReminderRow,
+  reminderAlarms,
+  reminderContext,
+  reminderIn,
+  ringOf,
+} from '../lib/reminders';
 import { type HomeEnv, requireHome } from '../lib/requireHome';
 import { lockTracker } from '../lib/trackers';
 import { currentTxid } from '../lib/txid';
 
 const idParam = zValidator('param', z.object({ id: idSchema }));
+
+/** An instant in milliseconds since the epoch, as the Android app keeps its alarms. */
+const ringQuery = zValidator(
+  'query',
+  z.object({
+    at: z
+      .string()
+      .regex(/^\d{1,15}$/)
+      .transform(Number),
+  }),
+);
 
 /** What a new reminder has besides what it was made with. */
 const UNSET = {
@@ -62,6 +82,33 @@ async function lockReminder(tx: Transaction, homeId: string, userId: string, id:
  */
 export const reminderRoutes = new Hono<HomeEnv>()
   .use(requireHome)
+  /**
+   * The Android app's alarms, every one of the user's reminders on a tracker that is not
+   * deleted. Its hourly refresh asks, so that what was set or done on another device reaches a
+   * phone whose app stays closed.
+   */
+  .get('/alarms', async (c) => {
+    const alarms = await reminderAlarms(db, c.get('homeId'), c.get('user')!.id, new Date());
+    return c.json({ alarms } satisfies ReminderAlarms);
+  })
+  /**
+   * Asked by the Android app as an alarm goes off, for a few seconds: whether that ring still
+   * stands. A reminder that is gone answers that it does not, rather than 404, which the phone
+   * reads as a server it cannot ask and rings anyway.
+   */
+  .get('/:id/ring', idParam, ringQuery, async (c) => {
+    const { id } = c.req.valid('param');
+    const { at } = c.req.valid('query');
+    const answer = await checkRing(
+      db,
+      c.get('homeId'),
+      c.get('user')!.id,
+      id,
+      new Date(at),
+      new Date(),
+    );
+    return c.json(answer satisfies ReminderRingCheck);
+  })
   /**
    * Answers a null txid when the home has the id already: the same create, sent again. Under a
    * tracker that is gone for good it answers 404. One made under a deleted tracker waits until it

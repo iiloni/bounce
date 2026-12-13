@@ -1,0 +1,344 @@
+package org.iloni.bounce;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.app.job.JobScheduler;
+import android.content.Context;
+import android.content.Intent;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowAlarmManager;
+import org.robolectric.shadows.ShadowNotificationManager;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = {24, 36})
+public class ReminderAlarmsTest {
+    private static final String ADA = "ada";
+    private static final String BOB = "bob";
+    private static final String SHEETS = "019bd4c0-0000-7000-8000-000000000001";
+    private static final String FILTER = "019bd4c0-0000-7000-8000-000000000002";
+    private static final String TRACKER = "019bd4c0-0000-7000-8000-0000000000aa";
+    private static final long NOW = 1_800_000_000_000L;
+    private static final long MINUTE = 60_000L;
+    private static final long HOUR = 60 * MINUTE;
+
+    private Context context;
+    private ShadowNotificationManager notifications;
+    private ShadowAlarmManager timers;
+    private final List<String> asked = Collections.synchronizedList(new ArrayList<>());
+
+    @Before
+    public void setup() {
+        context = RuntimeEnvironment.getApplication();
+        ReminderAlarms.now = () -> NOW;
+        ReminderCheck.budgetMs = 4000;
+        ShadowAlarmManager.setCanScheduleExactAlarms(true);
+        ReminderAlarms.clear(context, null);
+        ReminderAlarms.setEnabled(context, true);
+        notifications = Shadows.shadowOf(context.getSystemService(NotificationManager.class));
+        timers = Shadows.shadowOf(context.getSystemService(AlarmManager.class));
+    }
+
+    @After
+    public void restore() {
+        ReminderAlarms.now = System::currentTimeMillis;
+    }
+
+    private static JSONObject alarm(String id, long... at) throws Exception {
+        JSONArray rings = new JSONArray();
+        for (long ring : at) rings.put(new JSONObject().put("at", ring).put("body", "Due today"));
+        return new JSONObject().put("reminderId", id).put("trackerId", TRACKER).put("title", "Bed sheets").put("rings", rings);
+    }
+
+    private static JSONObject session(String account) throws Exception {
+        return new JSONObject().put("server", "https://bounce.example").put("token", "token-" + account).put("protocol", "2");
+    }
+
+    private void sync(String account, boolean unsent, JSONObject... alarms) throws Exception {
+        JSONArray list = new JSONArray();
+        for (JSONObject alarm : alarms) list.put(alarm);
+        ReminderAlarms.sync(context, account, account.toUpperCase(), unsent, session(account), list);
+    }
+
+    private void sync(String account, JSONObject... alarms) throws Exception {
+        sync(account, false, alarms);
+    }
+
+    /** A server that is not there. */
+    private final ReminderServer.Request offline = (session, path, timeout) -> {
+        asked.add(path);
+        throw new IOException("offline");
+    };
+
+    private ReminderServer.Request answers(boolean stands, JSONObject alarm) {
+        return (session, path, timeout) -> {
+            asked.add(path);
+            return new JSONObject().put("stands", stands).put("alarm", alarm == null ? JSONObject.NULL : alarm);
+        };
+    }
+
+    private long nextTimer() {
+        ShadowAlarmManager.ScheduledAlarm timer = timers.peekNextScheduledAlarm();
+        return timer == null ? -1 : timer.triggerAtTime;
+    }
+
+    private Notification shown(String reminderId) {
+        return notifications.getNotification(reminderId, 0);
+    }
+
+    @Test
+    public void setsOneExactAlarmForTheSoonestRingOfEveryAccount() throws Exception {
+        sync(ADA, alarm(SHEETS, NOW + 10 * MINUTE, NOW + 20 * MINUTE));
+        sync(BOB, alarm(FILTER, NOW + 5 * MINUTE));
+        ReminderAlarms.update(context, offline);
+        assertEquals(1, timers.getScheduledAlarms().size());
+        assertEquals(NOW + 5 * MINUTE, nextTimer());
+        assertEquals(ShadowAlarmManager.WINDOW_EXACT, timers.peekNextScheduledAlarm().getWindowLengthMs());
+        assertEquals(0, notifications.size());
+        assertTrue(asked.isEmpty());
+        assertEquals(HOUR, context.getSystemService(JobScheduler.class).getAllPendingJobs().get(0).getIntervalMillis());
+    }
+
+    @Test
+    public void ringsWhatCameDueOnceTheServerSaysItStands() throws Exception {
+        JSONObject sheets = alarm(SHEETS, NOW - MINUTE, NOW + 24 * HOUR);
+        sync(ADA, sheets);
+        ReminderAlarms.update(context, answers(true, sheets));
+        assertEquals(List.of("/api/reminders/" + SHEETS + "/ring?at=" + (NOW - MINUTE)), asked);
+        Notification posted = shown(SHEETS);
+        assertNotNull(posted);
+        assertEquals("Bed sheets", posted.extras.getString(Notification.EXTRA_TITLE));
+        assertEquals("Due today", String.valueOf(posted.extras.getCharSequence(Notification.EXTRA_TEXT)));
+        assertEquals(NOW - MINUTE, posted.when);
+        assertNull(posted.extras.getCharSequence(Notification.EXTRA_SUB_TEXT));
+        assertEquals(R.mipmap.ic_launcher_monochrome, posted.getSmallIcon().getResId());
+        assertEquals(AppIcons.glowColor(context, AppIcons.selectedIndex(context)), posted.color);
+        Intent open = Shadows.shadowOf(posted.contentIntent).getSavedIntent();
+        assertEquals(ReminderAlarms.ACTION_OPEN, open.getAction());
+        assertEquals(TRACKER, open.getStringExtra(ReminderAlarms.TRACKER));
+        assertEquals(ADA, open.getStringExtra(ReminderAlarms.ACCOUNT));
+        assertEquals(NOW + 24 * HOUR, nextTimer());
+
+        // An older copy of the list, as an app opening offline hands over, does not ring it again.
+        context.getSystemService(NotificationManager.class).cancelAll();
+        sync(ADA, sheets);
+        ReminderAlarms.update(context, answers(true, sheets));
+        assertEquals(1, asked.size());
+        assertEquals(0, notifications.size());
+    }
+
+    @Test
+    public void aRingTheServerSaysNoLongerStandsIsSilentAndTakesItsWord() throws Exception {
+        sync(ADA, alarm(SHEETS, NOW - MINUTE, NOW + 24 * HOUR));
+        ReminderAlarms.update(context, answers(false, alarm(SHEETS, NOW + 48 * HOUR)));
+        assertEquals(1, asked.size());
+        assertNull(shown(SHEETS));
+        assertEquals(NOW + 48 * HOUR, nextTimer());
+    }
+
+    @Test
+    public void aReminderTheServerNoLongerHasLeavesThePhone() throws Exception {
+        sync(ADA, alarm(SHEETS, NOW - MINUTE, NOW + HOUR), alarm(FILTER, NOW + 2 * HOUR));
+        ReminderAlarms.update(context, answers(false, null));
+        assertNull(shown(SHEETS));
+        assertEquals(NOW + 2 * HOUR, nextTimer());
+    }
+
+    @Test
+    public void ringsAnywayWhenTheServerCannotTell() throws Exception {
+        ReminderServer.Request[] servers = {
+            offline,
+            (session, path, timeout) -> new JSONObject().put("alarms", new JSONArray()),
+            (session, path, timeout) -> {
+                Thread.sleep(5000);
+                return new JSONObject().put("stands", false).put("alarm", JSONObject.NULL);
+            },
+        };
+        ReminderCheck.budgetMs = 400;
+        for (ReminderServer.Request server : servers) {
+            ReminderAlarms.clear(context, null);
+            ReminderAlarms.setEnabled(context, true);
+            sync(ADA, alarm(SHEETS, NOW - MINUTE));
+            long started = System.nanoTime();
+            ReminderAlarms.update(context, server);
+            assertTrue((System.nanoTime() - started) / 1_000_000 < 3000);
+            assertNotNull(shown(SHEETS));
+        }
+    }
+
+    @Test
+    public void doesNotAskWhileThePhoneHasChangesToSend() throws Exception {
+        sync(ADA, true, alarm(SHEETS, NOW - MINUTE));
+        ReminderAlarms.update(context, (session, path, timeout) -> {
+            fail("asked " + path);
+            return null;
+        });
+        assertNotNull(shown(SHEETS));
+    }
+
+    @Test
+    public void aSessionTheServerTurnsDownStillRingsAndIsForgotten() throws Exception {
+        sync(ADA, alarm(SHEETS, NOW - MINUTE, NOW + HOUR));
+        ReminderAlarms.update(context, (session, path, timeout) -> {
+            throw new ReminderServer.Expired();
+        });
+        assertNotNull(shown(SHEETS));
+        assertNull(ReminderAlarms.session(context, ADA));
+        assertEquals(NOW + HOUR, nextTimer());
+    }
+
+    @Test
+    public void anAnswerCannotReplaceAListTheAppGaveMeanwhile() throws Exception {
+        sync(ADA, alarm(SHEETS, NOW - MINUTE, NOW + HOUR));
+        ReminderAlarms.update(context, (session, path, timeout) -> {
+            sync(ADA, alarm(SHEETS, NOW + 3 * HOUR));
+            return new JSONObject().put("stands", true).put("alarm", alarm(SHEETS, NOW + 5 * HOUR));
+        });
+        assertNotNull(shown(SHEETS));
+        // As the plugin does after every list it is handed.
+        ReminderAlarms.update(context, offline);
+        assertEquals(NOW + 3 * HOUR, nextTimer());
+    }
+
+    @Test
+    public void aRingMoreThanADayLateIsNotRung() throws Exception {
+        sync(ADA, alarm(SHEETS, NOW - 25 * HOUR, NOW + HOUR));
+        ReminderAlarms.update(context, offline);
+        assertTrue(asked.isEmpty());
+        assertEquals(0, notifications.size());
+        assertEquals(NOW + HOUR, nextTimer());
+    }
+
+    @Test
+    public void theRefreshKeepsTheServersListOnlyWhenNothingNewerReachedThePhone() throws Exception {
+        ReminderServer.Request later = (session, path, timeout) -> {
+            asked.add(path);
+            assertEquals("token-" + ADA, session.getString("token"));
+            return new JSONObject().put("alarms", new JSONArray().put(alarm(SHEETS, NOW + 30 * MINUTE)));
+        };
+        sync(ADA, true, alarm(SHEETS, NOW + 10 * MINUTE));
+        ReminderRefreshService.refresh(context, () -> true, later);
+        assertTrue(asked.isEmpty());
+        assertEquals(NOW + 10 * MINUTE, nextTimer());
+
+        sync(ADA, alarm(SHEETS, NOW + 10 * MINUTE));
+        ReminderRefreshService.refresh(context, () -> true, later);
+        assertEquals(List.of("/api/reminders/alarms"), asked);
+        assertEquals(NOW + 30 * MINUTE, nextTimer());
+
+        ReminderRefreshService.refresh(context, () -> true, (session, path, timeout) -> {
+            sync(ADA, alarm(SHEETS, NOW + 15 * MINUTE));
+            return new JSONObject().put("alarms", new JSONArray().put(alarm(SHEETS, NOW + 45 * MINUTE)));
+        });
+        assertEquals(NOW + 15 * MINUTE, nextTimer());
+
+        ReminderRefreshService.refresh(context, () -> true, (session, path, timeout) -> {
+            ReminderAlarms.clear(context, ADA);
+            return new JSONObject().put("alarms", new JSONArray().put(alarm(SHEETS, NOW + 45 * MINUTE)));
+        });
+        assertNull(ReminderAlarms.session(context, ADA));
+        assertEquals(-1, nextTimer());
+    }
+
+    @Test
+    public void theRefreshForgetsASessionTheServerTurnsDown() throws Exception {
+        sync(ADA, alarm(SHEETS, NOW + 10 * MINUTE));
+        ReminderRefreshService.refresh(context, () -> true, (session, path, timeout) -> {
+            throw new ReminderServer.Expired();
+        });
+        assertNull(ReminderAlarms.session(context, ADA));
+        assertEquals(NOW + 10 * MINUTE, nextTimer());
+    }
+
+    @Test
+    public void withdrawsTheNotificationOfAReminderThatLeftTheList() throws Exception {
+        sync(ADA, alarm(SHEETS, NOW - MINUTE), alarm(FILTER, NOW - MINUTE));
+        ReminderAlarms.update(context, offline);
+        assertEquals(2, notifications.size());
+        // One with nothing left to ring is still a reminder, and its notification stays.
+        sync(ADA, alarm(FILTER));
+        assertNull(shown(SHEETS));
+        assertNotNull(shown(FILTER));
+    }
+
+    @Test
+    public void signingOutForgetsOnlyThatAccount() throws Exception {
+        sync(ADA, alarm(SHEETS, NOW - MINUTE, NOW + HOUR));
+        sync(BOB, alarm(FILTER, NOW - MINUTE, NOW + 2 * HOUR));
+        ReminderAlarms.update(context, offline);
+        // Whose each is, while the phone rings for more than one.
+        assertEquals("ADA", String.valueOf(shown(SHEETS).extras.getCharSequence(Notification.EXTRA_SUB_TEXT)));
+        assertEquals("BOB", String.valueOf(shown(FILTER).extras.getCharSequence(Notification.EXTRA_SUB_TEXT)));
+
+        ReminderAlarms.clear(context, ADA);
+        ReminderAlarms.update(context, offline);
+        assertNull(shown(SHEETS));
+        assertNotNull(shown(FILTER));
+        assertNull(ReminderAlarms.session(context, ADA));
+        assertNotNull(ReminderAlarms.session(context, BOB));
+        assertTrue(ReminderAlarms.enabled(context));
+        assertEquals(NOW + 2 * HOUR, nextTimer());
+
+        ReminderAlarms.clear(context, null);
+        ReminderAlarms.update(context, offline);
+        assertEquals(0, notifications.size());
+        assertFalse(ReminderAlarms.enabled(context));
+        assertFalse(ReminderAlarms.chosen(context));
+        assertNull(ReminderAlarms.session(context, BOB));
+        assertEquals(-1, nextTimer());
+        assertEquals(0, context.getSystemService(JobScheduler.class).getAllPendingJobs().size());
+    }
+
+    @Test
+    public void keepsOnlyTheAccountsSignedIn() throws Exception {
+        sync(ADA, alarm(SHEETS, NOW + HOUR));
+        sync(BOB, alarm(FILTER, NOW + 2 * HOUR));
+        ReminderAlarms.retain(context, java.util.Set.of(BOB));
+        ReminderAlarms.update(context, offline);
+        assertNull(ReminderAlarms.session(context, ADA));
+        assertEquals(NOW + 2 * HOUR, nextTimer());
+        assertTrue(ReminderAlarms.enabled(context));
+    }
+
+    @Test
+    public void nothingRingsOrWaitsWhileNotificationsAreOff() throws Exception {
+        ReminderAlarms.setEnabled(context, false);
+        sync(ADA, alarm(SHEETS, NOW - MINUTE, NOW + HOUR));
+        ReminderAlarms.update(context, offline);
+        assertEquals(0, notifications.size());
+        assertEquals(-1, nextTimer());
+        assertEquals(0, context.getSystemService(JobScheduler.class).getAllPendingJobs().size());
+        assertTrue(ReminderAlarms.chosen(context));
+    }
+
+    @Test
+    public void keepsTheAlarmsWhereARestartCanReadThemAndTheTokenWhereItCannot() throws Exception {
+        sync(ADA, alarm(SHEETS, NOW + HOUR));
+        Context protectedStorage = context.createDeviceProtectedStorageContext();
+        String alarms = protectedStorage.getSharedPreferences("reminders", Context.MODE_PRIVATE).getString("accounts", "");
+        assertTrue(alarms.contains(SHEETS));
+        assertFalse(alarms.contains("token-" + ADA));
+        assertTrue(context.getSharedPreferences("reminder-sessions", Context.MODE_PRIVATE)
+                .getString("sessions", "").contains("token-" + ADA));
+    }
+}

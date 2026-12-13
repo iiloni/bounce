@@ -88,7 +88,7 @@ function SignInNotice() {
     setError(null);
     try {
       await prepareToLeavePage();
-      endExpiredSession();
+      await endExpiredSession();
     } catch (reason) {
       setLeaving(false);
       setError(

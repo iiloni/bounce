@@ -11,6 +11,8 @@ import {
   type ReminderCompletion,
   type ReminderContext,
   ringAfter,
+  ringStands,
+  upcomingRings,
 } from './reminders';
 import type { EngineTracker } from './schedule';
 import { currentDueOn, trackerState } from './state';
@@ -420,6 +422,84 @@ describe('what the scheduler was waiting for', () => {
     expect(next(due(), where, '2026-11-14T11:00:00Z', '2026-11-14T15:00:00Z')).toBe(
       '2026-11-15T09:00:00.000Z for 2026-11-15',
     );
+  });
+});
+
+describe('the rings a phone sets alarms for', () => {
+  const where = context(sheets, sheetsDone, { timeZone: 'Europe/Berlin' });
+  const list = (reminder: EngineReminder, now: string, waiting: string | null = null, limit = 4) =>
+    upcomingRings(reminder, where, at(now), waiting === null ? null : at(waiting), limit).map(
+      ({ at: ring, dueOn, on }) => `${ring.toISOString().slice(0, 16)} on ${on} for ${dueOn}`,
+    );
+
+  it('starts at what the reminder waits for and goes on as long as nothing changes', () => {
+    const repeating = due({
+      daysBefore: 1,
+      repeatDaily: true,
+      snoozedUntil: at('2026-11-14T10:30:00Z'),
+      snoozedFor: '2026-11-15',
+    });
+    expect(list(repeating, '2026-11-14T08:30:00Z')).toEqual([
+      '2026-11-14T10:30 on 2026-11-14 for 2026-11-15',
+      '2026-11-15T08:00 on 2026-11-15 for 2026-11-15',
+      '2026-11-16T08:00 on 2026-11-16 for 2026-11-15',
+      '2026-11-17T08:00 on 2026-11-17 for 2026-11-15',
+    ]);
+  });
+
+  it('keeps what the scheduler was waiting for, and stops at the limit or the last ring', () => {
+    expect(list(due(), '2026-11-15T11:00:00Z', '2026-11-15T08:00:00Z')).toEqual([
+      '2026-11-15T08:00 on 2026-11-15 for 2026-11-15',
+    ]);
+    expect(list(due({ repeatDaily: true }), '2026-11-15T07:00:00Z', null, 2)).toHaveLength(2);
+    expect(list(once({ localAt: '2026-11-20T17:00' }), '2026-11-18T12:00:00Z')).toEqual([
+      '2026-11-20T17:00 on 2026-11-20 for null',
+    ]);
+    expect(list(due(), '2026-11-15T11:00:00Z')).toEqual([]);
+  });
+});
+
+describe('a ring a phone is about to give', () => {
+  const where = context(sheets, sheetsDone);
+  const stands = (reminder: EngineReminder, ring: string, now: string, on = where) =>
+    ringStands(reminder, on, at(ring), at(now));
+
+  it('stands while the reminder still rings then, rung by the scheduler or not', () => {
+    expect(stands(due(), '2026-11-15T09:00:00Z', '2026-11-15T09:00:02Z')).toBe(true);
+    const rang = due({ firedAt: at('2026-11-15T09:00:01Z') });
+    expect(stands(rang, '2026-11-15T09:00:00Z', '2026-11-15T09:00:02Z')).toBe(true);
+    expect(stands(once(), '2026-11-20T17:00:00Z', '2026-11-20T17:00:03Z')).toBe(true);
+  });
+
+  it('does not stand once the tracker is done, deleted, or the reminder moved', () => {
+    const doneSince = context(sheets, [
+      ...sheetsDone,
+      done('2026-11-15', null, at('2026-11-15T08:00:00Z')),
+    ]);
+    expect(stands(due(), '2026-11-15T09:00:00Z', '2026-11-15T09:00:02Z', doneSince)).toBe(false);
+    const deleted = context(sheets, sheetsDone, { deleted: true });
+    expect(stands(due(), '2026-11-15T09:00:00Z', '2026-11-15T09:00:02Z', deleted)).toBe(false);
+    expect(stands(due({ time: '10:00' }), '2026-11-15T09:00:00Z', '2026-11-15T09:00:02Z')).toBe(
+      false,
+    );
+    const cancelled = context(sheets, [...sheetsDone, done('2026-11-19')]);
+    expect(stands(once(), '2026-11-20T17:00:00Z', '2026-11-20T17:00:03Z', cancelled)).toBe(false);
+  });
+
+  it('stands for a snooze the scheduler spent ringing it, until the tracker is done', () => {
+    const spent = due({ firedAt: at('2026-11-15T09:30:01Z') });
+    const ring = '2026-11-15T09:30:00Z';
+    expect(stands(spent, ring, '2026-11-15T09:30:03Z')).toBe(true);
+    const doneSince = context(sheets, [
+      ...sheetsDone,
+      done('2026-11-15', null, at('2026-11-15T09:30:02Z')),
+    ]);
+    expect(stands(spent, ring, '2026-11-15T09:30:03Z', doneSince)).toBe(false);
+    const onceSpent = once({ firedAt: at('2026-11-20T18:00:01Z') });
+    expect(stands(onceSpent, '2026-11-20T18:00:00Z', '2026-11-20T18:00:02Z')).toBe(true);
+    // A ring the scheduler gave before this one says nothing of it.
+    const earlier = due({ firedAt: at('2026-11-15T09:00:01Z') });
+    expect(stands(earlier, ring, '2026-11-15T09:30:03Z')).toBe(false);
   });
 });
 

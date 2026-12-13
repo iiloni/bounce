@@ -32,8 +32,8 @@ their write routes; the device has a SQLite database and an outbox per account, 
 indicator (`docs/sync.md`). The app is a PWA that opens offline and offers updates.
 
 The Android app is the same web app in a Capacitor shell (`docs/android.md`), with a native SQLite
-database and `/setup` for the server's address. It has no notifications, app updates or release
-builds.
+database and `/setup` for the server's address. It rings reminders with its own exact alarms, and
+has no app updates or release builds.
 
 The brand is the owner's source package in `bounce-brand/` (`docs/branding.md`).
 `scripts/generate-brand-assets.mjs` makes every favicon, PWA icon, lockup and Android launcher and
@@ -157,8 +157,17 @@ takes an account off as it signs out. The service worker shows a message, and a 
 one tap away: a new window at `/?account=<id>&tracker=<id>` (`lib/notificationLink.ts`), or a
 message to a window already showing the account. The link is the view's own address, which the
 router reads; `lib/trackerLinks.ts` hears the message, and `_app.tsx` opens the detail. Settings › Notifications
-(`NotificationSettings`) turns notifications on and sends a test. The Android app has no Web Push and
-does not offer it.
+(`NotificationSettings`) turns notifications on and sends a test. The Android app has no Web Push: it
+rings its own exact alarms (ADR 0007, `docs/android.md`). The page works out its account's coming
+rings from the device's rows (`lib/reminderAlarms.ts`, the engine's `upcomingRings`) and hands them,
+with the server and a token, to `RemindersPlugin` (`lib/nativeReminders.ts`), which `lib/push.ts`
+drives in place of Web Push and `lib/localData.ts` clears per account. `ReminderAlarms` keeps them
+per account, in device-protected storage, and sets one exact alarm for the soonest; `ReminderReceiver`
+rings it after `ReminderCheck` asks `GET /api/reminders/:id/ring` whether it still stands, ringing
+whenever there is no answer, and `ReminderRefreshService` takes `GET /api/reminders/alarms` hourly. A
+list from the server lands only if the app gave the phone nothing newer. A tap opens the tracker as
+its account (`followNativeNotifications`). On Android, Settings › Notifications also opens Android's
+settings where notifications are blocked or alarms ring late.
 
 Reminders (ADR 0007) have `/api/reminders`, with snooze, and operations in the web app's
 `lib/reminders.ts`. Tracker detail lists a tracker's reminders under its details (`TrackerReminders`,
