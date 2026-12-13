@@ -34,15 +34,23 @@ function histories(
     }));
 }
 
-/** Drift and rhythm. Trackers that rank the same keep their order, which is by name. */
+/**
+ * Drift and rhythm. Trackers that rank the same keep their order, which is by name. A tracker with
+ * no schedule is never due, so it has no drift, even from targets left by a schedule it had; its
+ * days done count in rhythm all the same.
+ */
 export function insightsOf(
   trackers: readonly Tracker[],
   byTracker: ReadonlyMap<string, readonly Completion[]>,
 ): Insights {
   const kept = histories(trackers, byTracker);
   const byId = new Map(trackers.map((tracker) => [tracker.id, tracker]));
+  const scheduled = kept.filter(({ trackerId }) => byId.get(trackerId)?.scheduleType !== 'none');
   return {
-    drift: driftRanking(kept).map((drift) => ({ ...drift, tracker: byId.get(drift.trackerId)! })),
+    drift: driftRanking(scheduled).map((drift) => ({
+      ...drift,
+      tracker: byId.get(drift.trackerId)!,
+    })),
     rhythm: completionRhythm(kept),
   };
 }

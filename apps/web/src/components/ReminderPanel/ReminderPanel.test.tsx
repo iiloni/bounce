@@ -2,7 +2,13 @@ import type { Reminder } from '@bounce/shared';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLOCK_KEY } from '@/lib/clock';
-import { completion, dueReminder, onceReminder, relativeTracker } from '@/test/trackers';
+import {
+  completion,
+  dueReminder,
+  onceReminder,
+  relativeTracker,
+  unscheduledTracker,
+} from '@/test/trackers';
 
 const mocks = vi.hoisted(() => ({
   addDueReminder: vi.fn(),
@@ -239,4 +245,69 @@ describe('a reminder already set', () => {
     panel(dueReminder(sheets.id, { daysBefore: 0, time: '08:00' }));
     expect(screen.queryByRole('button', { name: /^Snooze/ })).toBeNull();
   });
+});
+
+describe('a tracker with no schedule', () => {
+  const sponge = unscheduledTracker('Dish sponge');
+  function spongePanel(reminder: Reminder | null, logged = true) {
+    const onRemoved = vi.fn();
+    render(
+      <ReminderPanel
+        tracker={sponge}
+        completions={logged ? [completion(sponge.id, '2026-11-25')] : []}
+        zone="UTC"
+        today={TODAY}
+        now={new Date(`${TODAY}T10:00:00.000Z`)}
+        reminder={reminder}
+        onDone={vi.fn()}
+        onRemoved={onRemoved}
+      />,
+    );
+    return { onRemoved };
+  }
+
+  it('is only reminded once, with no due date to ring before', () => {
+    spongePanel(null);
+    expect(screen.queryByRole('radio', { name: 'Before it’s due' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'Just once' })).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Today' })).toBeChecked();
+    choose('Tomorrow');
+    expect(status()).toHaveTextContent(/^Rings Tomorrow/);
+    submit('Set reminder');
+    expect(mocks.addOnceReminder).toHaveBeenCalledWith(
+      sponge.id,
+      expect.stringMatching(/^2026-12-04T/),
+      'UTC',
+    );
+    expect(mocks.addDueReminder).not.toHaveBeenCalled();
+  });
+
+  it('pauses a reminder before its due date, left from a schedule it had, which can go', () => {
+    const { onRemoved } = spongePanel(dueReminder(sponge.id, { daysBefore: 1, time: '08:00' }));
+    expect(status()).toHaveTextContent('Paused while it has no schedule');
+    expect(screen.queryByRole('button', { name: /^Snooze/ })).toBeNull();
+    submit('Remove reminder');
+    expect(mocks.removeReminder).toHaveBeenCalled();
+    expect(onRemoved).toHaveBeenCalled();
+  });
+});
+
+it('rings a one-off set just after a Bounce in the same minute', () => {
+  // The minute the panel was handed, and a completion made since.
+  const minute = new Date(`${TODAY}T10:00:00.000Z`);
+  vi.setSystemTime(new Date(`${TODAY}T10:00:40.000Z`));
+  const sponge = unscheduledTracker('Dish sponge');
+  render(
+    <ReminderPanel
+      tracker={sponge}
+      completions={[completion(sponge.id, TODAY, null, { createdAt: `${TODAY}T10:00:20.000Z` })]}
+      zone="UTC"
+      today={TODAY}
+      now={minute}
+      reminder={null}
+      onDone={vi.fn()}
+    />,
+  );
+  choose('Tomorrow');
+  expect(status()).toHaveTextContent(/^Rings Tomorrow/);
 });

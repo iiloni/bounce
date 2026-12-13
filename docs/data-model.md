@@ -85,9 +85,9 @@ tracker cascades its assignments.
 | `name` | Client | Trimmed, 1 to 200 characters **(default)**. |
 | `notes` | Client | Nullable BlockNote JSON, text only. One field: the whole document is replaced. The app stores a document with no text as null. |
 | `primaryTagId` | Client | Nullable. |
-| `scheduleType` | Client | `relative` or `fixed_calendar`. |
+| `scheduleType` | Client | `relative`, `fixed_calendar` or `none`. |
 | `schedule` | Client | JSON, validated against `scheduleType`. |
-| `leadDays` | Client | Nullable override of the lead, 1 to 365 **(default)**. Null means `min(7, 0.25 * I)`. |
+| `leadDays` | Client | Nullable override of the lead, 1 to 365 **(default)**. Null means `min(7, 0.25 * I)`. Kept, unused, on a tracker with no schedule, as `escalation` and `priority` are. |
 | `escalation` | Client | `gentle`, `standard` (initial) or `steep`. |
 | `priority` | Client | `low`, `normal` (initial) or `high`. |
 | `durationMinutes` | Client | Nullable estimate, 1 to 1440 **(default)**. |
@@ -137,6 +137,11 @@ The names are starting points; the validated schema lives in `packages/shared`.
 
 Dates are from 1900 to 2999 **(default)**. Fields of another frequency are refused.
 
+`none`: an empty object, `{}`. The tracker is only logged and is never due: no completion of it
+has a target, and its `due` reminders, which a schedule it had may have left, do not ring until it
+has one again. Its `once` reminders ring as on any tracker. Switching a tracker to or from `none`
+is a schedule edit like any other, and changes no completion's target.
+
 The device sets `startsOn`:
 
 - At creation it is the day after Last Done, so an occurrence on that day counts as handled;
@@ -177,6 +182,7 @@ on a date is primary; the others on it are duplicates. The duplicate test is der
 - A duplicate: the primary's `dueOn` and `outsideWindow`. A duplicate of an `initial` entry
   has null.
 - `relative`: the previous completion date plus the interval, or null when there is none.
+- `none`: null.
 - `fixed_calendar`: the occurrence the date satisfies ([ADR 0005](decisions/0005-fixed-calendar-windows.md)),
   or null before an early window, set or default, opens or before `startsOn`. The default
   window depends on the `completedOn` of the completions that name the previous occurrence.

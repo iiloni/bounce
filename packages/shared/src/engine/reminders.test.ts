@@ -17,7 +17,7 @@ import {
 import type { EngineTracker } from './schedule';
 import { currentDueOn, trackerState } from './state';
 import { calendarTrackers, dates, holds } from './testing/arbitraries';
-import { daily, every, log, monthly, tracker, weekly } from './testing/builders';
+import { daily, every, log, monthly, tracker, unscheduled, weekly } from './testing/builders';
 
 const at = (iso: string) => new Date(iso);
 
@@ -611,4 +611,26 @@ describe('a wall clock date and time', () => {
     '2026-11-20T7:00',
     '',
   ])('refuses %j', (value) => expect(localDateTimeSchema.safeParse(value).success).toBe(false));
+});
+
+describe('a tracker with no schedule', () => {
+  const sponge = unscheduled();
+
+  it('never rings a due reminder, which waits for a schedule', () => {
+    const where = context(sponge, [done('2026-11-01'), done('2026-11-20', '2026-11-15')]);
+    expect(next(due(), where, '2026-11-18T12:00:00Z')).toBeNull();
+    expect(
+      next(due({ daysBefore: 3, repeatDaily: true }), where, '2026-11-18T12:00:00Z'),
+    ).toBeNull();
+    const snoozed = due({ snoozedUntil: at('2026-11-21T09:00:00Z'), snoozedFor: '2026-11-15' });
+    expect(next(snoozed, where, '2026-11-20T12:00:00Z')).toBeNull();
+    expect(upcomingRings(due(), where, at('2026-11-18T12:00:00Z'), null, 5)).toEqual([]);
+  });
+
+  it('rings a one-off, which a completion cancels', () => {
+    expect(next(once(), context(sponge), '2026-11-19T13:00:00Z')).toBe(
+      '2026-11-20T17:00:00.000Z for null',
+    );
+    expect(next(once(), context(sponge, [done('2026-11-19')]), '2026-11-19T13:00:00Z')).toBeNull();
+  });
 });

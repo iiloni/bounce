@@ -36,6 +36,19 @@ export function relativeTracker(name: string, every: number, changes: Changes = 
   };
 }
 
+/** A tracker with no schedule, which is only logged. */
+export function unscheduledTracker(name: string, changes: Changes = {}): Tracker {
+  return {
+    id: id(),
+    name,
+    scheduleType: 'none',
+    schedule: {},
+    ...fields,
+    ...times,
+    ...changes,
+  };
+}
+
 /** A tracker due on the given days of each month, tracked from `startsOn`. */
 export function monthlyTracker(
   name: string,

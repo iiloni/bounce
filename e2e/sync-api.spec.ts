@@ -1,5 +1,6 @@
 import { type APIRequestContext, expect, test } from '@playwright/test';
 import { z } from 'zod';
+import { API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
 import { createAccount, shapeRows, type TestAccount } from './helpers';
 
 const newTag = (name: string) => ({
@@ -329,14 +330,15 @@ test('a shape is for a session on this protocol, and for no cache @api', async (
 }) => {
   const account = await createAccount(request);
   const bare = await playwright.request.newContext({ baseURL, extraHTTPHeaders: {} });
+  const protocol = String(API_PROTOCOL_VERSION);
   const answer = (headers: Record<string, string>) =>
     bare.get('/api/shapes/tags?offset=-1', { headers });
-  expect((await answer({ 'X-Bounce-Protocol': '2' })).status()).toBe(401);
-  expect((await answer({ 'X-Bounce-Protocol': '2', Authorization: 'Bearer x' })).status()).toBe(
-    401,
-  );
+  expect((await answer({ 'X-Bounce-Protocol': protocol })).status()).toBe(401);
+  expect(
+    (await answer({ 'X-Bounce-Protocol': protocol, Authorization: 'Bearer x' })).status(),
+  ).toBe(401);
   expect((await answer(account.headers)).status()).toBe(426);
-  const ok = await answer({ ...account.headers, 'X-Bounce-Protocol': '2' });
+  const ok = await answer({ ...account.headers, 'X-Bounce-Protocol': protocol });
   expect(ok.status()).toBe(200);
   expect(ok.headers()['cache-control']).toBe('no-store');
   await bare.dispose();

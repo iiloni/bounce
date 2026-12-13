@@ -105,6 +105,7 @@ interface OpenDueDate {
  * The due dates a `due` reminder rings for, earliest first: every date the tracker will be due on
  * from today if nothing more is done. A calendar tracker's next occurrences are among them while
  * the one before is still open, so a missed occurrence does not silence the next one's reminder.
+ * A tracker with no schedule has none.
  */
 function* openDueDates(context: ReminderContext, today: Day): Generator<OpenDueDate> {
   const { tracker, completions } = context;
@@ -122,6 +123,9 @@ function* openDueDates(context: ReminderContext, today: Day): Generator<OpenDueD
         yield { due, until: takesOverOn(rule, due) - 1 };
       }
     }
+    // Never due: its `due` reminders, left from a schedule it had, wait without ringing.
+    case 'none':
+      return;
   }
 }
 

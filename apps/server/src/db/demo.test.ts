@@ -56,7 +56,9 @@ it('shows everything there is to see, whatever the day', () => {
     };
     has('relative', 'fresh', 'comingUp', 'dueToday', 'overdue', 'neverLogged');
     has('fixed_calendar', 'fresh', 'comingUp', 'dueToday', 'missed');
-    expect(new Set(shown.map(({ state }) => state.phase)).size).toBe(3);
+    has('none', 'unscheduled');
+    // Each section of Pulse, and a tracker on none of them.
+    expect(new Set(shown.map(({ state }) => state.phase)).size).toBe(4);
     // A miss that a later completion left behind.
     const bins = shown.find(({ row }) => row.name === 'Recycling bins')!;
     if (bins.row.scheduleType !== 'fixed_calendar') throw new Error('The bins are on a calendar');

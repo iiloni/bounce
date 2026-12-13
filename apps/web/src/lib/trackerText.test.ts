@@ -103,8 +103,29 @@ describe('status', () => {
     [{ status: 'missed', daysUntilDue: -8, missedOn: '2026-12-01' }, 'Missed Dec 1'],
     [{ status: 'neverLogged', daysUntilDue: null }, 'Not logged yet'],
   ] as const)('reads %j as %s', (given, text) =>
-    expect(statusText({ missedOn: null, ...given }, TODAY)).toBe(text),
+    expect(statusText({ missedOn: null, elapsedDays: null, ...given }, TODAY)).toBe(text),
   );
+
+  it.each([
+    [null, 'Not logged yet'],
+    [0, 'Done today'],
+    [1, 'Done yesterday'],
+    [5, '5d ago'],
+  ] as const)('reads a tracker with no schedule %j days on as %s', (elapsedDays, text) =>
+    expect(
+      statusText({ status: 'unscheduled', daysUntilDue: null, missedOn: null, elapsedDays }, TODAY),
+    ).toBe(text),
+  );
+
+  it('gives a tracker with no schedule its last date and no due date', () => {
+    const none = { scheduleType: 'none', schedule: {} } as const;
+    expect(scheduleText(none)).toBe('No schedule');
+    const logged = state({ status: 'unscheduled', phase: null, lastCompletedOn: '2026-11-14' });
+    expect(timingText(none, logged, TODAY)).toBe('No schedule · Last Nov 14');
+    expect(timingText(none, state({ status: 'unscheduled', phase: null }), TODAY)).toBe(
+      'No schedule',
+    );
+  });
 
   it('pairs elapsed time with the last date, or the rule with the next one', () => {
     const relative = { scheduleType: 'relative', schedule: { every: 14, unit: 'day' } } as const;

@@ -628,13 +628,16 @@ function TrackerBody({
               {timingText(tracker, state, today)}
             </p>
             {missed && <p className="text-sm">{missed}</p>}
-            <DueLineMeter
-              className="mt-3"
-              status={state.status}
-              lead={state.lead}
-              severity={state.severity}
-              priority={tracker.priority}
-            />
+            {/* Never due, so with no due line to stand against. */}
+            {tracker.scheduleType !== 'none' && (
+              <DueLineMeter
+                className="mt-3"
+                status={state.status}
+                lead={state.lead}
+                severity={state.severity}
+                priority={tracker.priority}
+              />
+            )}
           </div>
         )}
       </div>

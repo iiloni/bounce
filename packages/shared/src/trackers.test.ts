@@ -3,6 +3,7 @@ import type { TrackerSchedule } from './engine/schedule';
 import {
   createTrackerSchema,
   editedSchedule,
+  isSameRule,
   newSchedule,
   notesSchema,
   trackerSchema,
@@ -25,6 +26,7 @@ const calendar = {
     monthDays: [1, 15],
   },
 } satisfies TrackerSchedule;
+const none = { scheduleType: 'none', schedule: {} } satisfies TrackerSchedule;
 const fields = {
   name: 'Bed sheets',
   notes: null,
@@ -44,16 +46,22 @@ const times = {
 };
 
 describe('trackers', () => {
-  it.each([relative, calendar])('of type $scheduleType are read with their schedule', (pair) => {
-    const tracker = { id, ...fields, ...pair, ...times };
-    expect(trackerSchema.parse(tracker)).toEqual(tracker);
-    expect(createTrackerSchema.parse(tracker)).toEqual({ id, ...fields, ...pair });
-  });
+  it.each([relative, calendar, none])(
+    'of type $scheduleType are read with their schedule',
+    (pair) => {
+      const tracker = { id, ...fields, ...pair, ...times };
+      expect(trackerSchema.parse(tracker)).toEqual(tracker);
+      expect(createTrackerSchema.parse(tracker)).toEqual({ id, ...fields, ...pair });
+    },
+  );
 
   it.each([
     [{ scheduleType: 'relative', schedule: calendar.schedule }],
     [{ scheduleType: 'fixed_calendar', schedule: relative.schedule }],
     [{ scheduleType: 'rolling_frequency' }],
+    [{ scheduleType: 'none', schedule: relative.schedule }],
+    [{ scheduleType: 'none', schedule: null }],
+    [{ scheduleType: 'relative', schedule: {} }],
     [{ schedule: null }],
     [{ name: ' ' }],
     [{ name: 'x'.repeat(201) }],
@@ -81,6 +89,7 @@ describe('tracker updates', () => {
     [{ deleted: false, name: 'Back' }],
     [relative],
     [{ ...calendar, name: 'Bins' }],
+    [none],
   ])('carry only the fields given: %j', (changes) => {
     expect(updateTrackerSchema.parse(changes)).toEqual(changes);
   });
@@ -96,6 +105,10 @@ describe('tracker updates', () => {
     [{ ...relative, schedule: calendar.schedule }],
     [{ ...calendar, schedule: relative.schedule }],
     [{ ...calendar, schedule: { ...calendar.schedule, monthDays: [32] } }],
+    [{ scheduleType: 'none' }],
+    [{ schedule: {} }],
+    [{ ...none, schedule: { every: 1 } }],
+    [{ ...relative, schedule: {} }],
   ])('refuse %j', (changes) => {
     expect(updateTrackerSchema.safeParse(changes).success).toBe(false);
   });
@@ -150,6 +163,15 @@ describe('when a schedule starts', () => {
     expect(edited(nth)).toBe(today);
     expect(editedSchedule(calendar, relative, today).schedule.startsOn).toBe(today);
     expect(editedSchedule(relative, calendar, today)).toEqual(relative);
+  });
+
+  it('is nothing to a tracker with no schedule, and today for a rule that replaces none', () => {
+    expect(newSchedule(none, '2026-02-28', today)).toEqual(none);
+    expect(editedSchedule(none, calendar, today)).toEqual(none);
+    expect(editedSchedule(calendar, none, today).schedule.startsOn).toBe(today);
+    expect(editedSchedule(relative, none, today)).toEqual(relative);
+    expect(isSameRule(none, { scheduleType: 'none', schedule: {} })).toBe(true);
+    expect(isSameRule(none, relative)).toBe(false);
   });
 
   it('does not depend on the order in which a rule was written', () => {

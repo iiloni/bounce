@@ -27,6 +27,15 @@ export function tracker(
 export const every = (count: number, unit: RelativeSchedule['unit'], settings?: Settings) =>
   tracker({ every: count, unit }, settings);
 
+/** A tracker with no schedule, which is only logged. */
+export const unscheduled = (settings: Settings = {}): EngineTracker => ({
+  scheduleType: 'none',
+  schedule: {},
+  leadDays: null,
+  escalation: 'standard',
+  ...settings,
+});
+
 const calendarFields = {
   interval: 1,
   anchor: '2026-01-01',

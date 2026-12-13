@@ -62,17 +62,36 @@ These come from research on behavior and ADHD. Architecture and UI proposals mus
 
 ## Schedules
 
-Each tracker has an explicit `schedule_type`. The first version has two; a later
+Each tracker has an explicit `schedule_type`. There are three; a later
 `rolling_frequency` (for example 3 times a week) must fit without breaking migrations.
 
 | Type | Next due | Delaying shifts the next cycle |
 | --- | --- | --- |
 | `relative` (Bounce timer) | N days, weeks or months after the date it was actually done | Yes |
 | `fixed_calendar` | The next date of a calendar rule (the 1st of every month, every Sunday) | No |
+| `none` (No schedule) | Never: it is only logged | — |
 
-Both types share one indicator, with their own calculations behind it. Plain subtext and
+Both scheduled types share one indicator, with their own calculations behind it. Plain subtext and
 a subtle schedule-type mark tell the user which one a tracker has and whether delaying it
 shifts the next cycle.
+
+### No schedule
+
+Some things are worth knowing when they were last done without being due on any cadence: what
+does not need replacing on a schedule, or what wears out with use that varies, such as a dish
+sponge or kitchen towels. A tracker with no schedule ("Just log when it’s done, with no due
+date") has no due date, meter, phase or severity, and is never late or missed. It says how long
+ago it was last done beside the date ("5d ago · Last Nov 12", "Done today", or "Not logged
+yet"). Bounce and Log past date log it as any tracker, with the same feedback and Undo.
+
+- It stays off Pulse and out of Home Freshness %, which are about what comes due. The catalog,
+  tracker detail and Insights' Completion Rhythm and History show it; Drift leaves it out.
+- It has no Timing & Severity: its lead time, escalation and priority are kept as they were, for
+  a schedule it is given later.
+- It can be reminded just once. A reminder before each due date, left from a schedule it had,
+  is paused, and can be removed or rings again once it has a schedule.
+- Switching to or from it is a schedule edit like any other: past completions keep what they
+  were for.
 
 Due dates are whole calendar dates in the home's time zone. A tracker is overdue from the
 midnight after its due date ([ADR 0003](decisions/0003-dates-and-clocks.md)).
@@ -265,10 +284,13 @@ its new section. Home Freshness % rises at once.
 ### Trackers
 
 The catalog is the full list, for management. It groups by the primary tag’s root, Schedule Type or
-Priority. Trackers without a primary tag group under “No primary tag”. A tag filter matches
+Priority. Trackers without a primary tag group under “No primary tag”, and by Schedule Type or
+Priority those with no schedule group under “No schedule”, last: priority weighs nothing while a
+tracker is never due. A tag filter matches
 a primary or secondary assignment anywhere in the selected subtree. The catalog also filters
 by Energy and Duration and searches by name. Grouping and
-filters are remembered per device. Multi-select edits or deletes many trackers, with Undo.
+filters are remembered per device. Multi-select edits or deletes many trackers, with Undo;
+priority and timing set that way leave trackers with no schedule as they are.
 A deleted tracker keeps its history and can be restored or permanently removed.
 
 Tracker detail shows elapsed time with concrete dates, the notes, and the tracker's own
@@ -279,7 +301,8 @@ history log and calendar.
 Insights is purely descriptive and non-judgmental: no scores and no advice.
 
 - **Drift:** trackers ranked by historical average lateness, with the number of completions
-  behind each average. Early completions count as negative days **(default)**.
+  behind each average. Early completions count as negative days **(default)**. Trackers with no
+  schedule are never late, and are left out.
 - **Completion rhythm:** when trackers are actually completed, by day of week and time of
   day. Completions with no known time are left out of time of day.
 - **History:** a cross-tracker log and month calendar, filtered by tag subtree and tracker.

@@ -2,13 +2,19 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { createTag } from '@/lib/tags';
+import { editTrackers } from '@/lib/trackers';
 import { makeTag } from '@/test/tags';
-import { relativeTracker } from '@/test/trackers';
+import { relativeTracker, unscheduledTracker } from '@/test/trackers';
 
-vi.mock('@/lib/trackers', () => ({}));
+vi.mock('@/lib/trackers', () => ({
+  editTrackers: vi.fn(() => null),
+  deleteTrackers: vi.fn(() => []),
+  restoreTrackers: vi.fn(() => []),
+  undoBulkEdit: vi.fn(),
+}));
 vi.mock('@/lib/tags', () => ({ createTag: vi.fn(() => 'made'), updateTag: vi.fn() }));
 
-import { BulkTags, BulkTiming } from './BulkActions';
+import { BulkTags, BulkTiming, SelectionToolbar } from './BulkActions';
 
 const home = makeTag('home', 'Home', null, { icon: 'house', color: 'teal' });
 const car = makeTag('car', 'Car', null, { icon: 'car', color: 'red' });
@@ -145,4 +151,27 @@ it('changes only the timing moved off what they share or Mixed', () => {
   fireEvent.click(screen.getByRole('radio', { name: 'Keep each escalation' }));
   fireEvent.click(apply);
   expect(onApply).toHaveBeenLastCalledWith({ changes: { leadDays: null } });
+});
+
+it('sets priority and timing only on the selected trackers that have a schedule', () => {
+  const sponge = unscheduledTracker('Sponge');
+  const toolbar = (trackers: ReturnType<typeof relativeTracker>[]) => (
+    <SelectionToolbar
+      trackers={trackers}
+      tagIds={new Map()}
+      tags={tags}
+      canSelectAll={false}
+      onSelectAll={vi.fn()}
+      onDone={vi.fn()}
+    />
+  );
+  const { rerender } = render(toolbar([sponge]), { wrapper: TooltipProvider });
+  expect(screen.queryByRole('button', { name: 'Priority & timing' })).toBeNull();
+  rerender(toolbar([a, sponge]));
+  fireEvent.click(screen.getByRole('button', { name: 'Priority & timing' }));
+  const sheet = screen.getByRole('dialog', { name: 'Priority & timing of 1 tracker' });
+  expect(within(sheet).getByText('1 tracker with no schedule is left as it is.')).toBeTruthy();
+  fireEvent.click(within(sheet).getByRole('radio', { name: 'Low' }));
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Apply to 1 tracker' }));
+  expect(editTrackers).toHaveBeenCalledWith([a.id], { changes: { priority: 'low' } });
 });
