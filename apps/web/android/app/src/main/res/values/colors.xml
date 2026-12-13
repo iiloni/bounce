@@ -4,8 +4,9 @@
     <color name="splashBackground">#F6F3ED</color>
     <!-- The web app's light brand accent (docs/branding.md). -->
     <color name="accent">#1B4C96</color>
-    <!-- Each launch icon's glow, from its channel's own background gradient. -->
+    <!-- Each launch icon's glow, from its channel's own background gradient; preview's is
+         Throw's, beside the left end of the same gradient. -->
     <color name="splashGlowStable">#3372CC</color>
-    <color name="splashGlowPreview">#6654B0</color>
+    <color name="splashGlowPreview">#9368DE</color>
     <color name="splashGlowDev">#69B3F4</color>
 </resources>

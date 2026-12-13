@@ -49,17 +49,30 @@ for p in svgs:
             for id_ in re.findall(r'url\(#([^)]*)\)', v): assert id_ in ids, (p, id_)
     assert 'data:' not in p.read_text(encoding='utf-8'), p
 
-def geom(p):
+def geom(p, *, shared_only=False):
     r = ET.parse(p).getroot()
     keys = {'d', 'x', 'y', 'width', 'height', 'rx', 'ry', 'cx', 'cy', 'r', 'transform', 'viewBox', 'x1', 'x2', 'y1', 'y2'}
-    return [(e.tag, sorted((k, v) for k, v in e.attrib.items() if k in keys)) for e in r.iter()]
-
-for template in ['bounce-icon-{}.svg', 'bounce-icon-{}-small.svg', 'bounce-favicon-{}.svg', 'bounce-adaptive-foreground-{}.svg', 'bounce-adaptive-background-{}.svg', 'bounce-maskable-{}.svg']:
-    paths = [ROOT / c / template.format(c) for c in ('stable', 'preview', 'dev')]
-    assert geom(paths[0]) == geom(paths[1]) == geom(paths[2]), template
-assert geom(ROOT / 'shared/bounce-icon-geometry.svg') == geom(ROOT / 'stable/bounce-icon-stable.svg')
+    vector = {'x1', 'y1', 'x2', 'y2'}
+    # A channel may turn its background gradient; every other vector and shape is shared.
+    def kept(e): return keys - vector if shared_only and e.get('id') == 'channel-background' else keys
+    return [(e.tag, sorted((k, v) for k, v in e.attrib.items() if k in kept(e))) for e in r.iter()]
 
 shared = json.loads((ROOT / 'shared/bounce-brand-tokens.json').read_text(encoding='utf-8'))
+channels = ('stable', 'preview', 'dev')
+channel_tokens = {c: json.loads((ROOT / c / f'bounce-{c}-tokens.json').read_text(encoding='utf-8')) for c in channels}
+for template in ['bounce-icon-{}.svg', 'bounce-icon-{}-small.svg', 'bounce-favicon-{}.svg', 'bounce-adaptive-foreground-{}.svg', 'bounce-adaptive-background-{}.svg', 'bounce-maskable-{}.svg']:
+    paths = [ROOT / c / template.format(c) for c in channels]
+    assert geom(paths[0], shared_only=True) == geom(paths[1], shared_only=True) == geom(paths[2], shared_only=True), template
+    if template == 'bounce-adaptive-foreground-{}.svg': continue
+    for c, p in zip(channels, paths, strict=True):
+        background = channel_tokens[c]['gradientOverrides']['background']
+        vector = background.get('vector', shared['gradients']['background'])
+        grad = ET.parse(p).getroot().find(".//{*}linearGradient[@id='channel-background']")
+        assert [float(grad.get(k)) for k in ('x1', 'y1', 'x2', 'y2')] == vector['from'] + vector['to'], p
+        assert [float(stop.get('offset')) for stop in grad] == shared['gradients']['background']['offsets'], p
+        assert [stop.get('stop-color') for stop in grad] == [channel_tokens[c]['palette'][stop['color']]['hex'] for stop in background['stops']], p
+assert geom(ROOT / 'shared/bounce-icon-geometry.svg') == geom(ROOT / 'stable/bounce-icon-stable.svg')
+
 safe = shared['adaptive']['safeCircle']['radius']
 
 def alpha_metrics(p):
@@ -185,7 +198,8 @@ report = {
         'jsonParsing': f'passed: {len(jsons)} JSON files at validation time',
         'noRasterOrRuntimeFonts': 'passed',
         'uniqueIdsAndResolvedPaintReferences': 'passed',
-        'allChannelGeometryEqual': 'passed for primary, small, micro, adaptive layers and PWA maskable',
+        'allChannelGeometryEqual': 'passed for primary, small, micro, adaptive layers and PWA maskable; only the preview background vector differs',
+        'backgroundGradientsMatchTokens': 'passed',
         'canonicalEqualsStableGeometry': 'passed',
         'adaptiveNoBackgroundTileOrShadow': 'passed',
         'adaptiveSafeCircle': 'passed',

@@ -7,151 +7,151 @@
   "scope": "icon and lockup icon paints only",
   "palette": {
     "backgroundStart": {
-      "hex": "#6654B0",
+      "hex": "#8C68FF",
       "rgb": [
-        102,
-        84,
-        176
+        140,
+        104,
+        255
       ],
       "alpha": 1,
-      "usage": "preview background gradient stop at 0%"
+      "usage": "preview background gradient stop at 0%, left"
     },
     "backgroundMid": {
-      "hex": "#504389",
+      "hex": "#6044CF",
       "rgb": [
-        80,
-        67,
-        137
+        96,
+        68,
+        207
       ],
       "alpha": 1,
       "usage": "preview background gradient stop at 55%"
     },
     "backgroundEnd": {
-      "hex": "#363166",
+      "hex": "#3B2AA6",
       "rgb": [
-        54,
-        49,
-        102
+        59,
+        42,
+        166
       ],
       "alpha": 1,
-      "usage": "preview background gradient stop at 100%"
+      "usage": "preview background gradient stop at 100%, right"
     },
     "ringUpperStart": {
-      "hex": "#8272C5",
+      "hex": "#AD93FF",
       "rgb": [
-        130,
-        114,
-        197
+        173,
+        147,
+        255
       ],
       "alpha": 1,
       "usage": "preview ringUpper gradient stop at 0% (back rim)"
     },
     "ringUpperMid": {
-      "hex": "#B9AAF2",
+      "hex": "#CDBCFF",
       "rgb": [
-        185,
-        170,
-        242
+        205,
+        188,
+        255
       ],
       "alpha": 1,
       "usage": "preview ringUpper gradient stop at 55%"
     },
     "ringUpperEnd": {
-      "hex": "#E5DFFF",
+      "hex": "#EDE6FF",
       "rgb": [
-        229,
-        223,
+        237,
+        230,
         255
       ],
       "alpha": 1,
       "usage": "preview ringUpper gradient stop at 100% (front rim)"
     },
     "ringLowerStart": {
-      "hex": "#6D5CB8",
+      "hex": "#9276EC",
       "rgb": [
-        109,
-        92,
-        184
+        146,
+        118,
+        236
       ],
       "alpha": 1,
       "usage": "preview ringLower gradient stop at 0% (back rim)"
     },
     "ringLowerMid": {
-      "hex": "#9D8CE0",
+      "hex": "#B8A1FA",
       "rgb": [
-        157,
-        140,
-        224
+        184,
+        161,
+        250
       ],
       "alpha": 1,
       "usage": "preview ringLower gradient stop at 55%"
     },
     "ringLowerEnd": {
-      "hex": "#CFC4FA",
+      "hex": "#D9CCFF",
       "rgb": [
-        207,
-        196,
-        250
+        217,
+        204,
+        255
       ],
       "alpha": 1,
       "usage": "preview ringLower gradient stop at 100% (front rim)"
     },
     "habitAccentStart": {
-      "hex": "#9683D8",
+      "hex": "#9C7BFF",
       "rgb": [
-        150,
-        131,
-        216
+        156,
+        123,
+        255
       ],
       "alpha": 1,
       "usage": "preview habitAccent gradient stop at 0%"
     },
     "habitAccentMid": {
-      "hex": "#6654B0",
+      "hex": "#7052E0",
       "rgb": [
-        102,
-        84,
-        176
+        112,
+        82,
+        224
       ],
       "alpha": 1,
       "usage": "preview habitAccent gradient stop at 55%"
     },
     "habitAccentEnd": {
-      "hex": "#504389",
+      "hex": "#5138BE",
       "rgb": [
-        80,
-        67,
-        137
+        81,
+        56,
+        190
       ],
       "alpha": 1,
       "usage": "preview habitAccent gradient stop at 100%"
     },
     "tileShadow": {
-      "hex": "#18122E",
+      "hex": "#231457",
       "rgb": [
-        24,
-        18,
-        46
+        35,
+        20,
+        87
       ],
       "alpha": 0.18,
       "usage": "tile-attached primary shadow only"
     },
     "microUpper": {
-      "hex": "#D7CDFA",
+      "hex": "#E3D6FF",
       "rgb": [
-        215,
-        205,
-        250
+        227,
+        214,
+        255
       ],
       "alpha": 1,
       "usage": "preview micro upper ring flat fill"
     },
     "microLower": {
-      "hex": "#B3A3E6",
+      "hex": "#BFA9F5",
       "rgb": [
-        179,
-        163,
-        230
+        191,
+        169,
+        245
       ],
       "alpha": 1,
       "usage": "preview micro lower ring flat fill"
@@ -160,6 +160,16 @@
   "gradientOverrides": {
     "background": {
       "gradientId": "channel-background",
+      "vector": {
+        "from": [
+          0,
+          512
+        ],
+        "to": [
+          1024,
+          512
+        ]
+      },
       "stops": [
         {
           "offset": 0,

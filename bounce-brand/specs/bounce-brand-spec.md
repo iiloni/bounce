@@ -33,7 +33,8 @@ All gradients are linear, `gradientUnits="userSpaceOnUse"`, explicitly sRGB-inte
 
 | Paint role | Vector | Stops | Coordinate space |
 |---|---|---|---|
-| Channel background | `(0, 0)` → `(1024, 1024)` | 0%, 55%, 100% | canvas; 45° down/right |
+| Channel background (stable, dev) | `(0, 0)` → `(1024, 1024)` | 0%, 55%, 100% | canvas; 45° down/right |
+| Preview background | `(0, 512)` → `(1024, 512)` | 0%, 55%, 100% | canvas; left to right, as Catch's and Throw's preview; set by the preview tokens |
 | Upper ring | `(512, 590)` → `(512, 698)` | 0%, 55%, 100% | canvas; back-to-front luminous rim |
 | Lower ring | `(512, 730)` → `(512, 894)` | 0%, 55%, 100% | canvas; back-to-front luminous rim |
 | Habit circle | `(-114, -124)` → `(4, -6)` | 0%, 55%, 100% | tile-local; rotates with tile |

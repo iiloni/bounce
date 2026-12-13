@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Bounce preview small icon">
 <title>Bounce preview small icon</title>
 <defs>
-<linearGradient id="channel-background" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1024" y2="1024" color-interpolation="sRGB"><stop offset="0" stop-color="#6654B0" /><stop offset="0.55" stop-color="#504389" /><stop offset="1" stop-color="#363166" /></linearGradient>
-<linearGradient id="ring-upper-paint" gradientUnits="userSpaceOnUse" x1="512" y1="590" x2="512" y2="698" color-interpolation="sRGB"><stop offset="0" stop-color="#8272C5" /><stop offset="0.55" stop-color="#B9AAF2" /><stop offset="1" stop-color="#E5DFFF" /></linearGradient>
-<linearGradient id="ring-lower-paint" gradientUnits="userSpaceOnUse" x1="512" y1="730" x2="512" y2="894" color-interpolation="sRGB"><stop offset="0" stop-color="#6D5CB8" /><stop offset="0.55" stop-color="#9D8CE0" /><stop offset="1" stop-color="#CFC4FA" /></linearGradient>
-<linearGradient id="habit-accent-paint" gradientUnits="userSpaceOnUse" x1="-114" y1="-124" x2="4" y2="-6" color-interpolation="sRGB"><stop offset="0" stop-color="#9683D8" /><stop offset="0.55" stop-color="#6654B0" /><stop offset="1" stop-color="#504389" /></linearGradient>
+<linearGradient id="channel-background" gradientUnits="userSpaceOnUse" x1="0" y1="512" x2="1024" y2="512" color-interpolation="sRGB"><stop offset="0" stop-color="#8C68FF" /><stop offset="0.55" stop-color="#6044CF" /><stop offset="1" stop-color="#3B2AA6" /></linearGradient>
+<linearGradient id="ring-upper-paint" gradientUnits="userSpaceOnUse" x1="512" y1="590" x2="512" y2="698" color-interpolation="sRGB"><stop offset="0" stop-color="#AD93FF" /><stop offset="0.55" stop-color="#CDBCFF" /><stop offset="1" stop-color="#EDE6FF" /></linearGradient>
+<linearGradient id="ring-lower-paint" gradientUnits="userSpaceOnUse" x1="512" y1="730" x2="512" y2="894" color-interpolation="sRGB"><stop offset="0" stop-color="#9276EC" /><stop offset="0.55" stop-color="#B8A1FA" /><stop offset="1" stop-color="#D9CCFF" /></linearGradient>
+<linearGradient id="habit-accent-paint" gradientUnits="userSpaceOnUse" x1="-114" y1="-124" x2="4" y2="-6" color-interpolation="sRGB"><stop offset="0" stop-color="#9C7BFF" /><stop offset="0.55" stop-color="#7052E0" /><stop offset="1" stop-color="#5138BE" /></linearGradient>
 </defs>
 <rect id="background-tile" x="0" y="0" width="1024" height="1024" rx="228" fill="url(#channel-background)" />
 <g id="inverted-funnel-foreground">

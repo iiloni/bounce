@@ -1,125 +1,123 @@
 {
   "checks": {
     "svgXmlParsing": "passed: 60 SVGs",
-    "jsonParsing": "passed: all 9 final JSON files, including render/validation/package manifests",
+    "jsonParsing": "passed: 10 JSON files at validation time",
     "noRasterOrRuntimeFonts": "passed",
     "uniqueIdsAndResolvedPaintReferences": "passed",
-    "allChannelGeometryEqual": "passed for primary, small, micro, adaptive layers and PWA maskable",
+    "allChannelGeometryEqual": "passed for primary, small, micro, adaptive layers and PWA maskable; only the preview background vector differs",
+    "backgroundGradientsMatchTokens": "passed",
     "canonicalEqualsStableGeometry": "passed",
     "adaptiveNoBackgroundTileOrShadow": "passed",
     "adaptiveSafeCircle": "passed",
     "maskableFullBleedOpaque": "passed",
-    "pwaMaskableSafeCircle": "passed",
-    "wordmarkContinuity": "passed: all 36 lockups preserve shared geometry and outlined Bounce lettering",
-    "applicationUiOverrides": "all empty",
-    "derivedRegeneration": "passed: 57 SVGs and manifest verified with --check"
+    "pwaMaskableSafeCircle": "passed"
   },
   "adaptiveSafeRadius": 312.8888888888889,
   "adaptivePaintMetrics": {
     "stable": {
-      "maxPaintedRadius": 302.82750865798175,
+      "maxPaintedRadius": 300.7467788688684,
       "alphaThreshold": ">1/255",
       "bounds": [
-        284.0,
-        258.0,
-        739.0,
-        761.0
+        286.5,
+        259.5,
+        737.5,
+        758.0
       ],
       "renderSize": [
-        1024,
-        1024
+        2048,
+        2048
       ]
     },
     "preview": {
-      "maxPaintedRadius": 302.82750865798175,
+      "maxPaintedRadius": 300.7467788688684,
       "alphaThreshold": ">1/255",
       "bounds": [
-        284.0,
-        258.0,
-        739.0,
-        761.0
+        286.5,
+        259.5,
+        737.5,
+        758.0
       ],
       "renderSize": [
-        1024,
-        1024
+        2048,
+        2048
       ]
     },
     "dev": {
-      "maxPaintedRadius": 302.82750865798175,
+      "maxPaintedRadius": 300.7467788688684,
       "alphaThreshold": ">1/255",
       "bounds": [
-        284.0,
-        258.0,
-        739.0,
-        761.0
+        286.5,
+        259.5,
+        737.5,
+        758.0
       ],
       "renderSize": [
-        1024,
-        1024
+        2048,
+        2048
       ]
     },
     "monochrome": {
-      "maxPaintedRadius": 302.82750865798175,
+      "maxPaintedRadius": 300.7467788688684,
       "alphaThreshold": ">1/255",
       "bounds": [
-        284.0,
-        258.0,
-        739.0,
-        761.0
+        286.5,
+        259.5,
+        737.5,
+        758.0
       ],
       "renderSize": [
-        1024,
-        1024
+        2048,
+        2048
       ]
     }
   },
   "pwaForegroundMetrics": {
     "stable": {
-      "maxPaintedRadius": 397.04974499425134,
+      "maxPaintedRadius": 394.54736724504954,
       "alphaThreshold": ">1/255",
       "bounds": [
-        214.0,
-        179.0,
-        811.0,
-        838.0
+        216.0,
+        181.0,
+        808.0,
+        835.0
       ],
       "renderSize": [
-        1024,
-        1024
+        2048,
+        2048
       ]
     },
     "preview": {
-      "maxPaintedRadius": 397.04974499425134,
+      "maxPaintedRadius": 394.54736724504954,
       "alphaThreshold": ">1/255",
       "bounds": [
-        214.0,
-        179.0,
-        811.0,
-        838.0
+        216.0,
+        181.0,
+        808.0,
+        835.0
       ],
       "renderSize": [
-        1024,
-        1024
+        2048,
+        2048
       ]
     },
     "dev": {
-      "maxPaintedRadius": 397.04974499425134,
+      "maxPaintedRadius": 394.54736724504954,
       "alphaThreshold": ">1/255",
       "bounds": [
-        214.0,
-        179.0,
-        811.0,
-        838.0
+        216.0,
+        181.0,
+        808.0,
+        835.0
       ],
       "renderSize": [
-        1024,
-        1024
+        2048,
+        2048
       ]
     }
   },
   "limitations": [
-    "Raster proofs in this zip were generated via Python Pillow/NumPy because Node.js/sharp was unavailable in the sandbox; run `node bounce-brand/tools/render-validation.cjs && python3 bounce-brand/tools/validate-and-proofs.py` locally to re-verify with librsvg.",
-    "Proof masks and bounds are source-level tests, not an Android emulator/device build."
+    "Proof masks and bounds are source-level tests, not an Android emulator/device build.",
+    "No application or platform integration/build was performed."
   ],
-  "manualReview": "Completed: size sheets, channel comparison, small-size simplification, adaptive/maskable safe zones, and wordmark proofs."
+  "manualReview": "Completed."
 }
