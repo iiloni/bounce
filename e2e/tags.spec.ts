@@ -1,9 +1,11 @@
 import { expect, type Page, test } from '@playwright/test';
 import {
   addTag,
+  createTracker,
   disconnect,
   expectAgreement,
   expectTags,
+  nextStep,
   openTags,
   saveTagForm,
   serverRows,
@@ -182,9 +184,9 @@ test('the tracker form picks tags by color and from the tree, and its detail sho
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
   const form = page.getByRole('form', { name: 'New tracker' });
   await form.getByLabel('Name', { exact: true }).fill('Descale kettle');
-  await form.getByRole('button', { name: 'Next' }).click();
-  await form.getByRole('button', { name: 'Next' }).click();
-  await form.getByRole('button', { name: /^Add details/ }).click();
+  await nextStep(page);
+  await nextStep(page);
+  await form.getByRole('button', { name: /^Tags/ }).click();
 
   // A swatch picks its tag and opens its children; a new one made there goes under it.
   const primary = form.getByRole('group', { name: 'Primary tag' });
@@ -206,7 +208,7 @@ test('the tracker form picks tags by color and from the tree, and its detail sho
   await secondary.getByLabel('Find tags').fill('');
   await secondary.getByRole('checkbox', { name: 'Quick' }).check();
   await expect(secondary.getByText('Primary')).toBeVisible();
-  await form.getByRole('button', { name: 'Create tracker' }).click();
+  await createTracker(page);
   await expect(form).toBeHidden();
 
   await expectAgreement(page, account, ['tags', 'trackers', 'trackerTags']);

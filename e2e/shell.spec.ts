@@ -57,6 +57,7 @@ test('Pulse opens first, and the dock moves between the three pages', async ({ p
 
 test('New tracker is a page of its own from any page, and the tracker is on Pulse', async ({
   page,
+  isMobile,
 }) => {
   await signUp(page);
   await pages(page).getByRole('link', { name: 'Insights' }).click();
@@ -66,11 +67,16 @@ test('New tracker is a page of its own from any page, and the tracker is on Puls
   await expect(heading(page, 'New tracker')).toBeVisible();
   const form = page.getByRole('form', { name: 'New tracker' });
   await expect(form.getByLabel('Name', { exact: true })).toBeFocused();
-  // The dock's button is Back there, as on Settings.
-  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  // The side dock's button is Back there, as on Settings; a phone's dock is the form's own,
+  // with Cancel in place of its tabs and Next where New tracker was.
+  if (isMobile) {
+    await expect(pages(page).getByRole('link', { name: 'Insights' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeVisible();
+  }
+  await page.getByRole('button', { name: isMobile ? 'Cancel' : 'Back', exact: true }).click();
   await expect(heading(page, 'Insights')).toBeVisible();
   await page.getByRole('button', { name: 'New tracker', exact: true }).click();
-  await form.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(heading(page, 'Insights')).toBeVisible();
   await pages(page).getByRole('link', { name: 'Pulse' }).click();
   await addTracker(page, 'Water filter', 60);

@@ -1,7 +1,8 @@
 # 0008: The app shell
 
 Status: accepted (2026-12-02); amended (2026-12-06) to open a tracker in one view, in the pane
-beside the page where the screen splits and over the whole screen on a phone, in place of a sheet
+beside the page where the screen splits and over the whole screen on a phone, in place of a sheet;
+amended (2026-12-07) for the new tracker form's preview and its controls in a phone's dock
 
 ## Context
 
@@ -22,9 +23,9 @@ slides away after 48 px of scrolling down and back after 48 px up (`lib/dockScro
 replace history, so Back leaves the app rather than cycling tabs. A horizontal swipe moves between
 the three pages with the finger (`MainPagePager`, `lib/pageSwipe.ts`), and so does a tab, on the
 same spring; the dock's indicator follows the pager's position. The page views live in
-`routes/_app/-pages`; the three file routes only choose the URL. On other pages (Settings, a
-tracker's form) no tab is chosen and the button becomes Back to the last main page. In Settings
-the tabs become Catch's picker of its pages (`SettingsTabPicker`), which a desktop lists beside
+`routes/_app/-pages`; the three file routes only choose the URL. On other pages no tab is chosen
+and the button becomes Back to the last main page, but for the new tracker form, which takes the
+dock (below). In Settings the tabs become Catch's picker of its pages (`SettingsTabPicker`), which a desktop lists beside
 the open page instead (`SettingsLayout`); moving between them replaces history, so Back leaves
 Settings in one step. The header is Catch's: a large
 centred title that becomes a glass pill in the top left once the page scrolls 20 px, with the sync
@@ -83,10 +84,22 @@ offered in a toast, as everywhere else.
 schedule, Last Done, primary and secondary tag creation, effort and the Timing & Severity panel. A
 page gives it the screen, scrolls like any other, and is in the URL, so Back and the dock's Back
 leave it. Saving or cancelling goes back where the form was opened from. Making a tracker asks one
-thing a step: what it is, how often, and when it was last done, which is enough to make it; an
-optional last step holds the rest. Steps are not in the URL, so on Android the back gesture goes back
-a step (`useBackHandler`). The tracker's view could make one as well, an empty view that asks for a
-name first; that is left for when the form is revisited.
+thing a step: what it is, how often, and when it was last done, which is enough to make it. Under
+Last Done the optional details are offered by name (Tags, Duration & energy, Timing & Severity), and
+open one group at a time, as the tracker's view opens them in its dock. A single long sheet and a
+single long page were tried first and felt like a chore. Beside the steps, or above them on a phone,
+is the tracker's card as it will be (`TrackerPreview`), so each choice shows what it does, such as
+when it will next be due, in its primary tag's color. Steps are not in the URL, so on Android the
+back gesture goes back a step (`useBackHandler`), as Escape does.
+
+On a phone the form takes the dock, as a tracker's view does: its Cancel or Back and step dots stand
+in for the tabs and New tracker widens into Next, then Create, in reach of a thumb, as it widens into
+Bounce for a tracker. The form publishes them (`lib/trackerFormDock.ts`) and the dock draws them, so
+the dock stays the one live element through the page's view transition. A desktop's side dock keeps
+Back, and the form's own buttons sit under the step. Leaving a form that holds anything, by any of
+those ways, never asks: a toast says it was discarded, with Undo to open it again where it was. A
+confirmation would stand in the way of the common case, leaving on purpose. The tracker's view could
+make one as well, an empty view that asks for a name first; that is left for later.
 
 **Motion.** Other navigations use view transitions with `forward` and `back` types
 (`lib/pageTransition.ts`), clipped beside the desktop's dock; both docks stay live through them. A

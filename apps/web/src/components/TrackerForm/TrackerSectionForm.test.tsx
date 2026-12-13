@@ -145,4 +145,25 @@ describe('TrackerSectionForm', () => {
       expect.objectContaining({ schedule: undefined }),
     );
   });
+
+  it('opens an interval of its own on Other, and saves a common one with a tap', () => {
+    const filter = {
+      ...rent,
+      scheduleType: 'relative',
+      schedule: { every: 10, unit: 'day' },
+    } as Tracker;
+    show('schedule', filter);
+    expect(screen.getByRole('radio', { name: 'Other interval' })).toBeChecked();
+    expect(screen.getByLabelText('Every')).toHaveValue(10);
+    expect(screen.getByRole('radio', { name: 'Days' })).toBeChecked();
+    choose('Every month');
+    expect(screen.queryByLabelText('Every')).toBeNull();
+    press('Save');
+    expect(mocks.editTracker).toHaveBeenCalledWith(
+      'tracker-1',
+      expect.objectContaining({
+        schedule: { scheduleType: 'relative', schedule: { every: 1, unit: 'month' } },
+      }),
+    );
+  });
 });

@@ -74,8 +74,8 @@ vi.mock('@/lib/tags', () => ({
 }));
 // The tag pickers, the entry form and the reminders have their own tests; here they say what
 // they were opened on.
-vi.mock('@/components/TrackerForm/TrackerForm', async (original) => ({
-  ...(await original<typeof import('@/components/TrackerForm/TrackerForm')>()),
+vi.mock('@/components/TrackerForm/TrackerFields', async (original) => ({
+  ...(await original<typeof import('@/components/TrackerForm/TrackerFields')>()),
   TagFields: () => <p>Tag pickers</p>,
 }));
 vi.mock('@/components/CompletionSheet/CompletionSheet', () => ({

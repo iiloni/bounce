@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { haptics } from '@/lib/haptics';
 import { editTracker } from '@/lib/trackers';
 import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
-import { EffortFields, ScheduleFields, TimingFields } from './TrackerForm';
+import { EffortFields, ScheduleFields, TimingFields } from './TrackerFields';
 import {
   draftOf,
   type ScheduleDraft,

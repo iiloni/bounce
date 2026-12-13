@@ -76,6 +76,12 @@ export const MONTHS = Array.from({ length: 12 }, (_, month) =>
   monthLong.format(utc(`2023-${String(month + 1).padStart(2, '0')}-01`)),
 );
 
+const monthShort = new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' });
+/** Short month names from January (1): "Jan". */
+export const MONTHS_SHORT = Array.from({ length: 12 }, (_, month) =>
+  monthShort.format(utc(`2023-${String(month + 1).padStart(2, '0')}-01`)),
+);
+
 /** 1st, 2nd, 3rd, 11th, 22nd. */
 export function ordinal(value: number) {
   const tens = value % 100;
