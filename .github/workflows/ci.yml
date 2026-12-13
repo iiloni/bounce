@@ -150,7 +150,7 @@ jobs:
       fail-fast: false
       matrix:
         # Add shards as the suite grows; the aggregate jobs below keep their names.
-        shard: [1]
+        shard: [1, 2]
     env:
       PROJECT: desktop
     steps: &e2e-steps
