@@ -4,6 +4,7 @@ import {
   AnimatePresence,
   animate,
   motion,
+  useMotionValue,
   useMotionValueEvent,
   useReducedMotion,
   useScroll,
@@ -47,6 +48,12 @@ const PILL_FONT_SIZE = 17;
 const PILL_PADDING = 14;
 const TITLE_FONT_SIZE = 42;
 
+const slide = { ...springs.smooth, visualDuration: 0.3 };
+// The title turns the corner instead of cutting it: it moves aside before it rises into the
+// row, and drops out of the row before it moves back.
+const lead = { ...slide, delay: 0 };
+const follow = { ...slide, delay: 0.1 };
+
 /**
  * The header of every page, Catch's: a fixed header whose large centred title moves into the
  * top left corner as a glass pill once the page has scrolled a little, taking the brand's
@@ -68,28 +75,31 @@ export function PageHeader({
   // resets it, and `scrollY` would never report a change to correct it.
   const [collapsed, setCollapsed] = useState(() => scrollY.get() >= TITLE_COLLAPSE_AT);
   useMotionValueEvent(scrollY, 'change', (latest) => setCollapsed(latest >= TITLE_COLLAPSE_AT));
-  // The expanded title follows the page, its bounce off the top included; only the move into
-  // the corner is animated.
-  const titleScrollY = useTransform(
-    () =>
-      TITLE_REST_Y -
-      Math.min(Math.max(scrollY.get(), 0), TITLE_COLLAPSE_AT) +
-      Math.max(pageBounceY.get(), 0),
-  );
-  const slide = { ...springs.smooth, visualDuration: 0.3 };
-  // The title turns the corner instead of cutting it: it moves aside before it rises into the
-  // row, and drops out of the row before it moves back.
-  const lead = { ...slide, delay: 0 };
-  const follow = { ...slide, delay: 0.1 };
   const across = collapsed ? lead : follow;
   const titleSlide = {
     ...slide,
-    y: collapsed ? follow : lead,
     left: across,
     x: across,
+    marginLeft: across,
     fontSize: across,
     paddingInline: across,
   };
+  // How far the title has risen into its corner, from 0 riding the page to 1 in the row.
+  const rise = useMotionValue(collapsed ? 1 : 0);
+  useEffect(() => {
+    const target = collapsed ? 1 : 0;
+    if (reducedMotion) return rise.jump(target);
+    const animation = animate(rise, target, { ...(collapsed ? follow : lead), restDelta: 0.001 });
+    return () => animation.stop();
+  }, [collapsed, reducedMotion, rise]);
+  // The expanded title follows the page, its bounce off the top included; only the move into
+  // the corner is animated. It is a mix of the two places rather than an offset added to the
+  // page's: a fling that leaves the top 20 px in a frame would otherwise drop the title as far
+  // at once, as it turns back from a pill.
+  const titleY = useTransform(() => {
+    const riding = TITLE_REST_Y - Math.min(Math.max(scrollY.get(), 0), TITLE_COLLAPSE_AT);
+    return riding * (1 - rise.get()) + Math.max(pageBounceY.get(), 0);
+  });
 
   useEffect(() => {
     const stop = () => scrollAnimation.current?.stop();
@@ -146,7 +156,7 @@ export function PageHeader({
         </motion.div>
         <motion.div
           className="pointer-events-none absolute inset-x-0 top-1 h-[50px]"
-          style={{ y: titleScrollY }}
+          style={{ y: titleY }}
           // The selection's count takes the corner the title's pill would.
           initial={false}
           animate={{ opacity: selection && collapsed ? 0 : 1 }}
@@ -155,10 +165,12 @@ export function PageHeader({
           <motion.div
             className="absolute flex h-full max-w-[calc(100%-1.5rem)] items-center rounded-[var(--dock-radius)]"
             initial={false}
+            // `x` stays in percent and the corner's inset is a margin: Motion cannot interpolate
+            // between pixels and percent, and the title shot past the centre on its way back.
             animate={{
               left: collapsed ? '0%' : '50%',
-              x: collapsed ? 12 : '-50%',
-              y: collapsed ? TITLE_COLLAPSE_AT - TITLE_REST_Y : 0,
+              x: collapsed ? '0%' : '-50%',
+              marginLeft: collapsed ? 12 : 0,
               fontSize: collapsed ? PILL_FONT_SIZE : TITLE_FONT_SIZE,
               paddingInline: collapsed ? PILL_PADDING : 0,
             }}
