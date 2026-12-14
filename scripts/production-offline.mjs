@@ -186,7 +186,7 @@ async function shapeRows(upstream, shape, token) {
  */
 async function checkPush(browserType, context, page, base, user) {
   if (browserType === chromium) await context.grantPermissions(['notifications']);
-  await page.goto('/settings/account');
+  await page.goto('/settings/notifications');
   await page.getByRole('heading', { name: 'Notifications on this device' }).waitFor();
   await page.getByRole('switch', { name: 'Notifications' }).waitFor();
   if (browserType !== chromium) return;
@@ -244,6 +244,8 @@ async function check(browserType, { upstream, origin, join }) {
   );
   const context = await browser.newContext({
     baseURL: proxy.base,
+    // Keep the device's zone distinct from the home's UTC in Settings.
+    timezoneId: 'America/New_York',
     ignoreHTTPSErrors: true,
     storageState: {
       cookies: [],
@@ -269,19 +271,40 @@ async function check(browserType, { upstream, origin, join }) {
   const open = async () => {
     const page = await context.newPage();
     watch(page);
-    await page.goto('/trackers');
+    await page.goto('/settings/tags');
     return page;
   };
-  const shown = (page, text) => page.getByText(text, { exact: true }).waitFor();
+  const checkHome = async (page) => {
+    const pages = page.getByRole('navigation', { name: 'Settings pages' });
+    await pages.getByRole('link', { name: 'Home', exact: true }).click();
+    await page
+      .getByRole('region', { name: 'Time zone' })
+      .getByText('UTC (GMT)', { exact: true })
+      .waitFor();
+    await pages.getByRole('link', { name: 'Tags', exact: true }).click();
+  };
+  const tags = (page) => page.getByRole('region', { name: 'Tags', exact: true });
+  const tag = (page, name) => tags(page).getByText(name, { exact: true });
+  const syncStatus = (page) => page.locator('[data-sync-indicator]').getByRole('status');
+  const offline = (page) =>
+    syncStatus(page)
+      .filter({ hasText: /^Offline · 4 unsaved$/ })
+      .waitFor();
+  const saveTag = async (page, title, name) => {
+    const form = page.getByRole('dialog', { name: title, exact: true });
+    await form.getByLabel('Name', { exact: true }).fill(name);
+    await form.getByRole('button', { name: 'Save tag', exact: true }).click();
+    await form.waitFor({ state: 'detached' });
+    await tag(page, name).waitFor();
+  };
   const add = async (page, name) => {
-    await page.getByLabel('New tag').fill(name);
-    await page.getByRole('button', { name: 'Add', exact: true }).click();
-    await shown(page, name);
+    await tags(page).getByRole('button', { name: 'New tag', exact: true }).click();
+    await saveTag(page, 'New tag', name);
   };
   let page;
   try {
     page = await open();
-    await shown(page, 'Time zone: UTC');
+    await checkHome(page);
     // It is in charge of the page only once its cache is complete.
     await page.evaluate(() => navigator.serviceWorker.ready);
     await until('the service worker controls the page', () =>
@@ -289,7 +312,7 @@ async function check(browserType, { upstream, origin, join }) {
     );
     await add(page, 'Kitchen');
     await until('a write reaches the server', async () => (await names()).includes('Kitchen'));
-    await shown(page, 'Kitchen');
+    await tag(page, 'Kitchen').waitFor();
     const files = await page.evaluate(async () => {
       const found = [];
       for await (const name of (await navigator.storage.getDirectory()).keys()) found.push(name);
@@ -302,21 +325,25 @@ async function check(browserType, { upstream, origin, join }) {
     // The server goes away: the app opens from its cache, with its rows, and takes changes.
     proxy.connection = 'down';
     await page.reload();
-    await shown(page, 'Kitchen');
-    await shown(page, 'Time zone: UTC');
+    await tag(page, 'Kitchen').waitFor();
+    await checkHome(page);
     await add(page, 'Garden');
     await add(page, 'Attic');
-    await page.getByRole('button', { name: 'Delete Attic' }).click();
-    await page.getByRole('button', { name: 'Rename Kitchen' }).click();
-    await page.getByLabel('Name of Kitchen').fill('Pantry');
-    await page.getByRole('button', { name: 'Save' }).click();
-    await page.getByRole('status').getByText('Offline · 4 unsaved').waitFor();
+    await tags(page).getByRole('button', { name: 'More for Attic' }).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await page
+      .getByRole('dialog', { name: 'Delete Attic?' })
+      .getByRole('button', { name: 'Delete tag' })
+      .click();
+    await tags(page).getByRole('button', { name: 'Edit Kitchen' }).click();
+    await saveTag(page, 'Edit tag', 'Pantry');
+    await offline(page);
     // As a closed and reopened app, not only a reloaded page.
     await page.close();
     page = await open();
-    for (const text of ['Pantry', 'Garden']) await shown(page, text);
-    assert.equal(await page.getByText('Attic', { exact: true }).count(), 0);
-    await page.getByRole('status').getByText('Offline · 4 unsaved').waitFor();
+    for (const name of ['Pantry', 'Garden']) await tag(page, name).waitFor();
+    assert.equal(await tag(page, 'Attic').count(), 0);
+    await offline(page);
 
     // It comes back, and loses the answer to the first write: that one is sent again.
     proxy.lose = 'POST';
@@ -326,10 +353,7 @@ async function check(browserType, { upstream, origin, join }) {
       return found.join() === 'Garden,Pantry';
     });
     assert.equal(proxy.lost, 1);
-    await until(
-      'nothing is left to send',
-      async () => (await page.getByRole('status').count()) === 0,
-    );
+    await until('nothing is left to send', async () => (await syncStatus(page).count()) === 0);
     assert.deepEqual(await names(), ['Garden', 'Pantry']);
 
     // A new build: the page stays on the old one until asked, then keeps what is queued.
@@ -347,7 +371,7 @@ async function check(browserType, { upstream, origin, join }) {
     const reloaded = page.waitForEvent('load');
     await page.getByRole('button', { name: 'Reload to update' }).click();
     await reloaded;
-    await shown(page, 'Cellar');
+    await tag(page, 'Cellar').waitFor();
     assert.equal(await page.title(), 'New Bounce');
     assert.equal(await page.evaluate(() => window.oldPage), undefined);
     proxy.connection = 'up';
@@ -360,7 +384,7 @@ async function check(browserType, { upstream, origin, join }) {
     await add(page, 'Shed');
     await page.waitForTimeout(1500);
     await page.reload();
-    await shown(page, 'Shed');
+    await tag(page, 'Shed').waitFor();
     proxy.protocol = null;
     await page.reload();
     await until('a write made before the server was updated', async () =>
