@@ -136,7 +136,7 @@ export const CatalogCard = memo(function CatalogCard({
       }}
       {...(onSelect ? press : {})}
       className={cn(
-        'group/cell relative flex h-full min-w-0 cursor-pointer flex-col gap-3 rounded-2xl border p-4 text-card-foreground shadow-[0_1px_2px_oklch(0_0_0/0.06)] transition-shadow hover:shadow-md',
+        'group/cell relative flex min-w-0 cursor-pointer flex-col gap-3 rounded-2xl border p-4 text-card-foreground shadow-[0_1px_2px_oklch(0_0_0/0.06)] transition-shadow hover:shadow-md',
         color ? 'border-transparent bg-tint' : 'border-border/70 bg-card',
         open && 'ring-2 ring-brand ring-inset',
         onSelect && 'select-none [-webkit-touch-callout:none]',
@@ -186,7 +186,7 @@ export const CatalogCard = memo(function CatalogCard({
         would not fit beside the rest, they take a full-width row of their own above it, and only
         wrap within that row when it is too narrow for them too.
       */}
-      <div className="mt-auto flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2">
         <TrackerTags
           tags={tags}
           primaryTagId={tracker.primaryTagId}

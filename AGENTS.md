@@ -135,8 +135,11 @@ offer too). On a phone, a glass field and filter button float at the catalog's f
 dock, whose button raises a card of tabbed sections (`SegmentedTabs`), with the active filters to
 take off above the field. The grouping and filters are kept per account on
 the device and cleared with its data. Each group is a gallery of Catch's warm cards (`CatalogCard`),
-each in its primary tag's root color as Throw's are: one column on a phone, two or three as the
-page's width allows, by container queries. A card has the name, one line of its bold status, schedule
+each in its primary tag's root color as Throw's are, at its own height in Catch's masonry
+(`CatalogMasonry`, `lib/masonry.ts`): one column on a phone, two or three as the page's width
+allows, every group in one canvas keyed by tracker, so a change of grouping, filters or a tracker's
+tag springs each card to its new slot, across groups too, while headings glide and what comes or
+goes fades. Every card stays in the page, in reading order. A card has the name, one line of its bold status, schedule
 and last date, the due-line meter, and one row of its tags, duration and energy with one-tap Bounce
 and its Undo toast; a tap on the card opens its detail, which has the rest. Cards are
 selected together as Catch's notes are (`lib/catalogSelection.ts`): Catch's corner check

@@ -1,9 +1,10 @@
 import type { Tracker } from '@bounce/shared';
 import { Flag, ListChecks, SearchX, Tag as TagMark } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SelectionToolbar } from '@/components/BulkActions/BulkActions';
 import { CatalogCard } from '@/components/CatalogCard/CatalogCard';
+import { CatalogMasonry } from '@/components/CatalogMasonry/CatalogMasonry';
 import { CatalogFilterPanel, CatalogSearchBar } from '@/components/CatalogSearch/CatalogSearch';
 import { CompletionNote } from '@/components/CompletionNote/CompletionNote';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
@@ -173,28 +174,33 @@ function CatalogContent({
       </EmptyState>
     );
   } else {
-    body = groups.map((group) => (
-      <GroupSection key={`${view.groupBy}:${group.key}`} group={group}>
-        {group.entries.map(({ tracker, state, tagIds }) => (
-          <li key={tracker.id} className="min-w-0">
-            <CatalogCard
-              tracker={tracker}
-              state={state}
-              tagIds={tagIds}
-              tags={tags}
-              today={today}
-              resetting={resetting.has(tracker.id)}
-              open={openId === tracker.id}
-              onBounce={onBounce}
-              onOpen={onSelectTracker}
-              selecting={selecting}
-              selected={selection.ids.has(tracker.id)}
-              onSelect={selection.onSelect}
-            />
-          </li>
-        ))}
-      </GroupSection>
-    ));
+    body = (
+      <CatalogMasonry
+        groups={groups.map((group) => ({
+          key: `${view.groupBy}:${group.key}`,
+          heading: <GroupHeading group={group} />,
+          cards: group.entries.map(({ tracker, state, tagIds }) => ({
+            id: tracker.id,
+            card: (
+              <CatalogCard
+                tracker={tracker}
+                state={state}
+                tagIds={tagIds}
+                tags={tags}
+                today={today}
+                resetting={resetting.has(tracker.id)}
+                open={openId === tracker.id}
+                onBounce={onBounce}
+                onOpen={onSelectTracker}
+                selecting={selecting}
+                selected={selection.ids.has(tracker.id)}
+                onSelect={selection.onSelect}
+              />
+            ),
+          })),
+        }))}
+      />
+    );
   }
 
   const searchProps = {
@@ -418,20 +424,13 @@ function GroupMark({ group }: { group: CatalogGroup }) {
   }
 }
 
-/** A group's header and its gallery: one column on a phone, up to three on a wide desktop. */
-function GroupSection({ group, children }: { group: CatalogGroup; children: ReactNode }) {
-  const id = useId();
+/** A group's heading, above its cards in the gallery. */
+function GroupHeading({ group }: { group: CatalogGroup }) {
   return (
-    <section aria-labelledby={id} data-group={group.key} className="flex flex-col gap-3">
-      <h2
-        id={id}
-        className="flex items-center gap-2 px-1 font-display font-semibold text-lg tracking-[-0.01em]"
-      >
-        <GroupMark group={group} />
-        <span className="min-w-0 break-words">{group.title}</span>
-        <Count value={group.entries.length} />
-      </h2>
-      <ul className="grid grid-cols-1 gap-3 @xl:grid-cols-2 @4xl:grid-cols-3">{children}</ul>
-    </section>
+    <h2 className="flex items-center gap-2 px-1 font-display font-semibold text-lg tracking-[-0.01em]">
+      <GroupMark group={group} />
+      <span className="min-w-0 break-words">{group.title}</span>
+      <Count value={group.entries.length} />
+    </h2>
   );
 }
