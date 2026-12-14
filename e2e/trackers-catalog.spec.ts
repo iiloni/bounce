@@ -381,7 +381,7 @@ const overlaps = (page: Page) =>
     return count;
   });
 
-test('cards find their slots when a filter brings them back while they fade out', async ({
+test('cards find their slots, and what left goes, when a filter brings cards back while they fade out', async ({
   page,
   isMobile,
 }) => {
@@ -401,6 +401,8 @@ test('cards find their slots when a filter brings them back while they fade out'
   }
   await expect(page.getByRole('article')).toHaveCount(4);
   await expect.poll(() => overlaps(page)).toBe(0);
+  // Nothing that went is left on the page once it has faded.
+  await expect(page.locator('[data-catalog-canvas] [data-exiting]')).toHaveCount(0);
   expect(await groups(page)).toEqual([
     ['Car1', ['Tyres']],
     ['Home2', ['Bed sheets', 'Descale kettle']],

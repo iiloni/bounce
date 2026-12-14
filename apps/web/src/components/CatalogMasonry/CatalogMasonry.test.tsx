@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CatalogMasonry, type MasonryGroup } from './CatalogMasonry';
 
@@ -54,9 +54,13 @@ const group = (key: string, cards: MasonryGroup['cards']): MasonryGroup => ({
 /** Lets motion draw what its values were set to. */
 const frame = () => act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
 
+/** The element that places a card in the canvas. */
+const cell = (name: string) =>
+  screen.getByRole('article', { name }).closest<HTMLElement>('[data-masonry]');
+
 /** Where a card is drawn, from its cell's transform, which leaves out an axis at 0. */
 function position(name: string) {
-  const transform = screen.getByRole('article', { name }).parentElement?.style.transform ?? '';
+  const transform = cell(name)?.style.transform ?? '';
   const axis = (name: string) =>
     Number(transform.match(new RegExp(`${name}\\((-?[\\d.]+)px\\)`))?.[1] ?? 0);
   return [axis('translateX'), axis('translateY')];
@@ -92,8 +96,8 @@ it('lays every group out in one canvas, in reading order, from what it measured'
   // The next group starts 24px under the tallest column of the last.
   expect(position('Tyres')).toEqual([0, 204]);
   expect(canvas?.style.height).toBe('254px');
-  expect(screen.getByRole('article', { name: 'Oven' }).parentElement?.style.width).toBe('294px');
-  expect(screen.getByRole('article', { name: 'Oven' }).parentElement?.style.visibility).toBe('');
+  expect(cell('Oven')?.style.width).toBe('294px');
+  expect(cell('Oven')?.style.visibility).toBe('');
 });
 
 it('stacks one column where it is narrow', async () => {
@@ -118,7 +122,7 @@ it('keeps a card that changes group, and lets what is gone leave', async () => {
   rerender(<CatalogMasonry groups={[group('High', [card('Tyres', 50), card('Oven', 100)])]} />);
   // The same element, moved, not a new one.
   expect(screen.getByRole('article', { name: 'Oven' })).toBe(oven);
-  expect(oven.parentElement?.getAttribute('data-group')).toBe('High');
+  expect(oven.closest('[data-masonry]')?.getAttribute('data-group')).toBe('High');
   const leaving = container.querySelectorAll('[data-exiting]');
   expect([...leaving].map((item) => item.textContent).sort()).toEqual(['Car', 'Hob', 'Kitchen']);
   for (const item of leaving) expect(item).toHaveAttribute('inert');
@@ -131,4 +135,25 @@ it('hides what it has not measured, until the canvas has a width', async () => {
   await frame();
   const cell = document.querySelector<HTMLElement>('[data-masonry="card"]');
   expect(cell?.style.visibility).toBe('hidden');
+});
+
+it('lets everything that left go, however quickly it comes and goes', async () => {
+  const both = [
+    group('Kitchen', [card('Oven', 100), card('Hob', 40)]),
+    group('Car', [card('Tyres', 50)]),
+  ];
+  const car = [group('Car', [card('Tyres', 50)])];
+  const { rerender, container } = render(<CatalogMasonry groups={both} />);
+  await frame();
+  const oven = screen.getByRole('article', { name: 'Oven' });
+  rerender(<CatalogMasonry groups={car} />);
+  rerender(<CatalogMasonry groups={both} />);
+  // Back before it had faded: the same card, in the page again.
+  expect(screen.getByRole('article', { name: 'Oven' })).toBe(oven);
+  expect(container.querySelectorAll('[data-exiting]')).toHaveLength(0);
+  rerender(<CatalogMasonry groups={car} />);
+  expect(container.querySelectorAll('[data-exiting]')).toHaveLength(3);
+  await waitFor(() => expect(container.querySelectorAll('[data-masonry]')).toHaveLength(2), {
+    timeout: 2000,
+  });
 });

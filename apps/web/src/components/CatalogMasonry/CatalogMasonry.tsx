@@ -1,16 +1,10 @@
-import {
-  AnimatePresence,
-  animate,
-  type MotionValue,
-  motion,
-  motionValue,
-  useIsPresent,
-  useReducedMotion,
-} from 'motion/react';
+import { animate, type MotionValue, motion, motionValue, useReducedMotion } from 'motion/react';
 import {
   memo,
   type ReactNode,
+  type RefObject,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useReducer,
   useRef,
@@ -55,6 +49,17 @@ type Place = {
 
 const headingId = (key: string) => `heading:${key}`;
 
+/** A heading or card, as the canvas draws it. */
+type Item = { id: string; group: string; heading: boolean; node: ReactNode };
+
+const itemsOf = (groups: readonly MasonryGroup[]): Item[] =>
+  groups.flatMap((group) => [
+    { id: headingId(group.key), group: group.key, heading: true, node: group.heading },
+    ...group.cards.map(({ id, card }) => ({ id, group: group.key, heading: false, node: card })),
+  ]);
+
+const NOTHING_LEAVING: ReadonlyMap<string, Item> = new Map();
+
 /**
  * The Trackers catalog's gallery, Catch's masonry (its `NoteGrid`): each card goes to the top of
  * the shortest column of its group, so the cards keep their own heights. Every group is laid out
@@ -74,6 +79,47 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
   const headings = useRef(new Map<string, HTMLElement>());
   const resizes = useRef<ResizeObserver | null>(null);
   const places = useRef(new Map<string, Place>());
+
+  const items = itemsOf(groups);
+  const ids = new Set(items.map(({ id }) => id));
+  // What has just gone, drawn where it was as it fades, until it has (`left`). Worked out as the
+  // groups change, so it never leaves the page for a moment first. It is the canvas's own rather
+  // than motion's AnimatePresence, which lets nothing go until everything going has finished:
+  // filters changed quickly kept some cards from finishing, and the rest stayed on the page.
+  const [seen, setSeen] = useState(() => ({ groups, items }));
+  const [leaving, setLeaving] = useState(NOTHING_LEAVING);
+  if (seen.groups !== groups) {
+    let next: Map<string, Item> | null = null;
+    for (const item of seen.items) {
+      if (!ids.has(item.id) && !leaving.has(item.id)) {
+        next ??= new Map(leaving);
+        next.set(item.id, item);
+      }
+    }
+    for (const id of leaving.keys()) {
+      if (ids.has(id)) {
+        next ??= new Map(leaving);
+        next.delete(id);
+      }
+    }
+    setSeen({ groups, items });
+    if (next) setLeaving(next);
+  }
+  const left = useCallback(
+    (id: string) =>
+      setLeaving((current) => {
+        if (!current.has(id)) return current;
+        const next = new Map(current);
+        next.delete(id);
+        return next;
+      }),
+    [],
+  );
+  // What comes after the canvas's first drawing fades in; what is there from the start does not.
+  const drawn = useRef(false);
+  useLayoutEffect(() => {
+    drawn.current = true;
+  }, []);
 
   const grid = gridFor(width, catalogColumnsFor(width), GAP);
   const { columnWidth } = grid;
@@ -279,42 +325,34 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
       className="relative w-full"
       style={{ height: layout?.height }}
     >
-      <AnimatePresence initial={false}>
-        {groups.flatMap((group) => [
+      {[...items, ...[...leaving.values()].filter(({ id }) => !ids.has(id))].map((item) => {
+        const present = ids.has(item.id);
+        return (
           <MasonryItem
-            key={headingId(group.key)}
-            id={headingId(group.key)}
-            group={group.key}
-            heading
-            place={placeOf(headingId(group.key))}
-            hidden={hidden(headingId(group.key))}
+            key={item.id}
+            id={item.id}
+            group={item.group}
+            heading={item.heading}
+            place={placeOf(item.id)}
+            hidden={hidden(item.id)}
             reduced={reduced}
             register={register}
+            present={present}
+            drawn={drawn}
+            onLeft={left}
           >
-            {group.heading}
-          </MasonryItem>,
-          ...group.cards.map(({ id, card }) => (
-            <MasonryItem
-              key={id}
-              id={id}
-              group={group.key}
-              heading={false}
-              place={placeOf(id)}
-              hidden={hidden(id)}
-              reduced={reduced}
-              register={register}
-            >
-              {card}
-            </MasonryItem>
-          )),
-        ])}
-      </AnimatePresence>
+            {item.node}
+          </MasonryItem>
+        );
+      })}
     </div>
   );
 }
 
 /** What comes in or goes fades, and a card grows into or out of its slot a little as well. */
 const SHRUNK = 0.96;
+/** Longer than any fade, in case one is never reported finished, as when it had nothing to do. */
+const LEAVE_MS = 1000;
 
 // Memoized, so measuring renders only what it changes.
 const MasonryItem = memo(function MasonryItem({
@@ -325,6 +363,9 @@ const MasonryItem = memo(function MasonryItem({
   hidden,
   reduced,
   register,
+  present,
+  drawn,
+  onLeft,
   children,
 }: {
   id: string;
@@ -335,13 +376,23 @@ const MasonryItem = memo(function MasonryItem({
   hidden: boolean;
   reduced: boolean;
   register: (id: string, element: HTMLElement | null, heading: boolean) => void;
+  /** False while it fades out, gone from the groups. */
+  present: boolean;
+  /** Whether the canvas has drawn once already, when this comes in. */
+  drawn: RefObject<boolean>;
+  onLeft: (id: string) => void;
   children: ReactNode;
 }) {
-  const present = useIsPresent();
   const ref = useCallback(
     (element: HTMLDivElement | null) => register(id, element, heading),
     [id, heading, register],
   );
+  const [enters] = useState(() => drawn.current);
+  useEffect(() => {
+    if (present) return;
+    const timer = window.setTimeout(() => onLeft(id), LEAVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [present, id, onLeft]);
   const scale = heading || reduced ? 1 : SHRUNK;
   return (
     <motion.div
@@ -360,13 +411,23 @@ const MasonryItem = memo(function MasonryItem({
         zIndex: present && !heading ? 1 : 0,
         visibility: hidden ? 'hidden' : undefined,
       }}
-      initial={{ opacity: 0, scale }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale }}
-      transition={reduced ? curves.fade : { opacity: { duration: 0.2 }, scale: springs.smooth }}
       className={heading ? 'absolute inset-x-0 top-0' : 'absolute top-0 left-0'}
     >
-      {children}
+      {/*
+        The fade is on an element of its own. Motion puts the values of an element with `initial`
+        back where they started whenever it mounts it again, as React's development checks do to
+        every new one after the canvas has placed it, which left cards in the canvas's corner.
+      */}
+      <motion.div
+        initial={enters ? { opacity: 0, scale } : false}
+        animate={present ? { opacity: 1, scale: 1 } : { opacity: 0, scale }}
+        transition={reduced ? curves.fade : { opacity: { duration: 0.2 }, scale: springs.smooth }}
+        onAnimationComplete={() => {
+          if (!present) onLeft(id);
+        }}
+      >
+        {children}
+      </motion.div>
     </motion.div>
   );
 });
