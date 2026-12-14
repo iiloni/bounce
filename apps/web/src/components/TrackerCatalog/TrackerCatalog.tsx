@@ -1,23 +1,18 @@
-import type { CalendarDate, Tracker } from '@bounce/shared';
+import type { Tracker } from '@bounce/shared';
 import { Flag, ListChecks, SearchX, Tag as TagMark } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
 import { SelectionToolbar } from '@/components/BulkActions/BulkActions';
 import { CatalogCard } from '@/components/CatalogCard/CatalogCard';
 import { CatalogFilterPanel, CatalogSearchBar } from '@/components/CatalogSearch/CatalogSearch';
 import { CompletionNote } from '@/components/CompletionNote/CompletionNote';
-import {
-  type CompletionRequest,
-  CompletionSheet,
-} from '@/components/CompletionSheet/CompletionSheet';
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import type { HeaderSelection } from '@/components/PageHeader/PageHeader';
 import { TagIcon } from '@/components/TagIcon/TagIcon';
 import { Count, Trash } from '@/components/Trash/Trash';
 import { Button } from '@/components/ui/button';
 import { useBackHandler } from '@/lib/backButton';
-import { BOUNCE_TOAST_MS, bounce } from '@/lib/bounce';
+import { bounce } from '@/lib/bounce';
 import {
   type CatalogEntry,
   type CatalogGroup,
@@ -33,7 +28,7 @@ import {
 import { keepPresent, NO_SELECTION, selectAll, selectRange, toggle } from '@/lib/catalogSelection';
 import { useToday } from '@/lib/clock';
 import { useCompletions, useHome, useTrackers } from '@/lib/collections';
-import { outcomeOf, removeCompletion } from '@/lib/completions';
+import { outcomeOf } from '@/lib/completions';
 import { filterPanel, filterPanelOpen } from '@/lib/filterPanel';
 import { haptics } from '@/lib/haptics';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
@@ -41,12 +36,10 @@ import { useLocalRowsReady } from '@/lib/localRows';
 import { useDesktop } from '@/lib/media';
 import { resetHoldMs } from '@/lib/meter';
 import { usePageSurface } from '@/lib/pageSurface';
-import { shortDate } from '@/lib/pulse';
 import { NoScheduleIcon, SCHEDULE_TYPE_ICONS } from '@/lib/scheduleIcons';
 import { detailPane } from '@/lib/splitView';
 import { useAwaitingSync } from '@/lib/syncStatus';
 import { useTagIdsByTracker, useTags } from '@/lib/tags';
-import { deleteTracker, restoreTracker } from '@/lib/trackers';
 import { cn } from '@/lib/utils';
 
 export interface TrackerCatalogProps {
@@ -159,31 +152,6 @@ function CatalogContent({
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const closeNote = useCallback(() => setNoteFor(null), []);
   const { resetting, onBounce } = useResets(setNoteFor);
-  const [logging, setLogging] = useState<CompletionRequest | null>(null);
-  const onLogPast = useCallback((tracker: Tracker) => {
-    haptics.selection();
-    setLogging({ kind: 'log', trackerId: tracker.id, trackerName: tracker.name });
-  }, []);
-  const closeLog = useCallback(() => setLogging(null), []);
-  const logged = useCallback(
-    (id: string, on: CalendarDate) => {
-      const name = logging?.kind === 'log' ? logging.trackerName : '';
-      toast(`Logged ${name} for ${shortDate(on, today)}`, {
-        id: `log-${id}`,
-        duration: BOUNCE_TOAST_MS,
-        action: { label: 'Undo', onClick: () => removeCompletion(id) },
-      });
-    },
-    [logging, today],
-  );
-  const onDelete = useCallback((tracker: Tracker) => {
-    haptics.warning();
-    deleteTracker(tracker.id);
-    toast(`${tracker.name} deleted.`, {
-      id: `delete-${tracker.id}`,
-      action: { label: 'Undo', onClick: () => restoreTracker(tracker.id) },
-    });
-  }, []);
 
   let body: ReactNode;
   if (active.length === 0) {
@@ -219,8 +187,6 @@ function CatalogContent({
               open={openId === tracker.id}
               onBounce={onBounce}
               onOpen={onSelectTracker}
-              onLogPast={onLogPast}
-              onDelete={onDelete}
               selecting={selecting}
               selected={selection.ids.has(tracker.id)}
               onSelect={selection.onSelect}
@@ -283,7 +249,6 @@ function CatalogContent({
           <CatalogSearchBar {...searchProps} />
         ))}
       <CompletionNote completionId={noteFor} onClose={closeNote} />
-      <CompletionSheet request={logging} onClose={closeLog} onLogged={logged} />
     </div>
   );
   return frame(content, header);

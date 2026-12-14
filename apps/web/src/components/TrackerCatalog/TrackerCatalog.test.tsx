@@ -27,8 +27,6 @@ const launch = vi.hoisted(() => ({ localRows: true, ready: vi.fn() }));
 const bounce = vi.hoisted(() => vi.fn());
 const outcome = vi.hoisted(() => ({ kind: 'satisfies' as string }));
 const trackers = vi.hoisted(() => ({
-  deleteTracker: vi.fn(),
-  restoreTracker: vi.fn(),
   deleteTrackers: vi.fn((ids: string[]) => ids),
   restoreTrackers: vi.fn((ids: string[]) => ids),
   removeTrackers: vi.fn((ids: string[]) => ids),
@@ -48,19 +46,12 @@ vi.mock('@/lib/tags', () => ({
 }));
 vi.mock('@/lib/trackers', () => trackers);
 vi.mock('@/lib/clock', () => ({ useToday: () => TODAY }));
-vi.mock('@/lib/bounce', () => ({ bounce, BOUNCE_TOAST_MS: 6000 }));
-vi.mock('@/lib/completions', () => ({
-  outcomeOf: () => ({ kind: outcome.kind }),
-  removeCompletion: vi.fn(),
-}));
+vi.mock('@/lib/bounce', () => ({ bounce }));
+vi.mock('@/lib/completions', () => ({ outcomeOf: () => ({ kind: outcome.kind }) }));
 vi.mock('@/lib/launchScreen', () => ({ useLaunchScreenReady: launch.ready }));
 vi.mock('@/lib/localRows', () => ({ useLocalRowsReady: () => launch.localRows }));
 vi.mock('@/lib/auth', () => ({ getSignedInUser: () => ({ id: 'user-1' }) }));
 vi.mock('sonner', () => ({ toast }));
-vi.mock('@/components/CompletionSheet/CompletionSheet', () => ({
-  CompletionSheet: ({ request }: { request: { trackerName: string } | null }) =>
-    request && <p>Logging {request.trackerName}</p>,
-}));
 vi.mock('@/components/CompletionNote/CompletionNote', () => ({
   CompletionNote: () => null,
 }));
@@ -318,21 +309,8 @@ it('opens a tracker’s detail and marks its card while it is open beside', () =
   expect(onSelectTracker).toHaveBeenCalledWith(rent.id);
   act(() => showDetail({ key: `tracker:${rent.id}`, title: 'Rent', content: null }));
   expect(card).toHaveClass('ring-2');
-});
-
-it('deletes from a card’s menu with Undo', async () => {
-  show();
-  const card = screen.getByRole('article', { name: 'Rent' });
-  fireEvent.pointerDown(within(card).getByRole('button', { name: 'More for Rent' }), {
-    button: 0,
-    ctrlKey: false,
-    pointerType: 'mouse',
-  });
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
-  expect(trackers.deleteTracker).toHaveBeenCalledWith(rent.id);
-  expect(toast).toHaveBeenCalledWith('Rent deleted.', expect.anything());
-  toast.mock.calls[0]?.[1].action.onClick();
-  expect(trackers.restoreTracker).toHaveBeenCalledWith(rent.id);
+  // Log past date and Delete are in the detail, and Delete in the selection too: no card menu.
+  expect(within(card).queryByRole('button', { name: 'More for Rent' })).toBeNull();
 });
 
 it('says when there are no trackers yet, without controls that could not help', () => {

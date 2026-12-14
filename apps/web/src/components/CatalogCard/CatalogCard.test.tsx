@@ -29,8 +29,6 @@ function show(changes: Partial<CatalogCardProps> = {}) {
     today: TODAY,
     onBounce: vi.fn(),
     onOpen: vi.fn(),
-    onLogPast: vi.fn(),
-    onDelete: vi.fn(),
     ...changes,
   };
   render(<CatalogCard {...props} />, { wrapper: TooltipProvider });
@@ -49,6 +47,30 @@ it('shows the status, meter, schedule, tags and effort of a tracker', () => {
   const effort = within(card).getByRole('list', { name: 'Effort' });
   expect(within(effort).getByText('Takes 20 min')).toHaveClass('sr-only');
   expect(within(effort).getByText('Low energy')).toHaveClass('sr-only');
+});
+
+it('keeps its status and schedule on one line, and its tags and effort in Bounce’s row', () => {
+  const { card } = show();
+  const status = within(card).getByText('3d overdue');
+  const line = status.closest('p');
+  expect(line).toHaveTextContent('3d overdue');
+  expect(line).toHaveTextContent('17d / 14d · Last Nov 16');
+  // Bold status first, then the quieter schedule.
+  expect(status.parentElement).toHaveClass('font-bold');
+  const bounce = within(card).getByRole('button', { name: 'Bounce Bed sheets' });
+  const row = bounce.parentElement as HTMLElement;
+  expect(within(row).getByRole('button', { name: 'Home / Kitchen' })).toBeInTheDocument();
+  expect(within(row).getByRole('list', { name: 'Effort' })).toBeInTheDocument();
+  expect(row.lastElementChild).toBe(bounce);
+  // As square as the app's other buttons, not a pill.
+  expect(bounce).not.toHaveClass('rounded-full');
+});
+
+it('keeps Bounce at the end of its row with neither tags nor effort', () => {
+  const { card } = show({ tracker: relativeTracker('Bins', 7), tagIds: [] });
+  const bounce = within(card).getByRole('button', { name: 'Bounce Bins' });
+  expect(bounce.parentElement?.lastElementChild).toBe(bounce);
+  expect(within(card).queryByRole('list', { name: 'Effort' })).toBeNull();
 });
 
 it('shows a tracker with no schedule by how long ago it was done, with no meter', () => {
@@ -87,7 +109,7 @@ it('leaves effort out when a tracker has none, and says when an earlier date was
   expect(within(card).getByText('Missed Nov 1')).toBeInTheDocument();
 });
 
-it('bounces in one tap, opens from its name or the card, and leaves the rest to its menu', () => {
+it('bounces in one tap, and opens from its name or the card, with no menu of its own', () => {
   const { card, tracker, onBounce, onOpen } = show();
   fireEvent.click(within(card).getByRole('button', { name: 'Bounce Bed sheets' }));
   expect(onBounce).toHaveBeenCalledWith(tracker);
@@ -101,18 +123,8 @@ it('bounces in one tap, opens from its name or the card, and leaves the rest to 
   // A tag shows its path rather than opening the card.
   fireEvent.click(within(card).getByRole('button', { name: 'Home / Kitchen' }));
   expect(onOpen).toHaveBeenCalledTimes(2);
-});
-
-it('offers Log past date, Details and Delete from its menu', async () => {
-  const { card, tracker, onLogPast, onDelete } = show();
-  const menu = within(card).getByRole('button', { name: 'More for Bed sheets' });
-  fireEvent.pointerDown(menu, { button: 0, ctrlKey: false, pointerType: 'mouse' });
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'Log past date' }));
-  expect(onLogPast).toHaveBeenCalledWith(tracker);
-  fireEvent.pointerDown(menu, { button: 0, ctrlKey: false, pointerType: 'mouse' });
-  expect(await screen.findByRole('menuitem', { name: 'Details' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
-  expect(onDelete).toHaveBeenCalledWith(tracker);
+  // The rest of what can be done with it is in its detail.
+  expect(within(card).queryByRole('button', { name: /^More for/ })).toBeNull();
 });
 
 it('selects from its checkbox, a modified click or a long-press, and opens otherwise', () => {
@@ -131,7 +143,7 @@ it('selects from its checkbox, a modified click or a long-press, and opens other
   expect(onOpen).toHaveBeenCalledWith(tracker.id);
 });
 
-it('while selecting, a tap selects, and Bounce and its menu step aside', () => {
+it('while selecting, a tap selects, and Bounce steps aside', () => {
   const onSelect = vi.fn();
   const { card, onOpen, tracker } = show({ onSelect, selecting: true, selected: true });
   expect(card).toHaveAttribute('data-selected');
@@ -142,9 +154,6 @@ it('while selecting, a tap selects, and Bounce and its menu step aside', () => {
   expect(onSelect).toHaveBeenCalledWith(tracker.id, false);
   expect(onOpen).not.toHaveBeenCalled();
   expect(within(card).getByRole('button', { name: 'Bounce Bed sheets' })).toHaveClass('invisible');
-  expect(within(card).getByRole('button', { name: 'More for Bed sheets' })).toHaveClass(
-    'invisible',
-  );
 });
 
 it('cannot be selected without onSelect', () => {

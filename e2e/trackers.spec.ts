@@ -5,7 +5,6 @@ import {
   addTag,
   addTracker,
   deleteTag,
-  deleteTrackerFromCard,
   disconnect,
   dockPanel,
   expectAgreement,
@@ -68,6 +67,13 @@ async function openDetail(page: Page, name: string) {
   return detail;
 }
 
+/** Deletes a tracker from its detail, which closes as it goes. */
+async function deleteFromDetail(page: Page, name: string) {
+  const detail = await openDetail(page, name);
+  await detail.getByRole('button', { name: 'Delete tracker' }).click();
+  await expect(detail).toBeHidden();
+}
+
 /** Waits until everything a page did has reached the server and come back. */
 async function expectSynced(page: Page, account: TestAccount) {
   await expect(syncStatus(page)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
@@ -109,7 +115,7 @@ test('a tracker’s life offline is kept over a reload, and arrives as it was sh
   await expect(tracker(page, 'Bed sheets')).toContainText('In 14d');
   await addTracker(page, 'Gutters', 30);
   await expect(tracker(page, 'Gutters')).toContainText('Not logged yet');
-  await deleteTrackerFromCard(page, 'Gutters');
+  await deleteFromDetail(page, 'Gutters');
   await expect(tracker(page, 'Gutters')).toHaveCount(0);
   await expect(syncStatus(page)).toHaveText('Offline · 10 unsaved');
 
@@ -341,7 +347,7 @@ test('primary and secondary tags of trackers are set offline, and are cleared wh
   await openTrackers(page);
   await addTracker(page, 'Bed sheets', 14);
   await addTracker(page, 'Gutters', 30);
-  await deleteTrackerFromCard(page, 'Gutters');
+  await deleteFromDetail(page, 'Gutters');
   await addTag(page, 'Bedroom');
   await expectTags(page, account, ['Bedroom']);
   await expectSynced(page, account);
