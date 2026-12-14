@@ -106,7 +106,10 @@ Home Freshness %, Needs Bounce ranked by `compareNeedsBounce`, Coming Up and a c
 cards with one-tap Bounce, an Undo toast and Add note (`lib/bounce.ts`; its words are in
 `lib/pulse.ts`), and Log past date from a long-press (`useLongPress`, `lib/longPress.ts`) or,
 for a mouse or keyboard, a button on the card, which shows on hover or focus and not on a touch
-screen, also with an Undo toast. A card wears the view's section card (`VIEW_CARD`), with its
+screen, also with an Undo toast. A card wears the view's section card (`VIEW_CARD`), or its
+primary tag's root color as the catalog's and the view do (`bg-tint`, fullest in Needs Bounce,
+lighter in Coming Up and a wash in Fresh, with `tint-ink` and the meter's tint tokens in
+`styles.css` keeping contrast on every color; severity shows by its edge), with its
 name and status beside Bounce, the meter, then one quiet line of its dates, a miss and a pending
 reminder; a tap on it opens its tracker, and it stays marked while that is open in the pane. Home Freshness % is hidden when the user turns off Show Home Freshness %.
 `lib/clock.ts` gives Pulse the home's date, read on a tick, when the app comes back and at the

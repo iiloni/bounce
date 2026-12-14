@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { COLORS } from '../packages/shared/src/colors.ts';
 import {
   addDays,
   dateInZone,
@@ -403,23 +404,41 @@ const meterCases: [name: string, status: string][] = [
   ['Vacuum', 'fresh'],
 ];
 
+/** A tracker in each state the meter draws, with Fresh's opened. */
+async function seedMeterCases(page: Page) {
+  await seed(page, [
+    { name: 'Trash', every: 3, lastDone: daysAgo(12), priority: 'high', escalation: 'steep' },
+    { name: 'Bed sheets', every: 14, lastDone: daysAgo(20) },
+    { name: 'Windows', every: 30, lastDone: daysAgo(32), priority: 'low', escalation: 'gentle' },
+    // Done the day before its first tracked date, and not since: its last date is missed.
+    { name: 'Bin day', weeklyOn: daysAgo(3), lastDone: daysAgo(11) },
+    { name: 'Bins', every: 2, lastDone: daysAgo(2) },
+    { name: 'Gutters', every: 30 },
+    { name: 'Fridge', every: 30, lastDone: daysAgo(27) },
+    { name: 'Vacuum', every: 7, lastDone: daysAgo(1) },
+  ]);
+}
+
+/** The meter's parts, each on the card that shows it, and the color that draws it. */
+const meterParts: [string, string, 'backgroundColor' | 'borderTopColor' | 'color'][] = [
+  ['Vacuum', '[data-meter-lead-faint]', 'backgroundColor'],
+  ['Fridge', '[data-meter-lead-full]', 'backgroundColor'],
+  ['Trash', '[data-meter-severity]', 'backgroundColor'],
+  ['Bed sheets', '[data-meter-severity]', 'backgroundColor'],
+  ['Windows', '[data-meter-severity]', 'backgroundColor'],
+  ['Bin day', '[data-meter-severity]', 'backgroundColor'],
+  ['Bins', '[data-due-line]', 'backgroundColor'],
+  ['Vacuum', '[data-due-line]', 'backgroundColor'],
+  ['Gutters', '[data-meter-track="dashed"]', 'borderTopColor'],
+];
+
 for (const theme of ['light', 'dark'] as const) {
   test(`the due-line meter tells each state apart, at 3:1 or more, in the ${theme} theme`, async ({
     page,
   }, info) => {
     await page.emulateMedia({ colorScheme: theme });
     await signUp(page, ZONE);
-    await seed(page, [
-      { name: 'Trash', every: 3, lastDone: daysAgo(12), priority: 'high', escalation: 'steep' },
-      { name: 'Bed sheets', every: 14, lastDone: daysAgo(20) },
-      { name: 'Windows', every: 30, lastDone: daysAgo(32), priority: 'low', escalation: 'gentle' },
-      // Done the day before its first tracked date, and not since: its last date is missed.
-      { name: 'Bin day', weeklyOn: daysAgo(3), lastDone: daysAgo(11) },
-      { name: 'Bins', every: 2, lastDone: daysAgo(2) },
-      { name: 'Gutters', every: 30 },
-      { name: 'Fridge', every: 30, lastDone: daysAgo(27) },
-      { name: 'Vacuum', every: 7, lastDone: daysAgo(1) },
-    ]);
+    await seedMeterCases(page);
     await section(page, 'Fresh')
       .getByRole('button', { name: /^Fresh/ })
       .click();
@@ -457,18 +476,7 @@ for (const theme of ['light', 'dark'] as const) {
     expect(lines).toHaveLength(meterCases.length - 1);
     expect(new Set(lines).size).toBe(1);
 
-    const parts: [string, string, 'backgroundColor' | 'borderTopColor' | 'color'][] = [
-      ['Vacuum', '[data-meter-lead-faint]', 'backgroundColor'],
-      ['Fridge', '[data-meter-lead-full]', 'backgroundColor'],
-      ['Trash', '[data-meter-severity]', 'backgroundColor'],
-      ['Bed sheets', '[data-meter-severity]', 'backgroundColor'],
-      ['Windows', '[data-meter-severity]', 'backgroundColor'],
-      ['Bin day', '[data-meter-severity]', 'backgroundColor'],
-      ['Bins', '[data-due-line]', 'backgroundColor'],
-      ['Vacuum', '[data-due-line]', 'backgroundColor'],
-      ['Gutters', '[data-meter-track="dashed"]', 'borderTopColor'],
-    ];
-    for (const [name, selector, property] of parts) {
+    for (const [name, selector, property] of meterParts) {
       const ratio = await paintedContrast(part(name, selector), property);
       expect(ratio, `${name} ${selector} in ${theme}`).toBeGreaterThanOrEqual(3);
     }
@@ -482,6 +490,69 @@ for (const theme of ['light', 'dark'] as const) {
     const words = await page.getByRole('article').allInnerTexts();
     expect(words.join('\n')).not.toMatch(/%|Gentle|Steep|Urgent/);
     await page.screenshot({ path: info.outputPath(`meter-${theme}.png`), fullPage: true });
+  });
+
+  test(`cards in their tag’s color keep the meter at 3:1 and their text at 4.5:1, on every color, in the ${theme} theme`, async ({
+    page,
+  }, info) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await signUp(page, ZONE);
+    await seedMeterCases(page);
+    // Every tracker under a child of a colored root, which its card wears.
+    await page.evaluate(async () => {
+      const { createTag, setPrimaryTag } = await import(/* @vite-ignore */ '/src/lib/tags.ts');
+      const { trackersCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+      const room = createTag('Room', { parentId: createTag('Home', { color: 'teal' }) });
+      for (const tracker of trackersCollection.values()) setPrimaryTag(tracker.id, room);
+    });
+    await section(page, 'Fresh')
+      .getByRole('button', { name: /^Fresh/ })
+      .click();
+    const cards = page.getByRole('article');
+    await expect(cards).toHaveCount(meterCases.length);
+    for (const card of await cards.all()) await expect(card).toHaveAttribute('data-color', 'teal');
+    // Needs Bounce wears all of the tint, Coming Up less of it.
+    const fill = (name: string) =>
+      tracker(page, name).evaluate((card) => getComputedStyle(card).backgroundColor);
+    expect(await fill('Bed sheets')).not.toBe(await fill('Fridge'));
+    await expect(tracker(page, 'Trash')).toHaveAttribute('data-emphasis', 'severe');
+    await page.screenshot({ path: info.outputPath(`tinted-${theme}.png`), fullPage: true });
+
+    const part = (name: string, selector: string) => meterOf(page, name).locator(selector);
+    const text = (name: string, selector: string) => tracker(page, name).locator(selector);
+    const texts: [string, Locator][] = [
+      ['Trash status, in attention', text('Trash', 'h3 + p')],
+      ['Fridge status', text('Fridge', 'h3 + p')],
+      ['Vacuum status, muted', text('Vacuum', 'h3 + p')],
+      ...['Bed sheets', 'Fridge', 'Vacuum'].map(
+        (name) =>
+          [`${name} dates, muted`, text(name, '[data-meter] + div p').first()] as [string, Locator],
+      ),
+    ];
+    // Each color in turn, as the card would wear it: tag colors share a lightness and chroma per
+    // theme but for the earthy and neutral tones, so every one is measured.
+    for (const color of COLORS) {
+      await page.getByRole('article').evaluateAll((cards, color) => {
+        for (const card of cards) card.setAttribute('data-color', color);
+      }, color);
+      for (const [name, selector, property] of meterParts) {
+        const ratio = await paintedContrast(part(name, selector), property);
+        expect(ratio, `${name} ${selector} on ${color} in ${theme}`).toBeGreaterThanOrEqual(3);
+      }
+      const severity = (name: string) =>
+        paintedContrast(part(name, '[data-meter-severity]'), 'backgroundColor');
+      expect(await severity('Trash')).toBeGreaterThan(await severity('Bed sheets'));
+      expect(await severity('Bed sheets')).toBeGreaterThan(await severity('Windows'));
+      for (const [label, locator] of texts) {
+        const ratio = await paintedContrast(locator, 'color');
+        expect(ratio, `${label} on ${color} in ${theme}`).toBeGreaterThanOrEqual(4.5);
+      }
+      const button = page.getByRole('button', { name: 'Bounce Bed sheets' });
+      expect(
+        await paintedContrast(button, 'backgroundColor'),
+        `Bounce on ${color} in ${theme}`,
+      ).toBeGreaterThanOrEqual(3);
+    }
   });
 }
 

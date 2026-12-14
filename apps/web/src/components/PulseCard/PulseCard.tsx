@@ -1,4 +1,4 @@
-import type { CalendarDate, Tracker, TrackerState } from '@bounce/shared';
+import type { CalendarDate, Color, Tracker, TrackerState } from '@bounce/shared';
 import { Bell, CalendarDays, CalendarX2, Check, History, Timer } from 'lucide-react';
 import { motion } from 'motion/react';
 import { type MouseEvent, memo } from 'react';
@@ -36,19 +36,39 @@ interface Props {
   onLogPast?: (tracker: Tracker) => void;
   /** While its tracker is open in the pane beside the page. */
   open?: boolean;
+  /** Its primary tag's root color, which the card wears. Null keeps the neutral card. */
+  color?: Color | null;
 }
+
+/** Each section's spacing. Every section pads its sides alike, so the meter's due line stands at one x down the column. */
+const spacing: Record<PulseSection, string> = {
+  needsBounce: 'gap-3.5 py-[1.125rem]',
+  comingUp: 'gap-3 py-4',
+  fresh: 'gap-3 py-4',
+};
+
+const lifted = 'shadow-[0_1px_2px_color-mix(in_oklab,var(--glass-shadow)_60%,transparent)]';
 
 /**
  * The tracker view's section cards (`VIEW_CARD`), which a card on Pulse opens into: a hairline
  * edge and a soft glass shadow, fuller and lifted in Needs Bounce, lighter in Coming Up and bare
- * in Fresh. Every section pads its sides alike, so the meter's due line stands at one x down the
- * column.
+ * in Fresh.
  */
 const surfaces: Record<PulseSection, string> = {
-  needsBounce:
-    'gap-3.5 border-foreground/[0.06] bg-card py-[1.125rem] shadow-[0_1px_2px_color-mix(in_oklab,var(--glass-shadow)_60%,transparent)]',
-  comingUp: 'gap-3 border-foreground/[0.06] bg-card/70 py-4',
-  fresh: 'gap-3 border-foreground/[0.08] bg-transparent py-4',
+  needsBounce: cn('border-foreground/[0.06] bg-card', lifted),
+  comingUp: 'border-foreground/[0.06] bg-card/70',
+  fresh: 'border-foreground/[0.08] bg-transparent',
+};
+
+/**
+ * A card with a colored primary tag wears its tint, as its catalog card and its view do, by the
+ * same steps: all of it in Needs Bounce, lifted, so the view grows out of it in one color; less
+ * of it in Coming Up; and a wash in Fresh, edged in the color.
+ */
+const tinted: Record<PulseSection, string> = {
+  needsBounce: cn('border-transparent bg-tint', lifted),
+  comingUp: 'border-transparent bg-tint/70',
+  fresh: 'border-tint bg-tint/40',
 };
 
 /** A card that opens its tracker answers a pointer over it. */
@@ -58,16 +78,40 @@ const hovers: Record<PulseSection, string> = {
   fresh: 'hover:bg-card/60',
 };
 
+const tintedHovers: Record<PulseSection, string> = {
+  needsBounce: hovers.needsBounce,
+  comingUp: 'hover:bg-tint hover:shadow-[0_6px_20px_-10px_var(--glass-shadow)]',
+  fresh: 'hover:bg-tint/70',
+};
+
 const emphases: Record<Emphasis, string> = {
   calm: '',
   raised: 'border-attention/35',
   severe: 'border-attention/60 bg-[color-mix(in_oklch,var(--attention)_7%,var(--card))]',
 };
 
+/**
+ * On a tint the edge carries severity alone: the color stays the tag's, and a severe card's edge
+ * is doubled rather than its fill muddied.
+ */
+const tintedEmphases: Record<Emphasis, string> = {
+  calm: '',
+  raised: 'border-attention/50',
+  severe: 'border-attention/80 ring-1 ring-attention/50 ring-inset',
+};
+
 const buttons: Record<PulseSection, string> = {
   needsBounce: 'bg-primary text-primary-foreground shadow-sm hover:bg-primary/90',
   comingUp: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
   fresh: 'border border-border text-muted-foreground hover:bg-foreground/5 hover:text-foreground',
+};
+
+/** The neutral fills would blur into a tint, so the quieter buttons are drawn in its ink, as the catalog card's is. */
+const tintedButtons: Record<PulseSection, string> = {
+  needsBounce: buttons.needsBounce,
+  comingUp: 'bg-foreground/[0.07] text-foreground hover:bg-foreground/[0.11]',
+  fresh:
+    'border border-foreground/15 text-muted-foreground hover:bg-foreground/5 hover:text-foreground',
 };
 
 /**
@@ -88,6 +132,7 @@ export const PulseCard = memo(function PulseCard({
   onSelectTracker,
   onLogPast,
   open = false,
+  color = null,
 }: Props) {
   const longPress = useLongPress(() => {
     if (!onLogPast) return;
@@ -118,14 +163,16 @@ export const PulseCard = memo(function PulseCard({
       data-section={section}
       data-emphasis={section === 'needsBounce' ? emphasis : undefined}
       data-open={open || undefined}
+      data-color={color ?? undefined}
       {...(onLogPast && longPress)}
       onClick={openFromCard}
       className={cn(
         'group/card flex flex-col rounded-3xl border px-5 text-card-foreground transition-[background-color,border-color,box-shadow]',
         onLogPast && 'select-none [-webkit-touch-callout:none]',
-        onSelectTracker && ['cursor-pointer', hovers[section]],
-        surfaces[section],
-        section === 'needsBounce' && emphases[emphasis],
+        onSelectTracker && ['cursor-pointer', (color ? tintedHovers : hovers)[section]],
+        spacing[section],
+        color ? ['tint-ink', tinted[section]] : surfaces[section],
+        section === 'needsBounce' && (color ? tintedEmphases : emphases)[emphasis],
         open && 'ring-2 ring-brand ring-inset',
       )}
     >
@@ -171,7 +218,7 @@ export const PulseCard = memo(function PulseCard({
           transition={springs.snappy}
           className={cn(
             'flex h-12 min-w-12 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-full px-4 font-semibold text-sm outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50',
-            buttons[section],
+            (color ? tintedButtons : buttons)[section],
           )}
         >
           <Check className="size-4" strokeWidth={2.5} aria-hidden />
@@ -244,6 +291,7 @@ function sameCard(a: Props, b: Props) {
     a.resetting === b.resetting &&
     a.onSelectTracker === b.onSelectTracker &&
     a.onLogPast === b.onLogPast &&
-    a.open === b.open
+    a.open === b.open &&
+    a.color === b.color
   );
 }
