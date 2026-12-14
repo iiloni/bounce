@@ -152,16 +152,24 @@ still stands.
   notification, and tells an open page (the plugin's `action` event). The page reads what its
   account kept (`pendingActions`), writes it through `lib/completions.ts` or `lib/reminders.ts`
   (`lib/notificationActions.ts`), and acknowledges it with the next list it hands over once the
-  write is in the outbox (`bounced`, `snoozed`). Bounce is a completion under a UUIDv7 made on the
+  write is in the outbox (`bounced`, `snoozed`). A write the device could not keep is not
+  acknowledged, and the phone keeps the tap. Bounce is a completion under a UUIDv7 made on the
   phone, at the tap's instant, so it is never logged twice. Until the page has it, or a list from
   the server after it took it, the phone spends the tracker's one-offs and its rings for that due
-  date or an earlier one without ringing them. From a one-off's notification that is the one-offs
-  alone: the due reminders follow when the page or the server works them out again. Snooze rings
-  again after the user's snooze length, which the page hands over with the home's zone
-  (`timeZone`, `snoozeMinutes`), over any list that does not have it yet. Until the server has it,
-  that ring is not checked first. A ring names its due date (`dueOn`), which the snooze is for.
+  date or an earlier one without ringing them, also one already being asked about. From a
+  one-off's notification, or from a ring before its due date's window, which the completion
+  counts for nothing (`satisfies`), that is the one-offs alone: the due reminders follow when the
+  page or the server works them out again. Once the page has it, the phone keeps it for a day as
+  taken, so the same button cannot log it twice, and still holds the tracker's alarms that the
+  page's list did not vouch for, as one the hourly refresh brought that the page has no row of.
+  Snooze rings again after the user's snooze length, which the page hands over with the home's
+  zone (`timeZone`, `snoozeMinutes`), over any list that does not have it yet. Until the server
+  has it, that ring is not checked first. A ring names its due date (`dueOn`), which the snooze is
+  for. The page takes a Snooze from the rows it has, and its outbox sends it to the same route as
+  the phone, so a replay never shortens a later snooze.
 - **Sent at once.** Online, `ReminderActions` also sends the tap for up to eight seconds:
-  `POST /api/trackers/<id>/completions`, dated in the home's zone, and
+  `POST /api/trackers/<id>/completions`, dated in the home's zone as the server has it now, which
+  `GET /api/reminders/alarms` says (`timeZone`) and the phone keeps, and
   `POST /api/reminders/<id>/snooze`, which only moves a snooze later. It then takes
   `GET /api/reminders/alarms`. A server that answers for good (taken, or refused, such as a tracker
   that is gone) is not asked again. Anything else waits for the page or the hourly refresh, which

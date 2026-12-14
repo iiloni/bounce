@@ -522,6 +522,25 @@ describe.skipIf(!testPostgres)('reminders against Postgres', { timeout: 60_000 }
       expect(await fireAt(body.id)).toBe(until);
     });
 
+    it('snoozes a one-off set for the minute it was set in, which rang within the grace', async () => {
+      const trackerId = await tracker(ada);
+      const localAt = `${addDays(today(), 2)}T17:00`;
+      const body = onceReminder(trackerId, localAt, { timeZone: 'UTC' });
+      await expectTxid(create(body), 201);
+      const rang = new Date(`${localAt}:00Z`);
+      const setAt = async (after: number) =>
+        sql`UPDATE reminders SET set_at=${new Date(rang.getTime() + after).toISOString()} WHERE home_id=${ada.homeId} AND id=${body.id}`;
+      const ringAt = rang.toISOString();
+      await setAt(90_000);
+      expect(
+        await expectTxid(snooze(body.id, { until: later(1), snoozedFor: null, ringAt })),
+      ).toBeNull();
+      await setAt(30_000);
+      const until = later(1);
+      await expectTxid(snooze(body.id, { until, snoozedFor: null, ringAt }));
+      expect(await fireAt(body.id)).toBe(until);
+    });
+
     it('refuses a snooze that does not fit the kind of reminder, changing nothing', async () => {
       const { trackerId, id } = await sheets();
       const once = onceReminder(trackerId, `${addDays(today(), 2)}T17:00`);
@@ -580,11 +599,36 @@ describe.skipIf(!testPostgres)('reminders against Postgres', { timeout: 60_000 }
       const { trackerId, id, dueOn } = await sheets({ repeatDaily: true });
       const listed = (await alarms()).find((alarm) => alarm.reminderId === id);
       expect(listed).toMatchObject({ trackerId, title: 'Bed sheets' });
+      const satisfies = true;
       expect(listed!.rings.slice(0, 2)).toEqual([
-        { at: Date.parse(ringAt(addDays(today(), 10), '09:00')), body: 'Due tomorrow', dueOn },
-        { at: Date.parse(ringAt(addDays(today(), 11), '09:00')), body: 'Due today', dueOn },
+        {
+          at: Date.parse(ringAt(addDays(today(), 10), '09:00')),
+          body: 'Due tomorrow',
+          dueOn,
+          satisfies,
+        },
+        {
+          at: Date.parse(ringAt(addDays(today(), 11), '09:00')),
+          body: 'Due today',
+          dueOn,
+          satisfies,
+        },
       ]);
       expect((await alarms(bob)).some((alarm) => alarm.reminderId === id)).toBe(false);
+    });
+
+    it('say the home’s zone as it is now, which a phone dates its Bounce in', async () => {
+      const zone = async () => {
+        const response = await request('reminders/alarms', { as: ada });
+        return reminderAlarmsSchema.strict().parse(await response.json()).timeZone;
+      };
+      const before = await zone();
+      await sql`UPDATE homes SET time_zone='Pacific/Honolulu' WHERE id=${ada.homeId}`;
+      try {
+        expect(await zone()).toBe('Pacific/Honolulu');
+      } finally {
+        await sql`UPDATE homes SET time_zone=${before} WHERE id=${ada.homeId}`;
+      }
     });
 
     it('keeps a reminder with nothing left to ring, and leaves out a deleted tracker’s', async () => {

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   reminders: new Map<string, Reminder>(),
   remindersReady: true,
   unstored: new Set<string>(),
+  lost: new Set<string>(),
   logNotificationBounce: vi.fn(),
   snoozeReminder: vi.fn(),
 }));
@@ -20,6 +21,7 @@ vi.mock('./collections', () => ({
     isReady: () => mocks.remindersReady,
   },
   isWriteStored: (id: string) => !mocks.unstored.has(id),
+  isWriteLost: (id: string) => mocks.lost.has(id),
 }));
 vi.mock('./completions', () => ({ logNotificationBounce: mocks.logNotificationBounce }));
 vi.mock('./reminders', () => ({ snoozeReminder: mocks.snoozeReminder }));
@@ -75,6 +77,7 @@ beforeEach(() => {
   mocks.reminders = new Map([[REMINDER, due]]);
   mocks.remindersReady = true;
   mocks.unstored.clear();
+  mocks.lost.clear();
   mocks.snoozeReminder.mockReturnValue(write);
 });
 afterEach(() => vi.useRealTimers());
@@ -109,16 +112,23 @@ describe('a Bounce kept by the phone', () => {
 });
 
 describe('a Snooze kept by the phone', () => {
-  it('is written as the reminder’s snooze, for the due date it put off', () => {
+  it('is written as the reminder’s snooze, for the due date and ring it put off', () => {
     expect(settleSnooze(snooze)).toBe(write);
     expect(mocks.snoozeReminder).toHaveBeenCalledWith(
       REMINDER,
       new Date(snooze.until),
       '2026-12-07',
+      { ringAt: new Date(snooze.ringAt) },
     );
   });
 
-  it('waits for the rows to catch up, since a snooze is written whole', () => {
+  it('is taken from the device’s rows before they catch up, which the server checks again', () => {
+    mocks.remindersReady = false;
+    expect(settleSnooze(snooze)).toBe(write);
+  });
+
+  it('waits for a reminder the device has no row of until the rows catch up', () => {
+    mocks.reminders.clear();
     mocks.remindersReady = false;
     expect(settleSnooze(snooze)).toBeNull();
     expect(mocks.snoozeReminder).not.toHaveBeenCalled();
@@ -134,7 +144,7 @@ describe('a Snooze kept by the phone', () => {
       { ...snooze, dueOn: null },
       {
         ...once,
-        setAt: '2026-12-06T09:01:00.000Z',
+        setAt: '2026-12-06T09:02:00.000Z',
       },
     ],
     ['a due ring named no due date', { ...snooze, dueOn: null }, due],
@@ -147,7 +157,14 @@ describe('a Snooze kept by the phone', () => {
   it('of a one-off names no due date', () => {
     mocks.reminders = new Map([[REMINDER, once]]);
     expect(settleSnooze({ ...snooze, dueOn: null })).toBe(write);
-    expect(mocks.snoozeReminder).toHaveBeenCalledWith(REMINDER, new Date(snooze.until), null);
+    expect(mocks.snoozeReminder).toHaveBeenCalledWith(REMINDER, new Date(snooze.until), null, {
+      ringAt: new Date(snooze.ringAt),
+    });
+  });
+
+  it('of a one-off set for the minute it was set in is written', () => {
+    mocks.reminders = new Map([[REMINDER, { ...once, setAt: '2026-12-06T09:00:30.000Z' }]]);
+    expect(settleSnooze({ ...snooze, dueOn: null })).toBe(write);
   });
 });
 
@@ -161,6 +178,11 @@ describe('waiting for a write to be stored', () => {
     mocks.unstored.clear();
     await vi.advanceTimersByTimeAsync(100);
     expect(settled).toHaveBeenCalledOnce();
+  });
+
+  it('fails when the device could not keep it, so the phone keeps its own', async () => {
+    mocks.lost.add(write.id);
+    await expect(stored(write as never, () => true)).rejects.toThrow();
   });
 
   it('gives up when the page stops', async () => {

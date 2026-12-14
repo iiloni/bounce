@@ -98,7 +98,13 @@ export function moveOnceReminder(id: string, localAt: string, timeZone = homeZon
  * Puts a reminder off until an instant. A `due` reminder's snooze names the due date the ring
  * was for, and stands only while that due date does; a one-off's while it is not cancelled.
  */
-export function snoozeReminder(id: string, until: Date, dueOn: CalendarDate | null) {
+export function snoozeReminder(
+  id: string,
+  until: Date,
+  dueOn: CalendarDate | null,
+  /** The ring an Android notification's Snooze put off, which the server sends it by. */
+  fromNotification?: { ringAt: Date },
+) {
   const row = remindersCollection.get(id);
   if (!row) return undefined;
   if (row.kind === 'due' && dueOn === null) throw new Error('A due snooze names its due date.');
@@ -107,10 +113,15 @@ export function snoozeReminder(id: string, until: Date, dueOn: CalendarDate | nu
     snoozedFor: row.kind === 'due' ? dueOn : null,
   };
   updateReminderSchema.parse(snooze);
-  return write(() =>
-    remindersCollection.update(id, (draft) => {
-      Object.assign(draft, snooze);
-    }),
+  const metadata = fromNotification && {
+    notificationSnooze: { ringAt: fromNotification.ringAt.toISOString() },
+  };
+  return write(
+    () =>
+      remindersCollection.update(id, (draft) => {
+        Object.assign(draft, snooze);
+      }),
+    metadata,
   );
 }
 

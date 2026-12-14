@@ -47,7 +47,7 @@ public class ReminderRefreshService extends JobService {
         if (!ReminderAlarms.enabled(context)) return;
         for (String account : ReminderAlarms.withUnsent(context)) {
             if (!active.getAsBoolean()) return;
-            ReminderActions.send(context, account, post, SystemClock.elapsedRealtime() + TIMEOUT_MS);
+            ReminderActions.send(context, account, request, post, SystemClock.elapsedRealtime() + TIMEOUT_MS);
         }
         for (ReminderAlarms.Snapshot account : ReminderAlarms.refreshable(context)) {
             if (!active.getAsBoolean()) return;

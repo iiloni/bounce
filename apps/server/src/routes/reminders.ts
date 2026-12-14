@@ -3,6 +3,7 @@ import {
   fitsKind,
   idSchema,
   notificationSnoozeSchema,
+  onceRangAt,
   type ReminderAlarms,
   type ReminderRingCheck,
   type TxidResponse,
@@ -13,7 +14,7 @@ import { and, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { db, type Transaction } from '../db/client';
-import { reminders } from '../db/schema';
+import { homes, reminders } from '../db/schema';
 import {
   checkRing,
   type ReminderRow,
@@ -89,8 +90,14 @@ export const reminderRoutes = new Hono<HomeEnv>()
    * phone whose app stays closed.
    */
   .get('/alarms', async (c) => {
-    const alarms = await reminderAlarms(db, c.get('homeId'), c.get('user')!.id, new Date());
-    return c.json({ alarms } satisfies ReminderAlarms);
+    const homeId = c.get('homeId');
+    const alarms = await reminderAlarms(db, homeId, c.get('user')!.id, new Date());
+    const [home] = await db
+      .select({ timeZone: homes.timeZone })
+      .from(homes)
+      .where(eq(homes.id, homeId));
+    if (!home) return c.json({ error: 'Home not found' }, 404);
+    return c.json({ alarms, timeZone: home.timeZone } satisfies ReminderAlarms);
   })
   /**
    * Asked by the Android app as an alarm goes off, for a few seconds: whether that ring still
@@ -175,7 +182,7 @@ export const reminderRoutes = new Hono<HomeEnv>()
    * A Snooze tapped on an Android notification, which the phone sends while the app may be
    * closed, and again until it gets an answer. It only moves the snooze later: a late or repeated
    * delivery never pulls one set since earlier, brings back one spent, or snoozes a one-off set
-   * again after the ring it put off. Those answer a null txid; the web app's own write follows.
+   * again after the ring it put off. The web app's outbox sends a notification's Snooze here too. Those answer a null txid; the web app's own write follows.
    */
   .post('/:id/snooze', idParam, zValidator('json', notificationSnoozeSchema), async (c) => {
     const homeId = c.get('homeId');
@@ -193,7 +200,14 @@ export const reminderRoutes = new Hono<HomeEnv>()
         ends <= now ||
         (row.snoozedUntil !== null && row.snoozedUntil >= ends) ||
         (row.firedAt !== null && row.firedAt >= ends) ||
-        (row.setAt !== null && row.setAt > new Date(ringAt))
+        (row.kind === 'once' &&
+          row.setAt !== null &&
+          row.localAt !== null &&
+          row.timeZone !== null &&
+          !onceRangAt(
+            { setAt: row.setAt, localAt: row.localAt, timeZone: row.timeZone },
+            new Date(ringAt),
+          ))
       ) {
         return null;
       }

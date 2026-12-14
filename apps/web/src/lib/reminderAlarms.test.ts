@@ -119,7 +119,12 @@ describe('the alarms a phone sets', () => {
         trackerId: weekly.id,
         title: 'Water the plants',
         rings: [
-          { at: Date.parse('2026-12-06T09:00:00.000Z'), body: 'Due tomorrow', dueOn: '2026-12-07' },
+          {
+            at: Date.parse('2026-12-06T09:00:00.000Z'),
+            body: 'Due tomorrow',
+            dueOn: '2026-12-07',
+            satisfies: true,
+          },
         ],
       },
     ]);

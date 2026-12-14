@@ -85,9 +85,17 @@ public class ReminderActionsTest {
             list.put(new JSONObject()
                     .put("at", rings[index])
                     .put("body", "Due tomorrow")
-                    .put("dueOn", rings[index + 1] == null ? JSONObject.NULL : rings[index + 1]));
+                    .put("dueOn", rings[index + 1] == null ? JSONObject.NULL : rings[index + 1])
+                    .put("satisfies", rings[index + 1] != null));
         }
         return new JSONObject().put("reminderId", id).put("trackerId", tracker).put("title", "Bed sheets").put("rings", list);
+    }
+
+    /** The alarm with every ring before its due date's window, which a Bounce on that day misses. */
+    private static JSONObject early(JSONObject alarm) throws Exception {
+        JSONArray rings = alarm.getJSONArray("rings");
+        for (int index = 0; index < rings.length(); index++) rings.getJSONObject(index).put("satisfies", false);
+        return alarm;
     }
 
     private static JSONObject session(String account) throws Exception {
@@ -104,6 +112,14 @@ public class ReminderActionsTest {
         for (JSONObject alarm : alarms) list.put(alarm);
         ReminderAlarms.sync(context, account, account.toUpperCase(), false, session(account), list, true, Set.of(), Set.of(),
                 settings, bounced, snoozed);
+    }
+
+    /** A list from the app that vouches only for `changed`, as one made before its rows caught up. */
+    private void partial(String account, Set<String> changed, Set<String> bounced, JSONObject... alarms) throws Exception {
+        JSONArray list = new JSONArray();
+        for (JSONObject alarm : alarms) list.put(alarm);
+        ReminderAlarms.sync(context, account, account.toUpperCase(), false, session(account), list, false, changed, Set.of(),
+                berlin(15), bounced, Map.of());
     }
 
     private static ReminderAlarms.Settings berlin(int minutes) {
@@ -136,11 +152,18 @@ public class ReminderActionsTest {
     }
 
     private ReminderServer.Request listing(JSONObject... alarms) {
+        return listingIn("Pacific/Honolulu", alarms);
+    }
+
+    /** The server's alarms, with the home's zone as it has it now: none for null. */
+    private ReminderServer.Request listingIn(String zone, JSONObject... alarms) {
         return (session, path, timeout) -> {
             asked.add(path);
             JSONArray list = new JSONArray();
             for (JSONObject alarm : alarms) list.put(alarm);
-            return new JSONObject().put("alarms", list);
+            JSONObject answer = new JSONObject().put("alarms", list);
+            if (zone != null) answer.put("timeZone", zone);
+            return answer;
         };
     }
 
@@ -208,9 +231,9 @@ public class ReminderActionsTest {
         assertEquals(Long.toHexString(NOW), completion.getString("id").replace("-", "").substring(0, 12).replaceFirst("^0+", ""));
         assertEquals(TRACKER, completion.getString("trackerId"));
         assertEquals(NOW, completion.getLong("at"));
-        // The server was tried, and the rest waits for the app or the refresh.
-        assertEquals(List.of("/api/trackers/" + TRACKER + "/completions"), posted);
-        assertTrue(asked.isEmpty());
+        // The server was tried for the home's zone, and the rest waits for the app or the refresh.
+        assertEquals(List.of("/api/reminders/alarms"), asked);
+        assertTrue(posted.isEmpty());
 
         // The tracker's one-off and its rings for that due date are spent unrung, also when a
         // list from before the Bounce comes back; the car's, and the next due date's, ring.
@@ -266,7 +289,8 @@ public class ReminderActionsTest {
         assertEquals("Pacific/Honolulu", body.getString("zone"));
         assertFalse(body.getBoolean("initial"));
         assertTrue(body.isNull("note"));
-        assertEquals(List.of("/api/reminders/alarms"), asked);
+        // Its zone first, then the list with the completion.
+        assertEquals(List.of("/api/reminders/alarms", "/api/reminders/alarms"), asked);
         assertEquals(NOW + 14 * 24 * HOUR, nextTimer());
         // The app still takes it into its outbox, which the id keeps from logging it twice.
         assertEquals(1, pending(ADA).getJSONArray("completions").length());
@@ -283,9 +307,40 @@ public class ReminderActionsTest {
     public void aBounceWaitsForTheAppWithoutTheHomesZone() throws Exception {
         sync(ADA, new ReminderAlarms.Settings(null, 0), alarm(SHEETS, TRACKER, NOW - MINUTE, DUE));
         ringAndClear();
-        ReminderActions.act(context, button(ADA, SHEETS, "Bounce"), offline, answering(201));
+        ReminderActions.act(context, button(ADA, SHEETS, "Bounce"), listingIn(null), answering(201));
         assertTrue(posted.isEmpty());
         assertEquals(1, pending(ADA).getJSONArray("completions").length());
+    }
+
+    @Test
+    public void aBounceIsDatedInTheZoneTheServerHasNowWhichThePhoneKeeps() throws Exception {
+        sync(ADA, berlin(15), alarm(SHEETS, TRACKER, NOW - MINUTE, DUE));
+        ringAndClear();
+        // Moved on another device since the app last said.
+        ReminderActions.act(context, button(ADA, SHEETS, "Bounce"), listingIn("Asia/Tokyo"), answering(201));
+        JSONObject body = bodies.get(0);
+        assertEquals("Asia/Tokyo", body.getString("zone"));
+        // 17:00 in Tokyo.
+        assertEquals("2027-01-15", body.getString("completedOn"));
+        assertEquals("Asia/Tokyo", ReminderAlarms.zone(context, ADA));
+    }
+
+    @Test
+    public void aBounceBeforeTheDueDatesWindowSilencesOnlyTheOneOffs() throws Exception {
+        JSONObject sheets = early(alarm(SHEETS, TRACKER, NOW - MINUTE, DUE, NOW + HOUR, DUE));
+        JSONObject oneOff = alarm(FILTER, TRACKER, NOW + 30 * MINUTE, null);
+        sync(ADA, berlin(15), sheets, oneOff);
+        ringAndClear();
+        Intent bounce = button(ADA, SHEETS, "Bounce");
+        assertFalse(bounce.getBooleanExtra(ReminderAlarms.SATISFIES, true));
+        ReminderActions.act(context, bounce, offline, unreachable);
+        // A completion that counts for nothing still cancels the one-off.
+        now = NOW + 30 * MINUTE;
+        ReminderAlarms.update(context, offline);
+        assertNull(shown(ADA, FILTER));
+        now = NOW + HOUR;
+        ReminderAlarms.update(context, offline);
+        assertNotNull(shown(ADA, SHEETS));
     }
 
     @Test
@@ -294,7 +349,13 @@ public class ReminderActionsTest {
         sync(ADA, berlin(15), sheets);
         ringAndClear();
         ReminderAlarms.Snapshot before = ReminderAlarms.snapshot(context, ADA);
-        ReminderActions.act(context, button(ADA, SHEETS, "Bounce"), offline, answering(201));
+        // The home's zone is answered, and then the connection goes.
+        ReminderServer.Request zoneOnly = (session, path, timeout) -> {
+            if (!asked.isEmpty()) return offline.get(session, path, timeout);
+            return listing().get(session, path, timeout);
+        };
+        ReminderActions.act(context, button(ADA, SHEETS, "Bounce"), zoneOnly, answering(201));
+        assertEquals(List.of("/api/trackers/" + TRACKER + "/completions"), posted);
         assertFalse(ReminderAlarms.refreshed(context, ADA, before.revision, new JSONArray().put(sheets)));
         now = NOW + HOUR;
         ReminderAlarms.update(context, answers(true, sheets));
@@ -316,8 +377,67 @@ public class ReminderActionsTest {
         assertEquals(0, pending(ADA).getJSONArray("completions").length());
         // Nothing is left to send.
         posted.clear();
-        ReminderActions.send(context, ADA, answering(201), android.os.SystemClock.elapsedRealtime() + 1000);
+        ReminderActions.send(context, ADA, listing(), answering(201), android.os.SystemClock.elapsedRealtime() + 1000);
         assertTrue(posted.isEmpty());
+    }
+
+    @Test
+    public void theSameBounceTappedAgainOnceTheAppTookItIsNotLoggedTwice() throws Exception {
+        JSONObject sheets = alarm(SHEETS, TRACKER, NOW - MINUTE, DUE);
+        sync(ADA, berlin(15), sheets);
+        ringAndClear();
+        Intent bounce = button(ADA, SHEETS, "Bounce");
+        ReminderActions.act(context, bounce, offline, unreachable);
+        String id = pending(ADA).getJSONArray("completions").getJSONObject(0).getString("id");
+        sync(ADA, berlin(15), Set.of(id), Map.of(), alarm(SHEETS, TRACKER));
+        told.clear();
+        ReminderActions.act(context, bounce, offline, unreachable);
+        assertEquals(0, pending(ADA).getJSONArray("completions").length());
+        assertTrue(ReminderAlarms.unsent(context, ADA).isEmpty());
+        assertTrue(told.isEmpty());
+    }
+
+    @Test
+    public void anAppListThatDidNotVouchForAnAlarmKeepsItsHold() throws Exception {
+        JSONObject sheets = alarm(SHEETS, TRACKER, NOW - MINUTE, DUE);
+        // Brought by the refresh: the app has no row of it.
+        JSONObject filter = alarm(FILTER, TRACKER, NOW + HOUR, DUE, NOW + 2 * HOUR, DUE);
+        sync(ADA, berlin(15), sheets, filter);
+        ringAndClear();
+        ReminderActions.act(context, button(ADA, SHEETS, "Bounce"), offline, unreachable);
+        String id = pending(ADA).getJSONArray("completions").getJSONObject(0).getString("id");
+        partial(ADA, Set.of(SHEETS), Set.of(id), alarm(SHEETS, TRACKER));
+        assertEquals(0, pending(ADA).getJSONArray("completions").length());
+        now = NOW + HOUR;
+        ReminderAlarms.update(context, offline);
+        assertNull(shown(ADA, FILTER));
+        // Once the app has its row, its list says.
+        partial(ADA, Set.of(FILTER), Set.of(), alarm(FILTER, TRACKER, NOW + 2 * HOUR, DUE));
+        now = NOW + 2 * HOUR;
+        ReminderAlarms.update(context, offline);
+        assertNotNull(shown(ADA, FILTER));
+    }
+
+    @Test
+    public void aRingBeingAskedAboutIsNotShownOnceABounceSilencedIt() throws Exception {
+        sync(ADA, berlin(15), alarm(SHEETS, TRACKER, NOW - MINUTE, DUE), alarm(FILTER, TRACKER, NOW + HOUR, DUE));
+        ringAndClear();
+        now = NOW + HOUR;
+        List<ReminderAlarms.Due> due = ReminderAlarms.schedule(context);
+        assertEquals(1, due.size());
+        ReminderActions.act(context, button(ADA, SHEETS, "Bounce"), offline, unreachable);
+        assertFalse(ReminderAlarms.deliver(context, due.get(0)));
+        assertNull(shown(ADA, FILTER));
+    }
+
+    @Test
+    public void aLateRingKeptFromAnOlderListKeepsItsDueDateForSnooze() throws Exception {
+        sync(ADA, berlin(15), alarm(SHEETS, TRACKER, NOW - MINUTE, DUE));
+        // The server rang it elsewhere and moved on, while Doze held the phone's alarm back.
+        sync(ADA, berlin(15), alarm(SHEETS, TRACKER, NOW + 24 * HOUR, DUE));
+        ringAndClear();
+        assertEquals(DUE, button(ADA, SHEETS, "Snooze").getStringExtra(ReminderAlarms.DUE_ON));
+        assertTrue(button(ADA, SHEETS, "Bounce").getBooleanExtra(ReminderAlarms.SATISFIES, false));
     }
 
     @Test
@@ -432,10 +552,10 @@ public class ReminderActionsTest {
     public void aServerThatIsNotReadyKeepsItForLaterAndAnExpiredSessionEndsIt() throws Exception {
         sync(ADA, berlin(15), alarm(SHEETS, TRACKER, NOW - MINUTE, DUE));
         ringAndClear();
-        ReminderActions.act(context, button(ADA, SHEETS, "Bounce"), offline, answering(503));
-        ReminderActions.send(context, ADA, answering(426), android.os.SystemClock.elapsedRealtime() + 1000);
+        ReminderActions.act(context, button(ADA, SHEETS, "Bounce"), listing(), answering(503));
+        ReminderActions.send(context, ADA, listing(), answering(426), android.os.SystemClock.elapsedRealtime() + 1000);
         assertEquals(1, ReminderAlarms.unsent(context, ADA).size());
-        ReminderActions.send(context, ADA, (session, path, body, timeout) -> {
+        ReminderActions.send(context, ADA, listing(), (session, path, body, timeout) -> {
             throw new ReminderServer.Expired();
         }, android.os.SystemClock.elapsedRealtime() + 1000);
         assertNull(ReminderAlarms.session(context, ADA));

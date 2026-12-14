@@ -135,17 +135,21 @@ account that set the reminder, and neither opens the app.
   from being logged twice, whether the phone, the app or both send it. Until the phone hears the
   end of it (the app has it, or a list from the server after the server took it), it silences
   the tracker's one-offs, which a completion cancels, and its rings for the due date the
-  notification rang for or an earlier one (none, from a one-off's notification).
+  notification rang for or an earlier one. None, from a one-off's notification or from a ring
+  before its due date's window, for which the completion counts for nothing: each ring says
+  whether a Bounce on its day would count (`satisfies`).
 - Snooze rings again after the user's snooze length, which the app hands the phone with the
   alarms (30 minutes until it has). It names the due date of the ring it put off, which each ring
   of an alarm carries, as `snoozedFor`; a one-off's names none. Until the server has it, its ring
   is not checked first.
 - Online, the phone also sends each tap for a few seconds, so other devices hear of it before the
-  app is opened: the completion, dated in the home's zone, which the app hands the phone, and
-  the snooze to `POST /api/reminders/:id/snooze`. That route only moves a snooze later: a late or
-  repeated delivery never pulls a newer snooze earlier, brings back one spent, or snoozes a
-  one-off set again since the ring. Without the zone, or offline, the app sends it, or the hourly
-  refresh does. Nothing is sent twice once the server has answered for good.
+  app is opened: the completion, dated in the home's zone as the server's alarm list says it now,
+  and the snooze to `POST /api/reminders/:id/snooze`. That route only moves a snooze later: a late
+  or repeated delivery never pulls a newer snooze earlier, brings back one spent, or snoozes a
+  one-off set again since the ring (one set for the minute it was set in rang within the grace,
+  after it was set). The app's outbox sends a notification's Snooze to the same route. Without the
+  zone, or offline, the app sends it, or the hourly refresh does. Nothing is sent twice once the
+  server has answered for good.
 
 ## Consequences
 

@@ -44,12 +44,15 @@ final class ReminderActions {
         String body = intent.getStringExtra(ReminderAlarms.BODY);
         long ring = intent.getLongExtra(ReminderAlarms.RING, -1);
         long incarnation = intent.getLongExtra(ReminderAlarms.INCARNATION, 0);
+        boolean satisfies = intent.getBooleanExtra(ReminderAlarms.SATISFIES, false);
         if (account == null || !id(reminderId) || !id(trackerId) || ring < 0) return;
         if (dueOn != null && !DATE.matcher(dueOn).matches()) dueOn = null;
         boolean taken;
         if (ReminderAlarms.ACTION_BOUNCE.equals(intent.getAction())) {
             long at = ReminderAlarms.now.getAsLong();
-            taken = ReminderAlarms.bounce(context, account, incarnation, reminderId, trackerId, ring, dueOn, uuidv7(at), at);
+            // Before the due date's window it counts for none, and silences only the one-offs.
+            String counts = satisfies ? dueOn : null;
+            taken = ReminderAlarms.bounce(context, account, incarnation, reminderId, trackerId, ring, counts, uuidv7(at), at);
         } else if (ReminderAlarms.ACTION_SNOOZE.equals(intent.getAction())) {
             taken = ReminderAlarms.snooze(context, account, incarnation, reminderId, trackerId, ring, dueOn, body == null ? "" : body);
         } else {
@@ -59,26 +62,41 @@ final class ReminderActions {
         // An open page takes it into its outbox at once.
         ReminderAlarms.tellPage(account);
         long deadline = SystemClock.elapsedRealtime() + budgetMs;
-        if (send(context, account, post, deadline) > 0) landAlarms(context, account, get, deadline);
+        if (send(context, account, get, post, deadline) > 0) landAlarms(context, account, get, deadline);
     }
 
     /**
      * Sends the account's Bounces and Snooze the server has not answered, until one finds no
      * server or time runs out. Returns how many it answered.
      */
-    static int send(Context context, String account, ReminderServer.Post post, long deadline) {
+    static int send(Context context, String account, ReminderServer.Request get, ReminderServer.Post post, long deadline) {
         JSONObject session = ReminderAlarms.session(context, account);
         if (session == null) return 0;
-        String zone = zone(ReminderAlarms.zone(context, account));
+        String zone = null;
+        boolean asked = false;
         int answered = 0;
         for (ReminderAlarms.Outgoing outgoing : ReminderAlarms.unsent(context, account)) {
             long left = deadline - SystemClock.elapsedRealtime();
             if (left < LEAST_MS) break;
+            if (outgoing.bounce && !asked) {
+                // Its date is the home's, in its zone as it is now: one changed on another device
+                // since the app last said would date it wrongly for good.
+                asked = true;
+                try {
+                    zone = homeZone(context, account, session, get, left);
+                } catch (ReminderServer.Expired expired) {
+                    ReminderAlarms.expired(context, account, session.optString("token"));
+                    break;
+                } catch (Exception unanswered) {
+                    Log.i(TAG, "Not sent: " + unanswered.getClass().getSimpleName());
+                    break;
+                }
+            }
             String path;
             JSONObject body;
             try {
                 if (outgoing.bounce) {
-                    // Its date is the home's: without the zone, the app sends it instead.
+                    // Without it, the app sends it instead.
                     if (zone == null) continue;
                     path = "/api/trackers/" + outgoing.item.getString(ReminderAlarms.TRACKER) + "/completions";
                     body = completion(outgoing.item, zone);
@@ -108,6 +126,18 @@ final class ReminderActions {
             }
         }
         return answered;
+    }
+
+    /**
+     * The home's zone as the server has it now, which the phone keeps; the one kept when the server
+     * does not say. Throws when it cannot be asked, as sending would fail too.
+     */
+    private static String homeZone(Context context, String account, JSONObject session, ReminderServer.Request get, long left)
+            throws Exception {
+        JSONObject answer = ReminderCheck.within(get, session, "/api/reminders/alarms", left);
+        String said = zone(answer.optString("timeZone", null));
+        if (said != null) ReminderAlarms.zoneIs(context, account, said);
+        return said != null ? said : zone(ReminderAlarms.zone(context, account));
     }
 
     /** The account's alarms as the server has them now, with what was just sent. */
