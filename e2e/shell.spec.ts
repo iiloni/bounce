@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { addTracker, settled, signUp, tracker } from './helpers';
+import { addTracker, openTrackerDetail, settled, signUp, tracker } from './helpers';
 
 const heading = (page: Page, name: string) => page.getByRole('heading', { level: 1, name });
 const pages = (page: Page) => page.getByRole('navigation', { name: 'Main' });
@@ -99,6 +99,111 @@ test('a swipe moves to the page beside, and the dock follows', async ({ page, is
   // Nothing lies before Pulse.
   await swipe(page, 220);
   await expect(page).toHaveURL(/\/$/);
+});
+
+/** Where each of the pager's pages and their headers are drawn, frame by frame. */
+type PagerFrame = {
+  pages: { page: string; left: number }[];
+  layers: { left: number; right: number }[];
+  column: { left: number; right: number };
+};
+
+/**
+ * Taps a page's tab in the dock and reads, frame by frame until a few after the slide has
+ * ended, where the pager draws its pages and the layers their headers slide in.
+ */
+async function tabFrames(page: Page, tab: string) {
+  await page.evaluate(() => {
+    const frames: PagerFrame[] = [];
+    const store = window as unknown as { pagerFrames: PagerFrame[]; pagerDone: boolean };
+    store.pagerFrames = frames;
+    store.pagerDone = false;
+    const start = performance.now();
+    let slid = false;
+    let after = 0;
+    const read = (time: number) => {
+      const pager = document.querySelector('[data-page-pager]')?.getBoundingClientRect();
+      frames.push({
+        pages: [...document.querySelectorAll<HTMLElement>('[data-pager-page]')].map((page) => ({
+          page: page.dataset.pagerPage ?? '',
+          left: page.querySelector('[data-page-content]')?.getBoundingClientRect().left ?? 0,
+        })),
+        layers: [...document.querySelectorAll('[data-page-column-layer]')].map((layer) => {
+          const { left, right } = layer.getBoundingClientRect();
+          return { left, right };
+        }),
+        column: { left: pager?.left ?? 0, right: pager?.right ?? 0 },
+      });
+      const count = frames.at(-1)?.pages.length ?? 0;
+      slid ||= count > 1;
+      if (slid && count === 1) after++;
+      if (after < 10 && time - start < 5000) requestAnimationFrame(read);
+      else store.pagerDone = true;
+    };
+    requestAnimationFrame(read);
+  });
+  await pages(page).getByRole('link', { name: tab }).click();
+  await page.waitForFunction(() => (window as unknown as { pagerDone: boolean }).pagerDone);
+  return page.evaluate(() => (window as unknown as { pagerFrames: PagerFrame[] }).pagerFrames);
+}
+
+/**
+ * The tapped page slides in from `side` across the page column on its spring, beside the
+ * page it leaves, with nothing drawn outside the column, and then stands alone.
+ */
+function expectSlide(frames: PagerFrame[], to: string, side: 'left' | 'right') {
+  const column = frames[0]?.column ?? { left: 0, right: 0 };
+  const width = column.right - column.left;
+  const arriving = frames.map((frame) => frame.pages.find(({ page }) => page === to)?.left);
+  const sliding = frames.filter(
+    (frame, index) =>
+      frame.pages.length > 1 &&
+      Math.abs((arriving[index] ?? column.left) - column.left) > 8 &&
+      Math.abs((arriving[index] ?? column.left) - column.left) < width - 8,
+  );
+  expect(sliding.length, JSON.stringify(arriving)).toBeGreaterThan(5);
+  const seen = arriving.filter((left) => left !== undefined);
+  for (const [index, left] of seen.entries()) {
+    const last = seen[index - 1];
+    if (last === undefined) continue;
+    // One way, without a jump back: the spring has no bounce.
+    if (side === 'right') expect(left).toBeLessThanOrEqual(last + 1);
+    else expect(left).toBeGreaterThanOrEqual(last - 1);
+  }
+  for (const frame of frames)
+    for (const layer of frame.layers) {
+      expect(layer.left).toBeGreaterThanOrEqual(column.left - 1);
+      expect(layer.right).toBeLessThanOrEqual(column.right + 1);
+    }
+  const last = frames.at(-1);
+  expect(last?.pages.map(({ page }) => page)).toEqual([to]);
+  expect(Math.abs((last?.pages[0]?.left ?? 0) - column.left)).toBeLessThan(40);
+}
+
+test('a desktop slides between the pages its dock picks, beside an open tracker too', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'A phone slides the same way, and swipes too.');
+  await signUp(page);
+  await addTracker(page, 'Water the ferns', 7);
+  await expect(heading(page, 'Pulse')).toBeVisible();
+  expectSlide(await tabFrames(page, 'Trackers'), '/trackers', 'right');
+  await expect(heading(page, 'Trackers')).toBeVisible();
+  expectSlide(await tabFrames(page, 'Pulse'), '/', 'left');
+
+  await openTrackerDetail(page, 'Water the ferns');
+  const pane = page.locator('[data-detail-pane]');
+  await expect(pane).toBeVisible();
+  await settled(pane);
+  // Past Trackers on the way, which slides by without stopping.
+  const frames = await tabFrames(page, 'Insights');
+  expectSlide(frames, '/insights', 'right');
+  // The page column ends where the pane begins, which nothing sliding crosses.
+  const paneLeft = (await pane.boundingBox())?.x ?? 0;
+  expect(frames[0]?.column.right ?? Infinity).toBeLessThanOrEqual(paneLeft + 1);
+  await expect(pane).toBeVisible();
+  await expect(page).toHaveURL(/\/insights\?tracker=/);
 });
 
 test('Settings has a way back to the page it was opened from', async ({ page, isMobile }) => {

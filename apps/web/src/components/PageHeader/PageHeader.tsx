@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import { AccountSwitcher } from '@/components/AccountSwitcher/AccountSwitcher';
 import { BrandLockup } from '@/components/BrandLockup/BrandLockup';
 import { Hint } from '@/components/Hint/Hint';
+import { PageColumnLayer } from '@/components/PageColumnLayer/PageColumnLayer';
 import { SyncIndicator } from '@/components/SyncIndicator/SyncIndicator';
 import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
 import { springs } from '@/lib/motion';
@@ -126,94 +127,96 @@ export function PageHeader({
   }
 
   const header = (
-    <motion.header
-      data-page-header=""
-      // A page's search and filter panel moves its header aside with it, frame by frame, as it
-      // comes and goes (`lib/filterPanel.ts`).
-      className="fixed top-0 right-[var(--detail-pane,0px)] left-[calc(var(--dock-inline-space)+var(--filter-panel-shift,0px))] z-30 pt-[var(--safe-top)]"
-      style={{ x: pageSurface?.x }}
-    >
-      <motion.div
-        aria-hidden
-        className="page-top-blur pointer-events-none absolute inset-x-0 top-0 h-[calc(var(--safe-top)+8rem)]"
-        initial={false}
-        animate={{ opacity: collapsed ? 1 : 0 }}
-        transition={{ duration: 0.2 }}
-      />
-      <div className="relative mx-auto h-[var(--header-height)] max-w-7xl pr-[var(--safe-right)] pl-[var(--safe-left)]">
-        {/* Fixed, not in the page: scrolling would carry it under the system status bar. */}
+    <PageColumnLayer>
+      <motion.header
+        data-page-header=""
+        // A page's search and filter panel moves its header aside with it, frame by frame, as it
+        // comes and goes (`lib/filterPanel.ts`).
+        className="pointer-events-auto absolute top-0 right-0 left-[var(--filter-panel-shift,0px)] pt-[var(--safe-top)]"
+        style={{ x: pageSurface?.x }}
+      >
         <motion.div
-          className="pointer-events-none absolute top-1 left-3 flex h-[50px] origin-left items-center"
+          aria-hidden
+          className="page-top-blur pointer-events-none absolute inset-x-0 top-0 h-[calc(var(--safe-top)+8rem)]"
           initial={false}
-          animate={{
-            opacity: collapsed || selection ? 0 : 1,
-            scale: collapsed || selection ? 0.85 : 1,
-          }}
-          transition={collapsed || selection ? { duration: 0.16 } : slide}
-          aria-hidden={collapsed || Boolean(selection)}
-        >
-          <BrandLockup orientation="horizontal" iconSize={28} />
-        </motion.div>
-        <motion.div
-          className="pointer-events-none absolute inset-x-0 top-1 h-[50px]"
-          style={{ y: titleY }}
-          // The selection's count takes the corner the title's pill would.
-          initial={false}
-          animate={{ opacity: selection && collapsed ? 0 : 1 }}
-          transition={{ duration: 0.16 }}
-        >
+          animate={{ opacity: collapsed ? 1 : 0 }}
+          transition={{ duration: 0.2 }}
+        />
+        <div className="relative mx-auto h-[var(--header-height)] max-w-7xl pr-[var(--safe-right)] pl-[var(--safe-left)]">
+          {/* Fixed, not in the page: scrolling would carry it under the system status bar. */}
           <motion.div
-            className="absolute flex h-full max-w-[calc(100%-1.5rem)] items-center rounded-[var(--dock-radius)]"
+            className="pointer-events-none absolute top-1 left-3 flex h-[50px] origin-left items-center"
             initial={false}
-            // `x` stays in percent and the corner's inset is a margin: Motion cannot interpolate
-            // between pixels and percent, and the title shot past the centre on its way back.
             animate={{
-              left: collapsed ? '0%' : '50%',
-              x: collapsed ? '0%' : '-50%',
-              marginLeft: collapsed ? 12 : 0,
-              fontSize: collapsed ? PILL_FONT_SIZE : TITLE_FONT_SIZE,
-              paddingInline: collapsed ? PILL_PADDING : 0,
+              opacity: collapsed || selection ? 0 : 1,
+              scale: collapsed || selection ? 0.85 : 1,
             }}
-            transition={titleSlide}
+            transition={collapsed || selection ? { duration: 0.16 } : slide}
+            aria-hidden={collapsed || Boolean(selection)}
           >
-            <motion.span
-              aria-hidden
-              className="glass absolute inset-0 rounded-[var(--dock-radius)]"
-              initial={false}
-              animate={{ opacity: collapsed ? 1 : 0 }}
-              transition={slide}
-            />
-            <h1 className="relative min-w-0 overflow-hidden whitespace-nowrap font-display font-extrabold leading-none tracking-[-0.03em]">
-              {title}
-            </h1>
-            <button
-              type="button"
-              aria-label="Scroll to top"
-              disabled={!collapsed || Boolean(selection)}
-              className="pointer-events-auto absolute inset-0 rounded-[var(--dock-radius)] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none"
-              onClick={scrollToTop}
-            />
+            <BrandLockup orientation="horizontal" iconSize={28} />
           </motion.div>
-        </motion.div>
-        <AnimatePresence initial={false}>
-          {selection && (
+          <motion.div
+            className="pointer-events-none absolute inset-x-0 top-1 h-[50px]"
+            style={{ y: titleY }}
+            // The selection's count takes the corner the title's pill would.
+            initial={false}
+            animate={{ opacity: selection && collapsed ? 0 : 1 }}
+            transition={{ duration: 0.16 }}
+          >
             <motion.div
-              key="selection"
-              className="absolute top-1 left-3 flex h-[50px] items-center rounded-[var(--dock-radius)] p-1"
-              initial={{ opacity: 0, scale: 0.92 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.16 } }}
-              transition={springs.smooth}
-              style={{ originX: 0 }}
+              className="absolute flex h-full max-w-[calc(100%-1.5rem)] items-center rounded-[var(--dock-radius)]"
+              initial={false}
+              // `x` stays in percent and the corner's inset is a margin: Motion cannot interpolate
+              // between pixels and percent, and the title shot past the centre on its way back.
+              animate={{
+                left: collapsed ? '0%' : '50%',
+                x: collapsed ? '0%' : '-50%',
+                marginLeft: collapsed ? 12 : 0,
+                fontSize: collapsed ? PILL_FONT_SIZE : TITLE_FONT_SIZE,
+                paddingInline: collapsed ? PILL_PADDING : 0,
+              }}
+              transition={titleSlide}
             >
-              <span aria-hidden className="glass absolute inset-0 rounded-[var(--dock-radius)]" />
-              <SelectionCount selection={selection} />
+              <motion.span
+                aria-hidden
+                className="glass absolute inset-0 rounded-[var(--dock-radius)]"
+                initial={false}
+                animate={{ opacity: collapsed ? 1 : 0 }}
+                transition={slide}
+              />
+              <h1 className="relative min-w-0 overflow-hidden whitespace-nowrap font-display font-extrabold leading-none tracking-[-0.03em]">
+                {title}
+              </h1>
+              <button
+                type="button"
+                aria-label="Scroll to top"
+                disabled={!collapsed || Boolean(selection)}
+                className="pointer-events-auto absolute inset-0 rounded-[var(--dock-radius)] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none"
+                onClick={scrollToTop}
+              />
             </motion.div>
-          )}
-        </AnimatePresence>
-        <HeaderToolbar glass={collapsed || Boolean(selection)} actions={selection?.actions} />
-      </div>
-    </motion.header>
+          </motion.div>
+          <AnimatePresence initial={false}>
+            {selection && (
+              <motion.div
+                key="selection"
+                className="absolute top-1 left-3 flex h-[50px] items-center rounded-[var(--dock-radius)] p-1"
+                initial={{ opacity: 0, scale: 0.92 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.16 } }}
+                transition={springs.smooth}
+                style={{ originX: 0 }}
+              >
+                <span aria-hidden className="glass absolute inset-0 rounded-[var(--dock-radius)]" />
+                <SelectionCount selection={selection} />
+              </motion.div>
+            )}
+          </AnimatePresence>
+          <HeaderToolbar glass={collapsed || Boolean(selection)} actions={selection?.actions} />
+        </div>
+      </motion.header>
+    </PageColumnLayer>
   );
   return (
     <>

@@ -68,9 +68,21 @@ function pagesBetween(from: number, to: number, active: TabPath) {
 /**
  * Catch's pager for Pulse, Trackers and Insights. Live pages track the finger. A released swipe changes the URL at once and the spring
  * finishes on the new route, so the next touch already belongs to the page it is heading to.
- * Other routes between these pages, such as the dock's tabs, slide on the same spring.
+ * Other routes between these pages, such as the dock's tabs, slide on the same spring, on a
+ * phone and a desktop alike and beside an open tracker's pane.
+ *
+ * `swipe` lets a touch drag the pages, which only a phone's uncovered page does. `covered` says a
+ * view hides the page, which then jumps to wherever it is meant to be rather than sliding unseen.
  */
-export function MainPagePager({ enabled, children }: { enabled: boolean; children: ReactNode }) {
+export function MainPagePager({
+  swipe,
+  covered = false,
+  children,
+}: {
+  swipe: boolean;
+  covered?: boolean;
+  children: ReactNode;
+}) {
   const router = useRouter();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const active = mainPage(pathname);
@@ -90,6 +102,8 @@ export function MainPagePager({ enabled, children }: { enabled: boolean; childre
   const neighbours = useRef<readonly TabPath[]>([]);
   const animation = useRef<ReturnType<typeof animate> | null>(null);
   const dragOrigin = useRef(index);
+  // Whether a finger holds the pages, which nothing but its release lets go of.
+  const dragging = useRef(false);
   const generation = useRef(0);
   // The route a released swipe asked for, until the router renders it.
   const committed = useRef<TabPath | null>(null);
@@ -125,7 +139,6 @@ export function MainPagePager({ enabled, children }: { enabled: boolean; childre
       viewport.set(pageWidth());
       clearIncoming();
     };
-    viewport.set(pageWidth());
     window.addEventListener('scroll', update, { passive: true });
     window.addEventListener('resize', resize);
     return () => {
@@ -133,6 +146,23 @@ export function MainPagePager({ enabled, children }: { enabled: boolean; childre
       window.removeEventListener('resize', resize);
     };
   }, [index, position, viewport, scrollY, clearIncoming, releaseDock, pageWidth]);
+
+  // The column narrows without the window resizing as a tracker's pane opens or closes beside it.
+  // A slide under way carries on at the new width; the page's height changing is no concern.
+  const paged = active !== null;
+  useLayoutEffect(() => {
+    viewport.set(pageWidth());
+    const element = surface.current;
+    if (!paged || !element || typeof ResizeObserver === 'undefined') return;
+    let width = element.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (element.clientWidth === width) return;
+      width = element.clientWidth;
+      viewport.set(pageWidth());
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [paged, viewport, pageWidth]);
 
   useEffect(() => {
     const stopSaving = router.subscribe('onBeforeLoad', ({ fromLocation, pathChanged }) => {
@@ -211,15 +241,25 @@ export function MainPagePager({ enabled, children }: { enabled: boolean; childre
     releaseDock,
   ]);
 
-  useLayoutEffect(() => {
-    if (enabled) return;
+  const snap = useCallback(() => {
     generation.current++;
+    dragging.current = false;
     moving.current = false;
     animation.current?.stop();
     position.set(index);
     releaseDock();
     clearIncoming();
-  }, [enabled, index, position, clearIncoming, releaseDock]);
+  }, [index, position, clearIncoming, releaseDock]);
+
+  // After the tab's slide above, which this stops: a page out of sight has nothing to show.
+  useLayoutEffect(() => {
+    if (covered) snap();
+  }, [covered, snap]);
+
+  // Swiping turned off under a finger never hears it lift, so the pages go home without it.
+  useLayoutEffect(() => {
+    if (!swipe && dragging.current) snap();
+  }, [swipe, snap]);
 
   useEffect(
     () => () => {
@@ -243,6 +283,7 @@ export function MainPagePager({ enabled, children }: { enabled: boolean; childre
   }
 
   function settle(cancelled: boolean, velocity: number, delta: number) {
+    dragging.current = false;
     if (!active) return;
     const width = viewport.get();
     // Judge this touch by its own travel: one that catches a settling page moves on from
@@ -280,9 +321,10 @@ export function MainPagePager({ enabled, children }: { enabled: boolean; childre
     }
   }
 
-  usePageSwipe(surface, enabled ? active : null, {
+  usePageSwipe(surface, swipe ? active : null, {
     onStart: () => {
       generation.current++;
+      dragging.current = true;
       moving.current = true;
       animation.current?.stop();
       dragOrigin.current = position.get();
@@ -294,7 +336,12 @@ export function MainPagePager({ enabled, children }: { enabled: boolean; childre
 
   if (!active) return children;
   return (
-    <div ref={surface} data-page-pager className="relative min-h-[calc(100dvh-var(--dock-space))]">
+    // Clipped to the column, so a page sliding out never shows beside a tracker's pane.
+    <div
+      ref={surface}
+      data-page-pager
+      className="relative min-h-[calc(100dvh-var(--dock-space))] overflow-x-clip"
+    >
       {TAB_PATHS.filter(
         (page) => page === active || page === shown.current || incoming.includes(page),
       ).map((page) => (

@@ -61,7 +61,8 @@ app.
 
 The app shell is Catch's (ADR 0008): a floating dock and a swipe pager (`MainPagePager`) between
 Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of
-a desktop (`SideDock`). The dock has New tracker, which opens the tracker form (`TrackerForm`) on a
+a desktop (`SideDock`). Its tabs slide the pages at every width, beside a tracker's pane too, with
+the headers cut off at the page column's edges (`PageColumnLayer`); only a phone swipes. The dock has New tracker, which opens the tracker form (`TrackerForm`) on a
 page of its own, `/trackers/new`, one step at a time: a name, a schedule of either type (the common
 intervals as pills, Other for any) and Last Done, beside a live preview of the tracker's card
 (`TrackerPreview`), which wears its primary tag's color as the form's chosen options do. Under Last
