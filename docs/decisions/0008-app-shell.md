@@ -37,7 +37,9 @@ its icon, and the New tracker or Back button below. A desktop has width to spare
 keep, so the dock takes the width and stays put while the page scrolls; the page column starts
 beside it (`--dock-inline-space`). The header is the phone's at every width, so the sync
 indicator, Settings and the account are in one place everywhere. Moving between the three pages
-slides them on the pager's spring, as on a phone, without swiping. Catch keeps its dock at the
+slides them on the pager's spring, as on a phone, without swiping, beside an open tracker's pane
+too; the pages and their fixed headers are cut off at the column's edges (`PageColumnLayer`), so
+nothing slides beside the dock or under the pane. Catch keeps its dock at the
 bottom on desktops; this one is a candidate to port back if it serves well.
 
 **A tracker opens in one view, beside the page or over it.** Where the screen is at least 672 ×
@@ -102,7 +104,9 @@ confirmation would stand in the way of the common case, leaving on purpose. The 
 make one as well, an empty view that asks for a name first; that is left for later.
 
 **Motion.** Other navigations use view transitions with `forward` and `back` types
-(`lib/pageTransition.ts`), clipped beside the desktop's dock; both docks stay live through them. A
+(`lib/pageTransition.ts`), a short slide while the pages cross-fade on one timing, clipped beside
+the desktop's dock; both docks stay live through them. The pager shows the route the router has
+resolved, not the one it is loading, so the transition's picture of the page it leaves is that page. A
 page flung into its top or bottom bounces (`lib/scrollBounce.ts`). Springs come from
 `lib/motion.ts`. Reduced motion turns page transitions into a 150 ms cross-fade, and makes the pager
 and the dock jump.

@@ -26,6 +26,7 @@ import {
   TabbedFilters,
 } from '@/components/CatalogFilters/CatalogFilters';
 import { Hint } from '@/components/Hint/Hint';
+import { PageColumnLayer } from '@/components/PageColumnLayer/PageColumnLayer';
 import { useBackHandler } from '@/lib/backButton';
 import { filterCount } from '@/lib/catalog';
 import { dockScrollProgress } from '@/lib/dockScroll';
@@ -48,11 +49,15 @@ export interface CatalogSearchProps extends CatalogFiltersProps {
   matching: number | null;
 }
 
-/** Portals fixed UI beside the page's header, so it moves with the page as the pager turns. */
-function OnPageSurface({ children }: { children: ReactNode }) {
+/**
+ * Portals fixed UI beside the page's header, so it moves with the page as the pager turns, in a
+ * layer that cuts it off where it leaves the page column (`PageColumnLayer`).
+ */
+function OnPageSurface({ className, children }: { className?: string; children: ReactNode }) {
   const surface = usePageSurface();
-  if (!surface) return children;
-  return surface.headerHost && createPortal(children, surface.headerHost);
+  const layer = <PageColumnLayer className={className}>{children}</PageColumnLayer>;
+  if (!surface) return layer;
+  return surface.headerHost && createPortal(layer, surface.headerHost);
 }
 
 /**
@@ -87,7 +92,7 @@ export function CatalogSearchBar(props: CatalogSearchProps) {
       <motion.div
         data-catalog-search=""
         style={{ x: surface?.x, y }}
-        className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--dock-bottom)+var(--dock-height)+0.5rem)] z-30 flex justify-center pr-[calc(var(--detail-pane,0px)+max(0.75rem,var(--safe-right)))] pl-[max(0.75rem,var(--safe-left))]"
+        className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--dock-bottom)+var(--dock-height)+0.5rem)] flex justify-center pr-[max(0.75rem,var(--safe-right))] pl-[max(0.75rem,var(--safe-left))]"
       >
         <search
           ref={root}
@@ -191,11 +196,13 @@ export function CatalogFilterPanel({
 
   if (!open && !shown) return null;
   return (
-    <OnPageSurface>
+    // It stands 0.75rem from the dock, a little before the column starts, so it is cut off at the
+    // dock instead.
+    <OnPageSurface className="left-[calc(var(--side-dock-left)+var(--side-dock-width))]">
       <motion.div
         data-catalog-filter-panel=""
         style={{ x: surface?.x, width: FILTER_PANEL_WIDTH }}
-        className="pointer-events-none fixed top-[calc(var(--safe-top)+0.75rem)] bottom-[calc(var(--safe-bottom)+0.75rem)] left-[calc(var(--side-dock-left)+var(--side-dock-width)+0.75rem)] z-30 flex"
+        className="pointer-events-none absolute top-[calc(var(--safe-top)+0.75rem)] bottom-[calc(var(--safe-bottom)+0.75rem)] left-3 flex"
       >
         <motion.search
           ref={panel}

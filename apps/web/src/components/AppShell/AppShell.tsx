@@ -70,7 +70,7 @@ export function AppShell() {
             tabIndex={-1}
             className="flex flex-1 flex-col pb-[var(--dock-space)] outline-none md:pb-8"
           >
-            <MainPagePager enabled={!desktop && !trackerOpen}>
+            <MainPagePager swipe={!desktop && !trackerOpen} covered={covered}>
               <Outlet />
             </MainPagePager>
           </main>
