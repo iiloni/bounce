@@ -181,17 +181,21 @@ export const CatalogCard = memo(function CatalogCard({
           resetting={resetting}
         />
       )}
-      {/* Its tags and effort wrap at the left; Bounce keeps the right, whatever they leave. */}
-      <div className="mt-auto flex min-w-0 items-center gap-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-          <TrackerTags
-            tags={tags}
-            primaryTagId={tracker.primaryTagId}
-            secondaryTagIds={tagIds}
-            card
-            interactive={!selecting}
-            className="contents"
-          />
+      {/*
+        Two flex items that wrap as wholes: its tags, then its effort with Bounce. When the tags
+        would not fit beside the rest, they take a full-width row of their own above it, and only
+        wrap within that row when it is too narrow for them too.
+      */}
+      <div className="mt-auto flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2">
+        <TrackerTags
+          tags={tags}
+          primaryTagId={tracker.primaryTagId}
+          secondaryTagIds={tagIds}
+          card
+          interactive={!selecting}
+          className="max-w-full"
+        />
+        <div className="flex min-w-0 grow items-center gap-2">
           {chips.length > 0 && (
             <ul aria-label="Effort" className="flex min-w-0 flex-wrap gap-1.5">
               {chips.map(({ key, icon: Icon, text, name }) => (
@@ -206,23 +210,23 @@ export const CatalogCard = memo(function CatalogCard({
               ))}
             </ul>
           )}
+          <motion.button
+            type="button"
+            aria-label={`Bounce ${tracker.name}`}
+            onClick={() => onBounce(tracker)}
+            whileTap={{ scale: 0.92 }}
+            transition={springs.snappy}
+            {...{ [OWN_PRESS]: '' }}
+            className={cn(
+              'ml-auto flex h-11 min-w-11 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-lg bg-foreground/[0.07] px-3.5 font-semibold text-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.11] focus-visible:ring-[3px] focus-visible:ring-ring/50',
+              // Out of reach while selecting, so a tap meant to select never bounces it.
+              selecting && 'invisible',
+            )}
+          >
+            <Check className="size-4" strokeWidth={2.5} aria-hidden />
+            <span aria-hidden>Bounce</span>
+          </motion.button>
         </div>
-        <motion.button
-          type="button"
-          aria-label={`Bounce ${tracker.name}`}
-          onClick={() => onBounce(tracker)}
-          whileTap={{ scale: 0.92 }}
-          transition={springs.snappy}
-          {...{ [OWN_PRESS]: '' }}
-          className={cn(
-            'flex h-11 min-w-11 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-lg bg-foreground/[0.07] px-3.5 font-semibold text-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.11] focus-visible:ring-[3px] focus-visible:ring-ring/50',
-            // Out of reach while selecting, so a tap meant to select never bounces it.
-            selecting && 'invisible',
-          )}
-        >
-          <Check className="size-4" strokeWidth={2.5} aria-hidden />
-          <span aria-hidden>Bounce</span>
-        </motion.button>
       </div>
       {/* Catch's and Throw's mark of a selected card: a border in the text's color, and a check. */}
       <motion.span

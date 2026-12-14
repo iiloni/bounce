@@ -49,7 +49,7 @@ it('shows the status, meter, schedule, tags and effort of a tracker', () => {
   expect(within(effort).getByText('Low energy')).toHaveClass('sr-only');
 });
 
-it('keeps its status and schedule on one line, and its tags and effort in Bounce’s row', () => {
+it('keeps its status and schedule on one line, and its tags before its effort and Bounce', () => {
   const { card } = show();
   const status = within(card).getByText('3d overdue');
   const line = status.closest('p');
@@ -58,10 +58,16 @@ it('keeps its status and schedule on one line, and its tags and effort in Bounce
   // Bold status first, then the quieter schedule.
   expect(status.parentElement).toHaveClass('font-bold');
   const bounce = within(card).getByRole('button', { name: 'Bounce Bed sheets' });
-  const row = bounce.parentElement as HTMLElement;
-  expect(within(row).getByRole('button', { name: 'Home / Kitchen' })).toBeInTheDocument();
-  expect(within(row).getByRole('list', { name: 'Effort' })).toBeInTheDocument();
-  expect(row.lastElementChild).toBe(bounce);
+  // Its effort beside Bounce, as one item; its tags before them, as another, so that they take a
+  // row of their own rather than wrap beside the rest.
+  const effort = within(card).getByRole('list', { name: 'Effort' });
+  expect(effort.parentElement).toBe(bounce.parentElement);
+  expect(bounce.parentElement?.lastElementChild).toBe(bounce);
+  const footer = bounce.parentElement?.parentElement as HTMLElement;
+  expect(footer).toHaveClass('flex-wrap');
+  const badges = within(card).getByRole('button', { name: 'Home / Kitchen' }).parentElement;
+  expect(badges?.parentElement).toBe(footer);
+  expect(footer.firstElementChild).toBe(badges);
   // As square as the app's other buttons, not a pill.
   expect(bounce).not.toHaveClass('rounded-full');
 });
