@@ -10,6 +10,7 @@ import {
   addTracker,
   bounceTracker,
   disconnect,
+  openAppearance,
   SYNC_TIMEOUT,
   shownRows,
   signUp,
@@ -358,7 +359,7 @@ test('a Bounce and its Undo are heard on this device, never a completion that sy
   expect(await strikes()).toBe(0);
 
   // With Sound off, a Bounce is quiet, and still bounces.
-  await page.goto('/settings/appearance');
+  await openAppearance(page);
   await page.getByRole('switch', { name: 'Sound' }).click();
   await expect(page.getByRole('switch', { name: 'Sound' })).not.toBeChecked();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
@@ -386,7 +387,7 @@ test('Pulse reads well with Home Freshness % turned off in Settings', async ({ p
   await signUp(page, ZONE);
   await addTracker(page, 'Bed sheets', 14, daysAgo(20));
   await expect(freshness(page)).toBeVisible();
-  await page.goto('/settings/appearance');
+  await openAppearance(page);
   await page.getByRole('switch', { name: 'Show Home Freshness %' }).click();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(tracker(page, 'Bed sheets')).toContainText('6d overdue');

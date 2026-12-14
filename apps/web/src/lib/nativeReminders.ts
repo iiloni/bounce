@@ -1,4 +1,9 @@
-import { API_PROTOCOL_VERSION, type ReminderAlarm } from '@bounce/shared';
+import {
+  API_PROTOCOL_VERSION,
+  calendarDateSchema,
+  idSchema,
+  type ReminderAlarm,
+} from '@bounce/shared';
 import { Capacitor, type PluginListenerHandle, registerPlugin } from '@capacitor/core';
 import { z } from 'zod';
 import { getAccounts, getAuthToken, getSignedInUser } from './auth';
@@ -14,6 +19,10 @@ import { getPendingWriteIds, subscribeToSyncStatus } from './syncStatus';
  * ask before each ring whether it still stands and to refresh the alarms every hour. It keeps
  * these for every account signed in on the device, so each one's reminders ring whichever is in
  * use. This file opens no account's data: the alarms are worked out in `reminderAlarms.ts`.
+ *
+ * A notification's Bounce and Snooze work with the app closed: the phone keeps them for the
+ * account until the page takes them into its outbox (`notificationActions.ts`) and hands the phone
+ * a list worked out with them, which acknowledges them.
  */
 
 const statusSchema = z.object({
@@ -25,6 +34,23 @@ const statusSchema = z.object({
   exact: z.boolean(),
 });
 const openSchema = z.object({ trackerId: z.uuid(), userId: z.string().min(1) });
+const actionSchema = z.object({ userId: z.string().min(1) });
+const instantSchema = z.number().int().nonnegative();
+const pendingBounceSchema = z.object({ id: idSchema, trackerId: idSchema, at: instantSchema });
+const pendingSnoozeSchema = z.object({
+  reminderId: idSchema,
+  trackerId: idSchema,
+  until: instantSchema,
+  dueOn: calendarDateSchema.nullable(),
+  ringAt: instantSchema,
+});
+/** What the phone kept of a notification's buttons. One it cannot read stays there. */
+const pendingSchema = z.object({
+  completions: z.array(z.unknown()),
+  snoozes: z.array(z.unknown()),
+});
+export type PendingBounce = z.infer<typeof pendingBounceSchema>;
+export type PendingSnooze = z.infer<typeof pendingSnoozeSchema>;
 
 const plugin = registerPlugin<{
   status(): Promise<unknown>;
@@ -43,10 +69,20 @@ const plugin = registerPlugin<{
     complete: boolean;
     changed: string[];
     deleted: string[];
+    timeZone: string;
+    snoozeMinutes: number;
+    /** The notification Bounces this list was worked out with, by completion id. */
+    bounced: string[];
+    /** The notification Snoozes this list was worked out with, or put aside. */
+    snoozed: { reminderId: string; until: number }[];
   }): Promise<void>;
+  pendingActions(options: { account: string }): Promise<unknown>;
   retain(options: { accounts: string[] }): Promise<void>;
   clear(options: { account?: string }): Promise<void>;
-  addListener(event: 'open', listener: (event: unknown) => void): Promise<PluginListenerHandle>;
+  addListener(
+    event: 'open' | 'action',
+    listener: (event: unknown) => void,
+  ): Promise<PluginListenerHandle>;
 }>('Reminders');
 
 /** Live reload can serve this page to an APK built before the plugin was registered. */
@@ -130,10 +166,15 @@ export function watchNativeReminders() {
       const unsent = () => getPendingWriteIds().length > 0;
       let wasUnsent = unsent();
       let pending = new Set(getPendingWriteIds());
-      const watcher = watchReminderAlarms(async ({ alarms, complete, changed, deleted }) => {
+      // Notification buttons the outbox has, to acknowledge with the next list the phone takes.
+      const bounced = new Set<string>();
+      const snoozed = new Map<string, number>();
+      const watcher = watchReminderAlarms(async (phone) => {
+        const { alarms, complete, changed, deleted, timeZone, snoozeMinutes } = phone;
         const token = getAuthToken();
         if (!current() || !token) return false;
         wasUnsent = unsent();
+        const acknowledged = { bounced: [...bounced], snoozed: [...snoozed] };
         try {
           await plugin.sync({
             account: user.id,
@@ -148,13 +189,79 @@ export function watchNativeReminders() {
             complete,
             changed,
             deleted,
+            timeZone,
+            snoozeMinutes,
+            bounced: acknowledged.bounced,
+            snoozed: acknowledged.snoozed.map(([reminderId, until]) => ({ reminderId, until })),
           });
+          for (const id of acknowledged.bounced) bounced.delete(id);
+          for (const [id, until] of acknowledged.snoozed) {
+            if (snoozed.get(id) === until) snoozed.delete(id);
+          }
+          // Rows that arrived since may let the page take what it had to leave.
+          void settle().catch(failed);
           return true;
         } catch (error) {
           failed(error);
           return false;
         }
       });
+      const actions = import('./notificationActions');
+      const taking = new Set<string>();
+      /**
+       * Takes what the account's notifications did into the outbox, each once, and has the phone
+       * acknowledge it with a list worked out after it is stored.
+       */
+      const settle = async () => {
+        if (!current()) return;
+        const { settleBounce, settleSnooze, stored } = await actions;
+        const kept = pendingSchema.parse(await plugin.pendingActions({ account: user.id }));
+        if (!current()) return;
+        const take = (
+          key: string,
+          settled: ReturnType<typeof settleBounce>,
+          done: () => void,
+          also: { trackers?: string[]; reminders?: string[] },
+        ) => {
+          if (settled === null) return;
+          taking.add(key);
+          const written = settled === 'done' ? Promise.resolve() : stored(settled, current);
+          void written
+            .then(() => {
+              if (!current()) return;
+              done();
+              watcher.refresh(also);
+            })
+            .catch(failed)
+            .finally(() => taking.delete(key));
+        };
+        for (const given of kept.completions) {
+          const parsed = pendingBounceSchema.safeParse(given);
+          if (!parsed.success) continue;
+          const bounce = parsed.data;
+          const key = `bounce:${bounce.id}`;
+          if (taking.has(key) || bounced.has(bounce.id)) continue;
+          take(key, settleBounce(bounce), () => bounced.add(bounce.id), {
+            trackers: [bounce.trackerId],
+          });
+        }
+        for (const given of kept.snoozes) {
+          const parsed = pendingSnoozeSchema.safeParse(given);
+          if (!parsed.success) continue;
+          const snooze = parsed.data;
+          const key = `snooze:${snooze.reminderId}:${snooze.until}`;
+          if (taking.has(key) || snoozed.get(snooze.reminderId) === snooze.until) continue;
+          take(key, settleSnooze(snooze), () => snoozed.set(snooze.reminderId, snooze.until), {
+            reminders: [snooze.reminderId],
+          });
+        }
+      };
+      // A button tapped while the page is open reaches the outbox without waiting for a resume.
+      const acted = plugin.addListener('action', (event) => {
+        const parsed = actionSchema.safeParse(event);
+        if (parsed.success && parsed.data.userId === user.id) void settle().catch(failed);
+      });
+      void settle().catch(failed);
       // A change made here is in the rows before it waits to be sent, so the phone hears of
       // both at once, also among others still to send: it must not ring, unasked, what the change
       // took away. So does the last of them sent, after which the server's word counts again.
@@ -167,6 +274,7 @@ export function watchNativeReminders() {
       stop = () => {
         watcher.stop();
         stopFollowing();
+        void acted.then((listener) => listener.remove());
       };
     })
     .catch(failed);

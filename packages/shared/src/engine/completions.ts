@@ -74,6 +74,19 @@ export function orderCompletions<T extends Ordered>(
   }));
 }
 
+/**
+ * Whether a completion on `on` would count for `dueOn`: not before that due date's window, nor
+ * for another. A reminder's Bounce from a notification silences only what it would.
+ */
+export function countsFor(
+  tracker: TrackerSchedule,
+  completions: Iterable<CompletedTarget>,
+  on: CalendarDate,
+  dueOn: CalendarDate,
+): boolean {
+  return judge(tracker, completions, on).dueOn === dueOn;
+}
+
 /** What a completion on a tracked date is for, going by the ones on earlier dates only. */
 function judge(
   tracker: TrackerSchedule,
@@ -100,12 +113,15 @@ function judge(
       if (day < active.opensOn) return { dueOn: null, outsideWindow: true };
       return { dueOn: fromDay(active.due), outsideWindow: day > active.closesOn };
     }
+    case 'none':
+      return NO_TARGET;
   }
 }
 
 /**
  * All that `judge` goes by besides the schedule, as text to compare: the last date of a relative
- * tracker, or the occurrences of a calendar one that are done and when each last was.
+ * tracker, or the occurrences of a calendar one that are done and when each last was. Nothing,
+ * for a tracker with no schedule.
  */
 function judgedBy(
   tracker: TrackerSchedule,
@@ -127,6 +143,8 @@ function judgedBy(
         .sort()
         .join(' ');
     }
+    case 'none':
+      return '';
   }
 }
 
@@ -289,7 +307,8 @@ export function recomputeCompletions(
 export interface CompletionOutcome {
   /**
    * `satisfies`: it counts for `dueOn`, and is flagged when `outsideWindow`. A relative
-   * tracker's first completion has no `dueOn` and counts all the same. Nothing stored tells it
+   * tracker's first completion has no `dueOn` and counts all the same, as does every completion
+   * of a tracker with no schedule, which is only ever logged. Nothing stored tells it
    * from a tap before `startsOn`, so a tracker that is now a calendar one reads both as
    * `satisfiesNothing`.
    *
@@ -319,7 +338,12 @@ export function completionOutcome(
   let kind: CompletionOutcome['kind'] = 'satisfies';
   if (initial) kind = 'initial';
   else if (found.duplicate) kind = 'duplicate';
-  else if (dueOn === null && (outsideWindow || tracker.scheduleType === 'fixed_calendar')) {
+  else if (
+    // A target left from a schedule it had before does not make a log-only entry miss.
+    tracker.scheduleType !== 'none' &&
+    dueOn === null &&
+    (outsideWindow || tracker.scheduleType === 'fixed_calendar')
+  ) {
     kind = 'satisfiesNothing';
   }
   return { kind, dueOn, outsideWindow, nextDueOn: currentDueOn(tracker, completions, today) };

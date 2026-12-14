@@ -1,10 +1,18 @@
-import { type Completion, type ReminderAlarm, reminderAlarm } from '@bounce/shared';
+import {
+  type Completion,
+  DEFAULT_USER_SETTINGS,
+  type ReminderAlarm,
+  reminderAlarm,
+  type SnoozeMinutes,
+  snoozeMinutesSchema,
+} from '@bounce/shared';
 import { App } from '@capacitor/app';
 import {
   completionsCollection,
   homesCollection,
   remindersCollection,
   trackersCollection,
+  userSettingsCollection,
 } from './collections';
 import { localRowsShown, onLocalRowsShown } from './localRows';
 import { engineReminder } from './reminderText';
@@ -66,13 +74,29 @@ export interface PhoneAlarms {
    * row of, which the phone's refresh brought.
    */
   deleted: string[];
+  /** The home's zone, which a notification's Bounce dates its completion in. */
+  timeZone: string;
+  /** How long a notification's Snooze puts the reminder off: the user's, or the default. */
+  snoozeMinutes: SnoozeMinutes;
+}
+
+/** What `refresh` says changed besides what the watcher saw, such as a Bounce taken from the phone. */
+export interface Changed {
+  trackers?: readonly string[];
+  reminders?: readonly string[];
+}
+
+function snoozeMinutes(): SnoozeMinutes {
+  const [settings] = userSettingsCollection.values();
+  const parsed = snoozeMinutesSchema.safeParse(settings?.snoozeMinutes);
+  return parsed.success ? parsed.data : DEFAULT_USER_SETTINGS.snoozeMinutes;
 }
 
 /**
  * Calls back with the alarms whenever what they depend on changes, and when the app returns, by
  * which time rings may have passed. Nothing is said until the device's rows show. `refresh` says
- * them at once, as for a change made here. The listener answers whether the phone took them: what
- * changed is told again until it does.
+ * them at once, as for a change made here, with what else it names as changed. The listener
+ * answers whether the phone took them: what changed is told again until it does.
  */
 export function watchReminderAlarms(listener: (alarms: PhoneAlarms) => Promise<boolean>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -92,7 +116,8 @@ export function watchReminderAlarms(listener: (alarms: PhoneAlarms) => Promise<b
     timer = undefined;
     if (!shown()) return;
     const alarms = reminderAlarms(new Date());
-    if (alarms === null) return;
+    const [shownHome] = homesCollection.values();
+    if (alarms === null || !shownHome) return;
     const ids = new Set(alarms.map(({ reminderId }) => reminderId));
     for (const id of listed) if (!ids.has(id)) reminders.add(id);
     listed = ids;
@@ -128,7 +153,14 @@ export function watchReminderAlarms(listener: (alarms: PhoneAlarms) => Promise<b
       for (const id of sent.trackers) trackers.add(id);
       home ||= sent.home;
     };
-    listener({ alarms, complete, changed: [...changed], deleted: sent.deleted }).then((taken) => {
+    listener({
+      alarms,
+      complete,
+      changed: [...changed],
+      deleted: sent.deleted,
+      timeZone: shownHome.timeZone,
+      snoozeMinutes: snoozeMinutes(),
+    }).then((taken) => {
       if (!taken) giveBack();
     }, giveBack);
   };
@@ -162,6 +194,8 @@ export function watchReminderAlarms(listener: (alarms: PhoneAlarms) => Promise<b
       if (counts('reminders')) for (const { key } of changes) reminders.add(String(key));
       changed();
     }, everyChange),
+    // The snooze length goes with the alarms.
+    userSettingsCollection.subscribeChanges(changed, everyChange),
   ];
   const ready = [
     homesCollection,
@@ -173,7 +207,11 @@ export function watchReminderAlarms(listener: (alarms: PhoneAlarms) => Promise<b
   const resumed = App.addListener('resume', changed);
   changed();
   return {
-    refresh: tell,
+    refresh: (also: Changed = {}) => {
+      for (const id of also.trackers ?? []) trackers.add(id);
+      for (const id of also.reminders ?? []) reminders.add(id);
+      tell();
+    },
     stop: () => {
       clearTimeout(timer);
       for (const subscription of subscriptions) subscription.unsubscribe();

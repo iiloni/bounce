@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { makeTag } from '@/test/tags';
-import { byTracker, completion, monthlyTracker, relativeTracker } from '@/test/trackers';
+import {
+  byTracker,
+  completion,
+  monthlyTracker,
+  relativeTracker,
+  unscheduledTracker,
+} from '@/test/trackers';
 import {
   type CatalogView,
   catalogEntries,
@@ -188,6 +194,33 @@ describe('grouping, each tracker once', () => {
       ['Low priority', ['Rent']],
     ]);
     expect(groupEntries([], 'priority', tags)).toEqual([]);
+  });
+
+  it('puts trackers with no schedule in a group of their own, last, by type and by priority', () => {
+    const sponge = unscheduledTracker('Dish sponge', { priority: 'high' });
+    const { active: all } = catalogEntries(
+      [sheets, rent, sponge],
+      byTracker(completion(sponge.id, '2026-11-20')),
+      new Map(),
+      TODAY,
+    );
+    const grouped = (by: 'scheduleType' | 'priority') =>
+      groupEntries(all, by, tags).map(({ kind, title, entries }) => [kind, title, names(entries)]);
+    expect(grouped('scheduleType')).toEqual([
+      ['scheduleType', 'Bounce timer', ['Bed sheets']],
+      ['scheduleType', 'Fixed calendar', ['Rent']],
+      ['scheduleType', 'No schedule', ['Dish sponge']],
+    ]);
+    // Its priority weighs nothing while it is never due.
+    expect(grouped('priority')).toEqual([
+      ['priority', 'Normal priority', ['Bed sheets']],
+      ['priority', 'Low priority', ['Rent']],
+      ['noSchedule', 'No schedule', ['Dish sponge']],
+    ]);
+    expect(all.find(({ tracker }) => tracker.id === sponge.id)?.state).toMatchObject({
+      status: 'unscheduled',
+      lastCompletedOn: '2026-11-20',
+    });
   });
 });
 

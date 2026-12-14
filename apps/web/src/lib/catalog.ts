@@ -229,13 +229,16 @@ export type CatalogGroup =
       type: ScheduleType;
       entries: CatalogEntry[];
     }
-  | { kind: 'priority'; key: string; title: string; priority: Priority; entries: CatalogEntry[] };
+  | { kind: 'priority'; key: string; title: string; priority: Priority; entries: CatalogEntry[] }
+  /** By priority, the trackers with no schedule, whose priority weighs nothing. */
+  | { kind: 'noSchedule'; key: string; title: string; entries: CatalogEntry[] };
 
 export const NO_PRIMARY_TAG = 'No primary tag';
 
 const SCHEDULE_TYPE_GROUPS: { type: ScheduleType; title: string }[] = [
   { type: 'relative', title: SCHEDULE_TYPE_TEXT.relative.name },
   { type: 'fixed_calendar', title: SCHEDULE_TYPE_TEXT.fixed_calendar.name },
+  { type: 'none', title: SCHEDULE_TYPE_TEXT.none.name },
 ];
 
 const PRIORITY_GROUPS: { priority: Priority; title: string }[] = [
@@ -247,7 +250,8 @@ const PRIORITY_GROUPS: { priority: Priority; title: string }[] = [
 /**
  * The entries in their groups, each once, in the order they came. By tag, a tracker goes under its
  * primary tag's root, the roots in the tree's order (`tags` as `useTags` gives them), and those
- * without one last. Groups with nothing in them are left out.
+ * without one last. By priority, trackers with no schedule are under No schedule, last. Groups
+ * with nothing in them are left out.
  */
 export function groupEntries(
   entries: readonly CatalogEntry[],
@@ -264,13 +268,22 @@ export function groupEntries(
     })).filter((group) => group.entries.length > 0);
   }
   if (groupBy === 'priority') {
-    return PRIORITY_GROUPS.map(({ priority, title }) => ({
+    const scheduled = entries.filter(({ tracker }) => tracker.scheduleType !== 'none');
+    const groups: CatalogGroup[] = PRIORITY_GROUPS.map(({ priority, title }) => ({
       kind: 'priority' as const,
       key: priority,
       title,
       priority,
-      entries: entries.filter(({ tracker }) => tracker.priority === priority),
-    })).filter((group) => group.entries.length > 0);
+      entries: scheduled.filter(({ tracker }) => tracker.priority === priority),
+    }));
+    // Priority only ranks what comes due, so these are apart from it, last.
+    groups.push({
+      kind: 'noSchedule',
+      key: 'none',
+      title: SCHEDULE_TYPE_TEXT.none.name,
+      entries: entries.filter(({ tracker }) => tracker.scheduleType === 'none'),
+    });
+    return groups.filter((group) => group.entries.length > 0);
   }
   const byRoot = new Map<string, CatalogEntry[]>();
   const untagged: CatalogEntry[] = [];

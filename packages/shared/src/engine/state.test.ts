@@ -6,7 +6,17 @@ import { occurrenceAfter } from './occurrences';
 import { leadDaysSchema } from './schedule';
 import { currentDueOn, curve, decay, trackerState } from './state';
 import { dates, holds, relativeTrackers, trackers } from './testing/arbitraries';
-import { daily, every, log, monthly, row, tracker, weekly, yearly } from './testing/builders';
+import {
+  daily,
+  every,
+  log,
+  monthly,
+  row,
+  tracker,
+  unscheduled,
+  weekly,
+  yearly,
+} from './testing/builders';
 import { plus, relativeDue } from './testing/reference';
 
 // ADR 0006, "Example".
@@ -490,5 +500,43 @@ describe('states in general', () => {
   it('refuse dates that are not', () => {
     expect(() => trackerState(every(1, 'day'), [], '2026-02-30')).toThrow(RangeError);
     expect(() => trackerState(every(1, 'day'), [row('2026-01-01')], 'today')).toThrow(RangeError);
+  });
+});
+
+describe('no schedule', () => {
+  const sponge = unscheduled({ leadDays: 3, escalation: 'steep' });
+
+  it('is never due, and says only how long ago it was done', () => {
+    expect(trackerState(sponge, [row('2026-11-01'), row('2026-11-20')], '2026-11-25')).toEqual({
+      phase: null,
+      status: 'unscheduled',
+      lastCompletedOn: '2026-11-20',
+      dueOn: null,
+      daysUntilDue: null,
+      elapsedDays: 5,
+      intervalDays: null,
+      occurrence: null,
+      window: null,
+      missedOn: null,
+      lead: 0,
+      severity: 0,
+      freshness: null,
+    });
+    expect(trackerState(sponge, [row('2026-11-25')], '2026-11-25').elapsedDays).toBe(0);
+  });
+
+  it('has no elapsed days before it is logged, and none below zero after a move west', () => {
+    expect(trackerState(sponge, [], '2026-11-25')).toMatchObject({
+      phase: null,
+      status: 'unscheduled',
+      lastCompletedOn: null,
+      elapsedDays: null,
+    });
+    expect(trackerState(sponge, [row('2026-11-26')], '2026-11-25').elapsedDays).toBe(0);
+  });
+
+  it('has no due date, whatever its history', () => {
+    expect(currentDueOn(sponge, [], '2026-11-25')).toBeNull();
+    expect(currentDueOn(sponge, [row('2026-11-01', '2026-11-01')], '2026-11-25')).toBeNull();
   });
 });

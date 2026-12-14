@@ -54,6 +54,10 @@ function panelTitle(panel: DockPanel) {
   return panel.request.kind === 'log' ? 'Log past date' : 'Edit entry';
 }
 
+/** Timing & Severity is a scheduled tracker's alone. */
+const unavailable = (tracker: Tracker, panel: DockPanel | null) =>
+  panel?.kind === 'section' && panel.section === 'timing' && tracker.scheduleType === 'none';
+
 /** One for each thing a panel shows, so another fades in in its place. */
 const panelKey = (panel: DockPanel) =>
   panel.kind === 'section' ? `section-${panel.section}` : panel.kind;
@@ -86,8 +90,13 @@ export function TrackerDock({
   const reduced = useReducedMotion();
   const deleted = tracker.deletedAt !== null;
   const { reminders } = useTrackerReminders(tracker.id);
-  const shown = deleted ? null : panel;
+  const shown = deleted || unavailable(tracker, panel) ? null : panel;
   const close = () => onPanel(null);
+  // A schedule taken away elsewhere takes Timing & Severity with it, so its Save cannot put one
+  // back.
+  useEffect(() => {
+    if (unavailable(tracker, panel)) onPanel(null);
+  }, [tracker, panel, onPanel]);
   useBackHandler(shown !== null, close);
   // Over a phone it takes the main dock's place in the same glass, as Catch's dock turns to a
   // note's: only what is in it moves (`lib/trackerTransition.ts`).

@@ -43,6 +43,8 @@ function demo(today: string) {
   });
 }
 
+// Every tracker's whole history is judged on each of 800 days: seconds of work, which a busy runner
+// stretches past the default timeout.
 it('shows everything there is to see, whatever the day', () => {
   // Over a leap day and every weekday and month length.
   for (let day = 0; day < 800; day += 1) {
@@ -56,7 +58,9 @@ it('shows everything there is to see, whatever the day', () => {
     };
     has('relative', 'fresh', 'comingUp', 'dueToday', 'overdue', 'neverLogged');
     has('fixed_calendar', 'fresh', 'comingUp', 'dueToday', 'missed');
-    expect(new Set(shown.map(({ state }) => state.phase)).size).toBe(3);
+    has('none', 'unscheduled');
+    // Each section of Pulse, and a tracker on none of them.
+    expect(new Set(shown.map(({ state }) => state.phase)).size).toBe(4);
     // A miss that a later completion left behind.
     const bins = shown.find(({ row }) => row.name === 'Recycling bins')!;
     if (bins.row.scheduleType !== 'fixed_calendar') throw new Error('The bins are on a calendar');
@@ -78,7 +82,7 @@ it('shows everything there is to see, whatever the day', () => {
       expect(DEMO_TAGS).toEqual(expect.arrayContaining(tags));
     }
   }
-});
+}, 30_000);
 
 it('names tags and tags the app takes', () => {
   for (const values of DEMO_PRIMARY_TAGS) {

@@ -5,13 +5,14 @@ import {
   type FixedCalendarSchedule,
   instantInZone,
   type RelativeSchedule,
+  type TrackerSchedule,
   weekdayOf,
 } from '@bounce/shared';
 
 export interface DemoTracker extends Omit<CreateTracker, 'id' | 'primaryTagId' | 'schedule'> {
   primaryTag: string | null;
   tags: string[];
-  schedule: RelativeSchedule | FixedCalendarSchedule;
+  schedule: TrackerSchedule['schedule'];
   /** When it was done, earliest first. */
   done: DemoCompletion[];
   deleted: boolean;
@@ -135,6 +136,17 @@ export function demoTrackers(today: CalendarDate, zone: string): DemoTracker[] {
       tags: ['Outdoors'],
       priority: 'low',
       energy: 'high',
+    },
+    {
+      ...base,
+      scheduleType: 'none',
+      schedule: {},
+      name: 'Dish sponge',
+      primaryTag: 'Kitchen',
+      tags: ['Quick'],
+      durationMinutes: 1,
+      energy: 'low',
+      done: done(41, 19, 6),
     },
     {
       ...base,

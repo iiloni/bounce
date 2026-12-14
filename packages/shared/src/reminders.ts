@@ -173,13 +173,46 @@ export const reminderAlarmSchema = z.object({
   trackerId: idSchema,
   /** The tracker's name. */
   title: z.string(),
-  /** Soonest first, in milliseconds since the epoch. */
-  rings: z.array(z.object({ at: z.number().int(), body: z.string() })).max(ALARM_RINGS),
+  /**
+   * Soonest first, in milliseconds since the epoch, each with the due date it rings for (null for
+   * a `once` reminder): a Snooze from the notification names it, as `snoozedFor`.
+   */
+  rings: z
+    .array(
+      z.object({
+        at: z.number().int(),
+        body: z.string(),
+        dueOn: calendarDateSchema.nullable(),
+        /** A Bounce from it counts for `dueOn` (`AlarmRing`). */
+        satisfies: z.boolean(),
+      }),
+    )
+    .max(ALARM_RINGS),
 });
 export type ReminderAlarm = z.infer<typeof reminderAlarmSchema>;
 
-export const reminderAlarmsSchema = z.object({ alarms: z.array(reminderAlarmSchema) });
+/**
+ * With the home's zone as it is now, which a phone dates a notification's Bounce in before sending
+ * it: the app's word may be older.
+ */
+export const reminderAlarmsSchema = z.object({
+  alarms: z.array(reminderAlarmSchema),
+  timeZone: timeZoneSchema,
+});
 export type ReminderAlarms = z.infer<typeof reminderAlarmsSchema>;
+
+/**
+ * A Snooze tapped on an Android notification, sent by the phone while the app may be closed. It
+ * only ever moves the reminder's snooze later (`POST /api/reminders/:id/snooze`).
+ */
+export const notificationSnoozeSchema = z.object({
+  until: snoozeInstantSchema,
+  /** The due date of the ring it put off; null for a `once` reminder. */
+  snoozedFor: calendarDateSchema.nullable(),
+  /** The ring it put off: a one-off set again since then is not snoozed. */
+  ringAt: timestampSchema,
+});
+export type NotificationSnooze = z.infer<typeof notificationSnoozeSchema>;
 
 /**
  * The server's answer to a phone about to ring: whether that ring still stands, and the reminder's
@@ -208,6 +241,11 @@ export function reminderAlarm(
     reminderId: ids.id,
     trackerId: ids.trackerId,
     title,
-    rings: rings.map(({ at, dueOn, on }) => ({ at: at.getTime(), body: dueText(dueOn, on) })),
+    rings: rings.map(({ at, dueOn, on, satisfies }) => ({
+      at: at.getTime(),
+      body: dueText(dueOn, on),
+      dueOn,
+      satisfies,
+    })),
   };
 }

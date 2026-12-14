@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { countsFor } from './completions';
 import {
   type CalendarDate,
   calendarDateSchema,
@@ -105,6 +106,7 @@ interface OpenDueDate {
  * The due dates a `due` reminder rings for, earliest first: every date the tracker will be due on
  * from today if nothing more is done. A calendar tracker's next occurrences are among them while
  * the one before is still open, so a missed occurrence does not silence the next one's reminder.
+ * A tracker with no schedule has none.
  */
 function* openDueDates(context: ReminderContext, today: Day): Generator<OpenDueDate> {
   const { tracker, completions } = context;
@@ -122,6 +124,9 @@ function* openDueDates(context: ReminderContext, today: Day): Generator<OpenDueD
         yield { due, until: takesOverOn(rule, due) - 1 };
       }
     }
+    // Never due: its `due` reminders, left from a schedule it had, wait without ringing.
+    case 'none':
+      return;
   }
 }
 
@@ -245,6 +250,11 @@ export function nextReminderRing(
 /** A ring as a phone's alarm needs it: also the home's date it falls on, which its words read from. */
 export interface AlarmRing extends ReminderRing {
   on: CalendarDate;
+  /**
+   * Whether a Bounce on the day it falls on counts for its due date, which a phone's notification
+   * then silences the rest of. Not before that date's window, nor for a one-off.
+   */
+  satisfies: boolean;
 }
 
 /**
@@ -261,7 +271,10 @@ export function upcomingRings(
   const rings: AlarmRing[] = [];
   let ring = nextReminderRing(reminder, context, now, waiting);
   while (ring !== null && rings.length < limit) {
-    rings.push({ ...ring, on: dateInZone(ring.at, context.timeZone) });
+    const on = dateInZone(ring.at, context.timeZone);
+    const satisfies =
+      ring.dueOn !== null && countsFor(context.tracker, context.completions, on, ring.dueOn);
+    rings.push({ ...ring, on, satisfies });
     ring = ringAfter(reminder, context, ring.at, now);
   }
   return rings;
@@ -279,6 +292,8 @@ export function ringStands(
   now: Date,
 ): boolean {
   if (context.deleted) return false;
+  // A due reminder waits while its tracker has no schedule, whatever it rang before.
+  if (reminder.kind === 'due' && context.tracker.scheduleType === 'none') return false;
   const time = at.getTime();
   if (ringAfter(reminder, context, new Date(time - 1), now)?.at.getTime() === time) return true;
   const { firedAt } = reminder;
@@ -288,6 +303,23 @@ export function ringStands(
     if (firedAt < reminder.setAt || isCancelled(reminder, context.completions)) return false;
   }
   return !context.completions.some(({ createdAt }) => createdAt.getTime() >= time);
+}
+
+/**
+ * Whether a one-off as it is set now gave the ring at `ringAt`, which a Snooze from its
+ * notification put off: not one set again since. One set for the minute it was set in rings just
+ * after, within the grace.
+ */
+export function onceRangAt(
+  reminder: Pick<OnceReminder, 'localAt' | 'timeZone' | 'setAt'>,
+  ringAt: Date,
+): boolean {
+  const since = reminder.setAt.getTime() - ringAt.getTime();
+  if (since <= 0) return true;
+  return (
+    since <= REMINDER_GRACE_MS &&
+    instantOf(reminder.localAt, reminder.timeZone).getTime() === ringAt.getTime()
+  );
 }
 
 /**

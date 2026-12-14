@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
 import { checkOffline } from './production-offline.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -94,7 +95,7 @@ try {
     fetch(`${base}/api/${path}`, {
       method,
       headers: {
-        'X-Bounce-Protocol': '2',
+        'X-Bounce-Protocol': String(API_PROTOCOL_VERSION),
         'Content-Type': 'application/json',
         Origin: 'https://bounce.example.com',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -120,7 +121,11 @@ try {
   }
   const homes = 'shapes/homes?offset=-1';
   assert.equal((await api(homes)).status, 401);
-  assert.equal((await api(homes, { headers: { 'X-Bounce-Protocol': '1' } })).status, 426);
+  assert.equal(
+    (await api(homes, { headers: { 'X-Bounce-Protocol': String(API_PROTOCOL_VERSION - 1) } }))
+      .status,
+    426,
+  );
   assert.equal((await fetch(`${base}/api/${homes}`)).status, 426);
 
   // The first account is the admin. After it, registration is closed to anyone uninvited.

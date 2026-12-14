@@ -1,7 +1,13 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CLOCK_KEY } from '@/lib/clock';
-import { completion, dueReminder, onceReminder, relativeTracker } from '@/test/trackers';
+import {
+  completion,
+  dueReminder,
+  onceReminder,
+  relativeTracker,
+  unscheduledTracker,
+} from '@/test/trackers';
 import { ReminderChip } from './ReminderChip';
 
 const TODAY = '2026-12-03';
@@ -85,5 +91,26 @@ it('says a pending one-off rings just once', () => {
   chip(onceReminder(sheets.id, '2026-12-05T17:00', TODAY), '2026-12-09');
   expect(
     screen.getByRole('button', { name: 'Reminder: Sat 5:00 PM. Just once' }),
+  ).toBeInTheDocument();
+});
+
+it('marks a due reminder paused on a tracker with no schedule', () => {
+  const sponge = unscheduledTracker('Dish sponge');
+  render(
+    <ReminderChip
+      reminder={dueReminder(sponge.id, { daysBefore: 2, time: '08:00' })}
+      tracker={sponge}
+      completions={[completion(sponge.id, '2026-11-25')]}
+      dueOn={null}
+      zone="UTC"
+      today={TODAY}
+      now={now}
+      onOpen={vi.fn()}
+    />,
+  );
+  expect(
+    screen.getByRole('button', {
+      name: 'Paused reminder: 2 days before, 8:00 AM. Paused while it has no schedule',
+    }),
   ).toBeInTheDocument();
 });

@@ -244,6 +244,24 @@ describe('the tracker view', () => {
     expect(screen.getByRole('toolbar', { name: 'Tracker actions' })).toBeInTheDocument();
   });
 
+  it('shows a tracker with no schedule by when it was done, with no meter, due date or timing', () => {
+    mocks.trackers = [{ ...sheets, scheduleType: 'none', schedule: {} }];
+    mocks.completions = [done('2026-11-14', { initial: true }), done('2026-11-27')];
+    show();
+    expect(screen.getByText('5d ago')).toBeInTheDocument();
+    expect(screen.getByText('No schedule · Last Nov 27')).toBeInTheDocument();
+    expect(view().querySelector('[data-meter]')).toBeNull();
+    const details = screen.getByRole('region', { name: 'Details' });
+    expect(details).toHaveTextContent('No schedule');
+    expect(details).not.toHaveTextContent(/Due\b/);
+    expect(details).toHaveTextContent('Last done5 days ago · Nov 27');
+    expect(screen.queryByRole('button', { name: 'Edit timing & severity' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Edit schedule' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Tracker reminders' })).toHaveTextContent(/^Open/);
+    expect(screen.getByRole('region', { name: 'History' })).toHaveTextContent('Nov 27');
+    expect(screen.getByRole('button', { name: 'Log past date' })).toBeInTheDocument();
+  });
+
   it('opens from anywhere through the router, and Close goes back the way it came', () => {
     const { rerender } = render(host());
     act(() => openTrackerDetail('tracker-1'));
@@ -274,6 +292,16 @@ describe('the tracker view', () => {
     pressEscape();
     expect(mocks.navigate).toHaveBeenCalledOnce();
     expect(navigated().tracker).toEqual({ page: 'kept', tracker: undefined });
+  });
+
+  it('puts Timing & Severity away when another device takes the schedule away', () => {
+    const { rerender } = show();
+    press('Edit timing & severity');
+    expect(screen.getByRole('form', { name: 'Edit timing & severity' })).toBeInTheDocument();
+    mocks.trackers = [{ ...sheets, scheduleType: 'none', schedule: {} }];
+    rerender(host());
+    expect(screen.queryByRole('form', { name: 'Edit timing & severity' })).toBeNull();
+    expect(view()).toBeInTheDocument();
   });
 
   it('closes once its tracker is gone', () => {

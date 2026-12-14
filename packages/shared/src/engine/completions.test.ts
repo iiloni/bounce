@@ -26,6 +26,7 @@ import {
   row,
   targets,
   tracker,
+  unscheduled,
 } from './testing/builders';
 import { relativeDue, tap } from './testing/reference';
 
@@ -866,6 +867,7 @@ describe('a change that cannot be made', () => {
 /** The rule of the data model with no shortcuts, to compare the recompute with. */
 function literalTarget(to: EngineTracker, rows: EngineCompletion[], on: string): CompletionTarget {
   if (to.scheduleType === 'fixed_calendar') return tap(to.schedule, rows, on);
+  if (to.scheduleType === 'none') return { dueOn: null, outsideWindow: false };
   const earlier = rows.map(({ completedOn }) => completedOn).filter((date) => date < on);
   const last = earlier.sort().at(-1);
   return { dueOn: last ? relativeDue(to.schedule, last) : null, outsideWindow: false };
@@ -1067,5 +1069,73 @@ describe('changes in general', () => {
       }),
       300,
     );
+  });
+});
+
+describe('a tracker with no schedule', () => {
+  const sponge = unscheduled();
+  const today = '2026-12-01';
+
+  it('gives every completion no target, and each one counts as done', () => {
+    const rows = logAll(sponge, ['2026-11-01', '2026-11-20', '2026-11-05']);
+    expect(targets(rows)).toEqual({ '2026-11-01': null, '2026-11-20': null, '2026-11-05': null });
+    for (const { id } of rows) {
+      expect(completionOutcome(sponge, rows, id, today)).toEqual({
+        kind: 'satisfies',
+        dueOn: null,
+        outsideWindow: false,
+        nextDueOn: null,
+      });
+    }
+    expect(previewCompletion(sponge, rows, row(today), today).kind).toBe('satisfies');
+    expect(averageDrift(rows)).toBeNull();
+  });
+
+  it('keeps the duplicate and the Last Done entry apart', () => {
+    const rows = [
+      row('2026-11-01', null, { id: 'a', initial: true }),
+      row('2026-11-20', null, { id: 'b' }),
+      row('2026-11-20', null, { id: 'c', completedAt: at('2026-11-20T13:00:00Z') }),
+    ];
+    const kind = (id: string) => completionOutcome(sponge, rows, id, today).kind;
+    expect([kind('a'), kind('b'), kind('c')]).toEqual(['initial', 'satisfies', 'duplicate']);
+  });
+
+  it('leaves the targets a schedule it had gave, and reads those entries as done', () => {
+    const bins = tracker(monthly([1], { startsOn: '2026-10-01', earlyDays: 1 }));
+    const before = logAll(bins, ['2026-10-01', '2026-10-15', '2026-11-01']);
+    expect(targets(before)).toEqual({
+      '2026-10-01': '2026-10-01',
+      '2026-10-15': 'null!',
+      '2026-11-01': '2026-11-01',
+    });
+    expect(completionOutcome(bins, before, '2026-10-15', today).kind).toBe('satisfiesNothing');
+    const after = log(sponge, before, '2026-11-20');
+    expect(targets(after)).toEqual({ ...targets(before), '2026-11-20': null });
+    expect(completionOutcome(sponge, after, '2026-10-15', today).kind).toBe('satisfies');
+    // Removing the entry after a target leaves it as it was; undoing that puts it back.
+    const { rows, restore } = remove(sponge, after, '2026-11-01');
+    expect(targets(rows)).toEqual({
+      '2026-10-01': '2026-10-01',
+      '2026-10-15': 'null!',
+      '2026-11-20': null,
+    });
+    expect(targets(restore(sponge, rows, 'back'))).toEqual({
+      '2026-10-01': '2026-10-01',
+      '2026-10-15': 'null!',
+      '2026-11-20': null,
+      back: '2026-11-01',
+    });
+  });
+
+  it('moves an edited entry without giving it a target', () => {
+    const rows = logAll(sponge, ['2026-11-01', '2026-11-20']);
+    const edited = apply(sponge, rows, {
+      type: 'edit',
+      id: '2026-11-01',
+      completedOn: '2026-11-25',
+      completedAt: at('2026-11-25T12:00:00Z'),
+    });
+    expect(targets(edited)).toEqual({ '2026-11-01': null, '2026-11-20': null });
   });
 });

@@ -5,17 +5,7 @@ import {
   type TrackerState,
   tagPath,
 } from '@bounce/shared';
-import {
-  CalendarDays,
-  Check,
-  Clock,
-  Ellipsis,
-  History,
-  PanelRight,
-  Timer,
-  Trash2,
-  Zap,
-} from 'lucide-react';
+import { Check, Clock, Ellipsis, History, PanelRight, Trash2, Zap } from 'lucide-react';
 import { motion } from 'motion/react';
 import { type MouseEvent, memo, useMemo } from 'react';
 import { DueLineMeter } from '@/components/DueLineMeter/DueLineMeter';
@@ -31,8 +21,16 @@ import {
 import { OWN_PRESS, useLongPress } from '@/lib/longPress';
 import { springs } from '@/lib/motion';
 import { detailText, missedText, statusPhrase, statusText } from '@/lib/pulse';
+import { SCHEDULE_TYPE_ICONS } from '@/lib/scheduleIcons';
 import { durationText, ENERGY_NAMES } from '@/lib/trackerText';
 import { cn } from '@/lib/utils';
+
+const SCHEDULE_MARK_PHRASES = {
+  relative: 'Repeats from each completion.',
+  fixed_calendar: 'On calendar dates.',
+  // The line itself starts with "No schedule".
+  none: '',
+} as const;
 
 export interface CatalogCardProps {
   tracker: Tracker;
@@ -63,8 +61,9 @@ export interface CatalogCardProps {
 /**
  * A tracker in the Trackers catalog: Catch's warm card, in the color of its primary tag's root as
  * Throw's cards are, with the tracker's name, tags, a bold plain status and the due-line meter,
- * its schedule and last date, its duration and energy, and one-tap Bounce. A tap on the card
- * opens its detail.
+ * its schedule and last date, its duration and energy, and one-tap Bounce. A tracker with no
+ * schedule has no meter, and its status says how long ago it was done. A tap on the card opens
+ * its detail.
  */
 export const CatalogCard = memo(function CatalogCard({
   tracker,
@@ -87,8 +86,9 @@ export const CatalogCard = memo(function CatalogCard({
     () => (tracker.primaryTagId ? (tagPath(tags, tracker.primaryTagId)[0]?.color ?? null) : null),
     [tags, tracker.primaryTagId],
   );
-  const calendar = tracker.scheduleType === 'fixed_calendar';
-  const ScheduleMark = calendar ? CalendarDays : Timer;
+  const ScheduleMark = SCHEDULE_TYPE_ICONS[tracker.scheduleType];
+  // Never due, so there is no due line to stand against.
+  const metered = tracker.scheduleType !== 'none';
   const chips = [
     tracker.durationMinutes !== null && {
       key: 'duration',
@@ -178,19 +178,19 @@ export const CatalogCard = memo(function CatalogCard({
           selecting={selecting}
         />
       </div>
-      <DueLineMeter
-        status={state.status}
-        lead={state.lead}
-        severity={state.severity}
-        priority={tracker.priority}
-        resetting={resetting}
-      />
+      {metered && (
+        <DueLineMeter
+          status={state.status}
+          lead={state.lead}
+          severity={state.severity}
+          priority={tracker.priority}
+          resetting={resetting}
+        />
+      )}
       <div className="flex min-w-0 flex-col gap-1 text-foreground/65 text-sm">
         <p className="flex min-w-0 items-start gap-1.5">
           <ScheduleMark className="mt-[0.1875rem] size-3.5 shrink-0" aria-hidden />
-          <span className="sr-only">
-            {calendar ? 'On calendar dates.' : 'Repeats from each completion.'}
-          </span>
+          <span className="sr-only">{SCHEDULE_MARK_PHRASES[tracker.scheduleType]}</span>
           <span className="min-w-0 break-words">{detailText(tracker, state, today)}</span>
         </p>
         {missed && <p>{missed}</p>}

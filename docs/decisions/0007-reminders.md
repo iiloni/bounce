@@ -2,7 +2,8 @@
 
 Status: accepted (2026-11-29), amended (2026-11-30): a `due` reminder also rings for the next
 occurrence while the one before is open; amended (2026-12-13): how the Android app checks a ring
-and keeps newer times.
+and keeps newer times; amended (2026-12-14): what the Android notification's Bounce and Snooze
+do.
 
 ## Context
 
@@ -123,10 +124,32 @@ and a stale server list never overwrites newer times set on the phone.
 - The check matches the ring the phone has, not the one the server rang: a phone whose alarm
   came late, for a reminder moved and rung since, rings once rather than not at all.
 
-**Android notifications have Bounce and Snooze.** Bounce queues a completion natively with a
-UUIDv7 and the tap's instant and hands it to the web app when it next runs; the id keeps it
-from being logged twice. Both buttons work offline with the app closed, for the account that
-set the reminder.
+**Android notifications have Bounce and Snooze.** Both work offline with the app closed, for the
+account that set the reminder, and neither opens the app.
+
+- The phone keeps each tap for that account until the web app has it in its outbox. The app
+  takes it when it next runs, or at once when it is open, and acknowledges it with the next list
+  it hands over, worked out with it. So it counts the way a tap in the app does, through
+  `lib/completions.ts` or `lib/reminders.ts`.
+- Bounce is a completion at the tap's instant, with a UUIDv7 made on the phone. The id keeps it
+  from being logged twice, whether the phone, the app or both send it. Until the phone hears the
+  end of it (the app has it, or a list from the server after the server took it), it silences
+  the tracker's one-offs, which a completion cancels, and its rings for the due date the
+  notification rang for or an earlier one. None, from a one-off's notification or from a ring
+  before its due date's window, for which the completion counts for nothing: each ring says
+  whether a Bounce on its day would count (`satisfies`).
+- Snooze rings again after the user's snooze length, which the app hands the phone with the
+  alarms (30 minutes until it has). It names the due date of the ring it put off, which each ring
+  of an alarm carries, as `snoozedFor`; a one-off's names none. Until the server has it, its ring
+  is not checked first.
+- Online, the phone also sends each tap for a few seconds, so other devices hear of it before the
+  app is opened: the completion, dated in the home's zone as the server's alarm list says it now,
+  and the snooze to `POST /api/reminders/:id/snooze`. That route only moves a snooze later: a late
+  or repeated delivery never pulls a newer snooze earlier, brings back one spent, or snoozes a
+  one-off set again since the ring (one set for the minute it was set in rang within the grace,
+  after it was set). The app's outbox sends a notification's Snooze to the same route. Without the
+  zone, or offline, the app sends it, or the hourly refresh does. Nothing is sent twice once the
+  server has answered for good.
 
 ## Consequences
 

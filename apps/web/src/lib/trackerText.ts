@@ -122,10 +122,15 @@ function calendarText(schedule: FixedCalendarSchedule) {
 }
 
 /** "Every 14 days", "Every week on Tue and Fri", "Every month on the last Friday". */
-export function scheduleText({ scheduleType, schedule }: TrackerSchedule) {
-  return scheduleType === 'relative'
-    ? every(schedule.every, schedule.unit)
-    : calendarText(schedule);
+export function scheduleText(tracker: TrackerSchedule) {
+  switch (tracker.scheduleType) {
+    case 'relative':
+      return every(tracker.schedule.every, tracker.schedule.unit);
+    case 'fixed_calendar':
+      return calendarText(tracker.schedule);
+    case 'none':
+      return SCHEDULE_TYPE_TEXT.none.name;
+  }
 }
 
 /** Whether doing it late moves the next one, in a sentence for under the schedule. */
@@ -138,11 +143,37 @@ export const SCHEDULE_TYPE_TEXT = {
     name: 'Fixed calendar',
     explained: 'Anchored to the calendar, so doing it late does not move the next one.',
   },
+  none: {
+    name: 'No schedule',
+    explained: 'Just log when it’s done, with no due date.',
+  },
 } as const;
+
+/**
+ * How long ago a tracker with no schedule was done, the status it leads with: "Done today",
+ * "Done yesterday", "5d ago". It is never due, so nothing about it is late.
+ */
+export function elapsedStatus(elapsedDays: number | null) {
+  if (elapsedDays === null) return 'Not logged yet';
+  if (elapsedDays === 0) return 'Done today';
+  if (elapsedDays === 1) return 'Done yesterday';
+  return `${elapsedDays}d ago`;
+}
+
+/** `elapsedStatus` in full words, for a screen reader. */
+export function elapsedPhrase(elapsedDays: number | null) {
+  if (elapsedDays === null || elapsedDays < 2) return elapsedStatus(elapsedDays);
+  return `Done ${elapsedDays} days ago`;
+}
 
 /** The bold status a tracker leads with: "In 19d", "3d overdue", "Missed Dec 1". */
 export function statusText(
-  { status, daysUntilDue, missedOn }: Pick<TrackerState, 'status' | 'daysUntilDue' | 'missedOn'>,
+  {
+    status,
+    daysUntilDue,
+    missedOn,
+    elapsedDays,
+  }: Pick<TrackerState, 'status' | 'daysUntilDue' | 'missedOn' | 'elapsedDays'>,
   today: CalendarDate,
 ) {
   switch (status) {
@@ -158,15 +189,21 @@ export function statusText(
       return missedOn ? `Missed ${shortDate(missedOn, today)}` : 'Missed';
     case 'neverLogged':
       return 'Not logged yet';
+    case 'unscheduled':
+      return elapsedStatus(elapsedDays);
   }
 }
 
 /**
  * The line under the status. Elapsed time and the interval with the last date for a relative
- * tracker (`17d / 14d · Last Nov 12`); the rule and the next date for a calendar one.
+ * tracker (`17d / 14d · Last Nov 12`); the rule and the next date for a calendar one; the last
+ * date for one with no schedule (`No schedule · Last Nov 12`).
  */
 export function timingText(tracker: TrackerSchedule, state: TrackerState, today: CalendarDate) {
   const last = state.lastCompletedOn && `Last ${shortDate(state.lastCompletedOn, today)}`;
+  if (tracker.scheduleType === 'none') {
+    return [scheduleText(tracker), last].filter(Boolean).join(' · ');
+  }
   if (tracker.scheduleType === 'relative') {
     if (state.elapsedDays === null || state.intervalDays === null) {
       return [scheduleText(tracker), last].filter(Boolean).join(' · ');

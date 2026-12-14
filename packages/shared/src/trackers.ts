@@ -4,6 +4,7 @@ import {
   escalationSchema,
   fixedCalendarScheduleSchema,
   leadDaysSchema,
+  noScheduleSchema,
   prioritySchema,
   relativeScheduleSchema,
   scheduleTypeSchema,
@@ -48,10 +49,11 @@ const fields = {
 
 /** A tracker with these fields too, whose `schedule` is always one of its `scheduleType`. */
 function withSchedule<T extends z.ZodRawShape>(shape: T) {
-  const [relative, fixedCalendar] = trackerScheduleSchema.options;
+  const [relative, fixedCalendar, none] = trackerScheduleSchema.options;
   return z.discriminatedUnion('scheduleType', [
     relative.extend(shape),
     fixedCalendar.extend(shape),
+    none.extend(shape),
   ]);
 }
 
@@ -78,7 +80,7 @@ export const updateTrackerSchema = z
   .object({
     ...fields,
     scheduleType: scheduleTypeSchema,
-    schedule: z.union([relativeScheduleSchema, fixedCalendarScheduleSchema]),
+    schedule: z.union([relativeScheduleSchema, fixedCalendarScheduleSchema, noScheduleSchema]),
     deleted: z.boolean(),
   })
   .partial()
@@ -118,7 +120,7 @@ export function editedSchedule<T extends TrackerSchedule>(
 }
 
 function startingOn<T extends TrackerSchedule>(tracker: T, startsOn: CalendarDate): T {
-  if (tracker.scheduleType === 'relative') return tracker;
+  if (tracker.scheduleType !== 'fixed_calendar') return tracker;
   return { ...tracker, schedule: { ...tracker.schedule, startsOn } };
 }
 

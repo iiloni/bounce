@@ -8,6 +8,7 @@ import {
   moveOn,
   nextReminderRing,
   type OnceReminder,
+  onceRangAt,
   type ReminderCompletion,
   type ReminderContext,
   ringAfter,
@@ -17,7 +18,7 @@ import {
 import type { EngineTracker } from './schedule';
 import { currentDueOn, trackerState } from './state';
 import { calendarTrackers, dates, holds } from './testing/arbitraries';
-import { daily, every, log, monthly, tracker, weekly } from './testing/builders';
+import { daily, every, log, monthly, tracker, unscheduled, weekly } from './testing/builders';
 
 const at = (iso: string) => new Date(iso);
 
@@ -474,6 +475,51 @@ describe('the rings a phone sets alarms for', () => {
     ]);
     expect(list(due(), '2026-11-15T11:00:00Z')).toEqual([]);
   });
+
+  it('say whether a Bounce on the day each falls on counts for its due date', () => {
+    // Sundays, with a window that opens a day early: two days before is too soon.
+    const bins = tracker(weekly([0], { startsOn: '2026-11-01', earlyDays: 1 }));
+    const history = taps(bins, '2026-11-01', '2026-11-08', '2026-11-15', '2026-11-22');
+    const repeating = due({ daysBefore: 2, repeatDaily: true, time: '18:00' });
+    const found = upcomingRings(
+      repeating,
+      context(bins, history),
+      at('2026-11-26T12:00:00Z'),
+      null,
+      3,
+    );
+    expect(found.map(({ on, dueOn, satisfies }) => `${on} for ${dueOn}: ${satisfies}`)).toEqual([
+      '2026-11-27 for 2026-11-29: false',
+      '2026-11-28 for 2026-11-29: true',
+      '2026-11-29 for 2026-11-29: true',
+    ]);
+    const [daily] = upcomingRings(
+      due({ repeatDaily: true }),
+      where,
+      at('2026-11-15T07:00:00Z'),
+      null,
+      1,
+    );
+    expect(daily?.satisfies).toBe(true);
+    const [oneOff] = upcomingRings(once(), where, at('2026-11-18T12:00:00Z'), null, 1);
+    expect(oneOff?.satisfies).toBe(false);
+  });
+});
+
+describe('the one-off a Snooze from its notification put off', () => {
+  const rang = at('2026-11-20T17:00:00Z');
+
+  it('stands unless set again since that ring', () => {
+    expect(onceRangAt(once(), rang)).toBe(true);
+    expect(onceRangAt(once(), at('2026-11-20T17:30:00Z'))).toBe(true);
+    expect(onceRangAt(once({ setAt: at('2026-11-20T17:05:00Z') }), rang)).toBe(false);
+  });
+
+  it('stands when set for the minute it was set in, which rings within the grace', () => {
+    expect(onceRangAt(once({ setAt: at('2026-11-20T17:00:30Z') }), rang)).toBe(true);
+    const moved = once({ localAt: '2026-11-20T18:00', setAt: at('2026-11-20T17:00:30Z') });
+    expect(onceRangAt(moved, rang)).toBe(false);
+  });
 });
 
 describe('a ring a phone is about to give', () => {
@@ -611,4 +657,43 @@ describe('a wall clock date and time', () => {
     '2026-11-20T7:00',
     '',
   ])('refuses %j', (value) => expect(localDateTimeSchema.safeParse(value).success).toBe(false));
+});
+
+describe('a tracker with no schedule', () => {
+  const sponge = unscheduled();
+
+  it('never rings a due reminder, which waits for a schedule', () => {
+    const where = context(sponge, [done('2026-11-01'), done('2026-11-20', '2026-11-15')]);
+    expect(next(due(), where, '2026-11-18T12:00:00Z')).toBeNull();
+    expect(
+      next(due({ daysBefore: 3, repeatDaily: true }), where, '2026-11-18T12:00:00Z'),
+    ).toBeNull();
+    const snoozed = due({ snoozedUntil: at('2026-11-21T09:00:00Z'), snoozedFor: '2026-11-15' });
+    expect(next(snoozed, where, '2026-11-20T12:00:00Z')).toBeNull();
+    expect(upcomingRings(due(), where, at('2026-11-18T12:00:00Z'), null, 5)).toEqual([]);
+  });
+
+  it('lets no ring of a due reminder stand, even one the scheduler spent before', () => {
+    const spent = due({ firedAt: at('2026-11-15T09:30:01Z') });
+    const where = context(sponge, [done('2026-11-01')]);
+    expect(ringStands(spent, where, at('2026-11-15T09:30:00Z'), at('2026-11-15T09:30:03Z'))).toBe(
+      false,
+    );
+    const onceSpent = once({ firedAt: at('2026-11-20T18:00:01Z') });
+    expect(
+      ringStands(
+        onceSpent,
+        context(sponge),
+        at('2026-11-20T18:00:00Z'),
+        at('2026-11-20T18:00:02Z'),
+      ),
+    ).toBe(true);
+  });
+
+  it('rings a one-off, which a completion cancels', () => {
+    expect(next(once(), context(sponge), '2026-11-19T13:00:00Z')).toBe(
+      '2026-11-20T17:00:00.000Z for null',
+    );
+    expect(next(once(), context(sponge, [done('2026-11-19')]), '2026-11-19T13:00:00Z')).toBeNull();
+  });
 });

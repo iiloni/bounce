@@ -166,4 +166,28 @@ describe('TrackerSectionForm', () => {
       }),
     );
   });
+
+  it('switches to no schedule and back, keeping its timing on the row', () => {
+    show('schedule');
+    choose('No schedule');
+    press('Save');
+    expect(mocks.editTracker).toHaveBeenLastCalledWith('tracker-1', {
+      changes: {},
+      schedule: { scheduleType: 'none', schedule: {} },
+      tags: { added: [], removed: [] },
+    });
+    onClose.mockClear();
+    const sponge = { ...rent, scheduleType: 'none', schedule: {} } as Tracker;
+    show('schedule', sponge);
+    const schedules = screen.getAllByRole('radio', { name: 'No schedule' });
+    expect(schedules.at(-1)).toBeChecked();
+    fireEvent.click(screen.getAllByRole('radio', { name: 'Bounce timer' }).at(-1)!);
+    fireEvent.click(screen.getAllByRole('radio', { name: 'Every 2 weeks' }).at(-1)!);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).at(-1)!);
+    expect(mocks.editTracker).toHaveBeenLastCalledWith('tracker-1', {
+      changes: {},
+      schedule: { scheduleType: 'relative', schedule: { every: 2, unit: 'week' } },
+      tags: { added: [], removed: [] },
+    });
+  });
 });

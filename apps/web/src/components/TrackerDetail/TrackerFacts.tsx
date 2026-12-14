@@ -1,5 +1,5 @@
 import type { CalendarDate, Tracker, TrackerState } from '@bounce/shared';
-import { CalendarDays, ChevronRight, RotateCcw, Tags } from 'lucide-react';
+import { CalendarDays, ChevronRight, NotebookPen, RotateCcw, Tags } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { SECTION_NAMES, type TrackerSection } from '@/components/TrackerForm/TrackerSectionForm';
@@ -19,6 +19,8 @@ import {
 } from '@/lib/trackerText';
 import { cn } from '@/lib/utils';
 import { VIEW_CARD, VIEW_HEADING } from './viewSection';
+
+const TYPE_ICONS = { relative: RotateCcw, fixed_calendar: CalendarDays, none: NotebookPen };
 
 /**
  * A tracker's details in its view. A tap on the schedule, its duration and energy, or its timing
@@ -45,7 +47,10 @@ export function TrackerFacts({
   const { tagIds } = useTrackerTagIds(tracker.id);
   const headingId = useId();
   const editable = tracker.deletedAt === null;
-  const TypeIcon = tracker.scheduleType === 'relative' ? RotateCcw : CalendarDays;
+  const TypeIcon = TYPE_ICONS[tracker.scheduleType];
+  // Timing & Severity only shapes how a tracker comes due. Its values stay on the row, for a
+  // schedule given later.
+  const scheduled = tracker.scheduleType !== 'none';
   const effort = [
     tracker.durationMinutes !== null && durationText(tracker.durationMinutes),
     tracker.energy !== null && `${ENERGY_NAMES[tracker.energy]} energy`,
@@ -139,14 +144,15 @@ export function TrackerFacts({
             <span className="text-muted-foreground">Not set</span>
           ),
         )}
-        {section(
-          'timing',
-          timing.length > 0 ? (
-            timing.join(' · ')
-          ) : (
-            <span className="text-muted-foreground">Defaults</span>
-          ),
-        )}
+        {scheduled &&
+          section(
+            'timing',
+            timing.length > 0 ? (
+              timing.join(' · ')
+            ) : (
+              <span className="text-muted-foreground">Defaults</span>
+            ),
+          )}
       </div>
     </section>
   );
