@@ -105,7 +105,7 @@ file outgrows what the service worker precaches (`vite.config.ts`), so notes edi
 days done and a log of each entry with its target, drift in words and note. Log past date and an
 entry's correction share one form (`CompletionForm`): a date, an optional time of day and a note,
 and the entry's removal, whose Undo restores it (`restoreCompletion`). The view's dock shows it in a
-panel, and the cards' menus in a sheet (`CompletionSheet`). Pulse, the default page (`components/Pulse`), is the radar:
+panel, and Pulse's cards in a sheet (`CompletionSheet`). Pulse, the default page (`components/Pulse`), is the radar:
 Home Freshness %, Needs Bounce ranked by `compareNeedsBounce`, Coming Up and a collapsed Fresh, as
 cards with one-tap Bounce, an Undo toast and Add note (`lib/bounce.ts`; its words are in
 `lib/pulse.ts`), and Log past date from a long-press (`useLongPress`, `lib/longPress.ts`) or,
@@ -136,9 +136,9 @@ dock, whose button raises a card of tabbed sections (`SegmentedTabs`), with the 
 take off above the field. The grouping and filters are kept per account on
 the device and cleared with its data. Each group is a gallery of Catch's warm cards (`CatalogCard`),
 each in its primary tag's root color as Throw's are: one column on a phone, two or three as the
-page's width allows, by container queries. A card has the name, the status and the due-line meter, the
-schedule and last date, its tags, duration and energy, one-tap Bounce with its Undo toast, and a
-menu with Log past date, Details and Delete; a tap on the card opens its detail. Cards are
+page's width allows, by container queries. A card has the name, one line of its bold status, schedule
+and last date, the due-line meter, and one row of its tags, duration and energy with one-tap Bounce
+and its Undo toast; a tap on the card opens its detail, which has the rest. Cards are
 selected together as Catch's notes are (`lib/catalogSelection.ts`): Catch's corner check
 (`SelectCheck`), which a mouse finds on hover, and border mark a selected card; Ctrl or Cmd and
 Shift for a range, Ctrl or Cmd+A, or on a phone a long-press and then taps. Escape, Back or leaving

@@ -5,19 +5,12 @@ import {
   type TrackerState,
   tagPath,
 } from '@bounce/shared';
-import { Check, Clock, Ellipsis, History, PanelRight, Trash2, Zap } from 'lucide-react';
+import { CalendarX2, Check, Clock, Zap } from 'lucide-react';
 import { motion } from 'motion/react';
 import { type MouseEvent, memo, useMemo } from 'react';
 import { DueLineMeter } from '@/components/DueLineMeter/DueLineMeter';
-import { IconButton } from '@/components/IconButton/IconButton';
 import { SelectCheck } from '@/components/SelectCheck/SelectCheck';
 import { TrackerTags } from '@/components/TrackerTags/TrackerTags';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { OWN_PRESS, useLongPress } from '@/lib/longPress';
 import { springs } from '@/lib/motion';
 import { detailText, missedText, statusPhrase, statusText } from '@/lib/pulse';
@@ -46,8 +39,6 @@ export interface CatalogCardProps {
   open?: boolean;
   onBounce: (tracker: Tracker) => void;
   onOpen: (trackerId: string) => void;
-  onLogPast: (tracker: Tracker) => void;
-  onDelete: (tracker: Tracker) => void;
   /** While any tracker is selected: a tap on a card then selects it rather than opening it. */
   selecting?: boolean;
   selected?: boolean;
@@ -60,10 +51,10 @@ export interface CatalogCardProps {
 
 /**
  * A tracker in the Trackers catalog: Catch's warm card, in the color of its primary tag's root as
- * Throw's cards are, with the tracker's name, tags, a bold plain status and the due-line meter,
- * its schedule and last date, its duration and energy, and one-tap Bounce. A tracker with no
+ * Throw's cards are. Its name, then one line of its bold plain status, schedule and dates, the
+ * due-line meter, and one row of its tags and effort with one-tap Bounce. A tracker with no
  * schedule has no meter, and its status says how long ago it was done. A tap on the card opens
- * its detail.
+ * its detail, where the rest of what can be done with it is.
  */
 export const CatalogCard = memo(function CatalogCard({
   tracker,
@@ -75,8 +66,6 @@ export const CatalogCard = memo(function CatalogCard({
   open = false,
   onBounce,
   onOpen,
-  onLogPast,
-  onDelete,
   selecting = false,
   selected = false,
   onSelect,
@@ -127,9 +116,9 @@ export const CatalogCard = memo(function CatalogCard({
   // that is not a control of its own opens it too, as a pointer expects.
   function openFromCard(event: MouseEvent<HTMLElement>) {
     if (!(event.target instanceof Element)) return;
-    // React carries clicks out of portals, such as a tag's tooltip or the menu, up to the card.
+    // React carries clicks out of portals, such as a tag's tooltip, up to the card.
     if (!event.currentTarget.contains(event.target)) return;
-    if (event.target.closest('button, a, input, [role="menuitem"]')) return;
+    if (event.target.closest('button, a, input')) return;
     activate(event);
   }
 
@@ -153,30 +142,35 @@ export const CatalogCard = memo(function CatalogCard({
         onSelect && 'select-none [-webkit-touch-callout:none]',
       )}
     >
-      <div className="flex items-start gap-2">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h3 className="break-words font-semibold text-base leading-snug">
-            <button
-              type="button"
-              onClick={activate}
-              aria-pressed={selecting ? selected : undefined}
-              className="-mx-1 cursor-pointer rounded-md px-1 text-left outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            >
-              {tracker.name}
-            </button>
-          </h3>
-          <p className="font-bold text-sm leading-snug">
+      <div className="flex min-w-0 flex-col gap-1">
+        <h3 className="break-words font-semibold text-base leading-snug">
+          <button
+            type="button"
+            onClick={activate}
+            aria-pressed={selecting ? selected : undefined}
+            className="-mx-1 cursor-pointer rounded-md px-1 text-left outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            {tracker.name}
+          </button>
+        </h3>
+        {/* One line, wrapping where it must: the bold status, then its schedule and dates. */}
+        <p className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-foreground/65 text-sm leading-snug">
+          <span className="font-bold text-foreground">
             <span aria-hidden>{statusText(state, today)}</span>
             <span className="sr-only">{statusPhrase(state, today)}</span>
-          </p>
-        </div>
-        <CardMenu
-          tracker={tracker}
-          onLogPast={onLogPast}
-          onOpen={onOpen}
-          onDelete={onDelete}
-          selecting={selecting}
-        />
+          </span>
+          <span className="inline-flex min-w-0 items-baseline gap-1.5">
+            <ScheduleMark className="size-3.5 shrink-0 self-center" aria-hidden />
+            <span className="sr-only">{SCHEDULE_MARK_PHRASES[tracker.scheduleType]}</span>
+            <span className="min-w-0 break-words">{detailText(tracker, state, today)}</span>
+          </span>
+          {missed && (
+            <span className="inline-flex min-w-0 items-baseline gap-1.5">
+              <CalendarX2 className="size-3.5 shrink-0 self-center" aria-hidden />
+              <span className="min-w-0 break-words">{missed}</span>
+            </span>
+          )}
+        </p>
       </div>
       {metered && (
         <DueLineMeter
@@ -187,54 +181,52 @@ export const CatalogCard = memo(function CatalogCard({
           resetting={resetting}
         />
       )}
-      <div className="flex min-w-0 flex-col gap-1 text-foreground/65 text-sm">
-        <p className="flex min-w-0 items-start gap-1.5">
-          <ScheduleMark className="mt-[0.1875rem] size-3.5 shrink-0" aria-hidden />
-          <span className="sr-only">{SCHEDULE_MARK_PHRASES[tracker.scheduleType]}</span>
-          <span className="min-w-0 break-words">{detailText(tracker, state, today)}</span>
-        </p>
-        {missed && <p>{missed}</p>}
-      </div>
-      <TrackerTags
-        tags={tags}
-        primaryTagId={tracker.primaryTagId}
-        secondaryTagIds={tagIds}
-        card
-        interactive={!selecting}
-      />
-      <div className="mt-auto flex items-end gap-2">
-        {chips.length > 0 ? (
-          <ul aria-label="Effort" className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-            {chips.map(({ key, icon: Icon, text, name }) => (
-              <li
-                key={key}
-                className="flex items-center gap-1 rounded-md bg-foreground/[0.06] px-2 py-1 text-foreground/65 text-xs"
-              >
-                <Icon className="size-3 shrink-0" aria-hidden />
-                <span aria-hidden>{text}</span>
-                <span className="sr-only">{name}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <span className="flex-1" />
-        )}
-        <motion.button
-          type="button"
-          aria-label={`Bounce ${tracker.name}`}
-          onClick={() => onBounce(tracker)}
-          whileTap={{ scale: 0.92 }}
-          transition={springs.snappy}
-          {...{ [OWN_PRESS]: '' }}
-          className={cn(
-            'flex h-11 min-w-11 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-full bg-foreground/[0.07] px-4 font-semibold text-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.11] focus-visible:ring-[3px] focus-visible:ring-ring/50',
-            // Out of reach while selecting, so a tap meant to select never bounces it.
-            selecting && 'invisible',
+      {/*
+        Two flex items that wrap as wholes: its tags, then its effort with Bounce. When the tags
+        would not fit beside the rest, they take a full-width row of their own above it, and only
+        wrap within that row when it is too narrow for them too.
+      */}
+      <div className="mt-auto flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2">
+        <TrackerTags
+          tags={tags}
+          primaryTagId={tracker.primaryTagId}
+          secondaryTagIds={tagIds}
+          card
+          interactive={!selecting}
+          className="max-w-full"
+        />
+        <div className="flex min-w-0 grow items-center gap-2">
+          {chips.length > 0 && (
+            <ul aria-label="Effort" className="flex min-w-0 flex-wrap gap-1.5">
+              {chips.map(({ key, icon: Icon, text, name }) => (
+                <li
+                  key={key}
+                  className="flex items-center gap-1 rounded-md bg-foreground/[0.06] px-2 py-1 text-foreground/65 text-xs"
+                >
+                  <Icon className="size-3 shrink-0" aria-hidden />
+                  <span aria-hidden>{text}</span>
+                  <span className="sr-only">{name}</span>
+                </li>
+              ))}
+            </ul>
           )}
-        >
-          <Check className="size-4" strokeWidth={2.5} aria-hidden />
-          <span aria-hidden>Bounce</span>
-        </motion.button>
+          <motion.button
+            type="button"
+            aria-label={`Bounce ${tracker.name}`}
+            onClick={() => onBounce(tracker)}
+            whileTap={{ scale: 0.92 }}
+            transition={springs.snappy}
+            {...{ [OWN_PRESS]: '' }}
+            className={cn(
+              'ml-auto flex h-11 min-w-11 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-lg bg-foreground/[0.07] px-3.5 font-semibold text-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.11] focus-visible:ring-[3px] focus-visible:ring-ring/50',
+              // Out of reach while selecting, so a tap meant to select never bounces it.
+              selecting && 'invisible',
+            )}
+          >
+            <Check className="size-4" strokeWidth={2.5} aria-hidden />
+            <span aria-hidden>Bounce</span>
+          </motion.button>
+        </div>
       </div>
       {/* Catch's and Throw's mark of a selected card: a border in the text's color, and a check. */}
       <motion.span
@@ -254,45 +246,6 @@ export const CatalogCard = memo(function CatalogCard({
     </article>
   );
 }, sameCard);
-
-function CardMenu({
-  tracker,
-  onLogPast,
-  onOpen,
-  onDelete,
-  selecting,
-}: Pick<CatalogCardProps, 'tracker' | 'onLogPast' | 'onOpen' | 'onDelete' | 'selecting'>) {
-  return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <IconButton
-          {...{ [OWN_PRESS]: '' }}
-          label={`More for ${tracker.name}`}
-          className={cn(
-            '-mt-1.5 -mr-1.5 size-11 shrink-0 text-muted-foreground',
-            selecting && 'invisible',
-          )}
-        >
-          <Ellipsis />
-        </IconButton>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => onLogPast(tracker)}>
-          <History />
-          Log past date
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onOpen(tracker.id)}>
-          <PanelRight />
-          Details
-        </DropdownMenuItem>
-        <DropdownMenuItem variant="destructive" onSelect={() => onDelete(tracker)}>
-          <Trash2 />
-          Delete
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
 
 const sameState = (a: TrackerState, b: TrackerState) =>
   (Object.keys(a) as (keyof TrackerState)[]).every((key) =>
@@ -315,8 +268,6 @@ function sameCard(a: CatalogCardProps, b: CatalogCardProps) {
     a.open === b.open &&
     a.onBounce === b.onBounce &&
     a.onOpen === b.onOpen &&
-    a.onLogPast === b.onLogPast &&
-    a.onDelete === b.onDelete &&
     a.selecting === b.selecting &&
     a.selected === b.selected &&
     a.onSelect === b.onSelect

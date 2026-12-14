@@ -219,13 +219,22 @@ test('a card bounces in one tap with Undo, shows its tags’ paths and opens its
   const card = tracker(page, 'Descale kettle');
   await expect(card).toContainText('Not logged yet');
   await expect(card).toContainText('10 min');
-  // A tooltip closes as the page scrolls, as reaching the card does.
+  // A tooltip closes as the page scrolls, as reaching the card does. The badge is at the card's
+  // foot, which at the viewport's edge a phone's floating search bar would cover.
   const badge = card.getByRole('button', { name: 'Home / Kitchen' });
-  await badge.scrollIntoViewIfNeeded();
+  await badge.evaluate((element) => element.scrollIntoView({ block: 'center' }));
   await settled(badge);
   await badge.click();
   await expect(page.getByRole('tooltip')).toHaveText('Home / Kitchen');
   await page.keyboard.press('Escape');
+
+  // One compact card: its tags share Bounce's row, and there is no menu beside its name.
+  await expect(card.getByRole('button', { name: /^More for/ })).toHaveCount(0);
+  const bounceBox = await card.getByRole('button', { name: 'Bounce Descale kettle' }).boundingBox();
+  const badgeBox = await badge.boundingBox();
+  const middle = (badgeBox?.y ?? 0) + (badgeBox?.height ?? 0) / 2;
+  expect(middle).toBeGreaterThan(bounceBox?.y ?? Number.POSITIVE_INFINITY);
+  expect(middle).toBeLessThan((bounceBox?.y ?? 0) + (bounceBox?.height ?? 0));
 
   await bounceTracker(page, 'Descale kettle');
   await expect(card).toContainText('In 30d');
