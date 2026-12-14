@@ -82,7 +82,7 @@ does not ask: a toast says it was discarded, with Undo to carry on where it was
 (`TrackerFormPage`). Every field is shared with the tracker view's panels (`TrackerFields`). Tracker detail (`openTrackerDetail`, `TrackerDetailHost`),
 opened from a tracker's name, is one view in two places: in a pane beside the page where the screen
 splits (`DetailPane`, `lib/splitView.ts`, at least 672 × 480 px), where the page stays usable and
-its cards reflow, and over the whole screen on a phone, Catch's open note, where the page below is
+glides to its new place with the pane, its cards reflowing, and over the whole screen on a phone, Catch's open note, where the page below is
 inert. On a phone it grows out of the card it opened from and shrinks back into it
 (`lib/trackerTransition.ts`), and the main dock turns into its own in the same glass, as Catch's turns to a note's: the tabs give way to its actions and New tracker widens into Bounce; in the pane another tracker
 fades in over the last. It is in the address as `?tracker=<id>` on any page (`lib/trackerView.ts`), so Back, Escape,

@@ -1,6 +1,6 @@
 import { Outlet } from '@tanstack/react-router';
 import { type MotionStyle, motion, useTransform } from 'motion/react';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { SignOutAccountHost } from '@/components/AccountSwitcher/SignOutAccountHost';
 import { AppUpdatePrompt } from '@/components/AppUpdatePrompt/AppUpdatePrompt';
 import { Dock, SideDock } from '@/components/Dock/Dock';
@@ -10,7 +10,7 @@ import { TrackerDetailHost } from '@/components/TrackerDetail/TrackerDetail';
 import { WebUpdatePrompt } from '@/components/WebUpdatePrompt/WebUpdatePrompt';
 import { useDesktop } from '@/lib/media';
 import { pageBounceY, watchScrollBounce } from '@/lib/scrollBounce';
-import { useDetailLayout } from '@/lib/splitView';
+import { PaneGeometryContext, useDetailLayout } from '@/lib/splitView';
 import { viewProgress } from '@/lib/trackerTransition';
 import { openTrackerId } from '@/lib/trackerView';
 // Every signed-in page syncs and sends, whatever it shows. Not from the route's own file, which
@@ -40,8 +40,14 @@ export function AppShell() {
   // Over the view while it grows or shrinks, as Catch's dock stays over a note, so neither the
   // view nor its card's copy ever covers it.
   const dockZ = useTransform(() => (viewProgress.get() > 0 ? '45' : '40'));
+  // What a page needs to glide to its place beside the pane as the column takes its new width.
+  const { space, split, detailWidth, shown } = layout;
+  const geometry = useMemo(
+    () => ({ space, covered: split ? detailWidth : 0, shown }),
+    [space, split, detailWidth, shown],
+  );
   return (
-    <>
+    <PaneGeometryContext value={geometry}>
       <a
         href="#main-content"
         className="sr-only fixed top-2 left-2 z-[80] rounded-xl bg-popover p-3 focus:not-sr-only"
@@ -52,7 +58,8 @@ export function AppShell() {
         {/*
           The page bounces off its scroll edges by `top`, which leaves its fixed header, the dock
           and their glass on the viewport where a transform would carry them. No transform or
-          filter here for the same reason.
+          filter here for the same reason. It takes its width beside a tracker's pane at once, so
+          the page lays out once; the page then glides to its place with the pane (`Page`).
         */}
         <motion.div
           data-page-column=""
@@ -92,6 +99,6 @@ export function AppShell() {
       <SignOutAccountHost />
       <AppUpdatePrompt />
       <WebUpdatePrompt />
-    </>
+    </PaneGeometryContext>
   );
 }

@@ -80,7 +80,7 @@ export function Trash({
 
   const multiple = trackers.length > 1;
   return (
-    <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-3">
+    <section aria-labelledby={`${id}-heading`} className="pane-glide-width flex flex-col gap-3">
       <h2 id={`${id}-heading`}>
         <button
           type="button"

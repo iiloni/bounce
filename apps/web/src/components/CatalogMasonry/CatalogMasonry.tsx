@@ -126,7 +126,13 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
   const sizes = useRef({ width, columnWidth });
   const resized = useRef({ width: columnWidth, at: 0 });
   // Cards waiting to spring to a new width, and the call that will start them.
-  const settling = useRef({ places: new Set<Place>(), cancel: () => {} });
+  const settling = useRef({ places: new Set<Place>(), height: false, cancel: () => {} });
+  // The canvas's height, which moves with its cards so that what follows it, as Deleted does,
+  // never jumps ahead of them. Unset until the first layout.
+  const height = useRef<{ value: MotionValue<number>; target: number | null }>({
+    value: motionValue(0),
+    target: null,
+  });
   useLayoutEffect(() => () => settling.current.cancel(), []);
 
   const isMeasured = (id: string, at: number) => measured.current.get(id)?.width === at;
@@ -306,7 +312,20 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
         if (slot) send(id, slot, sized.heights[card] ?? 0, columnWidth);
       });
     });
-    if (resizing && settling.current.places.size > 0) {
+    const canvas = height.current;
+    const springHeight = () => animate(canvas.value, canvas.target ?? 0, springs.smooth);
+    if (canvas.target !== layout.height) {
+      const first = canvas.target === null;
+      canvas.target = layout.height;
+      // A drag still springs its cards to their slots, so the height springs with them.
+      if (first || reduced) {
+        canvas.value.jump(layout.height);
+        // Now, not on motion's next frame, so what follows the canvas is never drawn out of place.
+        if (container.current) container.current.style.height = `${layout.height}px`;
+      } else if (resizing && !dragging) settling.current.height = true;
+      else springHeight();
+    }
+    if (resizing && (settling.current.places.size > 0 || settling.current.height)) {
       // A resize is a long frame (every card is measured again, and the detail may be mounting
       // beside the page). Springs keep time, so started now they would lose their first
       // moments to it and show up most of the way there. They start once it is painted.
@@ -314,16 +333,18 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
       settling.current.cancel = afterPaint(() => {
         for (const place of settling.current.places) spring(place);
         settling.current.places.clear();
+        if (settling.current.height) springHeight();
+        settling.current.height = false;
       });
     }
   });
 
   return (
-    <div
+    <motion.div
       ref={container}
       data-catalog-canvas
       className="relative w-full"
-      style={{ height: layout?.height }}
+      style={{ height: layout ? height.current.value : undefined }}
     >
       {[...items, ...[...leaving.values()].filter(({ id }) => !ids.has(id))].map((item) => {
         const present = ids.has(item.id);
@@ -345,7 +366,7 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
           </MasonryItem>
         );
       })}
-    </div>
+    </motion.div>
   );
 }
 
