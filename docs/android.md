@@ -146,8 +146,35 @@ still stands.
   blocked, and sends a test. Setting a first reminder turns them on unless they were turned off
   before. Turned on, they ring what comes next, not what came due while they were off.
 
-Bounce and Snooze buttons on the notification are still to come. `ReminderAlarms.post` builds the
-notification, and `ReminderReceiver` can take their intents.
+- **Bounce and Snooze.** Each notification has both, which work offline and with the app closed,
+  without opening it. `ReminderReceiver` takes them with `goAsync`, and `ReminderActions` keeps
+  the tap in the account's entry at once (`ReminderAlarms.bounce`, `snooze`), dismisses the
+  notification, and tells an open page (the plugin's `action` event). The page reads what its
+  account kept (`pendingActions`), writes it through `lib/completions.ts` or `lib/reminders.ts`
+  (`lib/notificationActions.ts`), and acknowledges it with the next list it hands over once the
+  write is in the outbox (`bounced`, `snoozed`). A write the device could not keep is not
+  acknowledged, and the phone keeps the tap. Bounce is a completion under a UUIDv7 made on the
+  phone, at the tap's instant, so it is never logged twice. Until the page has it, or a list from
+  the server after it took it, the phone spends the tracker's one-offs and its rings for that due
+  date or an earlier one without ringing them, also one already being asked about. From a
+  one-off's notification, or from a ring before its due date's window, which the completion
+  counts for nothing (`satisfies`), that is the one-offs alone: the due reminders follow when the
+  page or the server works them out again. Once the page has it, the phone keeps it for a day as
+  taken, so the same button cannot log it twice, and still holds the tracker's alarms that the
+  page's list did not vouch for, as one the hourly refresh brought that the page has no row of.
+  Snooze rings again after the user's snooze length, which the page hands over with the home's
+  zone (`timeZone`, `snoozeMinutes`), over any list that does not have it yet. Until the server
+  has it, that ring is not checked first. A ring names its due date (`dueOn`), which the snooze is
+  for. The page takes a Snooze from the rows it has, and its outbox sends it to the same route as
+  the phone, so a replay never shortens a later snooze.
+- **Sent at once.** Online, `ReminderActions` also sends the tap for up to eight seconds:
+  `POST /api/trackers/<id>/completions`, dated in the home's zone as the server has it now, which
+  `GET /api/reminders/alarms` says (`timeZone`) and the phone keeps, and
+  `POST /api/reminders/<id>/snooze`, which only moves a snooze later. It then takes
+  `GET /api/reminders/alarms`. A server that answers for good (taken, or refused, such as a tracker
+  that is gone) is not asked again. Anything else waits for the page or the hourly refresh, which
+  sends it before asking for the list. A Bounce waits for the page until the phone has the zone.
+  Logcat's `BounceReminders` says why one was not sent.
 
 ## Validate it
 
@@ -197,6 +224,23 @@ alarms differ. Use a bundled build (`--static`), so the page is not what rings. 
    other's still ring.
 9. Set a reminder in a browser, then run the hourly refresh now:
    `adb shell cmd jobscheduler run -f org.iloni.bounce.dev 724008`. The alarm appears.
+10. Bounce from a notification with the app swiped away and the phone online. The notification
+    goes, the app does not open, and a browser shows the completion within seconds, done at the
+    tap. Open the app: it shows the one completion, not two, and the sync indicator settles.
+11. Turn on airplane mode, swipe the app away, and Bounce from a notification of a reminder that
+    repeats daily. Nothing more rings for that due date. Open the app, still offline: the
+    completion shows, with one change waiting. Turn airplane mode off: it is sent once, and a
+    browser shows it.
+12. Set the snooze length to 15 minutes in Settings › Notifications. Offline, with the app swiped
+    away, Snooze a notification: it goes, and `dumpsys alarm` shows the alarm 15 minutes on. It
+    rings then, unchecked, with both buttons. Back online, a browser shows the snooze on the
+    reminder once the app is opened or the refresh runs. Online, a Snooze reaches a browser at
+    once.
+13. With two accounts, Bounce and Snooze one account's notification while the other is showing.
+    Only that account gets the completion or snooze, when it is next opened. Snooze, then sign
+    that account out before the snooze comes: it does not ring.
+14. Bounce or Snooze with the app open on the same account: the change is in the outbox at once,
+    and shows on the page.
 
 An emulator draws with software, where the launch screen's animation alone can hold the page up past
 the three seconds. Turn animations off to tell that from a real delay:
