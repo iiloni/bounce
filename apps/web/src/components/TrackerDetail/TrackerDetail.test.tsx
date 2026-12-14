@@ -400,6 +400,70 @@ describe('the tracker view', () => {
   });
 });
 
+/** A finger pulling the view's scroller down from its top, far enough to close it. */
+function pull(scroller: Element) {
+  fireEvent.touchStart(scroller, { touches: [{ clientX: 100, clientY: 200 }] });
+  fireEvent.touchMove(scroller, { touches: [{ clientX: 100, clientY: 240 }] });
+  fireEvent.touchMove(scroller, { touches: [{ clientX: 100, clientY: 360 }] });
+  fireEvent.touchEnd(scroller, { touches: [] });
+}
+
+const scroller = () => {
+  const element = document.querySelector('[data-tracker-scroll]');
+  if (!element) throw new Error('No scroller');
+  return element;
+};
+
+describe('pulling the view away', () => {
+  it('closes the view over the screen, as Close does', () => {
+    show();
+    pull(scroller());
+    expect(navigated()).toEqual({ tracker: { page: 'kept', tracker: undefined }, replace: true });
+  });
+
+  it('leaves it open while a panel of its dock is open', () => {
+    show();
+    press('Tags');
+    pull(scroller());
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it('leaves it open when the press that starts the pull folds a panel away', () => {
+    show();
+    press('Tags');
+    const target = scroller();
+    fireEvent.pointerDown(target);
+    expect(screen.queryByRole('region', { name: 'Tags' })).toBeNull();
+    pull(target);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    // The next one pulls.
+    fireEvent.pointerDown(target);
+    pull(target);
+    expect(mocks.navigate).toHaveBeenCalledOnce();
+  });
+
+  it('leaves it open while its notes are being edited', () => {
+    show();
+    const editor = document.createElement('div');
+    editor.setAttribute('contenteditable', 'true');
+    view().append(editor);
+    pull(scroller());
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it('leaves its name to be changed', () => {
+    show();
+    pull(within(view()).getByRole('textbox', { name: 'Name' }));
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it('stays in the pane beside the page', () => {
+    show('tracker-1', SPLIT);
+    pull(scroller());
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+});
+
 describe('the tracker view beside the page', () => {
   it('is the same view, in the pane beside the page, with its own dock', () => {
     show('tracker-1', SPLIT);

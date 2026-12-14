@@ -2,7 +2,8 @@
 
 Status: accepted (2026-12-02); amended (2026-12-06) to open a tracker in one view, in the pane
 beside the page where the screen splits and over the whole screen on a phone, in place of a sheet;
-amended (2026-12-07) for the new tracker form's preview and its controls in a phone's dock
+amended (2026-12-07) for the new tracker form's preview and its controls in a phone's dock;
+amended (2026-12-14) to close what covers a phone's screen by pulling it away
 
 ## Context
 
@@ -107,7 +108,22 @@ make one as well, an empty view that asks for a name first; that is left for lat
 (`lib/pageTransition.ts`), a short slide while the pages cross-fade on one timing, clipped beside
 the desktop's dock; both docks stay live through them. The pager shows the route the router has
 resolved, not the one it is loading, so the transition's picture of the page it leaves is that page. A
-page flung into its top or bottom bounces (`lib/scrollBounce.ts`). Springs come from
+page flung into its top or bottom bounces (`lib/scrollBounce.ts`).
+
+**Pulling away.** On a phone, what covers the screen closes by a pull down from its top or up from
+its bottom, as Catch's notes and Throw's tasks and settings do (`lib/useSwipeToDismiss.ts`): a
+tracker's view, Settings and the new tracker page. It follows the finger less the further it goes,
+up to 180 px, with a haptic where letting go would close it, and closes past 110 px or on a fling;
+anything less springs back. Scrolling between the edges, a scroller inside that is not at its edge,
+a sideways swipe, a field, a control that takes its own drags (`touch-action: none`) and a sheet,
+menu or picker over the page all keep their touches. A tracker's view shrinks a little and rounds
+its corners over the page dimmed below, and lets go into its usual close; beside the page it is part
+of the layout and does not pull. While its dock has a panel open or its notes are being edited it
+does not pull either, nor does the press that folds a panel away. Settings and the new tracker page
+pull with their title, content and the dock together, by one shared offset
+(`lib/settingsSwipe.ts`, `Page`'s `onPull`), and leave as the dock's Back and Cancel do, the form
+with its Undo. Reduced motion keeps the surface still under the finger; a pull still closes it.
+Springs come from
 `lib/motion.ts`. Reduced motion turns page transitions into a 150 ms cross-fade, and makes the pager
 and the dock jump.
 

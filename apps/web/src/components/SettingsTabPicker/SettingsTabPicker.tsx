@@ -83,6 +83,8 @@ export function SettingsTabPicker({
           key="settings-tabs"
           aria-label="Settings pages"
           data-settings-tabs=""
+          // A tap on the page that closes it is not the start of a pull.
+          data-blocks-pull=""
           className="glass absolute inset-x-0 bottom-[calc(100%+0.5rem)] z-10 flex origin-bottom touch-none select-none flex-col gap-1 rounded-[var(--dock-radius)] p-1 [-webkit-touch-callout:none]"
           initial={{ opacity: 0, y: 16, scale: 0.94 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
