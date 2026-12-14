@@ -67,6 +67,7 @@ vi.mock('./api', async (original) => ({
     removeCompletion: (...args: string[]) => mocks.send('remove completion', ...args),
     createReminder: (body: object) => mocks.send('create reminder', body),
     updateReminder: (...args: unknown[]) => mocks.send('update reminder', ...args),
+    snoozeFromNotification: (...args: unknown[]) => mocks.send('notification snooze', ...args),
     removeReminder: (...args: string[]) => mocks.send('remove reminder', ...args),
     updateUserSettings: (body: object) => mocks.send('update settings', body),
   },
@@ -607,6 +608,33 @@ describe('a reminder', () => {
     ]);
     expect(mocks.toast).not.toHaveBeenCalled();
   });
+
+  it('snoozed from a notification is sent where only a later snooze is taken', async () => {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    const { remindersCollection, write } = collections;
+    const ringAt = '2026-12-05T17:00:00.000Z';
+    ignore(write(() => remindersCollection.insert(reminder)));
+    ignore(
+      write(
+        () =>
+          remindersCollection.update(reminder.id, (draft) => {
+            draft.snoozedUntil = '2026-12-05T17:30:00.000Z';
+          }),
+        { notificationSnooze: { ringAt } },
+      ),
+    );
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    mocks.send.mockReset().mockResolvedValue(done);
+    await load();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(mocks.send.mock.calls.slice(1)).toEqual([
+      [
+        'notification snooze',
+        reminder.id,
+        { until: '2026-12-05T17:30:00.000Z', snoozedFor: null, ringAt },
+      ],
+    ]);
+  });
 });
 
 describe('the user’s settings', () => {
@@ -701,6 +729,17 @@ describe('a write', () => {
       }),
     );
     expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('is known to be lost when it could not be stored', async () => {
+    mocks.send.mockReturnValue(new Promise(() => {}));
+    mocks.asked.mockReturnValueOnce(undefined).mockImplementation(() => {
+      throw new DOMException('Full', 'QuotaExceededError');
+    });
+    const lost = create('1', 'Kitchen');
+    await expect(lost.isPersisted.promise).rejects.toThrow('Full');
+    await vi.waitFor(() => expect(collections.isWriteStored(lost.id)).toBe(true));
+    expect(collections.isWriteLost(lost.id)).toBe(true);
   });
 
   it('is waited for while storing it takes long', async () => {

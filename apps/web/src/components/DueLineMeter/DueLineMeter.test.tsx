@@ -179,6 +179,18 @@ describe('the reset', () => {
     expect(leadOf(meter.querySelector('[data-meter-lead]'))).toBe(1);
   });
 
+  it('clears the crossfade when the still meter goes mid-fade', () => {
+    motion.reduced = true;
+    const { meter, rerender } = show({ status: 'overdue', severity: 0.8 });
+    rerender(element({ status: 'fresh', lead: 1, resetting: true }));
+    expect(meter.dataset.reset).toBe('crossfade');
+    // The meter is memoized: the card moving on is what draws it again, now with motion.
+    motion.reduced = false;
+    rerender(element({ status: 'fresh', lead: 1 }));
+    expect(meter.querySelector('[data-meter-fading]')).toBeNull();
+    expect(meter.dataset.reset).toBeUndefined();
+  });
+
   it('jumps without a crossfade under reduced motion when it is not a reset', async () => {
     motion.reduced = true;
     const { meter, rerender } = show({ status: 'overdue', severity: 0.4 });

@@ -16,24 +16,33 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** The web app's side of the phone's reminders: what to ring, for whom, and what was tapped. */
+/**
+ * The web app's side of the phone's reminders: what to ring, for whom, and what was tapped, a
+ * notification's Bounce and Snooze included.
+ */
 @CapacitorPlugin(
         name = "Reminders",
         permissions = @Permission(alias = "notifications", strings = Manifest.permission.POST_NOTIFICATIONS))
 public class RemindersPlugin extends Plugin {
     // Setting the alarms again can wait a few seconds on the server; the bridge must not.
     private final ExecutorService alarms = Executors.newSingleThreadExecutor();
+    // A notification's button while the page is open, which the page takes into its outbox at once.
+    private final Consumer<String> acted = account -> notifyListeners("action", new JSObject().put("userId", account));
 
     @Override
     public void load() {
+        ReminderAlarms.acted = acted;
         opened(getActivity().getIntent());
     }
 
@@ -44,6 +53,7 @@ public class RemindersPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        if (ReminderAlarms.acted == acted) ReminderAlarms.acted = null;
         alarms.shutdown();
     }
 
@@ -126,6 +136,16 @@ public class RemindersPlugin extends Plugin {
             }
             Set<String> changed = strings(call.getArray("changed", new JSArray()));
             Set<String> deleted = strings(call.getArray("deleted", new JSArray()));
+            Set<String> bounced = strings(call.getArray("bounced", new JSArray()));
+            Map<String, Long> snoozed = new HashMap<>();
+            JSArray taken = call.getArray("snoozed", new JSArray());
+            for (int index = 0; index < taken.length(); index++) {
+                JSONObject snooze = taken.optJSONObject(index);
+                if (snooze != null) snoozed.put(snooze.optString(ReminderAlarms.REMINDER), snooze.optLong("until"));
+            }
+            Integer minutes = call.getInt("snoozeMinutes");
+            ReminderAlarms.Settings settings =
+                    new ReminderAlarms.Settings(call.getString("timeZone"), minutes == null ? 0 : minutes);
             JSONObject session = new JSONObject()
                     .put("server", call.getString("server", ""))
                     .put("token", call.getString("token", ""))
@@ -133,13 +153,30 @@ public class RemindersPlugin extends Plugin {
             ReminderAlarms.sync(getContext(), account, call.getString("label", ""),
                     Boolean.TRUE.equals(call.getBoolean("unsent", false)), session, alarms,
                     // An app from before it said so replaces the list, as it did.
-                    !Boolean.FALSE.equals(call.getBoolean("complete", true)), changed, deleted);
+                    !Boolean.FALSE.equals(call.getBoolean("complete", true)), changed, deleted,
+                    settings, bounced, snoozed);
         } catch (JSONException unreadable) {
             call.reject("The reminders could not be read.");
             return;
         }
         update();
         call.resolve();
+    }
+
+    /** The Bounces and Snoozes tapped on the account's notifications that the app has not taken yet. */
+    @PluginMethod
+    public void pendingActions(PluginCall call) {
+        String account = call.getString("account");
+        if (account == null || account.isEmpty()) {
+            call.reject("No account was given.");
+            return;
+        }
+        JSONObject pending = ReminderAlarms.pending(getContext(), account);
+        try {
+            call.resolve(JSObject.fromJSONObject(pending));
+        } catch (JSONException unreadable) {
+            call.reject("The notifications' buttons could not be read.");
+        }
     }
 
     private static Set<String> strings(JSArray given) {

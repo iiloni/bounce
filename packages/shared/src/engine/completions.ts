@@ -74,6 +74,19 @@ export function orderCompletions<T extends Ordered>(
   }));
 }
 
+/**
+ * Whether a completion on `on` would count for `dueOn`: not before that due date's window, nor
+ * for another. A reminder's Bounce from a notification silences only what it would.
+ */
+export function countsFor(
+  tracker: TrackerSchedule,
+  completions: Iterable<CompletedTarget>,
+  on: CalendarDate,
+  dueOn: CalendarDate,
+): boolean {
+  return judge(tracker, completions, on).dueOn === dueOn;
+}
+
 /** What a completion on a tracked date is for, going by the ones on earlier dates only. */
 function judge(
   tracker: TrackerSchedule,

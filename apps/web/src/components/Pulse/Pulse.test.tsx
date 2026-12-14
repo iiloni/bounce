@@ -1,8 +1,9 @@
-import type { Completion, Home, Reminder, Tracker } from '@bounce/shared';
+import type { Completion, Home, Reminder, Tag, Tracker } from '@bounce/shared';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { openTrackerId } from '@/lib/trackerView';
+import { makeTag } from '@/test/tags';
 import { byTracker, completion, onceReminder, relativeTracker } from '@/test/trackers';
 import { Pulse } from './Pulse';
 
@@ -15,6 +16,8 @@ const data = vi.hoisted(() => ({
   trackersLoading: false,
   completions: new Map<string, Completion[]>(),
   reminders: [] as Reminder[],
+  tags: [] as Tag[],
+  tagsLoading: false,
 }));
 const launch = vi.hoisted(() => ({ localRows: true, ready: vi.fn() }));
 const bounce = vi.hoisted(() => vi.fn());
@@ -25,6 +28,9 @@ vi.mock('@/lib/collections', () => ({
   useHome: () => ({ home: data.home, isLoading: data.homeLoading }),
   useTrackers: () => ({ trackers: data.trackers, isLoading: data.trackersLoading }),
   useCompletions: () => ({ byTracker: data.completions, isLoading: false }),
+}));
+vi.mock('@/lib/tags', () => ({
+  useTags: () => ({ tags: data.tags, isLoading: data.tagsLoading }),
 }));
 vi.mock('@tanstack/react-db', () => ({ useLiveQuery: () => ({ data: data.reminders }) }));
 vi.mock('@/lib/clock', () => ({
@@ -85,6 +91,8 @@ beforeEach(() => {
       completion(vacuum.id, '2026-12-01'),
     ),
     reminders: [],
+    tags: [],
+    tagsLoading: false,
   });
   launch.localRows = true;
   launch.ready.mockClear();
@@ -236,4 +244,41 @@ it('opens a tracker’s detail from a tap on its card', () => {
   render(<Pulse onSelectTracker={onSelectTracker} />);
   fireEvent.click(within(screen.getByRole('article', { name: 'Fridge' })).getByText('Due in 3d'));
   expect(onSelectTracker).toHaveBeenCalledExactlyOnceWith(fridge.id);
+});
+
+it('wears each card in its primary tag’s root color, and leaves the rest neutral', () => {
+  const home = makeTag('tag-home', 'Home', null, { color: 'teal' });
+  const bedroom = makeTag('tag-bedroom', 'Bedroom', home.id);
+  const plain = makeTag('tag-plain', 'Plain');
+  data.tags = [home, bedroom, plain];
+  data.trackers = [
+    { ...sheets, primaryTagId: bedroom.id },
+    { ...filter, primaryTagId: plain.id },
+    fridge,
+  ];
+  render(<Pulse />);
+  expect(screen.getByRole('article', { name: 'Bed sheets' })).toHaveAttribute('data-color', 'teal');
+  expect(screen.getByRole('article', { name: 'Water filter' })).not.toHaveAttribute('data-color');
+  expect(screen.getByRole('article', { name: 'Fridge' })).not.toHaveAttribute('data-color');
+});
+
+it('waits for the tags of a home whose trackers have them, so no card is drawn neutral first', () => {
+  updateSyncStatus({ offline: false, signedOut: false, incompatibility: null });
+  data.tagsLoading = true;
+  data.trackers = [{ ...sheets, primaryTagId: 'tag-home' }, filter];
+  const { rerender } = render(<Pulse />);
+  expect(screen.getByRole('status')).toHaveTextContent('Loading your home…');
+  expect(launch.ready).toHaveBeenLastCalledWith(false);
+
+  data.tagsLoading = false;
+  data.tags = [makeTag('tag-home', 'Home', null, { color: 'teal' })];
+  rerender(<Pulse />);
+  expect(screen.getByRole('article', { name: 'Bed sheets' })).toHaveAttribute('data-color', 'teal');
+  expect(launch.ready).toHaveBeenLastCalledWith(true);
+});
+
+it('does not wait for tags when no tracker has a primary tag', () => {
+  data.tagsLoading = true;
+  render(<Pulse />);
+  expect(screen.getByRole('article', { name: 'Bed sheets' })).not.toHaveAttribute('data-color');
 });

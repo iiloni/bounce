@@ -5,6 +5,7 @@ import android.os.SystemClock;
 import android.util.Log;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -115,11 +116,16 @@ final class ReminderCheck {
     }
 
     /** The answer, or a timeout once `left` has passed, however the connection hangs. */
-    private static JSONObject within(
+    static JSONObject within(
             ReminderServer.Request request, JSONObject session, String path, long left) throws Exception {
+        return within(() -> request.get(session, path, (int) left), left);
+    }
+
+    /** What `task` gives, or a timeout once `left` has passed. */
+    static <T> T within(Callable<T> task, long left) throws Exception {
         ExecutorService asking = Executors.newSingleThreadExecutor();
         try {
-            Future<JSONObject> answer = asking.submit(() -> request.get(session, path, (int) left));
+            Future<T> answer = asking.submit(task);
             return answer.get(left, TimeUnit.MILLISECONDS);
         } catch (ExecutionException failed) {
             Throwable cause = failed.getCause();

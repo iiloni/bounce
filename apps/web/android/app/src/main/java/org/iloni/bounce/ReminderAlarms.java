@@ -21,8 +21,10 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
@@ -36,6 +38,10 @@ import org.json.JSONObject;
  * app closed, and from a restart before the phone is first unlocked. As a ring comes due, the
  * server is asked whether it still stands (`ReminderCheck`).
  *
+ * A notification's Bounce and Snooze are kept here too, per account, until the web app has them
+ * in its outbox (`pending`, acknowledged with its next list): Bounce silences what it satisfied
+ * (`held`), and Snooze rings again (`effective`), offline and with the app closed.
+ *
  * The alarms are kept in device protected storage, which the phone can read before it is first
  * unlocked; each account's server and token in credential storage, which it cannot. Every change
  * goes through here, under this class's lock.
@@ -43,10 +49,19 @@ import org.json.JSONObject;
 final class ReminderAlarms {
     static final String ACTION_RING = "org.iloni.bounce.REMINDER_RING";
     static final String ACTION_OPEN = "org.iloni.bounce.OPEN_TRACKER";
+    static final String ACTION_BOUNCE = "org.iloni.bounce.REMINDER_BOUNCE";
+    static final String ACTION_SNOOZE = "org.iloni.bounce.REMINDER_SNOOZE";
     static final String REMINDER = "reminderId";
     static final String TRACKER = "trackerId";
     /** Whose reminder it is: the phone rings for every account signed in on it. */
     static final String ACCOUNT = "account";
+    /** The ring a notification shows, the due date it rang for, and the account as it was then. */
+    static final String RING = "ring";
+    static final String DUE_ON = "dueOn";
+    /** Whether a Bounce on the day the ring falls on counts for its due date (`AlarmRing`). */
+    static final String SATISFIES = "satisfies";
+    static final String INCARNATION = "incarnation";
+    static final String BODY = "body";
 
     private static final String PREFERENCES = "reminders";
     private static final String SESSIONS = "reminder-sessions";
@@ -65,6 +80,15 @@ final class ReminderAlarms {
     private static final int MOST_RINGS = 16;
     /** JavaScript's `Number.MAX_SAFE_INTEGER`, the most an instant from the app can be. */
     private static final double SAFE = 9_007_199_254_740_991d;
+    /** A calendar date, as `calendarDateSchema` has it. */
+    private static final Pattern DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
+    /** As `DEFAULT_USER_SETTINGS` and `snoozeMinutesSchema`. */
+    static final int SNOOZE_MINUTES = 30;
+    private static final Set<Integer> SNOOZE_CHOICES = Set.of(15, 30, 60);
+    private static final long MINUTE_MS = 60_000L;
+
+    /** The open page, told of a notification's Bounce or Snooze so its outbox takes it at once. */
+    static volatile Consumer<String> acted;
 
     /** The clock, which tests set. */
     static volatile LongSupplier now = System::currentTimeMillis;
@@ -81,6 +105,10 @@ final class ReminderAlarms {
         final String title;
         final String body;
         final long at;
+        /** The due date it rings for; null for a one-off. */
+        final String dueOn;
+        /** A Bounce from it counts for that due date: it is not before the date's window. */
+        final boolean satisfies;
         /** The account had changes the server had not taken yet. */
         final boolean unsent;
         /** The account as it was when it came due, and the reminder's alarm then; see `checked`. */
@@ -89,15 +117,20 @@ final class ReminderAlarms {
         final long lists;
         final String seen;
 
-        Due(String account, String label, JSONObject alarm, long at, JSONObject entry) {
+        /** `alarm` is as listed; `rings` also has the snoozes tapped since (`effective`). */
+        Due(String account, String label, JSONObject alarm, JSONObject rings, long at, JSONObject entry) {
             this.account = account;
             this.label = label;
             this.reminderId = alarm.optString(REMINDER);
             this.trackerId = alarm.optString(TRACKER);
             this.title = alarm.optString("title", "Reminder");
-            this.body = body(alarm, at);
+            this.body = body(rings, at);
             this.at = at;
-            this.unsent = entry.optBoolean("unsent");
+            this.dueOn = dueOn(rings, at);
+            JSONObject ring = ring(rings, at);
+            this.satisfies = ring != null && ring.optBoolean(SATISFIES, false);
+            // A Snooze the server has not taken yet is the phone's own change, as one in the outbox.
+            this.unsent = entry.optBoolean("unsent") || unsentSnooze(entry, reminderId);
             this.incarnation = entry.optLong("incarnation");
             this.sent = entry.optLong("sent");
             this.lists = entry.optLong("lists");
@@ -163,6 +196,12 @@ final class ReminderAlarms {
         for (int index = 0; index < rings.length(); index++) {
             JSONObject ring = rings.optJSONObject(index);
             if (ring == null || !(ring.opt("body") instanceof String)) return false;
+            // Lists from before rings named their due date have none.
+            Object dueOn = ring.opt("dueOn");
+            if (dueOn != null && dueOn != JSONObject.NULL && !(dueOn instanceof String && DATE.matcher((String) dueOn).matches())) {
+                return false;
+            }
+            if (ring.has(SATISFIES) && !(ring.opt(SATISFIES) instanceof Boolean)) return false;
             Object at = ring.opt("at");
             if (!(at instanceof Number)) return false;
             double instant = ((Number) at).doubleValue();
@@ -296,7 +335,8 @@ final class ReminderAlarms {
             if (came >= 0 && !listed) {
                 try {
                     alarm = new JSONObject(alarm.toString());
-                    alarm.getJSONArray("rings").put(new JSONObject().put("at", came).put("body", body(old, came)));
+                    // Whole, with the due date a Snooze from it names.
+                    alarm.getJSONArray("rings").put(new JSONObject(ring(old, came).toString()));
                 } catch (JSONException unreadable) {
                     // A list that was valid when kept stays so.
                 }
@@ -334,7 +374,7 @@ final class ReminderAlarms {
      * taken from it: the reminders `changed`, one of them missing from the list being gone. Every
      * reminder on a tracker `deleted` since goes, also one the app has no row of.
      */
-    static synchronized void sync(
+    static void sync(
             Context context,
             String account,
             String label,
@@ -344,6 +384,40 @@ final class ReminderAlarms {
             boolean complete,
             Set<String> changed,
             Set<String> deleted) {
+        sync(context, account, label, unsent, session, alarms, complete, changed, deleted, new Settings(null, 0), Set.of(), Map.of());
+    }
+
+    /** What a notification's buttons need of the account's settings: the home's zone and the snooze length. */
+    static final class Settings {
+        /** Null when the app did not say: a Bounce then waits for the app to send it. */
+        final String zone;
+        /** Zero when the app did not say, for the default. */
+        final int snoozeMinutes;
+
+        Settings(String zone, int snoozeMinutes) {
+            this.zone = zone;
+            this.snoozeMinutes = snoozeMinutes;
+        }
+    }
+
+    /**
+     * As above, with the account's settings for a notification's buttons, and the Bounces (by
+     * completion id) and Snoozes (by reminder, with when each ends) the app now has in its outbox.
+     * This list was worked out with them, so they no longer need the phone to hold them.
+     */
+    static synchronized void sync(
+            Context context,
+            String account,
+            String label,
+            boolean unsent,
+            JSONObject session,
+            JSONArray alarms,
+            boolean complete,
+            Set<String> changed,
+            Set<String> deleted,
+            Settings settings,
+            Set<String> bounced,
+            Map<String, Long> snoozed) {
         JSONObject accounts = accounts(context);
         JSONObject entry = accounts.optJSONObject(account);
         if (entry == null) {
@@ -352,6 +426,15 @@ final class ReminderAlarms {
             put(entry, "incarnation", ThreadLocalRandom.current().nextLong());
         }
         put(entry, "label", label);
+        if (settings.zone != null) put(entry, "zone", settings.zone);
+        if (settings.snoozeMinutes > 0) put(entry, "snoozeMinutes", settings.snoozeMinutes);
+        put(entry, "snoozes", without(entry.optJSONArray("snoozes"), item -> {
+            Long until = snoozed.get(item.optString(REMINDER));
+            // An answer about an earlier tap must not take a later one with it. One that ended a
+            // day ago can no longer ring.
+            return (until != null && until == item.optLong("until"))
+                    || item.optLong("until") <= ReminderAlarms.now.getAsLong() - ReminderTimes.LATE_MS;
+        }));
         // Changes waiting on the phone are ones the server cannot tell of, so until they are
         // sent its word must not replace the phone's. Once sent, it may have answered from before.
         if (entry.optBoolean("unsent") && !unsent) put(entry, "sent", entry.optLong("sent") + 1);
@@ -371,6 +454,7 @@ final class ReminderAlarms {
                 if (given != null && changed.contains(given.optString(REMINDER))) list.put(given);
             }
         }
+        put(entry, "bounced", taken(entry.optJSONArray("bounced"), bounced, list, complete ? null : changed));
         replace(context, accounts, account, entry, list);
         saveSession(context, account, session);
     }
@@ -398,8 +482,22 @@ final class ReminderAlarms {
         JSONObject entry = accounts.optJSONObject(account);
         if (entry == null || entry.optLong("revision") != revision || entry.optBoolean("unsent")) return false;
         handedOver(entry);
+        // The server had every Bounce sent before it was asked: the list says what each satisfied.
+        JSONArray bounced = entry.optJSONArray("bounced");
+        for (int index = 0; bounced != null && index < bounced.length(); index++) {
+            JSONObject item = bounced.optJSONObject(index);
+            if (item != null && (item.optBoolean("sent") || item.optBoolean("taken"))) put(item, "listed", true);
+        }
         replace(context, accounts, account, entry, alarms);
         return true;
+    }
+
+    /** What the refresh asks the server with for one account, or null when it cannot. */
+    static synchronized Snapshot snapshot(Context context, String account) {
+        JSONObject entry = accounts(context).optJSONObject(account);
+        JSONObject session = session(context, account);
+        if (entry == null || entry.optBoolean("unsent") || session == null) return null;
+        return new Snapshot(account, entry.optLong("revision"), session);
     }
 
     /** A list from the app or the refresh, which an answer asked for before it must not replace. */
@@ -510,13 +608,344 @@ final class ReminderAlarms {
         return times;
     }
 
-    private static String body(JSONObject alarm, long at) {
+    private static JSONObject ring(JSONObject alarm, long at) {
         JSONArray rings = alarm.optJSONArray("rings");
         for (int index = 0; rings != null && index < rings.length(); index++) {
             JSONObject ring = rings.optJSONObject(index);
-            if (ring != null && ring.optLong("at", -1) == at) return ring.optString("body");
+            if (ring != null && ring.optLong("at", -1) == at) return ring;
         }
-        return "";
+        return null;
+    }
+
+    private static String body(JSONObject alarm, long at) {
+        JSONObject ring = ring(alarm, at);
+        return ring == null ? "" : ring.optString("body");
+    }
+
+    /** The due date a ring is for, null for a one-off's or one from a list that did not say. */
+    private static String dueOn(JSONObject alarm, long at) {
+        JSONObject ring = ring(alarm, at);
+        return ring == null || !(ring.opt("dueOn") instanceof String) ? null : ring.optString("dueOn");
+    }
+
+    private interface Match {
+        boolean test(JSONObject item);
+    }
+
+    private static JSONArray without(JSONArray items, Match leaving) {
+        JSONArray kept = new JSONArray();
+        for (int index = 0; items != null && index < items.length(); index++) {
+            JSONObject item = items.optJSONObject(index);
+            if (item != null && !leaving.test(item)) kept.put(item);
+        }
+        return kept;
+    }
+
+    /**
+     * The account's Bounces once the app has given a list: each it has in its outbox is taken,
+     * kept for the day a ring can come late in so the same button cannot log it again. A taken one
+     * holds only the alarms of its tracker that no list from the app vouched for (`vouched`, null
+     * for all of them), which the phone's refresh brought and the app has no row of.
+     */
+    private static JSONArray taken(JSONArray items, Set<String> acknowledged, JSONArray list, Set<String> vouched) {
+        long gone = now.getAsLong() - ReminderTimes.LATE_MS;
+        JSONArray kept = new JSONArray();
+        for (int index = 0; items != null && index < items.length(); index++) {
+            JSONObject item = items.optJSONObject(index);
+            if (item == null) continue;
+            boolean taken = item.optBoolean("taken");
+            if (!taken && !acknowledged.contains(item.optString("id"))) {
+                kept.put(item);
+                continue;
+            }
+            if (item.optLong("at") <= gone) continue;
+            JSONArray strays = new JSONArray();
+            JSONArray from = taken ? item.optJSONArray("strays") : null;
+            for (int at = 0; vouched != null && at < list.length(); at++) {
+                JSONObject alarm = list.optJSONObject(at);
+                if (alarm == null || !item.optString(TRACKER).equals(alarm.optString(TRACKER))) continue;
+                String id = alarm.optString(REMINDER);
+                if (!vouched.contains(id) && (!taken || contains(from, id))) strays.put(id);
+            }
+            put(item, "taken", true);
+            put(item, "strays", strays);
+            kept.put(item);
+        }
+        return kept;
+    }
+
+    private static boolean contains(JSONArray values, String value) {
+        for (int index = 0; values != null && index < values.length(); index++) {
+            if (value.equals(values.optString(index))) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The alarm with each Snooze tapped on its notifications that the list may not have yet. The
+     * app's next list has it, and the server's once it was sent, so a ring it already lists is not
+     * added twice.
+     */
+    private static JSONObject effective(JSONObject entry, JSONObject alarm) {
+        JSONArray snoozes = entry.optJSONArray("snoozes");
+        JSONObject effective = alarm;
+        for (int index = 0; snoozes != null && index < snoozes.length(); index++) {
+            JSONObject snooze = snoozes.optJSONObject(index);
+            if (snooze == null || !alarm.optString(REMINDER).equals(snooze.optString(REMINDER))) continue;
+            long until = snooze.optLong("until");
+            if (ring(effective, until) != null) continue;
+            try {
+                if (effective == alarm) effective = new JSONObject(alarm.toString());
+                effective.getJSONArray("rings").put(new JSONObject()
+                        .put("at", until)
+                        .put("body", snooze.optString(BODY))
+                        .put("dueOn", snooze.opt(DUE_ON) instanceof String ? snooze.optString(DUE_ON) : JSONObject.NULL));
+            } catch (JSONException unreadable) {
+                // A list that was valid when kept stays so.
+            }
+        }
+        return effective;
+    }
+
+    /**
+     * Whether a ring is for what a Bounce from a notification did, until the phone hears the end
+     * of it: the app has the completion and gave a list from after it, or the server listed the
+     * alarms after taking it. That is every one-off of the tracker, which a completion cancels, and
+     * its rings for the due date the Bounce counted for or one before it: none, for a Bounce
+     * before that date's window.
+     */
+    private static boolean held(JSONObject entry, String trackerId, String reminderId, String dueOn) {
+        JSONArray bounced = entry.optJSONArray("bounced");
+        for (int index = 0; bounced != null && index < bounced.length(); index++) {
+            JSONObject bounce = bounced.optJSONObject(index);
+            if (bounce == null || bounce.optBoolean("listed")) continue;
+            if (!trackerId.equals(bounce.optString(TRACKER))) continue;
+            if (bounce.optBoolean("taken") && !contains(bounce.optJSONArray("strays"), reminderId)) continue;
+            if (dueOn == null) return true;
+            if (bounce.opt(DUE_ON) instanceof String && dueOn.compareTo(bounce.optString(DUE_ON)) <= 0) return true;
+        }
+        return false;
+    }
+
+    private static boolean unsentSnooze(JSONObject entry, String reminderId) {
+        JSONArray snoozes = entry.optJSONArray("snoozes");
+        for (int index = 0; snoozes != null && index < snoozes.length(); index++) {
+            JSONObject snooze = snoozes.optJSONObject(index);
+            if (snooze != null && reminderId.equals(snooze.optString(REMINDER)) && !snooze.optBoolean("sent")) return true;
+        }
+        return false;
+    }
+
+    private static JSONArray array(JSONObject entry, String key) {
+        JSONArray array = entry.optJSONArray(key);
+        return array == null ? new JSONArray() : array;
+    }
+
+    /** The account's snooze length, as the app last said, or the default. */
+    private static int snoozeMinutes(JSONObject entry) {
+        int minutes = entry.optInt("snoozeMinutes", SNOOZE_MINUTES);
+        return SNOOZE_CHOICES.contains(minutes) ? minutes : SNOOZE_MINUTES;
+    }
+
+    /** Dismisses the notification of every reminder the account has on the tracker. */
+    private static void dismissTracker(Context context, String account, JSONObject entry, String trackerId) {
+        JSONArray alarms = entry.optJSONArray("alarms");
+        for (int index = 0; alarms != null && index < alarms.length(); index++) {
+            JSONObject alarm = alarms.optJSONObject(index);
+            if (alarm != null && trackerId.equals(alarm.optString(TRACKER))) dismiss(context, account, alarm.optString(REMINDER));
+        }
+    }
+
+    /** The account as its notification knew it, or null when it signed out since. */
+    private static JSONObject entryAsShown(JSONObject accounts, String account, long incarnation) {
+        JSONObject entry = accounts.optJSONObject(account);
+        return entry == null || entry.optLong("incarnation") != incarnation ? null : entry;
+    }
+
+    /**
+     * Bounce on a notification: the tracker was done at `at`, under `completionId`. Kept until the
+     * app has it in its outbox, and silencing what it satisfied meanwhile. The notification, and
+     * the tracker's others, go at once. Returns whether it was taken: not for an account signed
+     * out since, nor twice for one ring.
+     */
+    static synchronized boolean bounce(
+            Context context, String account, long incarnation, String reminderId, String trackerId,
+            long ring, String dueOn, String completionId, long at) {
+        dismiss(context, account, reminderId);
+        JSONObject accounts = accounts(context);
+        JSONObject entry = entryAsShown(accounts, account, incarnation);
+        if (entry == null) return false;
+        JSONArray bounced = array(entry, "bounced");
+        for (int index = 0; index < bounced.length(); index++) {
+            JSONObject before = bounced.optJSONObject(index);
+            if (before != null && reminderId.equals(before.optString(REMINDER)) && before.optLong(RING) == ring) return false;
+        }
+        try {
+            bounced.put(new JSONObject()
+                    .put("id", completionId)
+                    .put(TRACKER, trackerId)
+                    .put(REMINDER, reminderId)
+                    .put(RING, ring)
+                    .put(DUE_ON, dueOn == null ? JSONObject.NULL : dueOn)
+                    .put("at", at)
+                    .put("sent", false)
+                    .put("listed", false));
+        } catch (JSONException error) {
+            throw new IllegalStateException(error);
+        }
+        put(entry, "bounced", bounced);
+        dismissTracker(context, account, entry, trackerId);
+        put(accounts, account, entry);
+        saveAccounts(context, accounts);
+        arm(context, accounts);
+        return true;
+    }
+
+    /**
+     * Snooze on a notification: the reminder rings again after the account's snooze length,
+     * offline and with the app closed, whatever list comes meanwhile, until the app has it in its
+     * outbox. A later Snooze of the reminder replaces it. Returns whether it was taken.
+     */
+    static synchronized boolean snooze(
+            Context context, String account, long incarnation, String reminderId, String trackerId,
+            long ring, String dueOn, String body) {
+        dismiss(context, account, reminderId);
+        JSONObject accounts = accounts(context);
+        JSONObject entry = entryAsShown(accounts, account, incarnation);
+        if (entry == null) return false;
+        long until = now.getAsLong() + snoozeMinutes(entry) * MINUTE_MS;
+        JSONArray snoozes = without(entry.optJSONArray("snoozes"), item -> reminderId.equals(item.optString(REMINDER)));
+        try {
+            snoozes.put(new JSONObject()
+                    .put(REMINDER, reminderId)
+                    .put(TRACKER, trackerId)
+                    .put("until", until)
+                    .put(DUE_ON, dueOn == null ? JSONObject.NULL : dueOn)
+                    .put(RING, ring)
+                    .put(BODY, body)
+                    .put("sent", false));
+        } catch (JSONException error) {
+            throw new IllegalStateException(error);
+        }
+        put(entry, "snoozes", snoozes);
+        put(accounts, account, entry);
+        saveAccounts(context, accounts);
+        arm(context, accounts);
+        return true;
+    }
+
+    /** Tells the open page, if any, that a notification's button left it something to take. */
+    static void tellPage(String account) {
+        Consumer<String> page = acted;
+        if (page != null) page.accept(account);
+    }
+
+    /** The Bounces and Snoozes the app has not taken yet, for the app. */
+    static synchronized JSONObject pending(Context context, String account) {
+        JSONObject entry = accounts(context).optJSONObject(account);
+        JSONArray completions = new JSONArray();
+        JSONArray snoozes = new JSONArray();
+        try {
+            JSONArray bounced = entry == null ? null : entry.optJSONArray("bounced");
+            for (int index = 0; bounced != null && index < bounced.length(); index++) {
+                JSONObject item = bounced.optJSONObject(index);
+                if (item == null || item.optBoolean("taken")) continue;
+                completions.put(new JSONObject()
+                        .put("id", item.optString("id"))
+                        .put(TRACKER, item.optString(TRACKER))
+                        .put("at", item.optLong("at")));
+            }
+            JSONArray kept = entry == null ? null : entry.optJSONArray("snoozes");
+            for (int index = 0; kept != null && index < kept.length(); index++) {
+                JSONObject item = kept.optJSONObject(index);
+                if (item == null) continue;
+                snoozes.put(new JSONObject()
+                        .put(REMINDER, item.optString(REMINDER))
+                        .put(TRACKER, item.optString(TRACKER))
+                        .put("until", item.optLong("until"))
+                        .put(DUE_ON, item.opt(DUE_ON) instanceof String ? item.optString(DUE_ON) : JSONObject.NULL)
+                        .put("ringAt", item.optLong(RING)));
+            }
+            return new JSONObject().put("completions", completions).put("snoozes", snoozes);
+        } catch (JSONException error) {
+            throw new IllegalStateException(error);
+        }
+    }
+
+    /** A Bounce or Snooze for the server, as it was when read. */
+    static final class Outgoing {
+        final boolean bounce;
+        final JSONObject item;
+
+        Outgoing(boolean bounce, JSONObject item) {
+            this.bounce = bounce;
+            this.item = item;
+        }
+    }
+
+    /** The account's Bounces and Snoozes the server has not answered yet, oldest first. */
+    static synchronized List<Outgoing> unsent(Context context, String account) {
+        List<Outgoing> unsent = new ArrayList<>();
+        JSONObject entry = accounts(context).optJSONObject(account);
+        if (entry == null) return unsent;
+        for (String kind : new String[] {"bounced", "snoozes"}) {
+            JSONArray items = entry.optJSONArray(kind);
+            for (int index = 0; items != null && index < items.length(); index++) {
+                JSONObject item = items.optJSONObject(index);
+                // A taken Bounce is the app's to send, from its outbox.
+                if (item != null && !item.optBoolean("sent") && !item.optBoolean("taken")) unsent.add(new Outgoing(kind.equals("bounced"), item));
+            }
+        }
+        return unsent;
+    }
+
+    /** The accounts with a Bounce or Snooze the server has not answered. */
+    static synchronized List<String> withUnsent(Context context) {
+        List<String> accounts = new ArrayList<>();
+        for (Iterator<String> ids = accounts(context).keys(); ids.hasNext(); ) {
+            String account = ids.next();
+            if (!unsent(context, account).isEmpty()) accounts.add(account);
+        }
+        return accounts;
+    }
+
+    /** The account's home's zone, as the server has just said. */
+    static synchronized void zoneIs(Context context, String account, String zone) {
+        JSONObject accounts = accounts(context);
+        JSONObject entry = accounts.optJSONObject(account);
+        if (entry == null || zone.equals(entry.optString("zone"))) return;
+        put(entry, "zone", zone);
+        put(accounts, account, entry);
+        saveAccounts(context, accounts);
+    }
+
+    /** The account's home's zone, as the app or the server last said, or null. */
+    static synchronized String zone(Context context, String account) {
+        JSONObject entry = accounts(context).optJSONObject(account);
+        String zone = entry == null ? "" : entry.optString("zone");
+        return zone.isEmpty() ? null : zone;
+    }
+
+    /**
+     * The server answered a Bounce or Snooze: it has it, or never will. A list it gave before
+     * cannot be kept now, since it may not have had it.
+     */
+    static synchronized void sent(Context context, String account, Outgoing sent) {
+        JSONObject accounts = accounts(context);
+        JSONObject entry = accounts.optJSONObject(account);
+        JSONArray items = entry == null ? null : entry.optJSONArray(sent.bounce ? "bounced" : "snoozes");
+        for (int index = 0; items != null && index < items.length(); index++) {
+            JSONObject item = items.optJSONObject(index);
+            boolean same = item != null && (sent.bounce
+                    ? item.optString("id").equals(sent.item.optString("id"))
+                    : item.optString(REMINDER).equals(sent.item.optString(REMINDER)) && item.optLong("until") == sent.item.optLong("until"));
+            if (!same) continue;
+            put(item, "sent", true);
+            put(entry, "revision", nextRevision(entry));
+            put(accounts, account, entry);
+            saveAccounts(context, accounts);
+            return;
+        }
     }
 
     private static PendingIntent timer(Context context, int flags) {
@@ -553,11 +982,15 @@ final class ReminderAlarms {
                     JSONObject alarm = alarms.optJSONObject(index);
                     if (alarm == null || alarm.optString(REMINDER).isEmpty()) continue;
                     String key = key(account, alarm.optString(REMINDER));
-                    long came = ReminderTimes.due(rings(alarm), Math.max(rung.optLong(key, Long.MIN_VALUE), late), now);
+                    JSONObject rings = effective(entry, alarm);
+                    long came = ReminderTimes.due(rings(rings), Math.max(rung.optLong(key, Long.MIN_VALUE), late), now);
                     if (came < 0) continue;
-                    String label = several ? entry.optString("label") : "";
-                    due.add(new Due(account, label, alarm, came, entry));
                     put(rung, key, came);
+                    // Done from a notification: spent without ringing, so it cannot ring once the
+                    // phone hears the end of it.
+                    if (held(entry, alarm.optString(TRACKER), alarm.optString(REMINDER), dueOn(rings, came))) continue;
+                    String label = several ? entry.optString("label") : "";
+                    due.add(new Due(account, label, alarm, rings, came, entry));
                 }
             }
             // A ring is remembered for the day it could ring late in, also once its reminder has
@@ -594,7 +1027,7 @@ final class ReminderAlarms {
                     JSONObject alarm = alarms.optJSONObject(index);
                     if (alarm == null || alarm.optString(REMINDER).isEmpty()) continue;
                     long last = rung.optLong(key(account, alarm.optString(REMINDER)), Long.MIN_VALUE);
-                    long[] times = rings(alarm);
+                    long[] times = rings(effective(entry, alarm));
                     long next = ReminderTimes.due(times, Math.max(last, late), now) >= 0
                             ? now
                             : ReminderTimes.next(times, Math.max(last, now));
@@ -695,16 +1128,36 @@ final class ReminderAlarms {
 
     /**
      * Shows a ring that is still the phone's to give, once it has been asked about: notifications
-     * are on, its account is still signed in here, as it was when the ring came due, and its
-     * reminder is still in the account's list. Returns whether it showed.
+     * are on, its account is still signed in here, as it was when the ring came due, its reminder
+     * is still in the account's list, and no Bounce from a notification has silenced it since.
+     * Returns whether it showed.
      */
     static synchronized boolean deliver(Context context, Due due) {
         if (!enabled(context)) return false;
         JSONObject entry = accounts(context).optJSONObject(due.account);
         if (entry == null || entry.optLong("incarnation") != due.incarnation) return false;
         if (!reminderIds(entry).contains(due.reminderId)) return false;
+        // A Bounce tapped while it was being asked about.
+        if (held(entry, due.trackerId, due.reminderId, due.dueOn)) return false;
         post(context, due);
         return true;
+    }
+
+    /** Bounce or Snooze, done here with the app closed (`ReminderActions`). */
+    private static PendingIntent button(Context context, Due due, String action) {
+        String kind = ACTION_BOUNCE.equals(action) ? "bounce" : "snooze";
+        Intent intent = new Intent(context, ReminderReceiver.class)
+                .setAction(action)
+                .setData(Uri.parse("bounce://" + kind + "/" + Uri.encode(due.account) + "/" + due.reminderId))
+                .putExtra(ACCOUNT, due.account)
+                .putExtra(REMINDER, due.reminderId)
+                .putExtra(TRACKER, due.trackerId)
+                .putExtra(RING, due.at)
+                .putExtra(DUE_ON, due.dueOn)
+                .putExtra(SATISFIES, due.satisfies)
+                .putExtra(INCARNATION, due.incarnation)
+                .putExtra(BODY, due.body);
+        return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     /** Shows a ring. A later one of the same reminder replaces it. */
@@ -717,6 +1170,8 @@ final class ReminderAlarms {
                 .setWhen(due.at)
                 .setShowWhen(true)
                 .setContentIntent(open(context, due))
+                .addAction(0, "Bounce", button(context, due, ACTION_BOUNCE))
+                .addAction(0, "Snooze", button(context, due, ACTION_SNOOZE))
                 .addExtras(whose));
     }
 

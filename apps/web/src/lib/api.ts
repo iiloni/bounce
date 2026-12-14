@@ -4,6 +4,7 @@ import {
   type CreateReminder,
   type CreateTag,
   type CreateTracker,
+  type NotificationSnooze,
   type PushSubscriptionInput,
   pushKeySchema,
   releasesResponseSchema,
@@ -174,6 +175,8 @@ export const api = {
     write('DELETE', `/trackers/${trackerId}/completions/${id}`),
   createReminder: (body: CreateReminder) => write('POST', '/reminders', body),
   updateReminder: (id: string, body: UpdateReminder) => write('PATCH', `/reminders/${id}`, body),
+  snoozeFromNotification: (id: string, body: NotificationSnooze) =>
+    write('POST', `/reminders/${id}/snooze`, body),
   removeReminder: (id: string) => write('DELETE', `/reminders/${id}`),
   updateUserSettings: (body: UpdateUserSettings) => write('PATCH', '/user-settings', body),
   pushKey: () => request('GET', '/push/key', pushKeySchema),

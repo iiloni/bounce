@@ -226,10 +226,14 @@ pairing relative time with concrete dates, with a miss and a pending reminder be
 on the card opens its tracker, and the card stays marked while it is open beside the page. Log past
 date, for a mouse or keyboard, is a button that shows on hover or focus, as in the tracker view's
 dock; a touch screen has none, so the text keeps the card's width, and a long-press logs a past
-date. Severe cards
-in Needs Bounce carry more surface and border contrast; low-consequence drift stays calm. Coming
-Up's cards are quieter and lighter, and Fresh's, behind a disclosure bar with its count, are
-muted. Tag colors never tint a full Pulse card. Severity drives its emphasis.
+date. A card wears its primary tag's root color, as its catalog card and its view do, so on a
+phone the view grows out of it in one color; a tracker without a colored primary tag keeps the
+neutral card. Needs Bounce's cards are the fullest, all of the tint and lifted; Coming Up's are
+quieter and lighter, with less of it; and Fresh's, behind a disclosure bar with its count, are
+muted, a wash of it edged in the color. Severity drives emphasis, never the tag: severe cards in
+Needs Bounce carry more border contrast (on a neutral card, more surface contrast too, while a
+tinted card keeps its tag's color and doubles its edge instead), and low-consequence drift stays
+calm. On a tint the muted text and attention are a step stronger, keeping 4.5:1 on every color.
 
 A card leads with a bold, plain status:
 
@@ -274,7 +278,8 @@ its new section. Home Freshness % rises at once.
 - Phase is never shown by color alone. Side of the line, thickness and text carry it too.
 - Severity gains contrast against the background in light and dark; it does not simply get
   darker. Priority softens or strengthens it, and the strongest color is for severe
-  cards only. Non-text contrast is at least 3:1.
+  cards only. Non-text contrast is at least 3:1, on a tag's tint too, where the quieter fills
+  and the severity ramp are a step stronger.
 - There are no Gentle or Steep tags, no visible "Urgent" label and no idle motion.
 - Each state has a screen-reader phrase, and escalation is never called priority. A
   completion is announced politely, with Undo reachable.

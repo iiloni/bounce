@@ -109,7 +109,10 @@ Home Freshness %, Needs Bounce ranked by `compareNeedsBounce`, Coming Up and a c
 cards with one-tap Bounce, an Undo toast and Add note (`lib/bounce.ts`; its words are in
 `lib/pulse.ts`), and Log past date from a long-press (`useLongPress`, `lib/longPress.ts`) or,
 for a mouse or keyboard, a button on the card, which shows on hover or focus and not on a touch
-screen, also with an Undo toast. A card wears the view's section card (`VIEW_CARD`), with its
+screen, also with an Undo toast. A card wears the view's section card (`VIEW_CARD`), or its
+primary tag's root color as the catalog's and the view do (`bg-tint`, fullest in Needs Bounce,
+lighter in Coming Up and a wash in Fresh, with `tint-ink` and the meter's tint tokens in
+`styles.css` keeping contrast on every color; severity shows by its edge), with its
 name and status beside Bounce, the meter, then one quiet line of its dates, a miss and a pending
 reminder; a tap on it opens its tracker, and it stays marked while that is open in the pane. Home Freshness % is hidden when the user turns off Show Home Freshness %.
 `lib/clock.ts` gives Pulse the home's date, read on a tick, when the app comes back and at the
@@ -183,7 +186,12 @@ rings it after `ReminderCheck` asks `GET /api/reminders/:id/ring` whether it sti
 whenever there is no answer, and `ReminderRefreshService` takes `GET /api/reminders/alarms` hourly. A
 list from the server lands only if the app gave the phone nothing newer, and the page's own replaces
 the phone's only once its rows have caught up with the server. A tap opens the tracker as
-its account (`followNativeNotifications`). On Android, Settings › Notifications also opens Android's
+its account (`followNativeNotifications`). Its Bounce and Snooze work offline with the app closed
+(`ReminderActions`): the phone keeps each for the account, silencing what a Bounce did and
+ringing a snooze after the user's length, sends it for a few seconds online (a completion under a
+UUIDv7 made there, and `POST /api/reminders/:id/snooze`, which only moves a snooze later), and the
+page takes it into the outbox (`lib/notificationActions.ts`, at once when open) and acknowledges
+it with its next list. On Android, Settings › Notifications also opens Android's
 settings where notifications are blocked or alarms ring late.
 
 Reminders (ADR 0007) have `/api/reminders`, with snooze, and operations in the web app's

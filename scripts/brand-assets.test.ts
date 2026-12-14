@@ -7,14 +7,22 @@ const channels = ['stable', 'preview', 'dev'] as const;
 const launcher = 'apps/web/android/app/src/main/res';
 const suffix = (channel: (typeof channels)[number]) => (channel === 'stable' ? '' : `_${channel}`);
 
+type Vector = { from: [number, number]; to: [number, number] };
+
 const tokens = (channel: (typeof channels)[number]) =>
   readFile(`bounce-brand/${channel}/bounce-${channel}-tokens.json`, 'utf8').then(
-    (text) => JSON.parse(text) as { palette: Record<string, { rgb: [number, number, number] }> },
+    (text) =>
+      JSON.parse(text) as {
+        palette: Record<string, { rgb: [number, number, number] }>;
+        gradientOverrides: { background: { vector?: Vector } };
+      },
   );
 
-test('each Android background runs its channel’s gradient diagonally, as the sources do', async () => {
+test('each Android background runs its channel’s gradient along its vector, as the sources do', async () => {
   for (const channel of channels) {
-    const { palette } = await tokens(channel);
+    const { palette, gradientOverrides } = await tokens(channel);
+    // Stable and dev keep the shared diagonal; preview runs left to right, as Catch's and Throw's.
+    const horizontal = gradientOverrides.background.vector?.from[1] === 512;
     const { data, info } = await sharp(
       `${launcher}/mipmap-xhdpi/ic_launcher_background${suffix(channel)}.png`,
     )
@@ -26,16 +34,22 @@ test('each Android background runs its channel’s gradient diagonally, as the s
     };
     const last = info.width - 1;
     for (const [[x, y], color] of [
-      [[0, 0], palette.backgroundStart!.rgb],
-      [[last, last], palette.backgroundEnd!.rgb],
+      [[0, horizontal ? last : 0], palette.backgroundStart!.rgb],
+      [[last, horizontal ? 0 : last], palette.backgroundEnd!.rgb],
     ] as const) {
       assert(
         pixel(x, y).every((component, index) => Math.abs(component - color[index]!) <= 3),
         `${channel} background at ${x},${y}: ${pixel(x, y)} is not ${color}`,
       );
     }
-    // The 45° vector paints both sides of the diagonal alike.
-    assert.deepEqual(pixel(last, 0), pixel(0, last));
+    if (horizontal) {
+      // A horizontal vector paints each column alike.
+      assert.deepEqual(pixel(last, 0), pixel(last, last));
+      assert.deepEqual(pixel(0, 0), pixel(0, last));
+    } else {
+      // The 45° vector paints both sides of the diagonal alike.
+      assert.deepEqual(pixel(last, 0), pixel(0, last));
+    }
   }
 });
 

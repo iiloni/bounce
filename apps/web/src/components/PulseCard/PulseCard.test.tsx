@@ -1,5 +1,5 @@
 import { type Tracker, trackerState } from '@bounce/shared';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { HOLD_MS } from '@/lib/longPress';
 import { emphasisOf } from '@/lib/pulse';
@@ -194,4 +194,36 @@ it('stays marked while its tracker is open beside the page', () => {
   });
   expect(card).toHaveAttribute('data-open', 'true');
   expect(card).toHaveClass('ring-brand');
+});
+
+it('wears its primary tag’s color in every section, fullest in Needs Bounce', () => {
+  const sheets = relativeTracker('Bed sheets', 14);
+  const { card } = show(sheets, ['2026-11-16'], 'needsBounce', { color: 'teal' });
+  expect(card).toHaveAttribute('data-color', 'teal');
+  expect(card).toHaveClass('bg-tint', 'tint-ink');
+  expect(card).not.toHaveClass('bg-card');
+  cleanup();
+
+  const coming = show(relativeTracker('Fridge', 30), ['2026-11-06'], 'comingUp', { color: 'teal' });
+  expect(coming.card).toHaveClass('bg-tint/70');
+  expect(screen.getByRole('button', { name: 'Bounce Fridge' })).toHaveClass('bg-foreground/[0.07]');
+  cleanup();
+
+  const fresh = show(relativeTracker('Vacuum', 7), ['2026-12-01'], 'fresh', { color: 'teal' });
+  expect(fresh.card).toHaveClass('bg-tint/40', 'border-tint');
+});
+
+it('keeps the neutral card without a color', () => {
+  const { card } = show(relativeTracker('Bed sheets', 14), ['2026-11-16']);
+  expect(card).not.toHaveAttribute('data-color');
+  expect(card).toHaveClass('bg-card');
+  expect(card).not.toHaveClass('tint-ink');
+});
+
+it('shows severity on a colored card by its edge, keeping the tag’s color', () => {
+  const trash = relativeTracker('Trash', 3, { priority: 'high', escalation: 'steep' });
+  const { card } = show(trash, ['2026-11-24'], 'needsBounce', { color: 'red' });
+  expect(card).toHaveAttribute('data-emphasis', 'severe');
+  expect(card).toHaveClass('bg-tint', 'border-attention/80', 'ring-attention/50');
+  expect(card.querySelector('.text-attention')).toHaveTextContent('overdue');
 });

@@ -318,6 +318,20 @@ const SYNC_WAIT_MS = 30_000;
 
 /** Writes that would be lost with the page: nothing has stored them yet. */
 const unstoredWrites = new Set<string>();
+/** Writes this device could not keep, which were rolled back unsent. */
+const lostWrites = new Set<string>();
+
+const notificationSnoozeMetadata = z.object({ ringAt: z.string() });
+
+/**
+ * An Android notification's Snooze, through the route that only moves a snooze later: the outbox
+ * may send it long after the tap, over a later one from another device.
+ */
+function sendNotificationSnooze(mutation: PendingMutation, ringAt: string) {
+  const { snoozedUntil, snoozedFor } = reminderSchema.parse(mutation.modified);
+  if (snoozedUntil === null) throw reject('Nothing sends this change.');
+  return api.snoozeFromNotification(keyOf(mutation), { until: snoozedUntil, snoozedFor, ringAt });
+}
 
 async function sendLegacyColor(send: NonNullable<Writer['insert']>, mutation: PendingMutation) {
   try {
@@ -343,12 +357,18 @@ async function pushWrites({ transaction }: Parameters<OfflineConfig['mutationFns
   try {
     const branch: unknown = transaction.metadata?.deleteTagBranch;
     const legacyColors = transaction.metadata?.legacyColorKeys;
+    const notification = notificationSnoozeMetadata.safeParse(
+      transaction.metadata?.notificationSnooze,
+    );
     // In the order they were made, also when a retry follows one that got halfway.
     for (const mutation of transaction.mutations) {
       const [name, collection] = writableOf(mutation);
       if (branch && !(name === 'tags' && mutation.type === 'delete' && keyOf(mutation) === branch))
         continue;
-      const send = writers[name][mutation.type];
+      const send =
+        name === 'reminders' && mutation.type === 'update' && notification.success
+          ? (snoozed: PendingMutation) => sendNotificationSnooze(snoozed, notification.data.ringAt)
+          : writers[name][mutation.type];
       if (!send) throw reject('Nothing sends this change.');
       const answer =
         name === 'tags' && Array.isArray(legacyColors) && legacyColors.includes(mutation.globalKey)
@@ -508,7 +528,7 @@ function nextQueueTime() {
 }
 
 /** The outbox's transaction in the tab that keeps it; a direct one in the others. */
-function createWrite(metadata: { deleteTagBranch?: string }) {
+function createWrite(metadata: WriteMetadata) {
   if (!executor.isOfflineEnabled)
     return executor.createOfflineTransaction({
       mutationFnName: 'push',
@@ -539,15 +559,18 @@ function createWrite(metadata: { deleteTagBranch?: string }) {
   );
 }
 
+interface WriteMetadata {
+  deleteTagBranch?: string;
+  /** An Android notification's Snooze, and the ring it put off (`sendNotificationSnooze`). */
+  notificationSnooze?: { ringAt: string };
+}
+
 /**
  * Applies the changes `mutate` makes to the collections optimistically and queues them for
  * the server. The returned transaction's `isPersisted.promise` settles once the server has
  * them, which offline can be much later.
  */
-export function write(
-  mutate: () => void,
-  metadata: { deleteTagBranch?: string } = {},
-): Transaction {
+export function write(mutate: () => void, metadata: WriteMetadata = {}): Transaction {
   if (user && localStorage.getItem(removedKey(user.id)) === 'true') {
     const reason = 'This account is signing out. Changes cannot be saved.';
     reportUnsaved(reason);
@@ -562,6 +585,7 @@ export function write(
     settlePendingWrite(transaction.id);
   };
   offline.commit().then(settle, (error: unknown) => {
+    if (!(error instanceof NonRetriableError)) lostWrites.add(transaction.id);
     settle();
     // `pushWrites` reports the changes the server refused. Anything else failed on the
     // device: in a tab without the outbox, a write that could not be sent straight away.
@@ -594,6 +618,19 @@ if (user) {
     const failed = results.find((result) => result.status === 'rejected');
     if (failed) throw failed.reason;
   });
+}
+
+/**
+ * Whether a write is past being lost with the page: in the device's outbox, or taken by the
+ * server, or refused by it. A write made by this page and not yet stored is not.
+ */
+export function isWriteStored(id: string) {
+  return !unstoredWrites.has(id);
+}
+
+/** Whether a write failed on this device and was rolled back unsent: nothing has it. */
+export function isWriteLost(id: string) {
+  return lostWrites.has(id);
 }
 
 /** A reload must wait for in-flight writes to reach durable storage or the server. */

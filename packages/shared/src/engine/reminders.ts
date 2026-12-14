@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { countsFor } from './completions';
 import {
   type CalendarDate,
   calendarDateSchema,
@@ -249,6 +250,11 @@ export function nextReminderRing(
 /** A ring as a phone's alarm needs it: also the home's date it falls on, which its words read from. */
 export interface AlarmRing extends ReminderRing {
   on: CalendarDate;
+  /**
+   * Whether a Bounce on the day it falls on counts for its due date, which a phone's notification
+   * then silences the rest of. Not before that date's window, nor for a one-off.
+   */
+  satisfies: boolean;
 }
 
 /**
@@ -265,7 +271,10 @@ export function upcomingRings(
   const rings: AlarmRing[] = [];
   let ring = nextReminderRing(reminder, context, now, waiting);
   while (ring !== null && rings.length < limit) {
-    rings.push({ ...ring, on: dateInZone(ring.at, context.timeZone) });
+    const on = dateInZone(ring.at, context.timeZone);
+    const satisfies =
+      ring.dueOn !== null && countsFor(context.tracker, context.completions, on, ring.dueOn);
+    rings.push({ ...ring, on, satisfies });
     ring = ringAfter(reminder, context, ring.at, now);
   }
   return rings;
@@ -294,6 +303,23 @@ export function ringStands(
     if (firedAt < reminder.setAt || isCancelled(reminder, context.completions)) return false;
   }
   return !context.completions.some(({ createdAt }) => createdAt.getTime() >= time);
+}
+
+/**
+ * Whether a one-off as it is set now gave the ring at `ringAt`, which a Snooze from its
+ * notification put off: not one set again since. One set for the minute it was set in rings just
+ * after, within the grace.
+ */
+export function onceRangAt(
+  reminder: Pick<OnceReminder, 'localAt' | 'timeZone' | 'setAt'>,
+  ringAt: Date,
+): boolean {
+  const since = reminder.setAt.getTime() - ringAt.getTime();
+  if (since <= 0) return true;
+  return (
+    since <= REMINDER_GRACE_MS &&
+    instantOf(reminder.localAt, reminder.timeZone).getTime() === ringAt.getTime()
+  );
 }
 
 /**

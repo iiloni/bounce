@@ -8,7 +8,7 @@ import {
   useReducedMotion,
   useTransform,
 } from 'motion/react';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   DUE_LINE,
   DUE_LINE_WIDTH_PX,
@@ -308,7 +308,12 @@ function StillMeter({ status, lead, severity, priority, resetting = false }: Val
   }
   const root = useRef<HTMLDivElement>(null);
   const fading = fade !== null;
-  useEffect(() => markStep(root.current, fading ? 'crossfade' : null), [fading]);
+  // In the commit that adds or removes the fading meter, so `data-reset` never outlasts it.
+  useLayoutEffect(() => markStep(root.current, fading ? 'crossfade' : null), [fading]);
+  useLayoutEffect(() => {
+    const body = root.current;
+    return () => markStep(body, null);
+  }, []);
   const { crossfade } = resetMotion;
   return (
     <div ref={root} className="absolute inset-0">

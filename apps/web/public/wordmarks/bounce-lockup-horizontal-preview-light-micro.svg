@@ -1,17 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="4171.12992068" height="1024" viewBox="0 0 4171.12992068 1024" role="img" aria-label="Bounce preview horizontal wordmark"><title>Bounce preview horizontal wordmark</title><svg width="1024" height="1024" viewBox="0 0 1024 1024" x="0" y="0">
 <title>Bounce preview micro icon</title>
 <defs>
-<linearGradient id="icon-channel-background" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1024" y2="1024" color-interpolation="sRGB"><stop offset="0" stop-color="#6654B0" /><stop offset="0.55" stop-color="#504389" /><stop offset="1" stop-color="#363166" /></linearGradient>
+<linearGradient id="icon-channel-background" gradientUnits="userSpaceOnUse" x1="0" y1="512" x2="1024" y2="512" color-interpolation="sRGB"><stop offset="0" stop-color="#8C68FF" /><stop offset="0.55" stop-color="#6044CF" /><stop offset="1" stop-color="#3B2AA6" /></linearGradient>
 </defs>
 <rect id="icon-background-tile" x="0" y="0" width="1024" height="1024" rx="228" fill="url(#icon-channel-background)" />
 <g id="icon-inverted-funnel-foreground">
   <g id="icon-ripple-rings">
-    <path id="icon-ring-lower" d="M 160 812 A 352 82 0 1 0 864 812 A 352 82 0 1 0 160 812 Z M 248 800 A 264 44 0 1 1 776 800 A 264 44 0 1 1 248 800 Z" fill-rule="evenodd" fill="#B3A3E6" />
-    <path id="icon-ring-upper" d="M 276 644 A 236 54 0 1 0 748 644 A 236 54 0 1 0 276 644 Z M 348 636 A 164 26 0 1 1 676 636 A 164 26 0 1 1 348 636 Z" fill-rule="evenodd" fill="#D7CDFA" />
+    <path id="icon-ring-lower" d="M 160 812 A 352 82 0 1 0 864 812 A 352 82 0 1 0 160 812 Z M 248 800 A 264 44 0 1 1 776 800 A 264 44 0 1 1 248 800 Z" fill-rule="evenodd" fill="#BFA9F5" />
+    <path id="icon-ring-upper" d="M 276 644 A 236 54 0 1 0 748 644 A 236 54 0 1 0 276 644 Z M 348 636 A 164 26 0 1 1 676 636 A 164 26 0 1 1 348 636 Z" fill-rule="evenodd" fill="#E3D6FF" />
   </g>
   <g id="icon-habit-tile" transform="translate(512 326) rotate(10)">
     <rect id="icon-habit-surface" x="-182" y="-192" width="364" height="384" rx="68" fill="#FFF9F0" />
-    <circle id="icon-habit-accent" cx="-55" cy="-65" r="59" fill="#6654B0" />
+    <circle id="icon-habit-accent" cx="-55" cy="-65" r="59" fill="#7052E0" />
     <rect id="icon-habit-line" x="-120" y="38" width="248" height="64" rx="32" fill="#AEB3B0" />
   </g>
 </g>

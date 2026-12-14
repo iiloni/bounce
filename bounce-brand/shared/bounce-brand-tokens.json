@@ -360,7 +360,7 @@
     "sharedCharcoal": "#292B2D",
     "sharedWordmarkFont": "Manrope ExtraBold 800",
     "stableGradientSpreadMatchedTo": "Throw PR #58 (#43DEBD -> #20AE96 -> #148B79; OKLCH dL 0.240)",
-    "previewBackground": "matches family preview Indigo tokens (#6654B0 -> #504389 -> #363166)",
+    "previewBackground": "matches Catch and Throw preview Indigo (#8C68FF -> #6044CF -> #3B2AA6, left to right)",
     "devBackground": "matches family dev Sky Blue tokens (#9AD6FA -> #69B3F4 -> #3C86EC)"
   },
   "standaloneColorMark": "omitted: pale rings and cream need the tile for dependable contrast; monochrome marks are supplied"

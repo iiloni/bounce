@@ -8,6 +8,7 @@ import {
   moveOn,
   nextReminderRing,
   type OnceReminder,
+  onceRangAt,
   type ReminderCompletion,
   type ReminderContext,
   ringAfter,
@@ -473,6 +474,51 @@ describe('the rings a phone sets alarms for', () => {
       '2026-11-20T17:00 on 2026-11-20 for null',
     ]);
     expect(list(due(), '2026-11-15T11:00:00Z')).toEqual([]);
+  });
+
+  it('say whether a Bounce on the day each falls on counts for its due date', () => {
+    // Sundays, with a window that opens a day early: two days before is too soon.
+    const bins = tracker(weekly([0], { startsOn: '2026-11-01', earlyDays: 1 }));
+    const history = taps(bins, '2026-11-01', '2026-11-08', '2026-11-15', '2026-11-22');
+    const repeating = due({ daysBefore: 2, repeatDaily: true, time: '18:00' });
+    const found = upcomingRings(
+      repeating,
+      context(bins, history),
+      at('2026-11-26T12:00:00Z'),
+      null,
+      3,
+    );
+    expect(found.map(({ on, dueOn, satisfies }) => `${on} for ${dueOn}: ${satisfies}`)).toEqual([
+      '2026-11-27 for 2026-11-29: false',
+      '2026-11-28 for 2026-11-29: true',
+      '2026-11-29 for 2026-11-29: true',
+    ]);
+    const [daily] = upcomingRings(
+      due({ repeatDaily: true }),
+      where,
+      at('2026-11-15T07:00:00Z'),
+      null,
+      1,
+    );
+    expect(daily?.satisfies).toBe(true);
+    const [oneOff] = upcomingRings(once(), where, at('2026-11-18T12:00:00Z'), null, 1);
+    expect(oneOff?.satisfies).toBe(false);
+  });
+});
+
+describe('the one-off a Snooze from its notification put off', () => {
+  const rang = at('2026-11-20T17:00:00Z');
+
+  it('stands unless set again since that ring', () => {
+    expect(onceRangAt(once(), rang)).toBe(true);
+    expect(onceRangAt(once(), at('2026-11-20T17:30:00Z'))).toBe(true);
+    expect(onceRangAt(once({ setAt: at('2026-11-20T17:05:00Z') }), rang)).toBe(false);
+  });
+
+  it('stands when set for the minute it was set in, which rings within the grace', () => {
+    expect(onceRangAt(once({ setAt: at('2026-11-20T17:00:30Z') }), rang)).toBe(true);
+    const moved = once({ localAt: '2026-11-20T18:00', setAt: at('2026-11-20T17:00:30Z') });
+    expect(onceRangAt(moved, rang)).toBe(false);
   });
 });
 
