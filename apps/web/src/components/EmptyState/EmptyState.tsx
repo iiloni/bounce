@@ -19,7 +19,7 @@ export function EmptyState({
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={curves.enter}
-      className="flex flex-col items-center gap-3 px-6 pt-16 text-center"
+      className="pane-glide-width flex flex-col items-center gap-3 px-6 pt-16 text-center"
     >
       <span className="flex size-16 items-center justify-center rounded-3xl bg-foreground/[0.06] text-muted-foreground">
         <Icon className="size-7" aria-hidden />

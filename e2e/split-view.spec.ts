@@ -1,0 +1,212 @@
+import { expect, type Page, test } from '@playwright/test';
+import { openTrackerDetail, openTrackers, settled, signUp } from './helpers';
+
+/**
+ * A tracker's pane opening and closing beside the page (`lib/splitView.ts`): the page column takes
+ * its new width at once, and everything on the page glides to its new place with the pane rather
+ * than jumping there, Catch's and Throw's split view.
+ */
+
+/** Trackers on Pulse and in the catalog, made on the device, and one deleted. */
+async function seedTrackers(page: Page) {
+  await page.evaluate(async () => {
+    const { createTracker, deleteTracker } = await import(
+      /* @vite-ignore */ '/src/lib/trackers.ts'
+    );
+    const every = (days: number) => ({
+      scheduleType: 'relative' as const,
+      schedule: { every: days, unit: 'day' as const },
+    });
+    createTracker({ ...every(7), name: 'Water the ferns' }, null);
+    createTracker({ ...every(14), name: 'Wash the bed sheets on the big line outside' }, null);
+    createTracker({ ...every(30), name: 'Descale the kettle' }, null);
+    deleteTracker(createTracker({ ...every(90), name: 'Wax the car' }, null));
+  });
+}
+
+type Box = { left: number; right: number; top: number; width: number };
+type Frame = { pane: number; boxes: Record<string, Box | null> };
+
+/**
+ * Reads, frame by frame from before `act` until the pane has stood still for a while, where the
+ * elements `targets` names are drawn (by a selector, within the page on screen) and where the
+ * pane's left edge is.
+ */
+async function splitFrames(page: Page, targets: Record<string, string>, act: () => Promise<void>) {
+  await page.evaluate((targets) => {
+    const store = window as unknown as { splitFrames: Frame[]; splitDone: boolean };
+    store.splitFrames = [];
+    store.splitDone = false;
+    const start = performance.now();
+    let still = 0;
+    let moved = false;
+    const read = (time: number) => {
+      const root = document.querySelector('[data-pager-page]:not([inert])') ?? document;
+      const boxes: Record<string, Box | null> = {};
+      for (const [name, selector] of Object.entries(targets)) {
+        const element = name.startsWith('header')
+          ? document.querySelector(selector)
+          : root.querySelector(selector);
+        const rect = element?.getBoundingClientRect();
+        boxes[name] = rect
+          ? { left: rect.left, right: rect.right, top: rect.top, width: rect.width }
+          : null;
+      }
+      const pane = document.querySelector('[data-detail-pane]')?.getBoundingClientRect();
+      const frame = { pane: pane ? pane.left : window.innerWidth, boxes };
+      const last = store.splitFrames.at(-1);
+      store.splitFrames.push(frame);
+      if (last && Math.abs(last.pane - frame.pane) > 0.5) {
+        moved = true;
+        still = 0;
+      } else if (moved) {
+        still++;
+      }
+      if (still < 15 && time - start < 5000) requestAnimationFrame(read);
+      else store.splitDone = true;
+    };
+    requestAnimationFrame(read);
+  }, targets);
+  await act();
+  await page.waitForFunction(() => (window as unknown as { splitDone: boolean }).splitDone);
+  return page.evaluate(() => (window as unknown as { splitFrames: Frame[] }).splitFrames);
+}
+
+/**
+ * Every element moves to its new place a step at a time, none of them more than half the way
+ * in one frame, and nothing spills under the pane's edge (`within`, for what stays in the page).
+ */
+function expectGlide(frames: Frame[], within: string[], atOnce: string[] = []) {
+  const names = Object.keys(frames[0]?.boxes ?? {});
+  for (const name of names) {
+    const boxes = frames.map((frame) => frame.boxes[name]).filter((box) => box !== null);
+    const first = boxes[0];
+    const last = boxes.at(-1);
+    expect(first, `${name} is drawn`).toBeTruthy();
+    if (!first || !last) continue;
+    // A gallery's box takes its new width at once, which its cards spring to.
+    for (const side of atOnce.includes(name)
+      ? (['left', 'top'] as const)
+      : (['left', 'width', 'top'] as const)) {
+      const distance = Math.abs(last[side] - first[side]);
+      const steps = boxes
+        .slice(1)
+        .map((box, index) => Math.abs(box[side] - (boxes[index]?.[side] ?? 0)));
+      const largest = Math.max(0, ...steps);
+      expect(
+        largest,
+        `${name}'s ${side} moves ${distance}px, ${largest}px in one frame: ${JSON.stringify(boxes.map((box) => Math.round(box[side])))}`,
+      ).toBeLessThanOrEqual(Math.max(4, distance * 0.5));
+    }
+  }
+  for (const frame of frames) {
+    for (const name of within) {
+      const box = frame.boxes[name];
+      if (box) expect(box.right, `${name} beside the pane`).toBeLessThanOrEqual(frame.pane + 1);
+    }
+  }
+}
+
+/** Nothing on the page is left moved once the pane has come or gone. */
+async function expectAtRest(page: Page) {
+  const body = page.locator('[data-pager-page]:not([inert]) [data-page-body]');
+  await expect(body).toHaveCSS('translate', 'none');
+  expect(await body.evaluate((element) => element.style.width)).toBe('');
+}
+
+const sizes = [
+  { width: 1280, height: 800 },
+  { width: 1440, height: 900 },
+  { width: 1920, height: 1080 },
+];
+
+for (const size of sizes) {
+  test(`Pulse glides beside a tracker's pane at ${size.width}px, opening and closing`, async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, 'A phone covers the page with the tracker instead.');
+    await page.setViewportSize(size);
+    await signUp(page);
+    await seedTrackers(page);
+    const card = page.locator('li', { hasText: 'Water the ferns' });
+    await expect(card).toBeVisible();
+    await settled(card);
+    const targets = {
+      body: '[data-page-body]',
+      section: 'section h2',
+      card: 'li',
+      header: '[data-pager-page]:not([inert]) [data-page-header] h1',
+    };
+    const open = await splitFrames(page, targets, () => openTrackerDetail(page, 'Water the ferns'));
+    expectGlide(open, ['body', 'card', 'section']);
+    await expectAtRest(page);
+    await expect(page.locator('[data-detail-pane]')).toBeVisible();
+
+    const close = await splitFrames(page, targets, () =>
+      page
+        .locator('[data-detail-pane]')
+        .getByRole('button', { name: 'Close', exact: true })
+        .click(),
+    );
+    expectGlide(close, ['body', 'card', 'section']);
+    await expect(page.locator('[data-detail-pane]')).toBeHidden();
+    await expectAtRest(page);
+  });
+}
+
+for (const size of sizes) {
+  test(`the Trackers catalog glides beside a tracker's pane at ${size.width}px`, async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, 'A phone covers the page with the tracker instead.');
+    await page.setViewportSize(size);
+    await signUp(page);
+    await openTrackers(page);
+    await seedTrackers(page);
+    const card = page.locator('[data-masonry="card"]', { hasText: 'Water the ferns' });
+    await expect(card).toBeVisible();
+    await settled(card);
+    const targets = {
+      body: '[data-page-body]',
+      heading: '[data-masonry="heading"] h2 > span',
+      card: '[data-masonry="card"]',
+      deleted: 'section:has(> h2 [aria-expanded])',
+      header: '[data-pager-page]:not([inert]) [data-page-header] h1',
+    };
+    const open = await splitFrames(page, targets, () => openTrackerDetail(page, 'Water the ferns'));
+    expectGlide(open, ['card', 'heading', 'deleted'], ['body']);
+    await expectAtRest(page);
+
+    const close = await splitFrames(page, targets, () =>
+      page
+        .locator('[data-detail-pane]')
+        .getByRole('button', { name: 'Close', exact: true })
+        .click(),
+    );
+    expectGlide(close, ['card', 'heading', 'deleted'], ['body']);
+    await expectAtRest(page);
+  });
+}
+
+test('the page takes its place beside the pane at once under reduced motion', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'A phone covers the page with the tracker instead.');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signUp(page);
+  await seedTrackers(page);
+  await expect(page.locator('li', { hasText: 'Water the ferns' })).toBeVisible();
+  const open = await splitFrames(page, { body: '[data-page-body]' }, () =>
+    openTrackerDetail(page, 'Water the ferns'),
+  );
+  // The pane stands in place, and the page beside it, in the frame it opens.
+  const lefts = new Set(open.map((frame) => Math.round(frame.boxes.body?.left ?? 0)));
+  const widths = new Set(open.map((frame) => Math.round(frame.boxes.body?.width ?? 0)));
+  expect(lefts.size, JSON.stringify([...lefts])).toBeLessThanOrEqual(2);
+  expect(widths.size, JSON.stringify([...widths])).toBeLessThanOrEqual(2);
+  await expectAtRest(page);
+});

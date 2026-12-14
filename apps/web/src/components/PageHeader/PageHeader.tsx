@@ -22,6 +22,7 @@ import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
 import { springs } from '@/lib/motion';
 import { usePageSurface } from '@/lib/pageSurface';
 import { pageBounceY } from '@/lib/scrollBounce';
+import { type PageBox, useHeaderGutterShift } from '@/lib/splitView';
 import { UPDATE_READY_DESCRIPTION, useUpdateReady } from '@/lib/updateReady';
 import { cn } from '@/lib/utils';
 
@@ -65,11 +66,14 @@ export function PageHeader({
   title,
   selection = null,
   offsetY,
+  box,
 }: {
   title: string;
   selection?: HeaderSelection | null;
   /** How far a pull that closes the page has moved it, which the header rides (`Page`). */
   offsetY?: MotionValue<number>;
+  /** Where the page's widest box sits, for a page that moves it aside for a panel (`Page`). */
+  box?: PageBox;
 }) {
   const pageSurface = usePageSurface();
   const { scrollY: windowScrollY } = useScroll();
@@ -105,6 +109,10 @@ export function PageHeader({
     const riding = TITLE_REST_Y - Math.min(Math.max(scrollY.get(), 0), TITLE_COLLAPSE_AT);
     return riding * (1 - rise.get()) + Math.max(pageBounceY.get(), 0);
   });
+  // What sits in the left corner stays over the page's edge while a tracker's pane slides, as
+  // the title's pill does once it is there; the centred title keeps to the middle.
+  const cornerShift = useHeaderGutterShift(box);
+  const titleShift = useTransform(() => (collapsed ? cornerShift.get() : 0));
 
   useEffect(() => {
     const stop = () => scrollAnimation.current?.stop();
@@ -150,6 +158,7 @@ export function PageHeader({
           {/* Fixed, not in the page: scrolling would carry it under the system status bar. */}
           <motion.div
             className="pointer-events-none absolute top-1 left-3 flex h-[50px] origin-left items-center"
+            style={{ x: cornerShift }}
             initial={false}
             animate={{
               opacity: collapsed || selection ? 0 : 1,
@@ -162,7 +171,7 @@ export function PageHeader({
           </motion.div>
           <motion.div
             className="pointer-events-none absolute inset-x-0 top-1 h-[50px]"
-            style={{ y: titleY }}
+            style={{ x: titleShift, y: titleY }}
             // The selection's count takes the corner the title's pill would.
             initial={false}
             animate={{ opacity: selection && collapsed ? 0 : 1 }}
@@ -210,7 +219,7 @@ export function PageHeader({
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.16 } }}
                 transition={springs.smooth}
-                style={{ originX: 0 }}
+                style={{ originX: 0, x: cornerShift }}
               >
                 <span aria-hidden className="glass absolute inset-0 rounded-[var(--dock-radius)]" />
                 <SelectionCount selection={selection} />

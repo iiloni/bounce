@@ -349,6 +349,15 @@
  * Catch's edge blurs: scrolling content blurs away beneath a page's floating header and dock
  * without a visible bar edge.
  */
+/*
+ * What spans a gallery page, which takes its new width at once beside a tracker's pane, follows
+ * the width the page is drawn at while the pane slides (`Page`): Deleted, and what stands in for
+ * the gallery.
+ */
+@utility pane-glide-width {
+  margin-right: calc(-1 * var(--pane-glide-extra, 0px));
+}
+
 .page-top-blur,
 .page-bottom-blur {
   background-color: var(--glass);

@@ -1,5 +1,5 @@
 import { motionValue, useMotionValue, useReducedMotion } from 'motion/react';
-import { type RefObject, useLayoutEffect } from 'react';
+import { type RefObject, useLayoutEffect, useMemo } from 'react';
 import type { TabPath } from './dockState';
 import { useDesktop, useElementWidth } from './media';
 import {
@@ -11,6 +11,7 @@ import {
   stopSteady,
 } from './motion';
 import { usePageSurface } from './pageSurface';
+import { insetForLeft, PAGE_MAX, type PageBox, restWidth, usePaneGeometry } from './splitView';
 import { createStore } from './store';
 
 /**
@@ -33,8 +34,6 @@ export const FILTER_PANEL_ID = 'filter-panel';
  * `md:px-8` already pads; so does the header's corner, 1.25rem left of the content.
  */
 const REACH = FILTER_PANEL_WIDTH - 4;
-/** `Page`'s widest content, `md:max-w-7xl`. */
-const PAGE_MAX = 1280;
 
 /**
  * How far the panel has come in: 0 gone, 1 in place. The panel, and the page and header it moves
@@ -80,9 +79,7 @@ export function filterPanelContentLeft(width: number, shift: number) {
 
 /** The shift at which a page `width` wide starts its content at `left`: `filterPanelContentLeft`'s inverse. */
 export function filterPanelShiftAt(width: number, left: number) {
-  const gutters = width - PAGE_MAX;
-  // Until its gutters are gone, the content moves half as far as the page's edge.
-  return left >= Math.max(0, gutters) ? left : 2 * left - gutters;
+  return insetForLeft(width, left);
 }
 
 /**
@@ -112,8 +109,13 @@ export function useFilterPanelShift(page: RefObject<HTMLElement | null>) {
   const active = surface?.active ?? true;
   // On the page's own header host, so only its header follows, not one the pager brings in.
   const host = surface?.headerHost ?? null;
-  const width = useElementWidth(page);
-  const reach = desktop && active ? filterPanelShift(width) : 0;
+  const measured = useElementWidth(page);
+  // The shell's column, which takes its width beside a tracker's pane in the same commit as the
+  // page does: measured, the page would be laid out a frame at its old shift.
+  const geometry = usePaneGeometry();
+  const width = desktop && geometry ? restWidth(geometry) : measured;
+  const reaches = desktop && active;
+  const reach = reaches ? filterPanelShift(width) : 0;
   const shift = open ? reach : 0;
   const x = useMotionValue(0);
   useLayoutEffect(() => {
@@ -134,5 +136,21 @@ export function useFilterPanelShift(page: RefObject<HTMLElement | null>) {
       target.style.removeProperty('--filter-panel-shift');
     };
   }, [width, reach, shift, reduced, host, x]);
-  return { shift, x };
+  // Where the page's content is drawn in a column of any width, as the panel has it now, which
+  // a tracker's pane glides it between (`Page`).
+  const box = useMemo<PageBox>(
+    () => ({
+      at: (column) => {
+        const reachAt = reaches ? filterPanelShift(column) : 0;
+        const from = filterPanelContentLeft(column, 0);
+        const to = filterPanelContentLeft(column, reachAt);
+        const reveal = reduced ? Number(open && reachAt > 0) : filterPanelReveal.get();
+        const laidOut = open ? reachAt : 0;
+        return { left: from + (to - from) * reveal, width: Math.min(PAGE_MAX, column - laidOut) };
+      },
+      follows: filterPanelReveal,
+    }),
+    [reaches, open, reduced],
+  );
+  return { shift, x, box };
 }

@@ -23,6 +23,7 @@ import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { PageSurface } from '@/lib/pageSurface';
 import { swipeDestination, usePageSwipe } from '@/lib/pageSwipe';
+import { cn } from '@/lib/utils';
 
 const loadPages = {
   '/': () => import('@/routes/_app/-pages/PulsePage'),
@@ -340,11 +341,16 @@ export function MainPagePager({
 
   if (!active) return children;
   return (
-    // Clipped to the column, so a page sliding out never shows beside a tracker's pane.
+    // Clipped to the column while pages slide, so a page sliding out never shows beside a
+    // tracker's pane. Not otherwise: the column takes its width beside a pane at once, and the
+    // page glides across to it with the pane (`Page`), past where the column now ends.
     <div
       ref={surface}
       data-page-pager
-      className="relative min-h-[calc(100dvh-var(--dock-space))] overflow-x-clip"
+      className={cn(
+        'relative min-h-[calc(100dvh-var(--dock-space))]',
+        incoming.length > 0 && 'overflow-x-clip',
+      )}
     >
       {TAB_PATHS.filter(
         (page) => page === active || page === shown.current || incoming.includes(page),

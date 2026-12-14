@@ -1,5 +1,5 @@
-import { motionValue, useReducedMotion } from 'motion/react';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { type MotionValue, motionValue, useMotionValue, useReducedMotion } from 'motion/react';
+import { createContext, use, useEffect, useLayoutEffect, useState } from 'react';
 import { afterPaint, animateSteadySpring, springs, stopSteady } from './motion';
 import { createStore } from './store';
 import { openTrackerId } from './trackerView';
@@ -17,6 +17,8 @@ export const LIST_MIN = 280;
 export const DETAIL_MIN = 340;
 /** Space between the page and the detail. */
 export const GUTTER = 24;
+/** The widest a page gets (`max-w-7xl`), which its header's corners keep to. */
+export const PAGE_MAX = 1280;
 const DEFAULT_RATIO = 0.5;
 const STORAGE_KEY = 'bounce-split';
 
@@ -129,6 +131,8 @@ export type DetailLayout = {
   listWidth: number;
   /** The pane's width, gutter included. */
   detailWidth: number;
+  /** The page column's width with no pane beside it. */
+  space: number;
 };
 
 /**
@@ -174,5 +178,116 @@ export function useDetailLayout(dock: number): DetailLayout {
       root.style.removeProperty('--detail-pane');
     };
   }, [width]);
-  return { split, shown, listWidth, detailWidth };
+  return { split, shown, listWidth, detailWidth, space };
+}
+
+/**
+ * The page column as the shell lays it out: `space` wide with the pane out, `covered` narrower
+ * with it in, and whether it is in (`shown`), when the column has taken that width.
+ */
+export type PaneGeometry = { space: number; covered: number; shown: boolean };
+
+export const PaneGeometryContext = createContext<PaneGeometry | null>(null);
+
+/** The shell's page column, or null outside the shell (as in tests). */
+export function usePaneGeometry() {
+  return use(PaneGeometryContext);
+}
+
+/** The column's width as the shell has laid it out. */
+export function restWidth({ space, covered, shown }: PaneGeometry) {
+  return shown ? space - covered : space;
+}
+
+/**
+ * Where a page's box starts in a column `width` wide, and how wide it is. `follows` is anything
+ * besides the pane that moves it, as the Trackers search and filter panel does.
+ */
+export type PageBox = {
+  at: (width: number) => { left: number; width: number };
+  follows?: MotionValue<number>;
+};
+
+/** A page up to `maxWidth` wide, centred in the column. */
+export function centeredBox(maxWidth: number): PageBox {
+  return {
+    at: (width) => {
+      const box = Math.min(maxWidth, width);
+      return { left: Math.max(0, (width - box) / 2), width: box };
+    },
+  };
+}
+
+/**
+ * The page column takes its new width at once as the pane opens or closes, so the page lays out
+ * once (Catch's split view). That alone would move a centred page to its new gutter in one step,
+ * and narrow it in one step where the column gets narrower than the page. This is how far the
+ * page's box is drawn from where it is laid out while the pane is `reveal` of the way in: it
+ * crosses evenly from where it rests with the pane out to where it rests with it in, over the
+ * whole of the pane's slide, `width` wide on the way. Null at rest, where nothing is moved.
+ *
+ * It is a function of the pane's reveal alone, so a reversal half way turns back without a jump,
+ * and its right edge never passes the pane's, which is just as linear between two places where
+ * it does not. Centering in what the pane leaves would run out of gutter while the pane is still
+ * coming, packing the page's whole move into the fastest stretch of an opening slide.
+ */
+export function pageGlideAt(geometry: PaneGeometry, box: PageBox, reveal: number) {
+  const { space, covered, shown } = geometry;
+  if (covered <= 0 || reveal === (shown ? 1 : 0)) return null;
+  const out = box.at(space);
+  const inside = box.at(space - covered);
+  const rest = shown ? inside : out;
+  const left = out.left + (inside.left - out.left) * reveal;
+  const width = out.width + (inside.width - out.width) * reveal;
+  return { x: left - rest.left, width, extra: width - rest.width };
+}
+
+/**
+ * The inset from the left at which a box up to `PAGE_MAX` wide, centred in what is left of a
+ * column `width` wide, starts at `left`. Until its gutters are gone it moves half as far as the
+ * inset.
+ */
+export function insetForLeft(width: number, left: number) {
+  const gutters = width - PAGE_MAX;
+  return left >= Math.max(0, gutters) ? left : 2 * left - gutters;
+}
+
+/**
+ * The same for what sits at the left of the page's fixed header, whose `PAGE_MAX` row centres
+ * itself in what the pane leaves of the column frame by frame (`--detail-pane`): the offset from
+ * there to where the page's own `PAGE_MAX` box is drawn (`box`).
+ */
+export function headerGlideAt(geometry: PaneGeometry, box: PageBox, reveal: number) {
+  const { space, covered } = geometry;
+  if (covered <= 0) return 0;
+  const width = restWidth(geometry);
+  // The header's own inset beside a page's side panel, as the page's box puts it at rest.
+  const inset = insetForLeft(width, box.at(width).left);
+  const column = space - Math.round(covered * reveal);
+  const natural = inset + Math.max(0, (column - inset - PAGE_MAX) / 2);
+  const out = box.at(space).left;
+  const sliding = out + (box.at(space - covered).left - out) * reveal;
+  return sliding - natural;
+}
+
+const PAGE_MAX_BOX = centeredBox(PAGE_MAX);
+
+/**
+ * Catch's `useHeaderGutterShift`: the offset that keeps what sits at the left of the page's
+ * fixed header over the page's edge while the pane slides. Zero at rest.
+ */
+export function useHeaderGutterShift(box: PageBox = PAGE_MAX_BOX): MotionValue<number> {
+  const geometry = usePaneGeometry();
+  const shift = useMotionValue(0);
+  useLayoutEffect(() => {
+    const update = () => shift.set(geometry ? headerGlideAt(geometry, box, paneReveal.get()) : 0);
+    update();
+    const stop = paneReveal.on('change', update);
+    const stopFollowing = box.follows?.on('change', update);
+    return () => {
+      stop();
+      stopFollowing?.();
+    };
+  }, [geometry, box, shift]);
+  return shift;
 }
