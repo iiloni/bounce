@@ -28,14 +28,17 @@ const toast = (page: Page, text: string | RegExp) =>
 
 /** The catalog's groups as the page shows them: each heading, with its count, and its cards. */
 const groups = (page: Page) =>
-  page
-    .locator('section[data-group]')
-    .evaluateAll((sections) =>
-      sections.map((section) => [
-        section.querySelector('h2')?.textContent ?? '',
-        [...section.querySelectorAll('article')].map((card) => card.getAttribute('aria-label')),
-      ]),
-    );
+  page.locator('[data-catalog-canvas]').evaluateAll((canvases) => {
+    const shown: [string, (string | null)[]][] = [];
+    for (const item of canvases[0]?.querySelectorAll('[data-masonry]:not([data-exiting])') ?? []) {
+      if (item.getAttribute('data-masonry') === 'heading') {
+        shown.push([item.querySelector('h2')?.textContent ?? '', []]);
+      } else {
+        shown.at(-1)?.[1].push(item.querySelector('article')?.getAttribute('aria-label') ?? null);
+      }
+    }
+    return shown;
+  });
 
 /** Groups the catalog by schedule type, from the desktop's panel or a phone's card. */
 async function groupBySchedule(page: Page, isMobile: boolean) {

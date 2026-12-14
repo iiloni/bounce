@@ -14,14 +14,17 @@ import {
 
 /** The catalog's groups as the page shows them: each heading with the cards under it. */
 const groups = (page: Page) =>
-  page
-    .locator('section[data-group]')
-    .evaluateAll((sections) =>
-      sections.map((section) => [
-        section.querySelector('h2')?.textContent ?? '',
-        [...section.querySelectorAll('article')].map((card) => card.getAttribute('aria-label')),
-      ]),
-    );
+  page.locator('[data-catalog-canvas]').evaluateAll((canvases) => {
+    const shown: [string, (string | null)[]][] = [];
+    for (const item of canvases[0]?.querySelectorAll('[data-masonry]:not([data-exiting])') ?? []) {
+      if (item.getAttribute('data-masonry') === 'heading') {
+        shown.push([item.querySelector('h2')?.textContent ?? '', []]);
+      } else {
+        shown.at(-1)?.[1].push(item.querySelector('article')?.getAttribute('aria-label') ?? null);
+      }
+    }
+    return shown;
+  });
 
 const search = (page: Page) => page.getByRole('searchbox', { name: 'Search trackers' });
 
@@ -298,16 +301,17 @@ test('the desktop panel slides in and out with the gallery laid out once, keepin
   const card = page.getByRole('article').first();
   const resting = await card.boundingBox();
 
-  // Every width the first card is drawn at (to the pixel, as a transform blurs it), and where,
-  // frame by frame, while `act` runs.
+  // Every width the gallery is laid out at (to the pixel, as a transform blurs it), and where its
+  // first card is drawn, frame by frame, while `act` runs. Its cards spring to their new columns.
   const frames = async (act: () => Promise<void>) => {
     await page.evaluate(() => {
       const w = window as unknown as { __frames: number[][]; __watch: boolean };
       w.__frames = [];
       w.__watch = true;
       const tick = () => {
+        const canvas = document.querySelector('[data-catalog-canvas]')?.getBoundingClientRect();
         const box = document.querySelector('article')?.getBoundingClientRect();
-        if (box) w.__frames.push([Math.round(box.width), box.left]);
+        if (canvas && box) w.__frames.push([Math.round(canvas.width), box.left]);
         if (w.__watch) requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
@@ -348,16 +352,63 @@ test('the desktop panel slides in and out with the gallery laid out once, keepin
   await expect(selected).toBeHidden();
 });
 
-/** The distinct left edges of the cards of a group: one per column. */
+/** The distinct left edges of the cards of the first group: one per column. */
 const columns = (page: Page) =>
-  page
-    .locator('section[data-group]')
-    .first()
-    .locator('article')
-    .evaluateAll((cards) => new Set(cards.map((card) => card.getBoundingClientRect().left)).size);
+  page.locator('[data-catalog-canvas]').evaluate((canvas) => {
+    const group = canvas.querySelector('[data-masonry="heading"]')?.getAttribute('data-group');
+    const cards = [...canvas.querySelectorAll('[data-masonry="card"]')].filter(
+      (card) => card.getAttribute('data-group') === group,
+    );
+    return new Set(cards.map((card) => card.getBoundingClientRect().left)).size;
+  });
 
 const scrollsSideways = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+
+/** How many pairs of headings and cards in the gallery overlap, leaving out what is on its way out. */
+const overlaps = (page: Page) =>
+  page.locator('[data-catalog-canvas]').evaluate((canvas) => {
+    const boxes = [...canvas.querySelectorAll('[data-masonry]:not([data-exiting])')].map((item) =>
+      item.getBoundingClientRect(),
+    );
+    let count = 0;
+    for (const [index, a] of boxes.entries()) {
+      for (const b of boxes.slice(index + 1)) {
+        const across = a.left < b.right - 1 && b.left < a.right - 1;
+        if (across && a.top < b.bottom - 1 && b.top < a.bottom - 1) count++;
+      }
+    }
+    return count;
+  });
+
+test('cards find their slots, and what left goes, when a filter brings cards back while they fade out', async ({
+  page,
+  isMobile,
+}) => {
+  await signUp(page);
+  await openTrackers(page);
+  await seedHome(page);
+  await expect(page.getByRole('article')).toHaveCount(4);
+  const scope = await filters(page, 'Tags', isMobile);
+  const car = tagFilter(scope, 'Car', isMobile);
+  // Each click lands once the cards it took away have started fading (0.2 s), before they finish.
+  for (let round = 0; round < 3; round++) {
+    await car.click();
+    await expect(page.getByRole('article')).toHaveCount(1);
+    await page.waitForTimeout(80);
+    await car.click();
+    await page.waitForTimeout(80);
+  }
+  await expect(page.getByRole('article')).toHaveCount(4);
+  await expect.poll(() => overlaps(page)).toBe(0);
+  // Nothing that went is left on the page once it has faded.
+  await expect(page.locator('[data-catalog-canvas] [data-exiting]')).toHaveCount(0);
+  expect(await groups(page)).toEqual([
+    ['Car1', ['Tyres']],
+    ['Home2', ['Bed sheets', 'Descale kettle']],
+    ['No primary tag1', ['Rent']],
+  ]);
+});
 
 test('the gallery is one column on a phone and reflows on a desktop as the detail opens', async ({
   page,
@@ -373,7 +424,8 @@ test('the gallery is one column on a phone and reflows on a desktop as the detai
   });
   await expect(page.getByRole('article')).toHaveCount(6);
   if (isMobile) {
-    expect(await columns(page)).toBe(1);
+    // Cards fade and grow into their slots as they are made.
+    await expect.poll(() => columns(page)).toBe(1);
     expect(await scrollsSideways(page)).toBe(false);
     return;
   }

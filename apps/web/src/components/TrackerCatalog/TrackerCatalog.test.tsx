@@ -131,16 +131,18 @@ const show = (onSelectTracker = vi.fn()) => {
   const view = render(catalog(onSelectTracker), { wrapper: TooltipProvider });
   return { ...view, onSelectTracker };
 };
-const groups = () =>
-  screen
-    .queryAllByRole('region', { hidden: true })
-    .filter((region) => region.hasAttribute('data-group'))
-    .map((region) => [
-      within(region).getByRole('heading', { level: 2, hidden: true }).textContent,
-      within(region)
-        .getAllByRole('article', { hidden: true })
-        .map((card) => card.getAttribute('aria-label')),
-    ]);
+/** Each heading with the cards under it, in the order the page has them; not what is leaving. */
+const groups = () => {
+  const shown: [string | null, (string | null)[]][] = [];
+  for (const item of document.querySelectorAll('[data-masonry]:not([data-exiting])')) {
+    if (item.getAttribute('data-masonry') === 'heading') {
+      shown.push([item.querySelector('h2')?.textContent ?? null, []]);
+    } else {
+      shown.at(-1)?.[1].push(item.querySelector('article')?.getAttribute('aria-label') ?? null);
+    }
+  }
+  return shown;
+};
 const search = () => screen.getByRole('searchbox', { name: 'Search trackers' });
 
 it('groups by the primary tag’s root by default, each tracker once, deleted ones apart', () => {
