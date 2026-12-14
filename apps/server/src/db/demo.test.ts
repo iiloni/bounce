@@ -43,6 +43,8 @@ function demo(today: string) {
   });
 }
 
+// Every tracker's whole history is judged on each of 800 days: seconds of work, which a busy runner
+// stretches past the default timeout.
 it('shows everything there is to see, whatever the day', () => {
   // Over a leap day and every weekday and month length.
   for (let day = 0; day < 800; day += 1) {
@@ -80,7 +82,7 @@ it('shows everything there is to see, whatever the day', () => {
       expect(DEMO_TAGS).toEqual(expect.arrayContaining(tags));
     }
   }
-});
+}, 30_000);
 
 it('names tags and tags the app takes', () => {
   for (const values of DEMO_PRIMARY_TAGS) {
