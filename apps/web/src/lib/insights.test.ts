@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { byTracker, completion, relativeTracker, unscheduledTracker } from '@/test/trackers';
+import {
+  byTracker,
+  completion,
+  relativeTracker,
+  unscheduledTracker,
+  usageTracker,
+  use,
+} from '@/test/trackers';
 import {
   averageDriftPhrase,
   averageDriftText,
@@ -45,6 +52,26 @@ describe('insightsOf', () => {
         completion(sponge.id, '2026-11-02'),
         // Its target is from a schedule it had before.
         completion(sponge.id, '2026-12-03', '2026-11-20'),
+      ),
+    );
+    expect(insights.drift.map(({ tracker }) => tracker.name)).toEqual(['Bed sheets']);
+    expect(insights.rhythm.total).toBe(3);
+  });
+});
+
+describe('usage counters', () => {
+  it('leave drift, and their uses leave rhythm, while their Bounces count', () => {
+    const sheets = relativeTracker('Bed sheets', 14);
+    const razor = usageTracker('Razor blade', 5);
+    const insights = insightsOf(
+      [sheets, razor],
+      byTracker(
+        completion(sheets.id, '2026-11-17', '2026-11-15'),
+        completion(razor.id, '2026-11-02'),
+        use(razor.id, '2026-11-03'),
+        use(razor.id, '2026-11-04'),
+        // Its target is from a schedule it had before.
+        completion(razor.id, '2026-11-20', '2026-11-16'),
       ),
     );
     expect(insights.drift.map(({ tracker }) => tracker.name)).toEqual(['Bed sheets']);

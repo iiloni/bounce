@@ -74,5 +74,15 @@ export {
   type TrackerState,
   type TrackerStatus,
   trackerState,
+  type UsageState,
 } from './state';
+export {
+  type CompletionKind,
+  completionKindSchema,
+  isUse,
+  type UsageCount,
+  type UsageEntry,
+  usageCount,
+  withoutUses,
+} from './usage';
 export { type CompletedTarget, missedOccurrences } from './windows';

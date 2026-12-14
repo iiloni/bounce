@@ -1,5 +1,5 @@
 import type { Completion, Reminder, Tracker } from '@bounce/shared';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   completions: [] as object[],
   reminders: [] as object[],
   bounce: vi.fn(),
+  logUse: vi.fn(),
   editTracker: vi.fn(),
   deleteTracker: vi.fn(),
   restoreTracker: vi.fn(),
@@ -33,7 +34,7 @@ vi.mock('@tanstack/react-router', () => ({
   useRouter: () => ({ history: { back: mocks.back } }),
 }));
 vi.mock('sonner', () => ({ toast: Object.assign(mocks.toast, { error: vi.fn() }) }));
-vi.mock('@/lib/bounce', () => ({ bounce: mocks.bounce }));
+vi.mock('@/lib/bounce', () => ({ bounce: mocks.bounce, logUse: mocks.logUse }));
 vi.mock('@/lib/collections', () => ({
   useTrackers: () => ({ trackers: mocks.trackers, isLoading: false }),
   useCompletions: () => ({
@@ -147,6 +148,7 @@ const done = (on: string, changes: Partial<Completion> = {}): Completion => ({
   dueOn: null,
   outsideWindow: false,
   initial: false,
+  kind: 'complete',
   note: null,
   completedBy: null,
   createdAt: `${on}T12:00:00.000Z`,
@@ -260,6 +262,29 @@ describe('the tracker view', () => {
     expect(screen.getByRole('region', { name: 'Tracker reminders' })).toHaveTextContent(/^Open/);
     expect(screen.getByRole('region', { name: 'History' })).toHaveTextContent('Nov 27');
     expect(screen.getByRole('button', { name: 'Log past date' })).toBeInTheDocument();
+  });
+
+  it('counts a usage counter’s uses, since its last Bounce only once there was one', () => {
+    const razor = { ...sheets, scheduleType: 'usage' as const, schedule: { every: 5, lead: 2 } };
+    mocks.trackers = [razor];
+    mocks.completions = [
+      done('2026-11-20', { kind: 'use', id: 'use-1' }),
+      done('2026-11-21', { kind: 'use', id: 'use-2' }),
+    ];
+    show();
+    const details = screen.getByRole('region', { name: 'Details' });
+    expect(details).toHaveTextContent('Uses2 of 5');
+    expect(details).not.toHaveTextContent('since its last Bounce');
+    expect(details).toHaveTextContent('Lead 2 uses');
+    press('Log a use');
+    expect(mocks.logUse).toHaveBeenCalledWith(razor, { onAddNote: expect.any(Function) });
+    cleanup();
+    act(closeTracker);
+    mocks.completions = [done('2026-11-14'), done('2026-11-20', { kind: 'use', id: 'use-1' })];
+    show();
+    expect(screen.getByRole('region', { name: 'Details' })).toHaveTextContent(
+      'Uses1 of 5 since its last Bounce',
+    );
   });
 
   it('opens from anywhere through the router, and Close goes back the way it came', () => {

@@ -27,6 +27,26 @@ export function tracker(
 export const every = (count: number, unit: RelativeSchedule['unit'], settings?: Settings) =>
   tracker({ every: count, unit }, settings);
 
+/** A tracker due after so many uses, with its lead in uses when given. */
+export const usage = (
+  count: number,
+  settings: Settings = {},
+  lead: number | null = null,
+): EngineTracker => ({
+  scheduleType: 'usage',
+  schedule: { every: count, lead },
+  leadDays: null,
+  escalation: 'standard',
+  ...settings,
+});
+
+/** A use on a date, at noon UTC unless told otherwise. */
+export const used = (completedOn: CalendarDate, fields: RowFields = {}): EngineCompletion => ({
+  ...row(completedOn, null, fields),
+  id: fields.id ?? `use-${completedOn}-${fields.completedAt?.toISOString() ?? ''}`,
+  kind: 'use',
+});
+
 /** A tracker with no schedule, which is only logged. */
 export const unscheduled = (settings: Settings = {}): EngineTracker => ({
   scheduleType: 'none',

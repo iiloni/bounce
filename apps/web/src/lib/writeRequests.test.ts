@@ -99,8 +99,14 @@ it('creates trackers, tags and completions without what the server sets', () => 
   expect(trackerTagAddRequest({ trackerId: tag.id, tagId: id, homeId })).toEqual({
     tagId: id,
   });
-  const { trackerId, dueOn, outsideWindow, completedBy, createdAt: _, ...request } = completion;
+  const { trackerId, dueOn, outsideWindow, completedBy, createdAt: _, ...rest } = completion;
+  // Queued before uses, without a kind: the tracker done.
+  const request = { ...rest, kind: 'complete' };
   expect(completionCreateRequest({ ...completion, homeId })).toEqual(request);
+  expect(completionCreateRequest({ ...completion, kind: 'use' })).toEqual({
+    ...request,
+    kind: 'use',
+  });
   const restores = tag.id;
   expect(completionCreateRequest({ ...completion, restores })).toEqual({ ...request, restores });
 });

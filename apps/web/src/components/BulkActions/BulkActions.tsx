@@ -1,4 +1,10 @@
-import type { Escalation, Priority, Tag, Tracker } from '@bounce/shared';
+import {
+  type Escalation,
+  hasDueDates,
+  type Priority,
+  type Tag,
+  type Tracker,
+} from '@bounce/shared';
 import { CheckCheck, Flag, type LucideIcon, Tags, Trash2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { type ComponentProps, useId, useMemo, useState } from 'react';
@@ -365,7 +371,11 @@ export function BulkTiming({
   const id = useId();
   const sharedPriority = sharedValue(trackers.map((tracker) => tracker.priority));
   const sharedEscalation = sharedValue(trackers.map((tracker) => tracker.escalation));
-  const sharedLead = sharedValue(trackers.map((tracker) => tracker.leadDays));
+  // A lead here is in days. A usage counter's, in uses, is its schedule's, which this leaves be.
+  const dated = trackers.filter(hasDueDates);
+  const leadFor = dated.length === trackers.length ? undefined : new Set(dated.map(({ id }) => id));
+  // With none of them dated there is no lead to set, and each keeps its own.
+  const sharedLead = dated.length > 0 ? sharedValue(dated.map(({ leadDays }) => leadDays)) : MIXED;
   const initialLead: Lead =
     sharedLead === MIXED ? KEEP : sharedLead === null ? 'default' : 'custom';
   const [priority, setPriority] = useState<Priority | Keep>(
@@ -393,7 +403,7 @@ export function BulkTiming({
       className="flex flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (canApply) onApply({ changes });
+        if (canApply) onApply({ changes, leadFor });
       }}
     >
       <ChoiceGroup<Priority | Keep>
@@ -412,51 +422,58 @@ export function BulkTiming({
         options={choices(ESCALATION_NAMES, sharedEscalation === MIXED, 'escalation')}
         description="Once overdue, how quickly it grows urgent."
       />
-      <ChoiceGroup<Lead>
-        legend="Lead time"
-        name={`${id}-lead`}
-        value={lead}
-        onChange={setLead}
-        options={[
-          ...(sharedLead === MIXED
-            ? [{ value: KEEP, label: 'Mixed', name: 'Keep each lead time' } as const]
-            : []),
-          { value: 'default', label: 'Default', name: 'Default lead time' },
-          { value: 'custom', label: 'Custom', name: 'Custom lead time' },
-        ]}
-        below={
-          lead === 'custom' && (
-            // biome-ignore lint/a11y/noLabelWithoutControl: the control is its child.
-            <label className="mt-1 flex items-center gap-2 text-sm">
-              <Input
-                type="number"
-                inputMode="numeric"
-                required
-                min={1}
-                max={365}
-                value={days}
-                onChange={(event) => setDays(event.target.value)}
-                aria-label="Lead time in days"
-                className="w-24"
-              />
-              days before it is due
-            </label>
-          )
-        }
-        description={
-          lead === 'default'
-            ? 'It moves to Coming Up a week before it is due, or a quarter of the way through a shorter interval.'
-            : lead === 'custom'
-              ? 'It moves to Coming Up this many days before it is due.'
-              : undefined
-        }
-      />
+      {dated.length > 0 && (
+        <ChoiceGroup<Lead>
+          legend="Lead time"
+          name={`${id}-lead`}
+          value={lead}
+          onChange={setLead}
+          options={[
+            ...(sharedLead === MIXED
+              ? [{ value: KEEP, label: 'Mixed', name: 'Keep each lead time' } as const]
+              : []),
+            { value: 'default', label: 'Default', name: 'Default lead time' },
+            { value: 'custom', label: 'Custom', name: 'Custom lead time' },
+          ]}
+          below={
+            lead === 'custom' && (
+              // biome-ignore lint/a11y/noLabelWithoutControl: the control is its child.
+              <label className="mt-1 flex items-center gap-2 text-sm">
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  required
+                  min={1}
+                  max={365}
+                  value={days}
+                  onChange={(event) => setDays(event.target.value)}
+                  aria-label="Lead time in days"
+                  className="w-24"
+                />
+                days before it is due
+              </label>
+            )
+          }
+          description={
+            [
+              lead === 'default'
+                ? 'It moves to Coming Up a week before it is due, or a quarter of the way through a shorter interval.'
+                : lead === 'custom'
+                  ? 'It moves to Coming Up this many days before it is due.'
+                  : null,
+              leadFor && 'Usage counters keep their lead, which counts uses.',
+            ]
+              .filter(Boolean)
+              .join(' ') || undefined
+          }
+        />
+      )}
       <SheetFooter
         className="mt-1"
         canApply={canApply}
         count={trackers.length}
         onCancel={onCancel}
-        onApply={() => onApply({ changes })}
+        onApply={() => onApply({ changes, leadFor })}
       />
     </form>
   );

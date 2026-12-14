@@ -3,7 +3,14 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { makeTag } from '@/test/tags';
-import { completion, monthlyTracker, relativeTracker, unscheduledTracker } from '@/test/trackers';
+import {
+  completion,
+  monthlyTracker,
+  relativeTracker,
+  unscheduledTracker,
+  usageTracker,
+  use,
+} from '@/test/trackers';
 import { CatalogCard, type CatalogCardProps } from './CatalogCard';
 
 const TODAY = '2026-12-03';
@@ -91,6 +98,26 @@ it('shows a tracker with no schedule by how long ago it was done, with no meter'
   expect(card.querySelector('[data-meter]')).toBeNull();
   fireEvent.click(within(card).getByRole('button', { name: 'Bounce Dish sponge' }));
   expect(onBounce).toHaveBeenCalledWith(sponge);
+});
+
+it('shows a usage counter’s uses, with +1 beside Bounce', () => {
+  const razor = usageTracker('Razor blade', 5);
+  const onUse = vi.fn();
+  const { card, onBounce } = show({
+    tracker: razor,
+    state: trackerState(
+      razor,
+      [completion(razor.id, '2026-11-28'), use(razor.id, '2026-12-01'), use(razor.id, TODAY)],
+      TODAY,
+    ),
+    onUse,
+  });
+  expect(card).toHaveTextContent('3 uses left');
+  expect(card.querySelector('[data-meter]')).not.toBeNull();
+  fireEvent.click(within(card).getByRole('button', { name: 'Log a use of Razor blade' }));
+  expect(onUse).toHaveBeenCalledWith(razor);
+  fireEvent.click(within(card).getByRole('button', { name: 'Bounce Razor blade' }));
+  expect(onBounce).toHaveBeenCalledWith(razor);
 });
 
 it('takes the color of its primary tag’s root, and stays plain without one', () => {

@@ -11,8 +11,9 @@ import {
   toDay,
 } from './dates';
 import { compileRule, ruleAfter } from './occurrences';
-import type { TrackerSchedule } from './schedule';
+import { hasDueDates, type TrackerSchedule } from './schedule';
 import { lastCompletedOn, relativeDueDay } from './state';
+import { isUse } from './usage';
 import { activeOccurrence, type CompletedTarget, takesOverOn } from './windows';
 
 /**
@@ -71,7 +72,10 @@ export interface OnceReminder extends ReminderTiming {
 
 export type EngineReminder = DueReminder | OnceReminder;
 
-/** A completion as reminders read it: what it was for, and when the server received it. */
+/**
+ * A completion as reminders read it: what it was for, and when the server received it. A use rings
+ * nothing off: it is not the tracker done.
+ */
 export interface ReminderCompletion extends CompletedTarget {
   createdAt: Date;
 }
@@ -106,7 +110,7 @@ interface OpenDueDate {
  * The due dates a `due` reminder rings for, earliest first: every date the tracker will be due on
  * from today if nothing more is done. A calendar tracker's next occurrences are among them while
  * the one before is still open, so a missed occurrence does not silence the next one's reminder.
- * A tracker with no schedule has none.
+ * A tracker with no schedule has none, and nor has a usage one, which is due by its count.
  */
 function* openDueDates(context: ReminderContext, today: Day): Generator<OpenDueDate> {
   const { tracker, completions } = context;
@@ -124,8 +128,9 @@ function* openDueDates(context: ReminderContext, today: Day): Generator<OpenDueD
         yield { due, until: takesOverOn(rule, due) - 1 };
       }
     }
-    // Never due: its `due` reminders, left from a schedule it had, wait without ringing.
+    // Never due on a date: its `due` reminders, left from a schedule it had, wait without ringing.
     case 'none':
+    case 'usage':
       return;
   }
 }
@@ -172,8 +177,10 @@ function dueRingAfter(
  */
 function isCancelled(reminder: OnceReminder, completions: readonly ReminderCompletion[]) {
   return completions.some(
-    ({ completedOn, createdAt }) =>
-      completedOn >= reminder.setOn && createdAt.getTime() > reminder.setAt.getTime(),
+    (completion) =>
+      !isUse(completion) &&
+      completion.completedOn >= reminder.setOn &&
+      completion.createdAt.getTime() > reminder.setAt.getTime(),
   );
 }
 
@@ -292,8 +299,8 @@ export function ringStands(
   now: Date,
 ): boolean {
   if (context.deleted) return false;
-  // A due reminder waits while its tracker has no schedule, whatever it rang before.
-  if (reminder.kind === 'due' && context.tracker.scheduleType === 'none') return false;
+  // A due reminder waits while its tracker has no due dates, whatever it rang before.
+  if (reminder.kind === 'due' && !hasDueDates(context.tracker)) return false;
   const time = at.getTime();
   if (ringAfter(reminder, context, new Date(time - 1), now)?.at.getTime() === time) return true;
   const { firedAt } = reminder;
@@ -302,7 +309,9 @@ export function ringStands(
     // Set again since it rang: that ring was for the time it had then.
     if (firedAt < reminder.setAt || isCancelled(reminder, context.completions)) return false;
   }
-  return !context.completions.some(({ createdAt }) => createdAt.getTime() >= time);
+  return !context.completions.some(
+    (completion) => !isUse(completion) && completion.createdAt.getTime() >= time,
+  );
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { Home } from '@bounce/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { completion, dueReminder, onceReminder, relativeTracker } from '@/test/trackers';
+import { completion, dueReminder, onceReminder, relativeTracker, use } from '@/test/trackers';
 
 const mocks = vi.hoisted(() => ({
   shown: true,
@@ -203,6 +203,10 @@ describe('telling the phone', () => {
     await vi.advanceTimersByTimeAsync(300);
     expect(last()).toMatchObject({ complete: false, changed: [] });
 
+    // A use moves no ring, so it changes no reminder.
+    completionsCollection.insert(use(weekly.id, '2026-12-01'));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last()).toMatchObject({ complete: false, changed: [] });
     // A completion of the tracker changes its reminders, and only those.
     completionsCollection.insert(done);
     await vi.advanceTimersByTimeAsync(300);

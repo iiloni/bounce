@@ -22,7 +22,7 @@ import {
   RemindersPanel,
 } from '@/components/TrackerReminders/TrackerReminders';
 import { useBackHandler } from '@/lib/backButton';
-import { bounce } from '@/lib/bounce';
+import { bounce, logUse } from '@/lib/bounce';
 import { useCompletions } from '@/lib/collections';
 import { type Removal, removeCompletion, restoreCompletion } from '@/lib/completions';
 import { haptics } from '@/lib/haptics';
@@ -68,7 +68,8 @@ const none: Completion[] = [];
  * The open tracker's dock, Catch's note toolbar and Throw's task dock: Tags, Reminders and Log
  * past date on one glass bar, and Bounce beside it where the main dock keeps New tracker. Each
  * grows a panel upward out of the dock, as wide as it and over the view, rather than opening a
- * sheet over it; a tap outside, Escape or Back folds it away. A deleted tracker's dock only restores it.
+ * sheet over it; a tap outside, Escape or Back folds it away. A usage tracker's bar ends in +1,
+ * beside Bounce. A deleted tracker's dock only restores it.
  */
 export function TrackerDock({
   tracker,
@@ -166,6 +167,18 @@ export function TrackerDock({
             }),
         },
       ];
+  if (!deleted && tracker.scheduleType === 'usage') {
+    actions.push({
+      id: 'use',
+      label: 'Log a use',
+      text: '+1',
+      onPress: () =>
+        logUse(tracker, {
+          onAddNote: (completionId) =>
+            onPanel({ kind: 'entry', request: { kind: 'edit', completionId } }),
+        }),
+    });
+  }
 
   return (
     <div
@@ -316,12 +329,12 @@ function PanelFrame({
 type Action = {
   id: string;
   label: string;
-  icon: LucideIcon;
   onPress: () => void;
-  expanded: boolean;
+  /** Whether its panel is open. Missing for an action that opens none. */
+  expanded?: boolean;
   /** Drawn solid: the bell of a tracker that has reminders. */
   filled?: boolean;
-};
+} & ({ icon: LucideIcon; text?: never } | { text: string; icon?: never });
 
 /** One of the bar's controls, inset so its corners follow the dock's, as Catch's are. */
 function DockAction({ action, controls }: { action: Action; controls?: string }) {
@@ -344,7 +357,13 @@ function DockAction({ action, controls }: { action: Action; controls?: string })
             : 'text-foreground/80 hover:bg-foreground/[0.05] hover:text-foreground',
         )}
       >
-        <Icon className={cn('size-6', action.filled && 'fill-current')} aria-hidden />
+        {Icon ? (
+          <Icon className={cn('size-6', action.filled && 'fill-current')} aria-hidden />
+        ) : (
+          <span aria-hidden className="font-semibold text-lg tabular-nums">
+            {action.text}
+          </span>
+        )}
       </motion.button>
     </Hint>
   );

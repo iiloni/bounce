@@ -535,9 +535,11 @@ describe('what is under a tracker', () => {
       completedOn: day,
       zone: 'UTC',
       initial: false,
+      // Queued without a kind, as before uses: it is the tracker done.
+      kind: 'complete',
       note: null,
     });
-    const { id: _, initial: __, ...moved } = logged(tap, '2026-11-02');
+    const { id: _, initial: __, kind: ___, ...moved } = logged(tap, '2026-11-02');
     expect(mocks.send.mock.calls).toEqual([
       ['create Bed sheets', created],
       ['create completion', sheets, logged(tap, '2026-11-01')],

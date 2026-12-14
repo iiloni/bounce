@@ -20,7 +20,7 @@ import {
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { HomeFreshness } from '@/components/HomeFreshness/HomeFreshness';
 import { PulseCard, type PulseSection } from '@/components/PulseCard/PulseCard';
-import { BOUNCE_TOAST_MS, bounce } from '@/lib/bounce';
+import { BOUNCE_TOAST_MS, bounce, logUse } from '@/lib/bounce';
 import { formatTime, useMinute, useToday } from '@/lib/clock';
 import { remindersCollection, useCompletions, useHome, useTrackers } from '@/lib/collections';
 import { outcomeOf, removeCompletion } from '@/lib/completions';
@@ -136,7 +136,7 @@ function PulseContent({
     return lines;
   }, [reminders, trackers, byTracker, zone, minute, today]);
 
-  const { held, onBounce } = useResetHolds(sections, setNoteFor);
+  const { held, onBounce, onUse } = useResetHolds(sections, setNoteFor);
   const shown = useMemo(() => placeHeld(sections, held), [sections, held]);
   const closeNote = useCallback(() => setNoteFor(null), []);
   const [logging, setLogging] = useState<CompletionRequest | null>(null);
@@ -170,6 +170,7 @@ function PulseContent({
       colors={colors}
       held={held}
       onBounce={onBounce}
+      onUse={onUse}
       onSelectTracker={onSelectTracker}
       onLogPast={onLogPast}
     />
@@ -217,6 +218,9 @@ const noHolds: ReadonlyMap<string, HeldPlace> = new Map();
  * One-tap Bounce. After a completion that satisfies an occurrence, the card holds its place, with
  * its new state, while its meter resets, so the reset is seen before the card moves on to its new
  * section. A tap that satisfies nothing changes nothing, and plays nothing.
+ *
+ * And one-tap +1, after which the card holds its place too, so a quick second tap lands on the
+ * same card rather than on whatever moved under it.
  */
 function useResetHolds(sections: PulseSections, onAddNote: (completionId: string) => void) {
   const reduced = useReducedMotion() ?? false;
@@ -231,30 +235,39 @@ function useResetHolds(sections: PulseSections, onAddNote: (completionId: string
     };
   }, []);
 
+  const hold = useCallback((tracker: Tracker) => {
+    const { sections, held, reduced } = latest.current;
+    const place = held.get(tracker.id) ?? placeOf(placeHeld(sections, held), tracker.id);
+    if (!place) return;
+    setHeld((current) => new Map(current).set(tracker.id, place));
+    window.clearTimeout(timers.current.get(tracker.id));
+    timers.current.set(
+      tracker.id,
+      window.setTimeout(() => {
+        timers.current.delete(tracker.id);
+        setHeld((current) => {
+          const next = new Map(current);
+          next.delete(tracker.id);
+          return next;
+        });
+      }, resetHoldMs(reduced)),
+    );
+  }, []);
+
   const onBounce = useCallback(
     (tracker: Tracker) => {
       const id = bounce(tracker, { onAddNote });
-      if (id === null || outcomeOf(id)?.kind !== 'satisfies') return;
-      const { sections, held, reduced } = latest.current;
-      const place = held.get(tracker.id) ?? placeOf(placeHeld(sections, held), tracker.id);
-      if (!place) return;
-      setHeld((current) => new Map(current).set(tracker.id, place));
-      window.clearTimeout(timers.current.get(tracker.id));
-      timers.current.set(
-        tracker.id,
-        window.setTimeout(() => {
-          timers.current.delete(tracker.id);
-          setHeld((current) => {
-            const next = new Map(current);
-            next.delete(tracker.id);
-            return next;
-          });
-        }, resetHoldMs(reduced)),
-      );
+      if (id !== null && outcomeOf(id)?.kind === 'satisfies') hold(tracker);
     },
-    [onAddNote],
+    [onAddNote, hold],
   );
-  return { held, onBounce };
+  const onUse = useCallback(
+    (tracker: Tracker) => {
+      if (logUse(tracker, { onAddNote }) !== null) hold(tracker);
+    },
+    [onAddNote, hold],
+  );
+  return { held, onBounce, onUse };
 }
 
 function Count({ value }: { value: number }) {
@@ -335,6 +348,7 @@ function CardList({
   colors,
   held,
   onBounce,
+  onUse,
   onSelectTracker,
   onLogPast,
 }: {
@@ -346,6 +360,7 @@ function CardList({
   /** Cards holding their place while their meters reset. */
   held: ReadonlyMap<string, HeldPlace>;
   onBounce: (tracker: Tracker) => void;
+  onUse: (tracker: Tracker) => void;
   onSelectTracker?: (trackerId: string) => void;
   onLogPast: (tracker: Tracker) => void;
 }) {
@@ -372,6 +387,7 @@ function CardList({
               color={colors.get(card.tracker.id) ?? null}
               resetting={held.has(card.tracker.id)}
               onBounce={onBounce}
+              onUse={onUse}
               onSelectTracker={onSelectTracker}
               onLogPast={onLogPast}
               open={openId === card.tracker.id}

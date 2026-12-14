@@ -8,7 +8,7 @@ const dates = {
   completedOn: '2026-11-30',
   zone: 'Asia/Kathmandu',
 };
-const created = { id, ...dates, initial: false, note: null };
+const created = { id, ...dates, initial: false, kind: 'complete', note: null };
 const row = {
   ...created,
   trackerId: id,
@@ -79,5 +79,21 @@ describe('completion updates', () => {
     [{ note: 'Quick', restores: id }],
   ])('refuse %j', (changes) => {
     expect(updateCompletionSchema.safeParse(changes).success).toBe(false);
+  });
+});
+
+describe('uses', () => {
+  it('are completions of their own kind, which is the tracker done unless said', () => {
+    expect(createCompletionSchema.parse({ ...created, kind: 'use' }).kind).toBe('use');
+    const { kind: _, ...older } = created;
+    expect(createCompletionSchema.parse(older).kind).toBe('complete');
+    expect(completionSchema.parse({ ...row, kind: undefined }).kind).toBe('complete');
+  });
+
+  it('are never the Last Done entry, nor of another kind', () => {
+    expect(
+      createCompletionSchema.safeParse({ ...created, kind: 'use', initial: true }).success,
+    ).toBe(false);
+    expect(createCompletionSchema.safeParse({ ...created, kind: 'replace' }).success).toBe(false);
   });
 });

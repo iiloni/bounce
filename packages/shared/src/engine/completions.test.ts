@@ -867,7 +867,9 @@ describe('a change that cannot be made', () => {
 /** The rule of the data model with no shortcuts, to compare the recompute with. */
 function literalTarget(to: EngineTracker, rows: EngineCompletion[], on: string): CompletionTarget {
   if (to.scheduleType === 'fixed_calendar') return tap(to.schedule, rows, on);
-  if (to.scheduleType === 'none') return { dueOn: null, outsideWindow: false };
+  if (to.scheduleType === 'none' || to.scheduleType === 'usage') {
+    return { dueOn: null, outsideWindow: false };
+  }
   const earlier = rows.map(({ completedOn }) => completedOn).filter((date) => date < on);
   const last = earlier.sort().at(-1);
   return { dueOn: last ? relativeDue(to.schedule, last) : null, outsideWindow: false };

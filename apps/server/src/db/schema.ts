@@ -1,4 +1,5 @@
 import type {
+  CompletionKind,
   Energy,
   Escalation,
   Notes,
@@ -250,6 +251,8 @@ export const completions = pgTable(
     dueOn: date(),
     outsideWindow: boolean().notNull(),
     initial: boolean().notNull(),
+    /** Fixed. A use of a usage tracker, or the tracker done; rows from before uses are done. */
+    kind: text().$type<CompletionKind>().notNull().default('complete'),
     note: text(),
     completedBy: text().references(() => user.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
@@ -262,6 +265,11 @@ export const completions = pgTable(
     }).onDelete('cascade'),
     index().on(table.homeId, table.trackerId),
     index().on(table.completedBy),
+    // A use is for nothing, and is never the Last Done entry.
+    check(
+      'completions_kind',
+      sql`${table.kind} = 'complete' OR (${table.kind} = 'use' AND ${table.dueOn} IS NULL AND NOT ${table.initial} AND NOT ${table.outsideWindow})`,
+    ),
   ],
 );
 

@@ -63,7 +63,7 @@ const PERIODS: Record<Frequency, string> = {
 };
 const plural = (word: string, count: string) => (count.trim() === '1' ? word : `${word}s`);
 
-const SCHEDULE_MODES: readonly ScheduleMode[] = ['relative', 'fixed_calendar', 'none'];
+const SCHEDULE_MODES: readonly ScheduleMode[] = ['relative', 'fixed_calendar', 'usage', 'none'];
 
 const CUSTOM = 'custom';
 const UNSET = '';
@@ -81,6 +81,9 @@ const intervalKey = ({ every, unit }: Pick<ScheduleDraft, 'every' | 'unit'>) =>
   `${every.trim()}-${unit}`;
 const presetOf = (draft: ScheduleDraft) =>
   INTERVALS.find((each) => intervalKey(each) === intervalKey(draft));
+
+/** The counts most usage trackers have, a tap each: a razor blade, a filter, running shoes. */
+const USE_COUNTS = ['3', '5', '10', '20', '50', '100'] as const;
 
 export function ScheduleFields({
   id,
@@ -120,8 +123,8 @@ export function ScheduleFields({
         name={`${id}-mode`}
         value={draft.mode}
         onChange={(mode) => onChange({ mode })}
-        // Three across on a phone too, each name wrapping under its mark as it must.
-        optionsClassName="grid grid-cols-3 gap-1.5 [&>label]:px-1.5 [&>label]:py-2"
+        // All four across on a phone too, each name wrapping under its mark as it must.
+        optionsClassName="grid grid-cols-4 gap-1.5 [&>label]:px-1 [&>label]:py-2"
         options={SCHEDULE_MODES.map((mode) => {
           const Mark = SCHEDULE_TYPE_ICONS[mode];
           return {
@@ -137,7 +140,9 @@ export function ScheduleFields({
         })}
         description={SCHEDULE_TYPE_TEXT[draft.mode].explained}
       />
-      {draft.mode === 'none' ? null : relative ? (
+      {draft.mode === 'none' ? null : draft.mode === 'usage' ? (
+        <UseCount id={id} draft={draft} onChange={onChange} />
+      ) : relative ? (
         <RelativeInterval id={id} draft={draft} onChange={onChange} />
       ) : (
         <>
@@ -227,6 +232,56 @@ function RelativeInterval({
                 value: unit,
                 label: `${unit.charAt(0).toUpperCase()}${unit.slice(1)}s`,
               }))}
+            />
+          </div>
+        </Reveal>
+      }
+    />
+  );
+}
+
+/** A usage tracker's count: the common ones as pills, and Other for any. */
+function UseCount({
+  id,
+  draft,
+  onChange,
+}: {
+  id: string;
+  draft: ScheduleDraft;
+  onChange: (changes: Partial<ScheduleDraft>) => void;
+}) {
+  const preset = (USE_COUNTS as readonly string[]).includes(draft.uses.trim());
+  const [custom, setCustom] = useState(() => !preset);
+  return (
+    <ChoiceGroup
+      legend="Due again after"
+      name={`${id}-uses-preset`}
+      value={custom ? CUSTOM : draft.uses.trim()}
+      optionsClassName="grid grid-cols-3 gap-1.5 [&>label]:px-1 [&>label:last-child]:col-span-3"
+      onChange={(value) => {
+        setCustom(value === CUSTOM);
+        if (value !== CUSTOM) onChange({ uses: value });
+      }}
+      options={[
+        ...USE_COUNTS.map((count) => ({
+          value: count,
+          label: `${count} uses`,
+          name: `Every ${count} uses`,
+        })),
+        { value: CUSTOM, label: 'Other', name: 'Other count' },
+      ]}
+      description="+1 counts a use. Bounce when it is replaced, cleaned or serviced, and the count starts again."
+      below={
+        <Reveal shown={custom}>
+          <div className="pt-0.5">
+            <NumberStepper
+              label="Uses"
+              before="Every"
+              unit={plural('use', draft.uses)}
+              value={draft.uses}
+              onChange={(uses) => onChange({ uses })}
+              min={1}
+              max={999}
             />
           </div>
         </Reveal>
@@ -365,6 +420,7 @@ export function LastDoneField({
   onChange,
   onDateChange,
   scheduled = true,
+  counted = false,
 }: {
   id: string;
   value: LastDone;
@@ -374,10 +430,12 @@ export function LastDoneField({
   onDateChange: (date: CalendarDate) => void;
   /** False for a tracker with no schedule, which is never due and so never needs a Bounce. */
   scheduled?: boolean;
+  /** A usage tracker, whose uses count from its last Bounce. */
+  counted?: boolean;
 }) {
   return (
     <ChoiceGroup<LastDone>
-      legend="Last done"
+      legend={counted ? 'Last bounced' : 'Last done'}
       hideLegend
       name={`${id}-last-done`}
       value={value}
@@ -393,8 +451,10 @@ export function LastDoneField({
             ? 'It starts in Needs Bounce, with nothing logged.'
             : 'It starts with nothing logged.'
           : value === 'past'
-            ? `Done on ${fullDate(date)}.`
-            : undefined
+            ? `${counted ? 'Bounced' : 'Done'} on ${fullDate(date)}.`
+            : counted
+              ? 'Its uses count from then.'
+              : undefined
       }
       below={
         <Reveal shown={value === 'past'}>
@@ -554,8 +614,10 @@ export function effortSummary(draft: TrackerDraft) {
 /** What differs from the defaults in Timing & Severity, or null when nothing does. */
 export function timingSummary(draft: TrackerDraft) {
   const calendar = draft.schedule.mode === 'fixed_calendar';
+  const counted = draft.schedule.mode === 'usage';
+  const lead = (counted ? draft.schedule.useLead : draft.leadDays).trim();
   const parts = [
-    draft.leadDays && `Lead ${draft.leadDays}d`,
+    lead && (counted ? `Lead ${lead} ${plural('use', lead)}` : `Lead ${lead}d`),
     draft.escalation !== 'standard' && ESCALATION_NAMES[draft.escalation],
     draft.priority !== 'normal' && `${PRIORITY_NAMES[draft.priority]} priority`,
     calendar && (draft.schedule.earlyDays || draft.schedule.lateDays) && 'Windows set',
@@ -586,6 +648,8 @@ export function TimingFields({
   onHelpEnd?: () => void;
 }) {
   const reduced = useReducedMotion();
+  // A usage tracker comes due by its count, so its lead is in uses.
+  const counted = draft.schedule.mode === 'usage';
   return (
     <>
       <AnimatePresence initial={false}>
@@ -597,7 +661,7 @@ export function TimingFields({
             exit={{ opacity: 0, transition: { duration: 0 } }}
             transition={{ duration: reduced ? 0 : 0.15 }}
           >
-            <TimingHelp calendar={calendar} />
+            <TimingHelp calendar={calendar} counted={counted} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -611,13 +675,15 @@ export function TimingFields({
       >
         <OverrideField
           id={`${id}-lead`}
-          legend="Lead time"
-          value={draft.leadDays}
-          onChange={(value) => set('leadDays', value)}
+          legend={counted ? 'Lead' : 'Lead time'}
+          value={counted ? draft.schedule.useLead : draft.leadDays}
+          onChange={(value) =>
+            counted ? onScheduleChange({ useLead: value }) : set('leadDays', value)
+          }
           min={1}
-          max={365}
-          inputLabel="Lead time in days"
-          unit="days before due"
+          max={counted ? 999 : 365}
+          inputLabel={counted ? 'Lead in uses' : 'Lead time in days'}
+          unit={counted ? 'uses before due' : 'days before due'}
         />
         <ChoiceGroup
           legend="Escalation"
@@ -699,15 +765,29 @@ export function TimingHelpToggle({
 }
 
 /** What each of Timing & Severity's fields does, and what it does when left to its default. */
-export function TimingHelp({ calendar }: { calendar: boolean }) {
+export function TimingHelp({
+  calendar,
+  counted = false,
+}: {
+  calendar: boolean;
+  /** A usage tracker, which comes due by its count. */
+  counted?: boolean;
+}) {
   const items: [string, ReactNode][] = [
-    [
-      'Lead time',
-      'How many days before it is due it moves to Coming Up. By default a week, or a quarter of the way through a shorter interval.',
-    ],
+    counted
+      ? [
+          'Lead',
+          'How many uses before it is due it moves to Coming Up. By default a quarter of its count, and at most 7.',
+        ]
+      : [
+          'Lead time',
+          'How many days before it is due it moves to Coming Up. By default a week, or a quarter of the way through a shorter interval.',
+        ],
     [
       'Escalation',
-      'How fast it grows urgent once overdue: Gentle slowly, Standard at a steady pace, Steep quickly.',
+      counted
+        ? 'How fast it grows urgent with each use past its count: Gentle slowly, Standard at a steady pace, Steep quickly.'
+        : 'How fast it grows urgent once overdue: Gentle slowly, Standard at a steady pace, Steep quickly.',
     ],
     ['Priority', 'How much it weighs in Home Freshness and in the order of Needs Bounce.'],
   ];

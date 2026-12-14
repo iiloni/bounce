@@ -1,7 +1,8 @@
 import { type CalendarDate, dateInZone, daysBetween, fromDay, instantInZone, toDay } from './dates';
 import { compileRule } from './occurrences';
-import type { TrackerSchedule } from './schedule';
+import { hasDueDates, type TrackerSchedule } from './schedule';
 import { currentDueOn, lastCompletedOn, relativeDueDay } from './state';
+import { type CompletionKind, isUse, withoutUses } from './usage';
 import { activeOccurrence, type CompletedTarget } from './windows';
 
 /**
@@ -21,6 +22,8 @@ export interface EngineCompletion extends CompletionTarget {
   completedAt: Date;
   /** The Last Done entry made at creation. */
   initial: boolean;
+  /** Missing is `complete`. A use is never for anything, and nothing is judged by it. */
+  kind?: CompletionKind;
 }
 
 /** When something was done: the four fields of a completion that are written as one. */
@@ -36,7 +39,9 @@ export interface CompletionDates {
 /**
  * A completion's dates as they are stored, at `now` by the clock of whoever stores them: none is
  * ahead of it (ADR 0003). With a known time the date is that instant's in the zone; with only a
- * day the instant is its noon, a placeholder to order by.
+ * day the instant is its noon, a placeholder to order by. A placeholder the device already moved
+ * earlier that day, to its own clock, stays: a server that stores it later would otherwise put it
+ * at noon, after what the device logged since, and the order would change as it syncs.
  */
 export function completionDates(given: CompletionDates, now: Date): CompletionDates {
   const { timeKnown, zone } = given;
@@ -47,7 +52,10 @@ export function completionDates(given: CompletionDates, now: Date): CompletionDa
   }
   const today = dateInZone(now, zone);
   const completedOn = given.completedOn < today ? given.completedOn : today;
-  const completedAt = capped(instantInZone(completedOn, '12:00', zone));
+  const noon = instantInZone(completedOn, '12:00', zone);
+  const sent = given.completedAt;
+  const kept = sent < noon && dateInZone(sent, zone) === completedOn;
+  const completedAt = capped(kept ? sent : noon);
   return { completedAt, timeKnown, completedOn, zone };
 }
 
@@ -114,6 +122,7 @@ function judge(
       return { dueOn: fromDay(active.due), outsideWindow: day > active.closesOn };
     }
     case 'none':
+    case 'usage':
       return NO_TARGET;
   }
 }
@@ -144,6 +153,7 @@ function judgedBy(
         .join(' ');
     }
     case 'none':
+    case 'usage':
       return '';
   }
 }
@@ -199,17 +209,39 @@ const targetOf = ({ dueOn, outsideWindow }: CompletionTarget): CompletionTarget 
  * Undoing a removal judges nothing it can put back: the entry has its own target again, unless
  * its date now has another, and each neighbor the one it had, while it still has the one the
  * removal gave it.
+ *
+ * Uses are not there for any of it: a use is for nothing, and a change to one changes nothing else.
+ * Nor is a tracker with no due dates, which judges nothing.
  */
 export function recomputeCompletions(
   tracker: TrackerSchedule,
-  completions: readonly EngineCompletion[],
+  all: readonly EngineCompletion[],
   change: CompletionChange,
 ): CompletionRecompute {
   const adds = change.type === 'add' || change.type === 'restore';
   const id = adds ? change.completion.id : change.id;
-  const before = completions.find((row) => row.id === id);
+  const before = all.find((row) => row.id === id);
   if (adds && before) throw new Error('That completion already exists');
   if (!adds && !before) throw new Error('No such completion');
+  if (isUse(adds ? change.completion : before!)) {
+    return {
+      own: change.type === 'remove' ? null : NO_TARGET,
+      others: [],
+      removed: change.type === 'remove' ? { ...NO_TARGET, neighbors: [] } : null,
+    };
+  }
+  const completions = withoutUses(all);
+  // With no due dates nothing is judged, so entries on one date need not share a target: a new
+  // or moved entry is for nothing, one only retimed or restored keeps what it was for, and no
+  // other entry changes. A dated target is history from a schedule it had.
+  if (!hasDueDates(tracker)) {
+    if (change.type === 'remove') {
+      return { own: null, others: [], removed: { ...targetOf(before!), neighbors: [] } };
+    }
+    const retimed = change.type === 'edit' && before!.completedOn === change.completedOn;
+    const own = change.type === 'restore' ? change.removed : retimed ? before! : NO_TARGET;
+    return { own: targetOf(own), others: [], removed: null };
+  }
 
   const stored = [...completions].sort(compareCompletions);
   // Copies, so each judgement sees the targets settled before it.
@@ -317,8 +349,10 @@ export interface CompletionOutcome {
    * `satisfiesNothing`: it is only logged, and `nextDueOn` is still due.
    *
    * `initial`: the Last Done entry made at creation.
+   *
+   * `use`: a use of a usage tracker, which is for nothing.
    */
-  kind: 'satisfies' | 'duplicate' | 'satisfiesNothing' | 'initial';
+  kind: 'satisfies' | 'duplicate' | 'satisfiesNothing' | 'initial' | 'use';
   dueOn: CalendarDate | null;
   outsideWindow: boolean;
   /** The tracker's due date with the completion logged. */
@@ -332,32 +366,43 @@ export function completionOutcome(
   id: string,
   today: CalendarDate,
 ): CompletionOutcome {
-  const found = orderCompletions(completions).find(({ completion }) => completion.id === id);
+  const nextDueOn = currentDueOn(tracker, completions, today);
+  const use = completions.find((completion) => completion.id === id && isUse(completion));
+  if (use) return { kind: 'use', dueOn: null, outsideWindow: false, nextDueOn };
+  const found = orderCompletions(withoutUses(completions)).find(
+    ({ completion }) => completion.id === id,
+  );
   if (!found) throw new Error('No such completion');
   const { dueOn, outsideWindow, initial } = found.completion;
   let kind: CompletionOutcome['kind'] = 'satisfies';
   if (initial) kind = 'initial';
   else if (found.duplicate) kind = 'duplicate';
   else if (
-    // A target left from a schedule it had before does not make a log-only entry miss.
+    // A target left from a schedule it had before does not make a log-only entry miss, nor a
+    // replacement.
     tracker.scheduleType !== 'none' &&
+    tracker.scheduleType !== 'usage' &&
     dueOn === null &&
     (outsideWindow || tracker.scheduleType === 'fixed_calendar')
   ) {
     kind = 'satisfiesNothing';
   }
-  return { kind, dueOn, outsideWindow, nextDueOn: currentDueOn(tracker, completions, today) };
+  return { kind, dueOn, outsideWindow, nextDueOn };
 }
 
 /** What logging a completion would do. Once logged, `completionOutcome` says the same. */
 export function previewCompletion(
   tracker: TrackerSchedule,
   completions: readonly EngineCompletion[],
-  { completedOn, completedAt }: Pick<EngineCompletion, 'completedOn' | 'completedAt'>,
+  {
+    completedOn,
+    completedAt,
+    kind,
+  }: Pick<EngineCompletion, 'completedOn' | 'completedAt' | 'kind'>,
   today: CalendarDate,
 ): CompletionOutcome {
   // Sorts after any id it might share an instant with, as a newer one would.
-  const completion = { id: '~', completedOn, completedAt, initial: false };
+  const completion = { id: '~', completedOn, completedAt, initial: false, kind };
   const { own, others } = recomputeCompletions(tracker, completions, { type: 'add', completion });
   const targets = new Map(others.map((other) => [other.id, other]));
   const logged = completions.map((row) => ({ ...row, ...targets.get(row.id) }));
@@ -372,14 +417,14 @@ export function completionDrift({ completedOn, dueOn }: CompletedTarget): number
 
 /**
  * A tracker's average drift in days and how many completions are behind it. Duplicates, the
- * entry made at creation and completions without a target are left out.
+ * entry made at creation, completions without a target and uses are left out.
  */
 export function averageDrift(
   completions: Iterable<EngineCompletion>,
 ): { days: number; count: number } | null {
   let total = 0;
   let count = 0;
-  for (const { completion, duplicate } of orderCompletions(completions)) {
+  for (const { completion, duplicate } of orderCompletions(withoutUses(completions))) {
     const drift = completionDrift(completion);
     if (duplicate || completion.initial || drift === null) continue;
     total += drift;

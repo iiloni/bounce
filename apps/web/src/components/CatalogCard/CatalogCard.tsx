@@ -14,16 +14,9 @@ import { TrackerTags } from '@/components/TrackerTags/TrackerTags';
 import { OWN_PRESS, useLongPress } from '@/lib/longPress';
 import { springs } from '@/lib/motion';
 import { detailText, missedText, statusPhrase, statusText } from '@/lib/pulse';
-import { SCHEDULE_TYPE_ICONS } from '@/lib/scheduleIcons';
+import { SCHEDULE_MARK_PHRASES, SCHEDULE_TYPE_ICONS } from '@/lib/scheduleIcons';
 import { durationText, ENERGY_NAMES } from '@/lib/trackerText';
 import { cn } from '@/lib/utils';
-
-const SCHEDULE_MARK_PHRASES = {
-  relative: 'Repeats from each completion.',
-  fixed_calendar: 'On calendar dates.',
-  // The line itself starts with "No schedule".
-  none: '',
-} as const;
 
 export interface CatalogCardProps {
   tracker: Tracker;
@@ -38,6 +31,8 @@ export interface CatalogCardProps {
   /** While its detail is open beside the catalog. */
   open?: boolean;
   onBounce: (tracker: Tracker) => void;
+  /** +1 on a usage tracker, beside its Bounce. */
+  onUse?: (tracker: Tracker) => void;
   onOpen: (trackerId: string) => void;
   /** While any tracker is selected: a tap on a card then selects it rather than opening it. */
   selecting?: boolean;
@@ -65,6 +60,7 @@ export const CatalogCard = memo(function CatalogCard({
   resetting = false,
   open = false,
   onBounce,
+  onUse,
   onOpen,
   selecting = false,
   selected = false,
@@ -210,6 +206,22 @@ export const CatalogCard = memo(function CatalogCard({
               ))}
             </ul>
           )}
+          {tracker.scheduleType === 'usage' && onUse && (
+            <motion.button
+              type="button"
+              aria-label={`Log a use of ${tracker.name}`}
+              onClick={() => onUse(tracker)}
+              whileTap={{ scale: 0.92 }}
+              transition={springs.snappy}
+              {...{ [OWN_PRESS]: '' }}
+              className={cn(
+                'ml-auto flex h-11 min-w-11 shrink-0 cursor-pointer select-none items-center justify-center rounded-lg border border-foreground/15 px-3 font-semibold text-foreground text-sm tabular-nums outline-none transition-colors hover:bg-foreground/[0.05] focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                selecting && 'invisible',
+              )}
+            >
+              <span aria-hidden>+1</span>
+            </motion.button>
+          )}
           <motion.button
             type="button"
             aria-label={`Bounce ${tracker.name}`}
@@ -218,7 +230,8 @@ export const CatalogCard = memo(function CatalogCard({
             transition={springs.snappy}
             {...{ [OWN_PRESS]: '' }}
             className={cn(
-              'ml-auto flex h-11 min-w-11 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-lg bg-foreground/[0.07] px-3.5 font-semibold text-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.11] focus-visible:ring-[3px] focus-visible:ring-ring/50',
+              tracker.scheduleType === 'usage' && onUse ? null : 'ml-auto',
+              'flex h-11 min-w-11 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-lg bg-foreground/[0.07] px-3.5 font-semibold text-foreground text-sm outline-none transition-colors hover:bg-foreground/[0.11] focus-visible:ring-[3px] focus-visible:ring-ring/50',
               // Out of reach while selecting, so a tap meant to select never bounces it.
               selecting && 'invisible',
             )}
@@ -248,13 +261,23 @@ export const CatalogCard = memo(function CatalogCard({
 }, sameCard);
 
 const sameState = (a: TrackerState, b: TrackerState) =>
-  (Object.keys(a) as (keyof TrackerState)[]).every((key) =>
-    key === 'window'
-      ? a.window?.opensOn === b.window?.opensOn &&
+  (Object.keys(a) as (keyof TrackerState)[]).every((key) => {
+    if (key === 'window') {
+      return (
+        a.window?.opensOn === b.window?.opensOn &&
         a.window?.closesOn === b.window?.closesOn &&
         a.window?.nextOpensOn === b.window?.nextOpensOn
-      : a[key] === b[key],
-  );
+      );
+    }
+    if (key === 'usage') {
+      return (
+        a.usage?.uses === b.usage?.uses &&
+        a.usage?.every === b.usage?.every &&
+        a.usage?.lastUsedOn === b.usage?.lastUsedOn
+      );
+    }
+    return a[key] === b[key];
+  });
 
 /** The catalog works its states out afresh on every change; a card redraws only when its own did. */
 function sameCard(a: CatalogCardProps, b: CatalogCardProps) {
@@ -267,6 +290,7 @@ function sameCard(a: CatalogCardProps, b: CatalogCardProps) {
     a.resetting === b.resetting &&
     a.open === b.open &&
     a.onBounce === b.onBounce &&
+    a.onUse === b.onUse &&
     a.onOpen === b.onOpen &&
     a.selecting === b.selecting &&
     a.selected === b.selected &&

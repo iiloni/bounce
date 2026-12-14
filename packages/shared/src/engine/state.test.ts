@@ -292,6 +292,7 @@ describe('never logged', () => {
       lead: 0,
       severity: 0,
       freshness: null,
+      usage: null,
     });
     expect(currentDueOn(every(14, 'day'), [], '2026-11-29')).toBeNull();
     // Each is its own object, for a caller that adds to it.
@@ -521,6 +522,7 @@ describe('no schedule', () => {
       lead: 0,
       severity: 0,
       freshness: null,
+      usage: null,
     });
     expect(trackerState(sponge, [row('2026-11-25')], '2026-11-25').elapsedDays).toBe(0);
   });

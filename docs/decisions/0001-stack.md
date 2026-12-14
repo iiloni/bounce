@@ -24,7 +24,7 @@ from Catch. There is no shared package and no goal of parity.
 
 **Inherited behavior stands unless an ADR here changes it.** Throw's ADRs 0002 (offline
 persistence and the outbox), 0003 (protocol gate), 0016 (several accounts on a device) and 0018
-(user administration and invites) apply, with `X-Bounce-Protocol` at protocol 3 since trackers with no schedule (protocol 2 brought the tag tree). Registration
+(user administration and invites) apply, with `X-Bounce-Protocol` at protocol 4 since usage counters (protocol 3 brought trackers with no schedule and protocol 2 the tag tree). Registration
 differs from 0018: it is `open` or `closed`, as in Catch, and a valid invite always works. Throw's ADR 0005 (conflicts) does not; see
 [0004](0004-completions-and-conflicts.md).
 

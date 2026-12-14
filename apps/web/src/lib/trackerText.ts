@@ -121,7 +121,7 @@ function calendarText(schedule: FixedCalendarSchedule) {
   }
 }
 
-/** "Every 14 days", "Every week on Tue and Fri", "Every month on the last Friday". */
+/** "Every 14 days", "Every week on Tue and Fri", "Every month on the last Friday", "Every 5 uses". */
 export function scheduleText(tracker: TrackerSchedule) {
   switch (tracker.scheduleType) {
     case 'relative':
@@ -130,6 +130,8 @@ export function scheduleText(tracker: TrackerSchedule) {
       return calendarText(tracker.schedule);
     case 'none':
       return SCHEDULE_TYPE_TEXT.none.name;
+    case 'usage':
+      return every(tracker.schedule.every, 'use');
   }
 }
 
@@ -147,7 +149,64 @@ export const SCHEDULE_TYPE_TEXT = {
     name: 'No schedule',
     explained: 'Just log when it’s done, with no due date.',
   },
+  usage: {
+    name: 'Usage counter',
+    explained: 'Counts each use, and is due again after so many.',
+  },
 } as const;
+
+/** "1 use", "3 uses". */
+export const usesText = (count: number) => (count === 1 ? '1 use' : `${count} uses`);
+
+/**
+ * The status a usage tracker leads with, by its count rather than days: "3 uses left", "Due now",
+ * "2 uses over". Null for any other tracker, or one with nothing logged.
+ */
+export function usageStatus({
+  status,
+  usage,
+}: Pick<TrackerState, 'status' | 'usage'>): string | null {
+  if (usage === null) return null;
+  const left = usage.every - usage.uses;
+  switch (status) {
+    case 'fresh':
+    case 'comingUp':
+      return `${usesText(left)} left`;
+    case 'dueToday':
+      return 'Due now';
+    case 'overdue':
+      return `${usesText(-left)} over`;
+    default:
+      return null;
+  }
+}
+
+/** `usageStatus` for a screen reader, which also hears the phase. */
+export function usagePhrase({
+  status,
+  usage,
+}: Pick<TrackerState, 'status' | 'usage'>): string | null {
+  if (usage === null) return null;
+  const used = `${usage.uses} of ${usesText(usage.every)}`;
+  switch (status) {
+    case 'fresh':
+      return `Fresh, ${used}`;
+    case 'comingUp':
+      return `Coming up, ${used}`;
+    case 'dueToday':
+      return `Due now, ${used}`;
+    case 'overdue':
+      return `${usesText(usage.uses - usage.every)} past due, ${used}`;
+    default:
+      return null;
+  }
+}
+
+/** A usage tracker's count against its target, "3 / 5 uses", while anything is logged. */
+export function usageCountText({ usage, status }: Pick<TrackerState, 'usage' | 'status'>) {
+  if (usage === null || status === 'neverLogged') return null;
+  return `${usage.uses} / ${usesText(usage.every)}`;
+}
 
 /**
  * How long ago a tracker with no schedule was done, the status it leads with: "Done today",
@@ -166,16 +225,20 @@ export function elapsedPhrase(elapsedDays: number | null) {
   return `Done ${elapsedDays} days ago`;
 }
 
-/** The bold status a tracker leads with: "In 19d", "3d overdue", "Missed Dec 1". */
+/** The bold status a tracker leads with: "In 19d", "3d overdue", "Missed Dec 1", "2 uses left". */
 export function statusText(
   {
     status,
     daysUntilDue,
     missedOn,
     elapsedDays,
-  }: Pick<TrackerState, 'status' | 'daysUntilDue' | 'missedOn' | 'elapsedDays'>,
+    usage = null,
+  }: Pick<TrackerState, 'status' | 'daysUntilDue' | 'missedOn' | 'elapsedDays'> &
+    Partial<Pick<TrackerState, 'usage'>>,
   today: CalendarDate,
 ) {
+  const counted = usageStatus({ status, usage });
+  if (counted !== null) return counted;
   switch (status) {
     case 'fresh':
       return `In ${daysUntilDue}d`;
@@ -197,10 +260,15 @@ export function statusText(
 /**
  * The line under the status. Elapsed time and the interval with the last date for a relative
  * tracker (`17d / 14d · Last Nov 12`); the rule and the next date for a calendar one; the last
- * date for one with no schedule (`No schedule · Last Nov 12`).
+ * date for one with no schedule (`No schedule · Last Nov 12`); the count and the date it started
+ * from for a usage one (`3 / 5 uses · Since Nov 12`).
  */
 export function timingText(tracker: TrackerSchedule, state: TrackerState, today: CalendarDate) {
   const last = state.lastCompletedOn && `Last ${shortDate(state.lastCompletedOn, today)}`;
+  if (tracker.scheduleType === 'usage') {
+    const since = state.lastCompletedOn && `Since ${shortDate(state.lastCompletedOn, today)}`;
+    return [usageCountText(state) ?? scheduleText(tracker), since].filter(Boolean).join(' · ');
+  }
   if (tracker.scheduleType === 'none') {
     return [scheduleText(tracker), last].filter(Boolean).join(' · ');
   }

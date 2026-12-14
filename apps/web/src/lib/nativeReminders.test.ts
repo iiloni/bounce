@@ -136,7 +136,7 @@ describe('handing the phone this account’s alarms', () => {
       label: 'Ada',
       server: 'https://bounce.example',
       token: 'a',
-      protocol: '3',
+      protocol: '4',
       unsent: false,
       alarms: [alarm],
       complete: true,

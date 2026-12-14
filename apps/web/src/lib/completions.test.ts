@@ -123,8 +123,8 @@ function referenceServer() {
           const kept = restores === undefined ? undefined : tombstones.get(restores);
           const dates = kept?.dates ?? completionDates(body, now);
           const row = { ...body, ...dates };
-          const { id, completedOn, completedAt, initial } = row;
-          const completion = { id, completedOn, completedAt, initial };
+          const { id, completedOn, completedAt, initial, kind } = row;
+          const completion = { id, completedOn, completedAt, initial, kind };
           take(
             kept
               ? kept.restore(plan(), rows, id)
@@ -158,7 +158,18 @@ function referenceServer() {
 const onDevice = () =>
   [...completionsCollection.values()]
     .map(
-      ({ id, completedAt, timeKnown, completedOn, zone, dueOn, outsideWindow, initial, note }) => ({
+      ({
+        id,
+        completedAt,
+        timeKnown,
+        completedOn,
+        zone,
+        dueOn,
+        outsideWindow,
+        initial,
+        kind,
+        note,
+      }) => ({
         id,
         completedAt: new Date(completedAt),
         timeKnown,
@@ -167,6 +178,7 @@ const onDevice = () =>
         dueOn,
         outsideWindow,
         initial,
+        kind,
         note,
       }),
     )
@@ -234,6 +246,7 @@ describe('completing', () => {
       dueOn: null,
       outsideWindow: false,
       initial: false,
+      kind: 'complete',
       note: null,
       completedBy: 'user-1',
       createdAt: '2026-11-30T20:00:00.000Z',

@@ -1,6 +1,7 @@
 import {
   addDays,
   type CalendarDate,
+  type CompletionKind,
   type CreateTracker,
   type FixedCalendarSchedule,
   instantInZone,
@@ -24,6 +25,8 @@ export interface DemoCompletion {
   completedAt: Date | null;
   initial: boolean;
   note: string | null;
+  /** A use of a usage tracker, or by default the tracker done. */
+  kind?: CompletionKind;
 }
 
 export const DEMO_PRIMARY_TAGS = [
@@ -35,9 +38,9 @@ export const DEMO_PRIMARY_TAGS = [
 export const DEMO_TAGS = ['Upstairs', 'Quick', 'Outdoors'] as const;
 
 /**
- * A home to try the app on, as of a day: both schedule types, every phase and status, misses,
- * a tracker that was never logged, one whose history starts with its Last Done entry, and a
- * deleted one.
+ * A home to try the app on, as of a day: every schedule type, every phase and status, misses,
+ * a tracker that was never logged, one whose history starts with its Last Done entry, usage
+ * counters near and past their count, and a deleted one.
  */
 export function demoTrackers(today: CalendarDate, zone: string): DemoTracker[] {
   const daysAgo = (days: number) => addDays(today, -days);
@@ -71,6 +74,18 @@ export function demoTrackers(today: CalendarDate, zone: string): DemoTracker[] {
     ({ scheduleType: 'relative', schedule: { every: count, unit } }) as const;
   const calendar = (schedule: FixedCalendarSchedule) =>
     ({ scheduleType: 'fixed_calendar', schedule }) as const;
+  const uses = (count: number) => ({ scheduleType: 'usage', schedule: { every: count } }) as const;
+  /** Bounced so many days ago, then used on each of the days after it. */
+  const counted = (bouncedAgo: number, ...usedAgo: number[]): DemoCompletion[] => [
+    ...done(bouncedAgo),
+    ...usedAgo.map((days) => ({
+      completedOn: daysAgo(days),
+      completedAt: instantInZone(daysAgo(days), '07:15', zone),
+      initial: false,
+      note: null,
+      kind: 'use' as const,
+    })),
+  ];
   /** Every so many weeks, tracked since an occurrence so many days ago. */
   const weeks = (interval: number, firstAgo: number, earlyDays: number | null = null) =>
     calendar({
@@ -208,6 +223,25 @@ export function demoTrackers(today: CalendarDate, zone: string): DemoTracker[] {
       }),
       name: 'Boiler service',
       done: [onDay(331, { note: 'Next time ask about the valve' })],
+    },
+    {
+      ...base,
+      ...uses(5),
+      name: 'Razor blade',
+      tags: ['Upstairs', 'Quick'],
+      durationMinutes: 1,
+      // One use left.
+      done: counted(12, 10, 7, 4, 1),
+    },
+    {
+      ...base,
+      ...uses(8),
+      name: 'Deep clean the air fryer',
+      primaryTag: 'Kitchen',
+      durationMinutes: 20,
+      energy: 'medium',
+      // A use past its count.
+      done: counted(30, 27, 24, 21, 17, 14, 10, 7, 5, 2),
     },
     {
       ...base,

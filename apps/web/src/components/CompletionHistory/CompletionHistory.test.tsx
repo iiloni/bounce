@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { completion } from '@/test/trackers';
+import { completion, use } from '@/test/trackers';
 import { CompletionHistory, HISTORY_PAGE, targetText } from './CompletionHistory';
 
 const TODAY = '2026-12-03';
@@ -88,4 +88,40 @@ it('keeps a long history short until all of it is asked for', () => {
 it('says so when nothing is logged', () => {
   show([]);
   expect(screen.getByText('Nothing logged yet.')).toBeInTheDocument();
+});
+
+it('says which entries of a usage counter were uses and which bounced it', () => {
+  render(
+    <CompletionHistory
+      completions={[
+        completion('t', '2026-11-20', null, { initial: true }),
+        use('t', '2026-11-25', { completedAt: '2026-11-25T07:00:00.000Z' }),
+        completion('t', '2026-11-25', null, { completedAt: '2026-11-25T08:00:00.000Z' }),
+        use('t', '2026-12-01'),
+      ]}
+      today={TODAY}
+      dueOn={null}
+      counted
+      onEdit={vi.fn()}
+    />,
+  );
+  const entries = within(screen.getByRole('list', { name: 'Entries' })).getAllByRole('button');
+  expect(entries.map((entry) => entry.textContent)).toEqual([
+    'Dec 18:15 AMUse',
+    'Nov 258:15 AMBounced, the count started again',
+    'Nov 258:15 AMUse',
+    'Nov 208:15 AMLast bounced, entered with the tracker',
+  ]);
+});
+
+it('keeps what an entry from a dated schedule was for, after a switch to counting', () => {
+  const dated = completion('t', '2026-12-02', '2026-11-30');
+  expect(targetText(dated, false, TODAY, true)).toBe('Due Nov 30 · 2 days after due');
+  expect(targetText(completion('t', '2026-12-02', null), false, TODAY, true)).toBe(
+    'Bounced, the count started again',
+  );
+});
+
+it('says a use is a use on any tracker', () => {
+  expect(targetText(use('t', '2026-12-01'), false, TODAY)).toBe('Use');
 });

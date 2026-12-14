@@ -215,6 +215,7 @@ const COLUMNS = {
     'due_on',
     'outside_window',
     'initial',
+    'kind',
     'note',
     'completed_by',
     'created_at',

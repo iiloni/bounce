@@ -77,6 +77,7 @@ export async function reminderContext(
     .select({
       completedOn: completions.completedOn,
       dueOn: completions.dueOn,
+      kind: completions.kind,
       createdAt: completions.createdAt,
     })
     .from(completions)
@@ -216,6 +217,7 @@ async function alarmRows(database: Db, homeId: string, userId: string, id?: stri
         trackerId: completions.trackerId,
         completedOn: completions.completedOn,
         dueOn: completions.dueOn,
+        kind: completions.kind,
         createdAt: completions.createdAt,
       })
       .from(completions)

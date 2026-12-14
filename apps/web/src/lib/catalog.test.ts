@@ -6,6 +6,8 @@ import {
   monthlyTracker,
   relativeTracker,
   unscheduledTracker,
+  usageTracker,
+  use,
 } from '@/test/trackers';
 import {
   type CatalogView,
@@ -220,6 +222,36 @@ describe('grouping, each tracker once', () => {
     expect(all.find(({ tracker }) => tracker.id === sponge.id)?.state).toMatchObject({
       status: 'unscheduled',
       lastCompletedOn: '2026-11-20',
+    });
+  });
+});
+
+describe('usage counters', () => {
+  it('group by themselves before No schedule, and by priority as dated trackers do', () => {
+    const sponge = unscheduledTracker('Dish sponge');
+    const razor = usageTracker('Razor blade', 5, { priority: 'high' });
+    const { active: all } = catalogEntries(
+      [sheets, sponge, razor],
+      byTracker(completion(razor.id, '2026-11-20'), use(razor.id, '2026-11-25')),
+      new Map(),
+      TODAY,
+    );
+    const grouped = (by: 'scheduleType' | 'priority') =>
+      groupEntries(all, by, tags).map(({ kind, title, entries }) => [kind, title, names(entries)]);
+    expect(grouped('scheduleType')).toEqual([
+      ['scheduleType', 'Bounce timer', ['Bed sheets']],
+      ['scheduleType', 'Usage counter', ['Razor blade']],
+      ['scheduleType', 'No schedule', ['Dish sponge']],
+    ]);
+    expect(grouped('priority')).toEqual([
+      ['priority', 'High priority', ['Razor blade']],
+      ['priority', 'Normal priority', ['Bed sheets']],
+      ['noSchedule', 'No schedule', ['Dish sponge']],
+    ]);
+    expect(all.find(({ tracker }) => tracker.id === razor.id)?.state.usage).toEqual({
+      uses: 1,
+      every: 5,
+      lastUsedOn: '2026-11-25',
     });
   });
 });

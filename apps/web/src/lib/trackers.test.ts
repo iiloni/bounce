@@ -133,6 +133,7 @@ describe('a new tracker', () => {
       completedOn: '2026-11-22',
       zone: 'Asia/Kathmandu',
       initial: true,
+      kind: 'complete',
       note: null,
     });
     expect(completionsCollection.get(completion!.key as string)).toMatchObject({

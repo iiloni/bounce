@@ -563,6 +563,43 @@ describe('the new tracker form’s keys and surroundings', () => {
     );
   });
 
+  it('makes a usage counter, its count picked or typed, its lead in uses', () => {
+    render(<TrackerForm today={TODAY} onDone={onDone} />);
+    named('Razor blade');
+    const preview = screen.getByRole('region', { name: 'Preview' });
+    choose('Usage counter');
+    expect(screen.queryByRole('radio', { name: 'Every week' })).toBeNull();
+    choose('Every 5 uses');
+    expect(preview.querySelector('[data-meter]')).not.toBeNull();
+    expect(preview).toHaveTextContent('5 uses left');
+    expect(preview).toHaveTextContent('0 / 5 uses');
+    choose('Other count');
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Uses' }), {
+      target: { value: '7' },
+    });
+    expect(preview).toHaveTextContent('7 uses left');
+    next();
+    expect(screen.getByRole('group', { name: 'Last bounced' })).toBeInTheDocument();
+    details(/^Timing & Severity/);
+    expect(screen.getByRole('group', { name: 'Lead' })).toBeInTheDocument();
+    choose('Custom lead');
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Lead in uses' }), {
+      target: { value: '2' },
+    });
+    create();
+    // Its lead in uses is its schedule's, and its lead in days stays the default.
+    expect(mocks.createTracker).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Razor blade',
+        scheduleType: 'usage',
+        schedule: { every: 7, lead: 2 },
+        leadDays: null,
+      }),
+      expect.anything(),
+      [],
+    );
+  });
+
   it('wears its primary tag’s color, and its preview says when it is next due', () => {
     render(<TrackerForm today={TODAY} onDone={onDone} />);
     named('Fridge');

@@ -13,7 +13,7 @@ import { TagIcon } from '@/components/TagIcon/TagIcon';
 import { Count, Trash } from '@/components/Trash/Trash';
 import { Button } from '@/components/ui/button';
 import { useBackHandler } from '@/lib/backButton';
-import { bounce } from '@/lib/bounce';
+import { bounce, logUse } from '@/lib/bounce';
 import {
   type CatalogEntry,
   type CatalogGroup,
@@ -153,6 +153,9 @@ function CatalogContent({
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const closeNote = useCallback(() => setNoteFor(null), []);
   const { resetting, onBounce } = useResets(setNoteFor);
+  const onUse = useCallback((tracker: Tracker) => {
+    logUse(tracker, { onAddNote: setNoteFor });
+  }, []);
 
   let body: ReactNode;
   if (active.length === 0) {
@@ -191,6 +194,7 @@ function CatalogContent({
                 resetting={resetting.has(tracker.id)}
                 open={openId === tracker.id}
                 onBounce={onBounce}
+                onUse={onUse}
                 onOpen={onSelectTracker}
                 selecting={selecting}
                 selected={selection.ids.has(tracker.id)}

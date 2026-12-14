@@ -196,6 +196,11 @@ export function removeTracker(id: string) {
 /** What a bulk edit sets on each tracker: some fields, and secondary tags to add or take away. */
 export interface BulkEdit {
   changes?: TrackerChanges;
+  /**
+   * The trackers a lead in `changes` is for, when not all of them: a lead counts days on a tracker
+   * with due dates and uses on a usage one, so one number is never both.
+   */
+  leadFor?: ReadonlySet<string>;
   /** Only these change, so the other tags each tracker has stay as they are. */
   tags?: { added: readonly string[]; removed: readonly string[] };
 }
@@ -214,14 +219,16 @@ export interface BulkUndo {
  * tags it lacks or has. Returns what it replaced, for Undo, or null when nothing differed and
  * nothing was written. Trackers that are gone are skipped.
  */
-export function editTrackers(ids: readonly string[], { changes = {}, tags }: BulkEdit) {
+export function editTrackers(ids: readonly string[], { changes = {}, tags, leadFor }: BulkEdit) {
   const undo: BulkUndo = { fields: [], added: [], removed: [] };
   const updates: { id: string; changed: TrackerChanges }[] = [];
   for (const id of new Set(ids)) {
     const tracker = trackersCollection.get(id);
     if (!tracker) continue;
     const fields = (Object.keys(changes) as (keyof TrackerChanges)[]).filter(
-      (field) => !same(tracker[field], changes[field]),
+      (field) =>
+        !same(tracker[field], changes[field]) &&
+        !(field === 'leadDays' && leadFor && !leadFor.has(id)),
     );
     if (fields.length > 0) {
       const pick = (from: TrackerChanges) =>

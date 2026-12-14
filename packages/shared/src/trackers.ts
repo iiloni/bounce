@@ -10,6 +10,7 @@ import {
   scheduleTypeSchema,
   type TrackerSchedule,
   trackerScheduleSchema,
+  usageScheduleSchema,
 } from './engine/schedule';
 import { idSchema, timestampSchema } from './sync';
 import { shortTextSchema } from './text';
@@ -49,11 +50,12 @@ const fields = {
 
 /** A tracker with these fields too, whose `schedule` is always one of its `scheduleType`. */
 function withSchedule<T extends z.ZodRawShape>(shape: T) {
-  const [relative, fixedCalendar, none] = trackerScheduleSchema.options;
+  const [relative, fixedCalendar, none, usage] = trackerScheduleSchema.options;
   return z.discriminatedUnion('scheduleType', [
     relative.extend(shape),
     fixedCalendar.extend(shape),
     none.extend(shape),
+    usage.extend(shape),
   ]);
 }
 
@@ -80,7 +82,12 @@ export const updateTrackerSchema = z
   .object({
     ...fields,
     scheduleType: scheduleTypeSchema,
-    schedule: z.union([relativeScheduleSchema, fixedCalendarScheduleSchema, noScheduleSchema]),
+    schedule: z.union([
+      relativeScheduleSchema,
+      fixedCalendarScheduleSchema,
+      noScheduleSchema,
+      usageScheduleSchema,
+    ]),
     deleted: z.boolean(),
   })
   .partial()

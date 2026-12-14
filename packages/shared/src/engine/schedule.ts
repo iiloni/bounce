@@ -75,18 +75,44 @@ export type FixedCalendarSchedule = z.infer<typeof fixedCalendarScheduleSchema>;
 export const noScheduleSchema = z.strictObject({});
 export type NoSchedule = z.infer<typeof noScheduleSchema>;
 
+/**
+ * A tracker that is due after so many uses rather than days: a razor blade every 5 shaves. Each
+ * use is logged as a completion of kind `use`, and a completion of kind `complete` replaces it,
+ * which starts the count again.
+ */
+export const usageScheduleSchema = z.strictObject({
+  every: repeatSchema,
+  /**
+   * The lead in uses, or null for the default. It is the schedule's, not the tracker's
+   * `leadDays`, so a switch between days and uses never reads one as the other.
+   */
+  lead: repeatSchema.nullable().optional(),
+});
+export type UsageSchedule = z.infer<typeof usageScheduleSchema>;
+
 /** `rolling_frequency` would be another member. */
 export const trackerScheduleSchema = z.discriminatedUnion('scheduleType', [
   z.object({ scheduleType: z.literal('relative'), schedule: relativeScheduleSchema }),
   z.object({ scheduleType: z.literal('fixed_calendar'), schedule: fixedCalendarScheduleSchema }),
   z.object({ scheduleType: z.literal('none'), schedule: noScheduleSchema }),
+  z.object({ scheduleType: z.literal('usage'), schedule: usageScheduleSchema }),
 ]);
 export type TrackerSchedule = z.infer<typeof trackerScheduleSchema>;
 
-export const scheduleTypeSchema = z.enum(['relative', 'fixed_calendar', 'none']);
+export const scheduleTypeSchema = z.enum(['relative', 'fixed_calendar', 'none', 'usage']);
 export type ScheduleType = z.infer<typeof scheduleTypeSchema>;
 
-/** A lead time in days, or null for the default. */
+/**
+ * Whether a tracker comes due on dates, which its `due` reminders and every day-based measure hang
+ * on. One with no schedule is never due, and a usage one is due by its count, not on a date.
+ */
+export function hasDueDates<T extends Pick<TrackerSchedule, 'scheduleType'>>(
+  tracker: T,
+): tracker is T & { scheduleType: 'relative' | 'fixed_calendar' } {
+  return tracker.scheduleType === 'relative' || tracker.scheduleType === 'fixed_calendar';
+}
+
+/** A lead time in days, or null for the default. A usage tracker's is in its schedule. */
 export const leadDaysSchema = z.number().int().min(1).max(365).nullable();
 
 /** What the engine reads of a tracker. */

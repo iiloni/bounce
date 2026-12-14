@@ -744,6 +744,7 @@ function TrackerBody({
           completions={completions}
           today={today}
           dueOn={deleted ? null : state.dueOn}
+          counted={tracker.scheduleType === 'usage'}
           onEdit={(completionId) =>
             onPanel({ kind: 'entry', request: { kind: 'edit', completionId } })
           }

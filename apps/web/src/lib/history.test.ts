@@ -1,7 +1,7 @@
 import { addDays } from '@bounce/shared';
 import { expect, it } from 'vitest';
 import { makeTag } from '@/test/tags';
-import { byTracker, completion, relativeTracker } from '@/test/trackers';
+import { byTracker, completion, relativeTracker, usageTracker, use } from '@/test/trackers';
 import {
   dayCounts,
   filterByDay,
@@ -49,6 +49,19 @@ it("marks a tracker's second entry on a date, as its detail does, but not anothe
     [other.id, false],
     [second.id, true],
     [first.id, false],
+  ]);
+});
+
+it('never marks a use as a second entry, nor an entry as a second after a use', () => {
+  const razor = usageTracker('Razor blade', 5);
+  const used = use(razor.id, '2026-11-01', { completedAt: '2026-11-01T07:00:00Z' });
+  const bounced = completion(razor.id, '2026-11-01', null, { completedAt: '2026-11-01T08:00:00Z' });
+  const again = use(razor.id, '2026-11-01', { completedAt: '2026-11-01T09:00:00Z' });
+  const entries = historyEntries([razor], byTracker(used, bounced, again));
+  expect(entries.map(({ row, duplicate }) => [row.id, duplicate])).toEqual([
+    [again.id, false],
+    [bounced.id, false],
+    [used.id, false],
   ]);
 });
 

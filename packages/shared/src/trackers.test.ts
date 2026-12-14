@@ -182,3 +182,28 @@ describe('when a schedule starts', () => {
     expect(editedSchedule(calendar, from, today)).toEqual(calendar);
   });
 });
+
+describe('usage counters', () => {
+  const usage = { scheduleType: 'usage', schedule: { every: 5 } } satisfies TrackerSchedule;
+
+  it('are read and made with their count', () => {
+    const tracker = { id, ...fields, ...usage, ...times };
+    expect(trackerSchema.parse(tracker)).toEqual(tracker);
+    expect(updateTrackerSchema.parse(usage)).toEqual(usage);
+    expect(newSchedule(usage, null, '2026-11-30')).toEqual(usage);
+    expect(isSameRule(usage, { scheduleType: 'usage', schedule: { every: 5 } })).toBe(true);
+    expect(isSameRule(usage, { scheduleType: 'usage', schedule: { every: 6 } })).toBe(false);
+  });
+
+  it.each([[{ every: 0 }], [{ every: 1000 }], [{ every: 2.5 }], [{ every: 5, unit: 'day' }], [{}]])(
+    'refuse a count of %j',
+    (schedule) => {
+      expect(trackerSchema.safeParse({ id, ...fields, ...times, ...usage, schedule }).success).toBe(
+        false,
+      );
+      expect(updateTrackerSchema.safeParse({ scheduleType: 'usage', schedule }).success).toBe(
+        false,
+      );
+    },
+  );
+});

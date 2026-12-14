@@ -1,6 +1,7 @@
 import {
   type CalendarDate,
   type Completion,
+  isUse,
   monthStart,
   type Tag,
   type Tracker,
@@ -16,7 +17,7 @@ import {
 export interface HistoryEntry {
   row: Completion;
   tracker: Tracker;
-  /** Not the tracker's first entry that day (`orderCompletions`). */
+  /** Not the tracker's first entry that day (`orderCompletions`). A use never is, nor makes one. */
   duplicate: boolean;
 }
 
@@ -58,6 +59,10 @@ export function historyEntries(
   const entries = new Array<HistoryEntry>(rows.length);
   for (let index = rows.length - 1; index >= 0; index--) {
     const { row, tracker } = rows[index]!;
+    if (isUse(row)) {
+      entries[index] = { row, tracker, duplicate: false };
+      continue;
+    }
     const key = `${tracker.id}:${row.completedOn}`;
     entries[index] = { row, tracker, duplicate: seen.has(key) };
     seen.add(key);

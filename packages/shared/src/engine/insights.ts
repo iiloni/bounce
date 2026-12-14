@@ -1,10 +1,12 @@
 import { averageDrift, type EngineCompletion, orderCompletions } from './completions';
 import { timeInZone, weekdayOf } from './dates';
+import { withoutUses } from './usage';
 
 /**
  * Insights (`docs/spec.md`, "Insights"): what the history says, described and never scored. Each
  * reads a tracker's days done, which are the primary completion on each date but the Last Done
- * entry made at creation: a second one on a date is the same day done again.
+ * entry made at creation: a second one on a date is the same day done again. A use of a usage
+ * tracker is not a day it was done, and neither reads it.
  */
 
 /** A completion as Insights reads it: the engine's, and how its time of day is known. */
@@ -64,7 +66,7 @@ export function completionRhythm(histories: Iterable<InsightHistory>): Completio
   let total = 0;
   let untimed = 0;
   for (const { completions } of histories) {
-    for (const { completion, duplicate } of orderCompletions(completions)) {
+    for (const { completion, duplicate } of orderCompletions(withoutUses(completions))) {
       if (duplicate || completion.initial) continue;
       total += 1;
       byWeekday[weekdayOf(completion.completedOn)]! += 1;
