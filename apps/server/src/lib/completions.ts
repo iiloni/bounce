@@ -92,12 +92,12 @@ export async function addCompletion(
     .where(tombstoneIn(homeId, values.id));
   if (undone) return 'unchanged';
   if (!locked) return 'missing';
-  const { id, initial, note } = values;
+  const { id, initial, kind, note } = values;
   if (locked.history.some((row) => row.id === id)) return 'unchanged';
 
   const removed = restores ? await removedFrom(tx, context, restores) : null;
   const dates = removed ? fromWire(removed) : completionDates(fromWire(values), now);
-  const completion = { ...dates, id, initial };
+  const completion = { ...dates, id, initial, kind };
   const { own, others } = recomputeCompletions(
     locked.tracker,
     locked.history,

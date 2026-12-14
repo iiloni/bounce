@@ -147,6 +147,7 @@ const done = (on: string, changes: Partial<Completion> = {}): Completion => ({
   dueOn: null,
   outsideWindow: false,
   initial: false,
+  kind: 'complete',
   note: null,
   completedBy: null,
   createdAt: `${on}T12:00:00.000Z`,

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { calendarDateSchema } from './engine/dates';
+import { completionKindSchema } from './engine/usage';
 import { timeZoneSchema } from './homes';
 import { idSchema, timestampSchema } from './sync';
 import { shortTextSchema } from './text';
@@ -41,6 +42,8 @@ export const completionSchema = z.object({
   outsideWindow: z.boolean(),
   /** The Last Done entry made with the tracker. */
   initial: z.boolean(),
+  /** A use of a usage tracker, or the tracker done. Fixed. A row from before uses is `complete`. */
+  kind: completionKindSchema.default('complete'),
   note,
   /** The user. Null once that account is gone. */
   completedBy: z.string().nullable(),
@@ -53,14 +56,20 @@ export const completionSchema = z.object({
 });
 export type Completion = z.infer<typeof completionSchema>;
 
-/** A completion is made under its tracker, whose id is in the path. */
-export const createCompletionSchema = z.object({
-  id: idSchema,
-  ...dates,
-  initial: z.boolean(),
-  note,
-  restores: idSchema.optional(),
-});
+/**
+ * A completion is made under its tracker, whose id is in the path. Without a kind it is `complete`,
+ * as from a client before uses or a phone's notification. A use is never the Last Done entry.
+ */
+export const createCompletionSchema = z
+  .object({
+    id: idSchema,
+    ...dates,
+    initial: z.boolean(),
+    kind: completionKindSchema.default('complete'),
+    note,
+    restores: idSchema.optional(),
+  })
+  .refine(({ kind, initial }) => !(kind === 'use' && initial), 'A use is never the first entry');
 export type CreateCompletion = z.infer<typeof createCompletionSchema>;
 
 /** The fields that travel as one. */

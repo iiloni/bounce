@@ -156,3 +156,10 @@ export function defaultOnceStart(
 export function snoozeText(minutes: number): string {
   return minutes % 60 === 0 ? `${minutes / 60} hr` : `${minutes} min`;
 }
+
+/** Why a `due` reminder waits: its tracker has no due date to ring before. */
+export function pausedText(tracker: { scheduleType: string }) {
+  return tracker.scheduleType === 'usage'
+    ? 'Paused while it counts uses'
+    : 'Paused while it has no schedule';
+}

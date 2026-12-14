@@ -39,6 +39,7 @@ const state = (overrides: Partial<TrackerState>): TrackerState => ({
   lead: 1,
   severity: 0,
   freshness: null,
+  usage: null,
   ...overrides,
 });
 

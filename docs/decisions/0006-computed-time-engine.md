@@ -1,6 +1,6 @@
 # 0006: A computed time engine
 
-Status: accepted (2026-11-29)
+Status: accepted (2026-11-29); amended (2026-12-14): usage counters count in uses
 
 ## Context
 
@@ -67,6 +67,14 @@ From then the status and `lead` are the active occurrence's too, and the card is
 severity. It stays `needsBounce`, also while the next occurrence's set early window is open and
 its date still ahead. The active occurrence and its window are known all along: a tap can
 satisfy it, and reminders hang on it ([0007](0007-reminders.md)).
+
+**A usage counter** (2026-12-14) has the same curves and outputs in uses instead of days: `I`
+is its `every`, `e` the uses since its latest completion that is not a use, and `L` its lead in
+uses, `min(7, 0.25 * I)` by default. A use past the count raises severity as a day past the due
+date does. It has no due date or occurrence and is never missed; it is in Home Freshness % from
+its first completion of either kind. Its status is `dueToday` at exactly `I` uses and `overdue`
+past it, which the app words as “Due now” and “1 use over”. Drift leaves it out and Completion
+Rhythm leaves out its uses, which say nothing about when the chore gets done.
 
 **`rolling_frequency`** would be another member of the `schedule` union with its own inputs
 and the same outputs.

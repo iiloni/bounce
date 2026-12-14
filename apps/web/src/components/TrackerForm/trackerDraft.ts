@@ -47,6 +47,8 @@ export interface ScheduleDraft {
   startsOn: CalendarDate | null;
   earlyDays: string;
   lateDays: string;
+  /** A usage tracker's uses before it is due again. */
+  uses: string;
 }
 
 export interface TrackerDraft {
@@ -86,6 +88,7 @@ export function newDraft(today: CalendarDate): TrackerDraft {
       startsOn: null,
       earlyDays: '',
       lateDays: '',
+      uses: '10',
     },
     lastDone: 'today',
     lastDoneOn: today,
@@ -112,6 +115,9 @@ export function draftOf(tracker: Tracker, tagIds: string[], today: CalendarDate)
   } else if (tracker.scheduleType === 'none') {
     // The other modes keep the new form's choices, ready for a switch back to a schedule.
     schedule.mode = 'none';
+  } else if (tracker.scheduleType === 'usage') {
+    schedule.mode = 'usage';
+    schedule.uses = String(tracker.schedule.every);
   } else {
     const rule = tracker.schedule;
     schedule.mode = 'fixed_calendar';
@@ -203,6 +209,10 @@ export function scheduleOf(
   editing?: TrackerSchedule,
 ): TrackerSchedule | null {
   if (draft.mode === 'none') return { scheduleType: 'none', schedule: {} };
+  if (draft.mode === 'usage') {
+    const every = wholeNumber(draft.uses, 1, 999);
+    return every === null ? null : { scheduleType: 'usage', schedule: { every } };
+  }
   if (draft.mode === 'relative') {
     const every = wholeNumber(draft.every, 1, 999);
     if (every === null) return null;

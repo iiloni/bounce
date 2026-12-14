@@ -72,6 +72,7 @@ export const SHAPES: Record<string, { table: string; columns: string[]; where: s
       'due_on',
       'outside_window',
       'initial',
+      'kind',
       'note',
       'completed_by',
       'created_at',

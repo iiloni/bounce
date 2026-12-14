@@ -1,5 +1,5 @@
 import type { CalendarDate, Tracker, TrackerState } from '@bounce/shared';
-import { CalendarDays, ChevronRight, NotebookPen, RotateCcw, Tags } from 'lucide-react';
+import { CalendarDays, ChevronRight, NotebookPen, RotateCcw, Tags, Tally5 } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 import { IconButton } from '@/components/IconButton/IconButton';
 import { SECTION_NAMES, type TrackerSection } from '@/components/TrackerForm/TrackerSectionForm';
@@ -16,11 +16,17 @@ import {
   SCHEDULE_TYPE_TEXT,
   scheduleText,
   shortDate,
+  usesText,
 } from '@/lib/trackerText';
 import { cn } from '@/lib/utils';
 import { VIEW_CARD, VIEW_HEADING } from './viewSection';
 
-const TYPE_ICONS = { relative: RotateCcw, fixed_calendar: CalendarDays, none: NotebookPen };
+const TYPE_ICONS = {
+  relative: RotateCcw,
+  fixed_calendar: CalendarDays,
+  none: NotebookPen,
+  usage: Tally5,
+};
 
 /**
  * A tracker's details in its view. A tap on the schedule, its duration and energy, or its timing
@@ -51,12 +57,16 @@ export function TrackerFacts({
   // Timing & Severity only shapes how a tracker comes due. Its values stay on the row, for a
   // schedule given later.
   const scheduled = tracker.scheduleType !== 'none';
+  const usage = tracker.scheduleType === 'usage' ? state.usage : null;
   const effort = [
     tracker.durationMinutes !== null && durationText(tracker.durationMinutes),
     tracker.energy !== null && `${ENERGY_NAMES[tracker.energy]} energy`,
   ].filter(Boolean);
   const timing = [
-    tracker.leadDays !== null && `Lead time ${tracker.leadDays}d`,
+    tracker.leadDays !== null &&
+      (tracker.scheduleType === 'usage'
+        ? `Lead ${usesText(tracker.leadDays)}`
+        : `Lead time ${tracker.leadDays}d`),
     tracker.escalation !== 'standard' && `${ESCALATION_NAMES[tracker.escalation]} escalation`,
     tracker.priority !== 'normal' && `${PRIORITY_NAMES[tracker.priority]} priority`,
     tracker.scheduleType === 'fixed_calendar' &&
@@ -100,7 +110,20 @@ export function TrackerFacts({
             <When date={state.dueOn} today={today} />
           </Row>
         )}
-        <Row term="Last done">
+        {usage && (
+          <Row term="Uses">
+            <span className="tabular-nums">
+              {usage.uses} of {usage.every}
+            </span>
+            <span className="text-muted-foreground"> since its last Bounce</span>
+          </Row>
+        )}
+        {usage?.lastUsedOn && (
+          <Row term="Last used">
+            <When date={usage.lastUsedOn} today={today} />
+          </Row>
+        )}
+        <Row term={usage ? 'Last bounced' : 'Last done'}>
           {state.lastCompletedOn ? (
             <When date={state.lastCompletedOn} today={today} />
           ) : (

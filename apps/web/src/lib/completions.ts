@@ -2,6 +2,7 @@ import {
   type CalendarDate,
   type Completion,
   type CompletionChange,
+  type CompletionKind,
   type CompletionOutcome,
   completionDates,
   completionOutcome,
@@ -12,6 +13,7 @@ import {
   type RemovedCompletion,
   recomputeCompletions,
   timeInZone,
+  usageCount,
 } from '@bounce/shared';
 import type { Transaction } from '@tanstack/react-db';
 import { uuidv7 } from 'uuidv7';
@@ -53,12 +55,18 @@ function datesOf(done: Done, now: Date) {
 }
 
 /** A new completion, but for what it is for. The times are placeholders until it syncs. */
-export function completionAt(trackerId: string, done: Done, now: Date) {
+export function completionAt(
+  trackerId: string,
+  done: Done,
+  now: Date,
+  kind: CompletionKind = 'complete',
+) {
   return {
     id: uuidv7(),
     trackerId,
     ...datesOf(done, now),
     initial: false,
+    kind,
     note: null,
     completedBy: getSignedInUser()?.id ?? null,
     createdAt: now.toISOString(),
@@ -79,9 +87,9 @@ export function insertInitial(trackerId: string, on: CalendarDate, now: Date) {
 }
 
 /** A row as the engine reads it. */
-function engineRow<T extends Pick<Completion, 'id' | 'completedOn' | 'completedAt' | 'initial'>>(
-  row: T,
-) {
+function engineRow<
+  T extends Pick<Completion, 'id' | 'completedOn' | 'completedAt' | 'initial' | 'kind'>,
+>(row: T) {
   return { ...row, completedAt: new Date(row.completedAt) };
 }
 
@@ -125,12 +133,18 @@ function insert(completion: Omit<Completion, 'dueOn' | 'outsideWindow'>, change:
 }
 
 /**
- * Logs that a tracker was done, now unless told otherwise. Returns the completion's id, which
- * undoes it (`removeCompletion`), or null when the tracker is gone.
+ * Logs that a tracker was done, now unless told otherwise, or with `use` that a usage tracker was
+ * used. Returns the completion's id, which undoes it (`removeCompletion`), or null when the tracker
+ * is gone.
  */
-export function complete(trackerId: string, done?: Done, note: string | null = null) {
+export function complete(
+  trackerId: string,
+  done?: Done,
+  note: string | null = null,
+  kind: CompletionKind = 'complete',
+) {
   const now = new Date();
-  const completion = { ...completionAt(trackerId, done ?? { at: now }, now), note };
+  const completion = { ...completionAt(trackerId, done ?? { at: now }, now, kind), note };
   return insert(completion, { type: 'add', completion: engineRow(completion) });
 }
 
@@ -150,6 +164,11 @@ export function logNotificationBounce(
   const now = new Date();
   const completion = { ...completionAt(trackerId, { at }, now), id };
   return insertWrite(completion, { type: 'add', completion: engineRow(completion) });
+}
+
+/** A usage tracker's uses since it was last bounced, as its card counts them. */
+export function usesOf(trackerId: string): number {
+  return usageCount(historyOf(trackerId)).uses;
 }
 
 /**

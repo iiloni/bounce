@@ -8,6 +8,7 @@ import {
 import { addMonthsToDay, type CalendarDate, type Day, fromDay, toDay } from './dates';
 import { compileRule, firstTracked, ruleAtOrBefore } from './occurrences';
 import type { EngineTracker, RelativeSchedule, TrackerSchedule } from './schedule';
+import { isUse, type UsageEntry, usageCount } from './usage';
 import { activeOccurrence, type CompletedTarget } from './windows';
 
 /** The section of Pulse a tracker is in. */
@@ -24,6 +25,14 @@ export type TrackerStatus =
   /** A tracker with no schedule, which is never due. */
   | 'unscheduled';
 
+/** Where a usage tracker stands: its uses since it was last replaced, and how many it lasts. */
+export interface UsageState {
+  uses: number;
+  every: number;
+  /** The latest use, counted or not. */
+  lastUsedOn: CalendarDate | null;
+}
+
 export interface OccurrenceWindow {
   /** The first date a tap satisfies the occurrence. */
   opensOn: CalendarDate;
@@ -38,7 +47,7 @@ export interface TrackerState {
   /** Null for a tracker with no schedule, which is on no section of Pulse. */
   phase: Phase | null;
   status: TrackerStatus;
-  /** Null when never logged. */
+  /** Null when never logged. A usage tracker's last replacement, which its uses do not move. */
   lastCompletedOn: CalendarDate | null;
   /** The due date to show. Null while a tracker reads as never logged. */
   dueOn: CalendarDate | null;
@@ -65,6 +74,11 @@ export interface TrackerState {
    * for a tracker with no schedule.
    */
   freshness: number | null;
+  /**
+   * A usage tracker's count, which its phase, status, `lead` and `severity` go by as the others'
+   * go by days: at its count it reads `dueToday`, past it `overdue`. Null for any other.
+   */
+  usage: UsageState | null;
 }
 
 /** The day a relative tracker last done on `from` is next due. */
@@ -79,13 +93,14 @@ export function relativeDueDay({ every, unit }: RelativeSchedule, from: Day): Da
   }
 }
 
-/** The latest date anything was logged on. */
+/** The latest date anything was done on. A use is not the tracker done. */
 export function lastCompletedOn(
-  completions: Iterable<Pick<CompletedTarget, 'completedOn'>>,
+  completions: Iterable<Pick<CompletedTarget, 'completedOn' | 'kind'>>,
 ): CalendarDate | null {
   let last: CalendarDate | null = null;
-  for (const { completedOn } of completions) {
-    if (last === null || completedOn > last) last = completedOn;
+  for (const completion of completions) {
+    if (isUse(completion)) continue;
+    if (last === null || completion.completedOn > last) last = completion.completedOn;
   }
   return last;
 }
@@ -93,7 +108,8 @@ export function lastCompletedOn(
 /**
  * The date a tracker is due on a given day, which its reminders hang on (ADR 0007): a relative
  * tracker's next due date, null until it is logged, or a calendar one's active occurrence,
- * also before anything is logged. A tracker with no schedule is never due.
+ * also before anything is logged. A tracker with no schedule is never due on a date, and nor is a
+ * usage one, which is due by its count.
  */
 export function currentDueOn(
   tracker: TrackerSchedule,
@@ -108,6 +124,7 @@ export function currentDueOn(
     case 'fixed_calendar':
       return fromDay(activeOccurrence(compileRule(tracker.schedule), completions, toDay(on)).due);
     case 'none':
+    case 'usage':
       return null;
   }
 }
@@ -219,15 +236,17 @@ const NEVER_LOGGED = {
   lead: 0,
   severity: 0,
   freshness: null,
+  usage: null,
 } as const satisfies TrackerState;
 
 /**
  * A tracker on a date. `today` is the home's date: `dateInZone(new Date(), home.timeZone)`.
- * The completions are all of the tracker's, in any order.
+ * The completions are all of the tracker's, in any order. A usage tracker's count orders those on
+ * one date by their instant and id, when they have them.
  */
 export function trackerState(
   tracker: EngineTracker,
-  completions: readonly CompletedTarget[],
+  completions: readonly UsageEntry[],
   today: CalendarDate,
 ): TrackerState {
   const day = toDay(today);
@@ -272,6 +291,7 @@ export function trackerState(
         occurrence,
         window,
         missedOn,
+        usage: null,
       };
     }
     case 'none':
@@ -283,5 +303,22 @@ export function trackerState(
         // Never negative, as after a move west.
         elapsedDays: last === null ? null : Math.max(0, day - toDay(last)),
       };
+    case 'usage': {
+      const { uses, replacedOn, lastUsedOn } = usageCount(completions);
+      const usage = { uses, every: tracker.schedule.every, lastUsedOn };
+      if (replacedOn === null && lastUsedOn === null) return { ...NEVER_LOGGED, usage };
+      // The same curves, with uses for days: a cycle from 0 to `every`, `uses` into it.
+      const { phase, status, lead, severity, freshness } = timing(tracker, 0, usage.every, uses);
+      return {
+        ...NEVER_LOGGED,
+        phase,
+        status,
+        lead,
+        severity,
+        freshness,
+        lastCompletedOn: replacedOn,
+        usage,
+      };
+    }
   }
 }

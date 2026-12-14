@@ -3,6 +3,7 @@ import {
   type CalendarDate,
   type Completion,
   type EngineReminder,
+  hasDueDates,
   instantInZone,
   MAX_DAYS_BEFORE,
   REMINDER_GRACE_MS,
@@ -36,6 +37,7 @@ import {
   dayText,
   defaultOnceStart,
   onceInZone,
+  pausedText,
   QUICK_TIMES,
   quickTimes,
   reminderRing,
@@ -71,8 +73,8 @@ interface Draft {
 function initialDraft(reminder: Reminder | null, context: Context, times: ReminderTimes): Draft {
   const start = defaultOnceStart(context.today, timeInZone(context.now, context.zone), times);
   const blank: Draft = {
-    // Only a one-off for a tracker with no schedule, which has no due date to ring before.
-    kind: context.tracker.scheduleType === 'none' ? 'once' : 'due',
+    // Only a one-off for a tracker with no due date to ring before.
+    kind: hasDueDates(context.tracker) ? 'due' : 'once',
     daysBefore: 0,
     dueTime: times.morning,
     repeatDaily: false,
@@ -150,11 +152,9 @@ export function ReminderPanel({
   const snooze = snoozeMinutesOf(settings.snoozeMinutes);
   const [opened] = useState(() => initialDraft(reminder, context, times));
   const [kept, setDraft] = useState(opened);
-  // A new reminder for a tracker whose schedule went while this was open can only be a one-off.
+  // A new reminder for a tracker whose due dates went while this was open can only be a one-off.
   const draft: Draft =
-    !reminder && tracker.scheduleType === 'none' && kept.kind === 'due'
-      ? { ...kept, kind: 'once' }
-      : kept;
+    !reminder && !hasDueDates(tracker) && kept.kind === 'due' ? { ...kept, kind: 'once' } : kept;
   const update = (changes: Partial<Draft>) => setDraft((current) => ({ ...current, ...changes }));
   const quick = Object.values(times);
   const time = draft.kind === 'due' ? draft.dueTime : draft.onceTime;
@@ -186,8 +186,8 @@ export function ReminderPanel({
       : null;
   const summary = past
     ? 'That time has passed'
-    : draft.kind === 'due' && tracker.scheduleType === 'none'
-      ? 'Paused while it has no schedule'
+    : draft.kind === 'due' && !hasDueDates(tracker)
+      ? pausedText(tracker)
       : untouched && snoozedUntil
         ? `Snoozed until ${ringText(snoozedUntil, zone, today)}`
         : ring
@@ -280,7 +280,7 @@ export function ReminderPanel({
       </p>
 
       {/* The kind is fixed once set: the server keeps each its own fields. */}
-      {!reminder && tracker.scheduleType !== 'none' && (
+      {!reminder && hasDueDates(tracker) && (
         <ChoiceGroup<Kind>
           legend="Remind me"
           name="kind"

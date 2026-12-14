@@ -238,6 +238,7 @@ export const NO_PRIMARY_TAG = 'No primary tag';
 const SCHEDULE_TYPE_GROUPS: { type: ScheduleType; title: string }[] = [
   { type: 'relative', title: SCHEDULE_TYPE_TEXT.relative.name },
   { type: 'fixed_calendar', title: SCHEDULE_TYPE_TEXT.fixed_calendar.name },
+  { type: 'usage', title: SCHEDULE_TYPE_TEXT.usage.name },
   { type: 'none', title: SCHEDULE_TYPE_TEXT.none.name },
 ];
 

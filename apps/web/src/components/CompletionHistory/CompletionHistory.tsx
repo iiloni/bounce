@@ -2,6 +2,7 @@ import {
   type CalendarDate,
   type Completion,
   completionDrift,
+  isUse,
   orderCompletions,
 } from '@bounce/shared';
 import { History } from 'lucide-react';
@@ -25,6 +26,8 @@ interface Props {
   /** Offers Log past date beside the heading, where nothing else does. */
   onLogPast?: () => void;
   onEdit: (completionId: string) => void;
+  /** A usage tracker's, whose Bounces start its count again. */
+  counted?: boolean;
 }
 
 interface Entry {
@@ -34,18 +37,33 @@ interface Entry {
 
 /**
  * A tracker's own history: a month calendar of the days it was done, and the log of each entry
- * with its target and how it stood to it, newest first. An entry opens to be corrected.
+ * with its target and how it stood to it, newest first. A use says so, and is no other entry's
+ * duplicate. An entry opens to be corrected.
  */
-export function CompletionHistory({ completions, today, dueOn, onLogPast, onEdit }: Props) {
-  const entries = useMemo<Entry[]>(
-    () =>
-      orderCompletions(
-        completions.map((row) => ({ ...row, completedAt: new Date(row.completedAt), row })),
-      )
-        .map(({ completion, duplicate }) => ({ row: completion.row, duplicate }))
-        .reverse(),
-    [completions],
-  );
+export function CompletionHistory({
+  completions,
+  today,
+  dueOn,
+  onLogPast,
+  onEdit,
+  counted = false,
+}: Props) {
+  const entries = useMemo<Entry[]>(() => {
+    const ordered = orderCompletions(
+      completions.map((row) => ({ ...row, completedAt: new Date(row.completedAt), row })),
+    );
+    // Order them all, but find duplicates among what was done: a use on a date is not the date
+    // done again.
+    const seen = new Set<CalendarDate>();
+    return ordered
+      .map(({ completion: { row } }) => {
+        if (isUse(row)) return { row, duplicate: false };
+        const duplicate = seen.has(row.completedOn);
+        seen.add(row.completedOn);
+        return { row, duplicate };
+      })
+      .reverse();
+  }, [completions]);
   const [all, setAll] = useState(false);
   const shown = all ? entries : entries.slice(0, HISTORY_PAGE);
   const heading = useId();
@@ -72,7 +90,7 @@ export function CompletionHistory({ completions, today, dueOn, onLogPast, onEdit
         <ol aria-label="Entries" className="flex flex-col divide-y divide-border/70">
           {shown.map((entry) => (
             <li key={entry.row.id}>
-              <HistoryEntry entry={entry} today={today} onEdit={onEdit} />
+              <HistoryEntry entry={entry} today={today} counted={counted} onEdit={onEdit} />
             </li>
           ))}
         </ol>
@@ -86,9 +104,22 @@ export function CompletionHistory({ completions, today, dueOn, onLogPast, onEdit
   );
 }
 
-/** "Due Nov 1 · 2 days after due", "Outside the window", or what it was, plainly. */
-export function targetText(row: Completion, duplicate: boolean, today: CalendarDate) {
-  if (row.initial) return 'Last done, entered with the tracker';
+/**
+ * "Due Nov 1 · 2 days after due", "Outside the window", or what it was, plainly. A use says it is
+ * one, and a usage tracker's Bounce that its count started again.
+ */
+export function targetText(
+  row: Completion,
+  duplicate: boolean,
+  today: CalendarDate,
+  counted = false,
+) {
+  if (isUse(row)) return 'Use';
+  if (row.initial) return `Last ${counted ? 'bounced' : 'done'}, entered with the tracker`;
+  if (counted)
+    return ['Bounced, the count started again', duplicate && 'Also logged that day']
+      .filter(Boolean)
+      .join(' · ');
   const parts = [
     row.dueOn && `Due ${shortDate(row.dueOn, today)}`,
     driftText(completionDrift(row)),
@@ -101,14 +132,16 @@ export function targetText(row: Completion, duplicate: boolean, today: CalendarD
 function HistoryEntry({
   entry: { row, duplicate },
   today,
+  counted,
   onEdit,
 }: {
   entry: Entry;
   today: CalendarDate;
+  counted: boolean;
   onEdit: (completionId: string) => void;
 }) {
   const time = row.timeKnown ? formatTime(new Date(row.completedAt), row.zone) : null;
-  const target = targetText(row, duplicate, today);
+  const target = targetText(row, duplicate, today, counted);
   return (
     <button
       type="button"

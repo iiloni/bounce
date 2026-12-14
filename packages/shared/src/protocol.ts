@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Change only for incompatible API/sync contracts. */
-export const API_PROTOCOL_VERSION = 3;
+export const API_PROTOCOL_VERSION = 4;
 export const API_PROTOCOL_HEADER = 'X-Bounce-Protocol';
 
 export const protocolRangeSchema = z

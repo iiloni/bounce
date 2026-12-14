@@ -1,4 +1,10 @@
-import type { Escalation, Priority, Tag, Tracker } from '@bounce/shared';
+import {
+  type Escalation,
+  hasDueDates,
+  type Priority,
+  type Tag,
+  type Tracker,
+} from '@bounce/shared';
 import { CheckCheck, Flag, type LucideIcon, Tags, Trash2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { type ComponentProps, useId, useMemo, useState } from 'react';
@@ -365,7 +371,13 @@ export function BulkTiming({
   const id = useId();
   const sharedPriority = sharedValue(trackers.map((tracker) => tracker.priority));
   const sharedEscalation = sharedValue(trackers.map((tracker) => tracker.escalation));
-  const sharedLead = sharedValue(trackers.map((tracker) => tracker.leadDays));
+  // A lead counts days, or uses on a usage tracker. With both selected, it sets the days alone.
+  const dated = trackers.filter(hasDueDates);
+  const counted = dated.length === 0;
+  const leadTrackers = counted ? trackers : dated;
+  const leadFor =
+    leadTrackers.length === trackers.length ? undefined : new Set(leadTrackers.map(({ id }) => id));
+  const sharedLead = sharedValue(leadTrackers.map((tracker) => tracker.leadDays));
   const initialLead: Lead =
     sharedLead === MIXED ? KEEP : sharedLead === null ? 'default' : 'custom';
   const [priority, setPriority] = useState<Priority | Keep>(
@@ -393,7 +405,7 @@ export function BulkTiming({
       className="flex flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (canApply) onApply({ changes });
+        if (canApply) onApply({ changes, leadFor });
       }}
     >
       <ChoiceGroup<Priority | Keep>
@@ -413,7 +425,7 @@ export function BulkTiming({
         description="Once overdue, how quickly it grows urgent."
       />
       <ChoiceGroup<Lead>
-        legend="Lead time"
+        legend={counted ? 'Lead' : 'Lead time'}
         name={`${id}-lead`}
         value={lead}
         onChange={setLead}
@@ -436,19 +448,26 @@ export function BulkTiming({
                 max={365}
                 value={days}
                 onChange={(event) => setDays(event.target.value)}
-                aria-label="Lead time in days"
+                aria-label={counted ? 'Lead in uses' : 'Lead time in days'}
                 className="w-24"
               />
-              days before it is due
+              {counted ? 'uses before it is due' : 'days before it is due'}
             </label>
           )
         }
         description={
-          lead === 'default'
-            ? 'It moves to Coming Up a week before it is due, or a quarter of the way through a shorter interval.'
-            : lead === 'custom'
-              ? 'It moves to Coming Up this many days before it is due.'
-              : undefined
+          [
+            lead === 'default'
+              ? counted
+                ? 'It moves to Coming Up a quarter of its count before it is due, at most 7 uses.'
+                : 'It moves to Coming Up a week before it is due, or a quarter of the way through a shorter interval.'
+              : lead === 'custom'
+                ? `It moves to Coming Up this many ${counted ? 'uses' : 'days'} before it is due.`
+                : null,
+            leadFor && 'Usage counters keep their lead, which counts uses.',
+          ]
+            .filter(Boolean)
+            .join(' ') || undefined
         }
       />
       <SheetFooter
@@ -456,7 +475,7 @@ export function BulkTiming({
         canApply={canApply}
         count={trackers.length}
         onCancel={onCancel}
-        onApply={() => onApply({ changes })}
+        onApply={() => onApply({ changes, leadFor })}
       />
     </form>
   );

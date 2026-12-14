@@ -62,16 +62,17 @@ These come from research on behavior and ADHD. Architecture and UI proposals mus
 
 ## Schedules
 
-Each tracker has an explicit `schedule_type`. There are three; a later
+Each tracker has an explicit `schedule_type`. There are four; a later
 `rolling_frequency` (for example 3 times a week) must fit without breaking migrations.
 
 | Type | Next due | Delaying shifts the next cycle |
 | --- | --- | --- |
 | `relative` (Bounce timer) | N days, weeks or months after the date it was actually done | Yes |
 | `fixed_calendar` | The next date of a calendar rule (the 1st of every month, every Sunday) | No |
+| `usage` (Usage counter) | After N uses since it was last bounced | No dates at all |
 | `none` (No schedule) | Never: it is only logged | — |
 
-Both scheduled types share one indicator, with their own calculations behind it. Plain subtext and
+The scheduled types share one indicator, with their own calculations behind it. Plain subtext and
 a subtle schedule-type mark tell the user which one a tracker has and whether delaying it
 shifts the next cycle.
 
@@ -92,6 +93,33 @@ yet"). Bounce and Log past date log it as any tracker, with the same feedback an
   is paused, and can be removed or rings again once it has a schedule.
 - Switching to or from it is a schedule edit like any other: past completions keep what they
   were for.
+
+### Usage counter
+
+Some things wear out by use, not by time: a razor blade replaced every 5 shaves, an air fryer
+deep-cleaned every 8 uses, a water filter changed every 100 jugs. A usage counter counts each use
+since it was last bounced and comes due when the count reaches its target (`every`, 1 to 999
+uses, picked from 3, 5, 10, 20, 50 or 100 or any other count).
+
+- **+1** logs a use, beside Bounce on Pulse, on the catalog's cards and in tracker detail's dock,
+  with its own haptic, sound and an Undo toast (“Logged a use of Razor blade: 4 of 5”) that
+  can add a note. Log past date asks whether it was used once or bounced.
+- **Bounce** means it was replaced, cleaned or serviced: the count starts again at 0. Undo brings
+  the count back.
+- Uses are completion events like any other, so uses logged offline on several devices add up
+  and never conflict ([ADR 0004](decisions/0004-completions-and-conflicts.md)). The count is
+  derived, never stored.
+- It has the same meter, phases and Timing & Severity as a dated tracker, counted in uses:
+  its lead (default `min(7, 25% of the count)`) is in uses, and severity grows with each use past
+  the count. Its status says “2 uses left”, “Due now” or “1 use over”, and its line “3 / 5 uses ·
+  Since Nov 12”. It has no due date, so it is never missed and is not late on any day.
+- It is on Pulse and in Home Freshness %, ordered after dated trackers in Coming Up and Fresh by
+  the uses it has left. Drift leaves it out, since it has no due dates; Completion Rhythm counts
+  its Bounces but not its uses. History lists each use as “Use”.
+- It can be reminded just once, and a use does not cancel that reminder; a Bounce does. A reminder
+  before each due date is paused, as for no schedule.
+- Switching to or from it is a schedule edit like any other. Uses stay in its history, and count
+  for nothing on a dated schedule; they count again if it goes back to counting.
 
 Due dates are whole calendar dates in the home's time zone. A tracker is overdue from the
 midnight after its due date ([ADR 0003](decisions/0003-dates-and-clocks.md)).
@@ -171,6 +199,9 @@ offline.
 - **Today**;
 - **Pick a past date**;
 - **Unknown / Never**, which places the tracker in Needs Bounce immediately.
+
+A usage counter asks when it was last bounced instead, and starts counting from there with no
+uses; uses before that are not asked for.
 
 **History.** Each completion records when it was done, the target due date and an optional
 note. Drift (completed minus target) is calculated from them. A completion's date and note
@@ -295,7 +326,8 @@ tracker is never due. A tag filter matches
 a primary or secondary assignment anywhere in the selected subtree. The catalog also filters
 by Energy and Duration and searches by name. Grouping and
 filters are remembered per device. Multi-select edits or deletes many trackers, with Undo;
-priority and timing set that way leave trackers with no schedule as they are.
+priority and timing set that way leave trackers with no schedule as they are, and set a lead
+time only on trackers that count it in the same unit, days or uses.
 A deleted tracker keeps its history and can be restored or permanently removed.
 
 Tracker detail shows elapsed time with concrete dates, the notes, and the tracker's own
@@ -342,7 +374,8 @@ for only when one is first set or notifications are turned on in settings.
 - **One-off reminders** are a single date and time ("tomorrow at 5 PM, just this once").
 
 Completing the tracker on any device stops its reminders for the due date it satisfies and
-cancels a pending one-off. A tap that satisfies nothing leaves due reminders as they were. Web
+cancels a pending one-off. A tap that satisfies nothing leaves due reminders as they were. A use
+of a usage counter is not a completion here: it leaves its one-off pending. Web
 Push delivers to browsers and installed PWAs. Android rings exact alarms itself, asks the
 server briefly before ringing, and rings anyway when it cannot reach it. Android notifications
 have Bounce and Snooze buttons that work offline with the app closed; a web notification opens

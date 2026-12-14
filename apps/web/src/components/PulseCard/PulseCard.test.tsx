@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest';
 import { HOLD_MS } from '@/lib/longPress';
 import { emphasisOf } from '@/lib/pulse';
-import { completion, monthlyTracker, relativeTracker } from '@/test/trackers';
+import { completion, monthlyTracker, relativeTracker, usageTracker, use } from '@/test/trackers';
 import { PulseCard, type PulseSection } from './PulseCard';
 
 const TODAY = '2026-12-03';
@@ -44,6 +44,41 @@ it('leads with the name and a plain status, with dates, and bounces in one tap',
   expect(card).not.toHaveTextContent('%');
   fireEvent.click(screen.getByRole('button', { name: 'Bounce Bed sheets' }));
   expect(onBounce).toHaveBeenCalledWith(sheets);
+});
+
+it('counts a usage counter in uses, with +1 beside Bounce', () => {
+  const razor = usageTracker('Razor blade', 5);
+  const rows = [
+    completion(razor.id, '2026-11-28'),
+    ...[1, 2, 3, 4].map(() => use(razor.id, TODAY)),
+  ];
+  const state = trackerState(razor, rows, TODAY);
+  const onBounce = vi.fn();
+  const onUse = vi.fn();
+  render(
+    <PulseCard
+      card={{ tracker: razor, state, emphasis: emphasisOf(razor, state) }}
+      section="comingUp"
+      today={TODAY}
+      onBounce={onBounce}
+      onUse={onUse}
+    />,
+  );
+  const card = screen.getByRole('article', { name: 'Razor blade' });
+  expect(card).toHaveTextContent('1 use left');
+  expect(card).toHaveTextContent('4 / 5 uses · Since Nov 28');
+  expect(card).toHaveTextContent('Counted in uses.');
+  fireEvent.click(screen.getByRole('button', { name: 'Log a use of Razor blade' }));
+  expect(onUse).toHaveBeenCalledWith(razor);
+  expect(onBounce).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Bounce Razor blade' }));
+  expect(onBounce).toHaveBeenCalledWith(razor);
+});
+
+it('offers +1 only on a usage counter', () => {
+  const onUse = vi.fn();
+  show(relativeTracker('Bed sheets', 14), ['2026-11-16'], 'needsBounce', { onUse });
+  expect(screen.queryByRole('button', { name: /^Log a use/ })).toBeNull();
 });
 
 it('stands out when severe, and stays calm otherwise', () => {

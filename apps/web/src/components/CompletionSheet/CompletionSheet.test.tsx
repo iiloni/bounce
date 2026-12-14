@@ -5,12 +5,14 @@ import { CompletionSheet } from './CompletionSheet';
 
 const mocks = vi.hoisted(() => ({
   rows: new Map<string, object>(),
+  trackers: new Map<string, object>(),
   complete: vi.fn(() => 'completion-new'),
   editCompletion: vi.fn(),
   removeCompletion: vi.fn(),
 }));
 vi.mock('@/lib/collections', () => ({
   completionsCollection: { get: (id: string) => mocks.rows.get(id) },
+  trackersCollection: { get: (id: string) => mocks.trackers.get(id) },
 }));
 vi.mock('@/lib/useToday', () => ({ useToday: () => '2026-12-03' }));
 vi.mock('@/lib/completions', () => ({
@@ -31,6 +33,7 @@ const row: Completion = {
   dueOn: '2026-11-18',
   outsideWindow: false,
   initial: false,
+  kind: 'complete',
   note: 'Old note',
   completedBy: null,
   createdAt: '2026-11-20T08:15:00.000Z',
@@ -39,6 +42,7 @@ const row: Completion = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.rows = new Map([[row.id, row]]);
+  mocks.trackers = new Map();
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener: () => {},
@@ -64,7 +68,7 @@ it('logs a past date without a time of day, from yesterday by default', () => {
   expect(day('Friday, December 4, 2026')).toBeDisabled();
   fireEvent.click(day('Tuesday, December 1, 2026'));
   fireEvent.click(screen.getByRole('button', { name: 'Log it' }));
-  expect(mocks.complete).toHaveBeenCalledWith('tracker-1', { on: '2026-12-01' }, null);
+  expect(mocks.complete).toHaveBeenCalledWith('tracker-1', { on: '2026-12-01' }, null, 'complete');
   expect(onLogged).toHaveBeenCalledWith('completion-new', '2026-12-01');
   expect(onClose).toHaveBeenCalled();
 });
@@ -84,7 +88,24 @@ it('takes a time of day and a note when they are given', () => {
     'tracker-1',
     { on: '2026-12-02', time: '18:30' },
     'Spare set',
+    'complete',
   );
+});
+
+it('logs a use of a usage tracker by default, or a Bounce that starts its count again', () => {
+  mocks.trackers = new Map([
+    ['razor', { id: 'razor', scheduleType: 'usage', schedule: { every: 5 } }],
+  ]);
+  const request = { kind: 'log', trackerId: 'razor', trackerName: 'Razor blade' } as const;
+  const { unmount } = render(<CompletionSheet request={request} onClose={() => {}} />);
+  expect(screen.getByRole('radio', { name: 'Used once' })).toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'Log it' }));
+  expect(mocks.complete).toHaveBeenLastCalledWith('razor', { on: '2026-12-02' }, null, 'use');
+  unmount();
+  render(<CompletionSheet request={request} onClose={() => {}} />);
+  fireEvent.click(screen.getByRole('radio', { name: 'Bounced, starting the count again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Log it' }));
+  expect(mocks.complete).toHaveBeenLastCalledWith('razor', { on: '2026-12-02' }, null, 'complete');
 });
 
 it('edits only what changed: a note alone keeps the dates', () => {

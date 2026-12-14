@@ -20,7 +20,7 @@ import {
 import { EmptyState } from '@/components/EmptyState/EmptyState';
 import { HomeFreshness } from '@/components/HomeFreshness/HomeFreshness';
 import { PulseCard, type PulseSection } from '@/components/PulseCard/PulseCard';
-import { BOUNCE_TOAST_MS, bounce } from '@/lib/bounce';
+import { BOUNCE_TOAST_MS, bounce, logUse } from '@/lib/bounce';
 import { formatTime, useMinute, useToday } from '@/lib/clock';
 import { remindersCollection, useCompletions, useHome, useTrackers } from '@/lib/collections';
 import { outcomeOf, removeCompletion } from '@/lib/completions';
@@ -137,6 +137,9 @@ function PulseContent({
   }, [reminders, trackers, byTracker, zone, minute, today]);
 
   const { held, onBounce } = useResetHolds(sections, setNoteFor);
+  const onUse = useCallback((tracker: Tracker) => {
+    logUse(tracker, { onAddNote: setNoteFor });
+  }, []);
   const shown = useMemo(() => placeHeld(sections, held), [sections, held]);
   const closeNote = useCallback(() => setNoteFor(null), []);
   const [logging, setLogging] = useState<CompletionRequest | null>(null);
@@ -170,6 +173,7 @@ function PulseContent({
       colors={colors}
       held={held}
       onBounce={onBounce}
+      onUse={onUse}
       onSelectTracker={onSelectTracker}
       onLogPast={onLogPast}
     />
@@ -335,6 +339,7 @@ function CardList({
   colors,
   held,
   onBounce,
+  onUse,
   onSelectTracker,
   onLogPast,
 }: {
@@ -346,6 +351,7 @@ function CardList({
   /** Cards holding their place while their meters reset. */
   held: ReadonlyMap<string, HeldPlace>;
   onBounce: (tracker: Tracker) => void;
+  onUse: (tracker: Tracker) => void;
   onSelectTracker?: (trackerId: string) => void;
   onLogPast: (tracker: Tracker) => void;
 }) {
@@ -372,6 +378,7 @@ function CardList({
               color={colors.get(card.tracker.id) ?? null}
               resetting={held.has(card.tracker.id)}
               onBounce={onBounce}
+              onUse={onUse}
               onSelectTracker={onSelectTracker}
               onLogPast={onLogPast}
               open={openId === card.tracker.id}

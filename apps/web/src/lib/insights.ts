@@ -3,6 +3,7 @@ import {
   type CompletionRhythm,
   completionRhythm,
   driftRanking,
+  hasDueDates,
   type InsightHistory,
   type Tracker,
   type TrackerDrift,
@@ -36,8 +37,8 @@ function histories(
 
 /**
  * Drift and rhythm. Trackers that rank the same keep their order, which is by name. A tracker with
- * no schedule is never due, so it has no drift, even from targets left by a schedule it had; its
- * days done count in rhythm all the same.
+ * no schedule is never due, and a usage one is due by its count, so neither has drift, even from
+ * targets left by a schedule it had; their days done count in rhythm all the same, but for uses.
  */
 export function insightsOf(
   trackers: readonly Tracker[],
@@ -45,7 +46,10 @@ export function insightsOf(
 ): Insights {
   const kept = histories(trackers, byTracker);
   const byId = new Map(trackers.map((tracker) => [tracker.id, tracker]));
-  const scheduled = kept.filter(({ trackerId }) => byId.get(trackerId)?.scheduleType !== 'none');
+  const scheduled = kept.filter(({ trackerId }) => {
+    const tracker = byId.get(trackerId);
+    return tracker !== undefined && hasDueDates(tracker);
+  });
   return {
     drift: driftRanking(scheduled).map((drift) => ({
       ...drift,

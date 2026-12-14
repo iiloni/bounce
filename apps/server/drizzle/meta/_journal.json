@@ -50,6 +50,13 @@
       "when": 1796338327056,
       "tag": "0006_daily_starhawk",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797227155484,
+      "tag": "0007_acoustic_christian_walker",
+      "breakpoints": true
     }
   ]
 }

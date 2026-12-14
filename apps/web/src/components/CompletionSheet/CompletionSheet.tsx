@@ -1,11 +1,12 @@
-import { addDays, type CalendarDate, timeOfDaySchema } from '@bounce/shared';
+import { addDays, type CalendarDate, type CompletionKind, timeOfDaySchema } from '@bounce/shared';
 import { Clock, Trash2, X } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
+import { ChoiceGroup } from '@/components/ChoiceGroup/ChoiceGroup';
 import { DatePicker } from '@/components/DatePicker/DatePicker';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { completionsCollection } from '@/lib/collections';
+import { completionsCollection, trackersCollection } from '@/lib/collections';
 import {
   complete,
   completionTime,
@@ -36,7 +37,8 @@ export interface CompletionSheetProps {
 
 /**
  * Log past date and a completion's correction, in one sheet: a date, a time of day if it is
- * known, and a note. Everything is written at once, offline too, and the tracker's next date and
+ * known, and a note. A usage tracker's past date is a use or a Bounce, which starts its count
+ * again; an entry's kind is fixed once logged. Everything is written at once, offline too, and the tracker's next date and
  * its place on Pulse follow from it.
  */
 export function CompletionSheet({ request, onClose, onLogged, onRemoved }: CompletionSheetProps) {
@@ -75,6 +77,9 @@ export function CompletionForm({
   const [on, setOn] = useState(initial?.on ?? today);
   const [time, setTime] = useState<string | null>(initial?.time ?? null);
   const [note, setNote] = useState(initial?.note ?? '');
+  const counted =
+    request.kind === 'log' && trackersCollection.get(request.trackerId)?.scheduleType === 'usage';
+  const [kind, setKind] = useState<CompletionKind>(counted ? 'use' : 'complete');
 
   // Removed meanwhile, here or on another device.
   if (!initial) {
@@ -87,7 +92,12 @@ export function CompletionForm({
     event.preventDefault();
     const text = note.trim() || null;
     if (request.kind === 'log') {
-      const id = complete(request.trackerId, doneOn(on, knownTime), text);
+      const id = complete(
+        request.trackerId,
+        doneOn(on, knownTime),
+        text,
+        counted ? kind : 'complete',
+      );
       if (id !== null) {
         haptics.success();
         onLogged?.(id, on);
@@ -116,8 +126,20 @@ export function CompletionForm({
 
   return (
     <form onSubmit={save} className="flex flex-col gap-4 pb-1">
-      {request.kind === 'log' && (
+      {request.kind === 'log' && !counted && (
         <p className="text-muted-foreground text-sm">When was {request.trackerName} done?</p>
+      )}
+      {counted && (
+        <ChoiceGroup<CompletionKind>
+          legend={`What happened to ${request.trackerName}?`}
+          name="kind"
+          value={kind}
+          onChange={setKind}
+          options={[
+            { value: 'use', label: 'Used once' },
+            { value: 'complete', label: 'Bounced', name: 'Bounced, starting the count again' },
+          ]}
+        />
       )}
       <DatePicker value={on} max={today} today={today} onChange={setOn} />
 

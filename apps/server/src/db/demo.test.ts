@@ -26,9 +26,9 @@ function demo(today: string) {
       primaryTagId: null,
     });
     let history: EngineCompletion[] = [];
-    for (const { completedOn, completedAt, initial } of done) {
+    for (const { completedOn, completedAt, initial, kind } of done) {
       const instant = completedAt ?? new Date(`${completedOn}T17:00:00Z`);
-      const completion = { id: uuidv7(), completedOn, completedAt: instant, initial };
+      const completion = { id: uuidv7(), completedOn, completedAt: instant, initial, kind };
       history = apply(row, history, { type: 'add', completion });
     }
     return {
@@ -59,6 +59,16 @@ it('shows everything there is to see, whatever the day', () => {
     has('relative', 'fresh', 'comingUp', 'dueToday', 'overdue', 'neverLogged');
     has('fixed_calendar', 'fresh', 'comingUp', 'dueToday', 'missed');
     has('none', 'unscheduled');
+    has('usage', 'comingUp', 'overdue');
+    // Uses count from the last Bounce, whatever the day.
+    const razor = shown.find(({ row }) => row.name === 'Razor blade')!;
+    expect(razor.state).toMatchObject({ phase: 'comingUp', usage: { uses: 4, every: 5 } });
+    const fryer = shown.find(({ row }) => row.name === 'Deep clean the air fryer')!;
+    expect(fryer.state).toMatchObject({ phase: 'needsBounce', usage: { uses: 9, every: 8 } });
+    // A use is for nothing.
+    expect(fryer.history.filter(({ kind }) => kind === 'use').map(({ dueOn }) => dueOn)).toEqual(
+      Array(9).fill(null),
+    );
     // Each section of Pulse, and a tracker on none of them.
     expect(new Set(shown.map(({ state }) => state.phase)).size).toBe(4);
     // A miss that a later completion left behind.

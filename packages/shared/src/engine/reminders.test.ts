@@ -697,3 +697,63 @@ describe('a tracker with no schedule', () => {
     expect(next(once(), context(sponge, [done('2026-11-19')]), '2026-11-19T13:00:00Z')).toBeNull();
   });
 });
+
+describe('a usage tracker', () => {
+  const razor = {
+    scheduleType: 'usage',
+    schedule: { every: 5 },
+    leadDays: null,
+    escalation: 'standard',
+  } as const;
+  const use = (completedOn: CalendarDate, createdAt?: Date): ReminderCompletion => ({
+    ...done(completedOn, null, createdAt),
+    kind: 'use',
+  });
+
+  it('rings no due reminder, as it has no due date, however used', () => {
+    const where = context(razor, [done('2026-11-10'), use('2026-11-12'), use('2026-11-19')]);
+    expect(
+      ringAfter(
+        due({ repeatDaily: true }),
+        where,
+        at('2026-11-19T00:00:00Z'),
+        at('2026-11-19T00:00:00Z'),
+      ),
+    ).toBeNull();
+    const rang = due({ firedAt: at('2026-11-20T09:00:00Z') });
+    expect(ringStands(rang, where, at('2026-11-20T09:00:00Z'), at('2026-11-20T09:00:00Z'))).toBe(
+      false,
+    );
+  });
+
+  it('rings a one-off that a use does not cancel, and a Bounce does', () => {
+    const now = at('2026-11-19T09:00:00Z');
+    const used = context(razor, [use('2026-11-19', at('2026-11-19T08:00:00Z'))]);
+    expect(next(once(), used, now.toISOString())).toBe('2026-11-20T17:00:00.000Z for null');
+    const bounced = context(razor, [done('2026-11-19', null, at('2026-11-19T08:00:00Z'))]);
+    expect(ringAfter(once(), bounced, now, now)).toBeNull();
+  });
+
+  it('lets a ring stand after a use, but not after a Bounce', () => {
+    const ring = at('2026-11-20T17:00:00Z');
+    const rang = once({ firedAt: ring });
+    const later = at('2026-11-20T18:00:00Z');
+    expect(ringStands(rang, context(razor, [use('2026-11-20', later)]), ring, later)).toBe(true);
+    expect(ringStands(rang, context(razor, [done('2026-11-20', null, later)]), ring, later)).toBe(
+      false,
+    );
+  });
+});
+
+describe('uses on a tracker with due dates', () => {
+  it('move no due date and ring nothing off', () => {
+    const sheets = every(7, 'day');
+    const history: ReminderCompletion[] = [
+      done('2026-11-10'),
+      { ...done('2026-11-15'), kind: 'use' },
+    ];
+    expect(next(due(), context(sheets, history), '2026-11-12T00:00:00Z')).toBe(
+      '2026-11-17T09:00:00.000Z for 2026-11-17',
+    );
+  });
+});

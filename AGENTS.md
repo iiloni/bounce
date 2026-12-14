@@ -57,10 +57,17 @@ stable lockup in the app, and Appearance has dev and preview builds' app icon sw
 The time engine is in `packages/shared/src/engine`: schedules, occurrences, windows, tracker
 state, completion targets, Home Freshness % and when a reminder rings (ADRs 0003 to 0007).
 Completions are judged with it on both sides, by `lib/completions.ts` of the server and of the web
-app. A tracker's schedule is `relative`, `fixed_calendar` or `none`: one with no schedule is only
+app. A tracker's schedule is `relative`, `fixed_calendar`, `usage` or `none`: one with no schedule is only
 logged, with no due date, meter, phase or Timing & Severity (`status` `unscheduled`, the days since
 it was done); it stays off Pulse, Home Freshness % and Drift, and its `due` reminders wait for a
-schedule. Its mark everywhere is `SCHEDULE_TYPE_ICONS` (`lib/scheduleIcons.ts`).
+schedule. A usage counter (`{ every }`) is due after so many uses since its last Bounce: a use is a
+completion whose `kind` is `use`, with no target, invisible to every other completion's order
+(`engine/usage.ts`, `usageCount`, `withoutUses`), so offline uses add up. Its state is the same
+curves in uses (`TrackerState.usage`); it is on Pulse and in Home Freshness %, off Drift, its uses
+off Completion Rhythm, its `due` reminders paused and its one-offs cancelled only by a Bounce.
+`hasDueDates` tells the dated types apart. Its +1 (`logUse` in `lib/bounce.ts`) sits beside Bounce
+on Pulse, the catalog's cards and the tracker's dock, with an Undo toast. Its mark everywhere is
+`SCHEDULE_TYPE_ICONS` (`lib/scheduleIcons.ts`).
 
 The app shell is Catch's (ADR 0008): a floating dock and a swipe pager (`MainPagePager`) between
 Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of
@@ -71,7 +78,7 @@ or up at their bottom (`lib/useSwipeToDismiss.ts`, Catch's and Throw's), which l
 sideways swipes, fields, open panels and sheets their touches; Settings and the form move with their
 title and the dock by one offset (`lib/settingsSwipe.ts`, `Page`'s `onPull`). The dock has New tracker, which opens the tracker form (`TrackerForm`) on a
 page of its own, `/trackers/new`, one step at a time: a name, a schedule of any type (the common
-intervals as pills, Other for any, or No schedule) and Last Done, beside a live preview of the tracker's card
+intervals as pills, Other for any, a usage counter's count, or No schedule) and Last Done, beside a live preview of the tracker's card
 (`TrackerPreview`), which wears its primary tag's color as the form's chosen options do. Under Last
 Done, Tags, Duration & energy and Timing & Severity open the optional details, one group at a time,
 with secondary tags and a primary tag that can be made in place. On a phone the dock carries the
@@ -107,8 +114,8 @@ draw. Each change is a draft on the device (`lib/noteDrafts.ts`) until Done, Esc
 tracker saves the notes alone (`saveNotes`); a draft left by a reload opens again, with its tracker. The build fails if a
 file outgrows what the service worker precaches (`vite.config.ts`), so notes edit offline. Its history (`CompletionHistory`) is a month calendar of the
 days done and a log of each entry with its target, drift in words and note. Log past date and an
-entry's correction share one form (`CompletionForm`): a date, an optional time of day and a note,
-and the entry's removal, whose Undo restores it (`restoreCompletion`). The view's dock shows it in a
+entry's correction share one form (`CompletionForm`): a date, an optional time of day and a note
+(and, logging a usage counter, whether it was used once or bounced), and the entry's removal, whose Undo restores it (`restoreCompletion`). The view's dock shows it in a
 panel, and Pulse's cards in a sheet (`CompletionSheet`). Pulse, the default page (`components/Pulse`), is the radar:
 Home Freshness %, Needs Bounce ranked by `compareNeedsBounce`, Coming Up and a collapsed Fresh, as
 cards with one-tap Bounce, an Undo toast and Add note (`lib/bounce.ts`; its words are in
@@ -154,7 +161,8 @@ deleted tracker. While selecting, the page header's corners (`HeaderSelection`, 
 the count and the actions (`SelectionToolbar` in `BulkActions`): Select all, Tags (the tracker form's tag
 fields, New tag included, with what they do not share marked Mixed) and Priority & timing, sheets
 whose Apply sets primary and secondary tags, priority, escalation and lead time in
-one write (Priority & timing leaves trackers with no schedule as they are), and Delete, each with Undo (`editTrackers`, `undoBulkEdit`, `deleteTrackers` in
+one write (Priority & timing leaves trackers with no schedule as they are, and sets a lead only
+on trackers whose lead is in the same unit, days or uses), and Delete, each with Undo (`editTrackers`, `undoBulkEdit`, `deleteTrackers` in
 `lib/trackers.ts`). Deleted trackers are in a collapsed Deleted section
 (`Trash`), to open, restore or remove for good after a confirmation, one at a time or chosen
 together.
@@ -254,7 +262,7 @@ on silent or vibrate (`RingerModePlugin`). There is no search beyond the catalog
 | Compose projects | `bounce` in production, `bounce_<branch>_<hash>` per worktree |
 | Development ports | 16080 to 20000, one per worktree |
 | Production port | 3200 |
-| Protocol header | `X-Bounce-Protocol`, protocol 3 |
+| Protocol header | `X-Bounce-Protocol`, protocol 4 |
 | Release channels | `stable`, `preview`, `dev` (`BOUNCE_CHANNEL`; unset is `dev`) |
 | Android application ID | `org.iloni.bounce`, plus `.preview` and `.dev` on those channels |
 

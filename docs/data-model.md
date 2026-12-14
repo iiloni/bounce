@@ -85,9 +85,9 @@ tracker cascades its assignments.
 | `name` | Client | Trimmed, 1 to 200 characters **(default)**. |
 | `notes` | Client | Nullable BlockNote JSON, text only. One field: the whole document is replaced. The app stores a document with no text as null. |
 | `primaryTagId` | Client | Nullable. |
-| `scheduleType` | Client | `relative`, `fixed_calendar` or `none`. |
+| `scheduleType` | Client | `relative`, `fixed_calendar`, `usage` or `none`. |
 | `schedule` | Client | JSON, validated against `scheduleType`. |
-| `leadDays` | Client | Nullable override of the lead, 1 to 365 **(default)**. Null means `min(7, 0.25 * I)`. Kept, unused, on a tracker with no schedule, as `escalation` and `priority` are. |
+| `leadDays` | Client | Nullable override of the lead, 1 to 365 **(default)**. Null means `min(7, 0.25 * I)`. On a usage counter it counts uses, not days, and `I` is its `every`. Kept, unused, on a tracker with no schedule, as `escalation` and `priority` are. |
 | `escalation` | Client | `gentle`, `standard` (initial) or `steep`. |
 | `priority` | Client | `low`, `normal` (initial) or `high`. |
 | `durationMinutes` | Client | Nullable estimate, 1 to 1440 **(default)**. |
@@ -142,6 +142,12 @@ has a target, and its `due` reminders, which a schedule it had may have left, do
 has one again. Its `once` reminders ring as on any tracker. Switching a tracker to or from `none`
 is a schedule edit like any other, and changes no completion's target.
 
+`usage`: `{ "every": 5 }`, a count of uses from 1 to 999 **(default)**; other fields are refused.
+The tracker is due when the uses logged since its last completion that is not a use reach
+`every` ([ADR 0006](decisions/0006-computed-time-engine.md)). No completion of it has a target,
+and its `due` reminders are paused as with `none`. Switching to or from `usage` changes no
+completion: uses stay, count for nothing under a dated schedule and count again under `usage`.
+
 The device sets `startsOn`:
 
 - At creation it is the day after Last Done, so an occurrence on that day counts as handled;
@@ -163,6 +169,7 @@ The device sets `startsOn`:
 | `dueOn` | Server | The target date; nullable. The device's optimistic row has its own computed value. |
 | `outsideWindow` | Server | Calendar only: logged before an early window, set or default, or after a late one. |
 | `initial` | Client, fixed | True for the Last Done entry made at creation. |
+| `kind` | Client, fixed | `complete` (initial) or `use`: one use of a usage counter. |
 | `note` | Client | Nullable, at most 500 characters **(default)**. |
 | `completedBy` | Server, fixed | The user. Null once that account is gone. |
 | `createdAt` | Server | When the server received it. |
@@ -179,13 +186,21 @@ on a date is primary; the others on it are duplicates. The duplicate test is der
 **`dueOn`** is a snapshot of what the completion was for:
 
 - `initial`: null.
+- A use: null, with `outsideWindow` false, on any schedule.
 - A duplicate: the primary's `dueOn` and `outsideWindow`. A duplicate of an `initial` entry
   has null.
 - `relative`: the previous completion date plus the interval, or null when there is none.
-- `none`: null.
+- `none` and `usage`: null.
 - `fixed_calendar`: the occurrence the date satisfies ([ADR 0005](decisions/0005-fixed-calendar-windows.md)),
   or null before an early window, set or default, opens or before `startsOn`. The default
   window depends on the `completedOn` of the completions that name the previous occurrence.
+
+**Uses** are completions with `kind` `use`. They are never `initial` (a create with both answers
+400), never primary or duplicate, and invisible to every other completion: the order, targets and
+recompute below are of the completions that are not uses, so a use logged, moved or removed on
+any tracker changes no other completion. A usage counter's count is the uses after its latest
+other completion, in the order above, so uses logged offline on several devices add up. A use
+does not cancel a `once` reminder.
 
 **Recompute.** Adding a completion in the past, editing a date, or removing one recomputes
 `dueOn` and `outsideWindow` only for the changed completion and the next one in order, which
@@ -223,7 +238,7 @@ schedule was edited earlier.
 - The tombstone keeps the removed row's four dates, its `createdAt`, its `dueOn` and
   `outsideWindow`, and the `dueOn` and `outsideWindow` of the completions on its date and on the
   next one, before the removal and after it. The restored row takes its dates, `createdAt` and
-  target from it, and the note and `initial` from the request. `completedBy` is the user who
+  target from it, and the note, `initial` and `kind` from the request. `completedBy` is the user who
   restores it. Keeping `createdAt` keeps a one-off reminder set in between from counting the
   restored entry as new.
 - The server takes them from its own tombstone, never from the request, and only from one of the
@@ -236,7 +251,7 @@ schedule was edited earlier.
   and they share the date's target.
 
 **Derived, not stored.** Drift is `completedOn - dueOn` in days, negative when early.
-Duplicates, `initial` entries and entries without `dueOn` are left out of averages.
+Duplicates, uses, `initial` entries and entries without `dueOn` are left out of averages.
 
 `completionTombstones` is server-only: `homeId` and `id` (together the key), `deletedAt`, and
 `removed`, which is what an undo restores and null when the row had not arrived. It outlives its
@@ -323,7 +338,8 @@ results written down: the first as history, the second as an index for the sched
 4. `completedAt` is never after the server's clock when it was stored, and `completedOn`
    never changes unless the user edits that completion.
 5. `schedule` is always valid for `scheduleType`.
-6. An `initial` completion never has a `dueOn`.
+6. An `initial` completion or a use never has a `dueOn`, and a use is never `initial` or
+   outside a window (a check constraint).
 7. After any write to a tracker, its completions or its reminders, every `fireAt` matches the
    state committed in the same transaction.
 8. Nothing on a schedule writes a miss, a phase or a score.

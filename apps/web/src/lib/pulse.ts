@@ -15,7 +15,15 @@ import {
   weekdayOf,
 } from '@bounce/shared';
 import { engineReminder, reminderRing } from './reminderText';
-import { elapsedPhrase, elapsedStatus, SCHEDULE_TYPE_TEXT } from './trackerText';
+import {
+  elapsedPhrase,
+  elapsedStatus,
+  SCHEDULE_TYPE_TEXT,
+  usageCountText,
+  usagePhrase,
+  usageStatus,
+  usesText,
+} from './trackerText';
 
 /** What Pulse reads of trackers, and the words it says about them (docs/spec.md, Pulse). */
 
@@ -55,10 +63,19 @@ export function emphasisOf(
   return 'calm';
 }
 
-/** Soonest due first, then by name, as Coming Up and Fresh are ordered. */
+/** Uses left before a usage tracker is due. Infinity for the others. */
+const usesLeft = ({ usage }: TrackerState) =>
+  usage === null ? Number.POSITIVE_INFINITY : usage.every - usage.uses;
+
+/**
+ * Soonest due first, then by name, as Coming Up and Fresh are ordered. Usage trackers, which have
+ * no date to compare, follow the others, fewest uses left first.
+ */
 function bySoonest(a: PulseCard, b: PulseCard) {
   const due = (a.state.dueOn ?? '9999') < (b.state.dueOn ?? '9999') ? -1 : 1;
   if (a.state.dueOn !== b.state.dueOn) return due;
+  const left = usesLeft(a.state) - usesLeft(b.state);
+  if (left) return left;
   const nameA = a.tracker.name.toLowerCase();
   const nameB = b.tracker.name.toLowerCase();
   if (nameA !== nameB) return nameA < nameB ? -1 : 1;
@@ -193,6 +210,8 @@ export function shortDate(date: CalendarDate, today: CalendarDate): string {
 
 /** The bold, plain status a card leads with. */
 export function statusText(state: TrackerState, today: CalendarDate): string {
+  const counted = usageStatus(state);
+  if (counted !== null) return counted;
   const days = state.daysUntilDue ?? 0;
   switch (state.status) {
     case 'fresh':
@@ -274,14 +293,28 @@ export function scheduleText(tracker: TrackerSchedule): string {
       return calendarRule(tracker.schedule);
     case 'none':
       return SCHEDULE_TYPE_TEXT.none.name;
+    case 'usage':
+      return tracker.schedule.every === 1
+        ? 'Every use'
+        : `Every ${usesText(tracker.schedule.every)}`;
   }
 }
 
 /**
  * The line under the status, pairing relative time with concrete dates: `17d / 14d · Last
- * Nov 12` for a relative tracker, its rule and due date for a calendar one.
+ * Nov 12` for a relative tracker, its rule and due date for a calendar one, and the count with the
+ * date it started from for a usage one: `3 / 5 uses · Since Nov 12`.
  */
 export function detailText(tracker: Tracker, state: TrackerState, today: CalendarDate): string {
+  if (tracker.scheduleType === 'usage') {
+    const since = state.lastCompletedOn;
+    return [
+      usageCountText(state) ?? scheduleText(tracker),
+      since && `Since ${since === today ? 'Today' : shortDate(since, today)}`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
   if (tracker.scheduleType === 'none') {
     const rule = scheduleText(tracker);
     const last = state.lastCompletedOn;
@@ -321,6 +354,8 @@ export function reminderText(on: CalendarDate, time: string, today: CalendarDate
 
 /** What a screen reader hears of a status, where the short form would be cryptic. */
 export function statusPhrase(state: TrackerState, today: CalendarDate): string {
+  const counted = usagePhrase(state);
+  if (counted !== null) return counted;
   const days = state.daysUntilDue ?? 0;
   const plural = (count: number) => `${count} ${count === 1 ? 'day' : 'days'}`;
   switch (state.status) {

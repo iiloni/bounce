@@ -191,7 +191,8 @@ export const completionsCollection = createCollection(
       getKey: (completion) => completion.id,
       shapeOptions: shapeOptions('completions'),
     }),
-    1,
+    // 2: each has its kind, a use or the tracker done.
+    2,
   ),
 );
 

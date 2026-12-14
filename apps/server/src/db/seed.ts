@@ -75,7 +75,7 @@ async function ensureTrackers({ body }: (typeof ACCOUNTS)[keyof typeof ACCOUNTS]
         await tx.insert(trackerTags).values({ homeId, trackerId: tracker.id, tagId });
       }
       const context = { homeId, userId, trackerId: tracker.id, now };
-      for (const { completedOn, completedAt, initial, note } of done) {
+      for (const { completedOn, completedAt, initial, note, kind } of done) {
         const instant = completedAt ?? instantInZone(completedOn, '12:00', zone);
         const completion = createCompletionSchema.parse({
           id: uuidv7(),
@@ -84,6 +84,7 @@ async function ensureTrackers({ body }: (typeof ACCOUNTS)[keyof typeof ACCOUNTS]
           completedOn,
           zone,
           initial,
+          kind,
           note,
         });
         await addCompletion(tx, context, completion);

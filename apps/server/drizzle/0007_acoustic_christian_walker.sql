@@ -1,0 +1,2 @@
+ALTER TABLE "completions" ADD COLUMN "kind" text DEFAULT 'complete' NOT NULL;--> statement-breakpoint
+ALTER TABLE "completions" ADD CONSTRAINT "completions_kind" CHECK ("completions"."kind" = 'complete' OR ("completions"."kind" = 'use' AND "completions"."due_on" IS NULL AND NOT "completions"."initial" AND NOT "completions"."outside_window"));

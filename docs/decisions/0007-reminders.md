@@ -3,7 +3,7 @@
 Status: accepted (2026-11-29), amended (2026-11-30): a `due` reminder also rings for the next
 occurrence while the one before is open; amended (2026-12-13): how the Android app checks a ring
 and keeps newer times; amended (2026-12-14): what the Android notification's Bounce and Snooze
-do.
+do; amended (2026-12-14): a use of a usage counter cancels nothing.
 
 ## Context
 
@@ -61,6 +61,12 @@ drops its snooze. Undo restores the reminder if its time is still ahead.
 `repeatDaily` and a `due` snooze go on. They follow the due date and can ring before the early
 window opens. It cancels a `once` reminder like any other completion: that one belongs to no
 occurrence.
+
+**A use of a usage counter is not a completion here** (2026-12-14). A usage counter has no due
+date, so its `due` reminders are paused, as on a tracker with no schedule, and ring again if it is
+given a dated schedule. A use cancels no `once` reminder; a Bounce of it does, as any completion
+does. The Android app's alarms are worked out by the same engine, so they pause and cancel alike,
+and its notification's Bounce logs a Bounce, never a use.
 
 **Snooze is per reminder.** It rings at `snoozed_until` while what it was snoozed for stands,
 besides the reminder's other times: whichever comes first rings. A `due` snooze names the due

@@ -1,5 +1,5 @@
 import type { CalendarDate, Color, Tracker, TrackerState } from '@bounce/shared';
-import { Bell, CalendarDays, CalendarX2, Check, History, Timer } from 'lucide-react';
+import { Bell, CalendarX2, Check, History } from 'lucide-react';
 import { motion } from 'motion/react';
 import { type MouseEvent, memo } from 'react';
 import { DueLineMeter } from '@/components/DueLineMeter/DueLineMeter';
@@ -16,6 +16,7 @@ import {
   statusPhrase,
   statusText,
 } from '@/lib/pulse';
+import { SCHEDULE_MARK_PHRASES, SCHEDULE_TYPE_ICONS } from '@/lib/scheduleIcons';
 import { cn } from '@/lib/utils';
 
 /** Which section a card is in, which sets how loudly it reads. */
@@ -28,6 +29,8 @@ interface Props {
   /** "Reminder Tue 5:00 PM", while a one-off reminder is pending. */
   reminder?: string | null;
   onBounce: (tracker: Tracker) => void;
+  /** +1 on a usage tracker, beside its Bounce. Without it there is none. */
+  onUse?: (tracker: Tracker) => void;
   /** While its meter plays the reset after a completion that satisfied an occurrence. */
   resetting?: boolean;
   /** Opens the tracker's detail. Without it the name is plain text. */
@@ -106,6 +109,10 @@ const buttons: Record<PulseSection, string> = {
   fresh: 'border border-border text-muted-foreground hover:bg-foreground/5 hover:text-foreground',
 };
 
+/** +1 is the quieter of a usage tracker's two buttons: Bounce stays the one that reads as due. */
+const useButton = 'border border-border text-foreground hover:bg-foreground/5';
+const tintedUseButton = 'border border-foreground/15 text-foreground hover:bg-foreground/5';
+
 /** The neutral fills would blur into a tint, so the quieter buttons are drawn in its ink, as the catalog card's is. */
 const tintedButtons: Record<PulseSection, string> = {
   needsBounce: buttons.needsBounce,
@@ -128,6 +135,7 @@ export const PulseCard = memo(function PulseCard({
   today,
   reminder = null,
   onBounce,
+  onUse,
   resetting = false,
   onSelectTracker,
   onLogPast,
@@ -141,8 +149,8 @@ export const PulseCard = memo(function PulseCard({
   });
   const missed = missedText(state, today);
   const urgent = section === 'needsBounce' && emphasis === 'severe';
-  const calendar = tracker.scheduleType === 'fixed_calendar';
-  const ScheduleMark = calendar ? CalendarDays : Timer;
+  const ScheduleMark = SCHEDULE_TYPE_ICONS[tracker.scheduleType];
+  const counts = tracker.scheduleType === 'usage' && onUse;
 
   // The name is the card's button for the keyboard and screen readers; anywhere else on the card
   // that is not a control of its own opens it too, as a pointer expects. The click that ends a
@@ -209,6 +217,22 @@ export const PulseCard = memo(function PulseCard({
             <span className="sr-only">{statusPhrase(state, today)}</span>
           </p>
         </div>
+        {counts && (
+          <motion.button
+            type="button"
+            {...{ [OWN_PRESS]: '' }}
+            aria-label={`Log a use of ${tracker.name}`}
+            onClick={() => onUse(tracker)}
+            whileTap={{ scale: 0.92 }}
+            transition={springs.snappy}
+            className={cn(
+              'flex h-12 min-w-12 shrink-0 cursor-pointer select-none items-center justify-center rounded-full px-3 font-semibold text-sm tabular-nums outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50',
+              color ? tintedUseButton : useButton,
+            )}
+          >
+            <span aria-hidden>+1</span>
+          </motion.button>
+        )}
         <motion.button
           type="button"
           {...{ [OWN_PRESS]: '' }}
@@ -236,9 +260,7 @@ export const PulseCard = memo(function PulseCard({
         <div className="flex min-w-0 flex-1 flex-wrap gap-x-4 gap-y-1 text-[0.8125rem] text-muted-foreground leading-5">
           <p className="flex min-w-0 items-start gap-1.5">
             <ScheduleMark className="mt-[0.1875rem] size-3.5 shrink-0" aria-hidden />
-            <span className="sr-only">
-              {calendar ? 'On calendar dates.' : 'Repeats from each completion.'}
-            </span>
+            <span className="sr-only">{SCHEDULE_MARK_PHRASES[tracker.scheduleType]}</span>
             <span className="min-w-0 break-words">{detailText(tracker, state, today)}</span>
           </p>
           {missed && (
@@ -270,13 +292,23 @@ export const PulseCard = memo(function PulseCard({
 }, sameCard);
 
 const sameState = (a: TrackerState, b: TrackerState) =>
-  (Object.keys(a) as (keyof TrackerState)[]).every((key) =>
-    key === 'window'
-      ? a.window?.opensOn === b.window?.opensOn &&
+  (Object.keys(a) as (keyof TrackerState)[]).every((key) => {
+    if (key === 'window') {
+      return (
+        a.window?.opensOn === b.window?.opensOn &&
         a.window?.closesOn === b.window?.closesOn &&
         a.window?.nextOpensOn === b.window?.nextOpensOn
-      : a[key] === b[key],
-  );
+      );
+    }
+    if (key === 'usage') {
+      return (
+        a.usage?.uses === b.usage?.uses &&
+        a.usage?.every === b.usage?.every &&
+        a.usage?.lastUsedOn === b.usage?.lastUsedOn
+      );
+    }
+    return a[key] === b[key];
+  });
 
 /** Pulse works its states out afresh on every change; a card redraws only when its own did. */
 function sameCard(a: Props, b: Props) {
@@ -288,6 +320,7 @@ function sameCard(a: Props, b: Props) {
     a.today === b.today &&
     a.reminder === b.reminder &&
     a.onBounce === b.onBounce &&
+    a.onUse === b.onUse &&
     a.resetting === b.resetting &&
     a.onSelectTracker === b.onSelectTracker &&
     a.onLogPast === b.onLogPast &&

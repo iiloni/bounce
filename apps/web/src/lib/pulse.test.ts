@@ -7,6 +7,8 @@ import {
   onceReminder,
   relativeTracker,
   unscheduledTracker,
+  usageTracker,
+  use,
 } from '@/test/trackers';
 import {
   detailText,
@@ -225,6 +227,61 @@ describe('sections', () => {
     expect(card(sponge)).toMatchObject({ status: 'Not logged yet', detail: 'No schedule' });
     const state = trackerState(sponge, [completion(sponge.id, '2026-11-28')], TODAY);
     expect(statusPhrase(state, TODAY)).toBe('Done 5 days ago');
+  });
+
+  it('counts a usage counter in uses, and orders it after dated trackers', () => {
+    const razor = usageTracker('Razor blade', 5);
+    const fryer = usageTracker('Air fryer', 8);
+    const filter = usageTracker('Water filter', 100);
+    const plants = relativeTracker('Plants', 7);
+    const uses = (id: string, count: number) =>
+      Array.from({ length: count }, (_, i) => use(id, `2026-12-0${(i % 3) + 1}`));
+    const rows = byTracker(
+      completion(razor.id, '2026-11-28'),
+      ...uses(razor.id, 4),
+      completion(fryer.id, '2026-11-20'),
+      ...uses(fryer.id, 9),
+      completion(filter.id, '2026-11-01'),
+      ...uses(filter.id, 2),
+      completion(plants.id, '2026-11-28'),
+    );
+    const sections = pulseSections([razor, fryer, filter, plants], rows, TODAY);
+    const names = (cards: { tracker: Tracker }[]) => cards.map(({ tracker }) => tracker.name);
+    expect(names(sections.needsBounce)).toEqual(['Air fryer']);
+    expect(names(sections.comingUp)).toEqual(['Razor blade']);
+    expect(names(sections.fresh)).toEqual(['Plants', 'Water filter']);
+    expect(sections.freshness).not.toBeNull();
+  });
+
+  it('reads a usage counter by its uses since its last Bounce', () => {
+    const razor = usageTracker('Razor blade', 5);
+    const count = (n: number, bounced = '2026-11-28') => {
+      const rows = [
+        completion(razor.id, bounced),
+        ...Array.from({ length: n }, () => use(razor.id, '2026-12-01')),
+      ];
+      const state = trackerState(razor, rows, TODAY);
+      return {
+        phase: state.phase,
+        status: statusText(state, TODAY),
+        detail: detailText(razor, state, TODAY),
+        phrase: statusPhrase(state, TODAY),
+      };
+    };
+    expect(count(3)).toEqual({
+      phase: 'fresh',
+      status: '2 uses left',
+      detail: '3 / 5 uses · Since Nov 28',
+      phrase: expect.stringContaining('3 of 5 uses'),
+    });
+    expect(count(4)).toMatchObject({ phase: 'comingUp', status: '1 use left' });
+    expect(count(5)).toMatchObject({ phase: 'needsBounce', status: 'Due now' });
+    expect(count(7)).toMatchObject({ phase: 'needsBounce', status: '2 uses over' });
+    expect(count(0, TODAY)).toMatchObject({
+      status: '5 uses left',
+      detail: '0 / 5 uses · Since Today',
+    });
+    expect(scheduleText(razor)).toBe('Every 5 uses');
   });
 
   it('has no Home Freshness while nothing has been completed', () => {

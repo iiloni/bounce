@@ -288,7 +288,10 @@ export function TrackerForm({
   };
 
   const color = draftColor(draft, tags);
-  const { question, hint } = STEPS[step]!;
+  const { question: asked, hint } = STEPS[step]!;
+  // A usage tracker counts its uses from its last Bounce: when it was replaced, cleaned or serviced.
+  const question =
+    step === LAST_DONE && draft.schedule.mode === 'usage' ? 'When did you last bounce it?' : asked;
   return (
     <form
       id={formId}
@@ -369,6 +372,7 @@ export function TrackerForm({
                   onChange={(lastDone) => set('lastDone', lastDone)}
                   onDateChange={(date) => set('lastDoneOn', date)}
                   scheduled={draft.schedule.mode !== 'none'}
+                  counted={draft.schedule.mode === 'usage'}
                 />
                 <DetailShortcuts
                   sections={sectionsFor(draft.schedule.mode)}

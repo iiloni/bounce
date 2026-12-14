@@ -1,6 +1,7 @@
 import { type CalendarDate, type Day, fromDay, toDay } from './dates';
 import { compileRule, firstTracked, type Rule, ruleAfter, ruleAtOrBefore } from './occurrences';
 import type { FixedCalendarSchedule } from './schedule';
+import type { CompletionKind } from './usage';
 
 /** Which occurrence of a calendar rule is active, and when its windows open (ADR 0005). */
 
@@ -8,6 +9,8 @@ import type { FixedCalendarSchedule } from './schedule';
 export interface CompletedTarget {
   completedOn: CalendarDate;
   dueOn: CalendarDate | null;
+  /** A use never has a target, so nothing here counts it. Missing is `complete`. */
+  kind?: CompletionKind;
 }
 
 /** `P`, `D` and `N` around the active occurrence, and the dates its windows turn on. */

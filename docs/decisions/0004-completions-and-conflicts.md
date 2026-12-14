@@ -1,6 +1,6 @@
 # 0004: Completion events and conflicts
 
-Status: accepted (2026-11-29)
+Status: accepted (2026-11-29); amended (2026-12-14): uses of a usage counter are completions too
 
 ## Context
 
@@ -22,6 +22,14 @@ and the next one were for, and the server puts that back from there. So a remova
 leave history as it read, also after a schedule edit. The request names the removed completion and
 nothing of what it was for, and only a removed completion of the same tracker in the same home
 counts. What has changed in between stays changed.
+
+**A use is a completion too** (2026-12-14). A usage counter's +1 inserts a completion whose
+`kind` is `use`, so uses logged offline on several devices add up, as completions do, instead of
+racing to write one count. Its count is derived: the uses after its latest other completion. A
+use has no `due_on`, is never `initial` and is left out of every other completion's order and
+target, so logging, moving or removing one changes nothing else. It is undone and restored as
+any completion is. A Bounce of a usage counter is an ordinary completion that starts the count
+again.
 
 **`due_on` is a snapshot** of the target, computed by the server with the shared engine when
 the row is written. The device computes the same value for its optimistic row. Schedule

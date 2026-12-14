@@ -49,6 +49,28 @@ export function unscheduledTracker(name: string, changes: Changes = {}): Tracker
   };
 }
 
+/** A tracker due after so many uses, which counts them from its last Bounce. */
+export function usageTracker(name: string, every: number, changes: Changes = {}): Tracker {
+  return {
+    id: id(),
+    name,
+    scheduleType: 'usage',
+    schedule: { every },
+    ...fields,
+    ...times,
+    ...changes,
+  };
+}
+
+/** A use of a usage tracker on a date. */
+export function use(
+  trackerId: string,
+  completedOn: CalendarDate,
+  changes: Partial<Completion> = {},
+): Completion {
+  return completion(trackerId, completedOn, null, { kind: 'use', ...changes });
+}
+
 /** A tracker due on the given days of each month, tracked from `startsOn`. */
 export function monthlyTracker(
   name: string,
@@ -92,6 +114,7 @@ export function completion(
     dueOn,
     outsideWindow: false,
     initial: false,
+    kind: 'complete',
     note: null,
     completedBy: 'user-1',
     createdAt: `${completedOn}T12:00:00.000Z`,

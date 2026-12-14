@@ -15,6 +15,12 @@ assignment has its own key. Moving a tag changes only its row. An offline branch
 the local subtree and clears its assignments optimistically. Its queued transaction sends only
 the selected tag id, so the server deletes the branch as it exists when the write arrives.
 
+Protocol 4 adds usage counters (`scheduleType` `usage`) and their uses, completions whose `kind`
+is `use`, which a protocol 3 client cannot read or would count as Bounces; it pauses at the
+compatibility gate until it updates. The completions shape gains the `kind` column, so the
+collection's `schemaVersion` is 2 and a device fetches its completions again. A create queued
+before the update has no `kind`, which the server reads as `complete`, as it is.
+
 Protocol 3 adds trackers with no schedule (`scheduleType` `none`), whose rows a protocol 2 client
 cannot read; it pauses at the compatibility gate until it updates. Nothing stored or queued
 changes shape, so a device keeps its rows and outbox across the update.

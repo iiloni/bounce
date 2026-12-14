@@ -1,4 +1,10 @@
-import type { CalendarDate, Completion, Reminder, Tracker } from '@bounce/shared';
+import {
+  type CalendarDate,
+  type Completion,
+  hasDueDates,
+  type Reminder,
+  type Tracker,
+} from '@bounce/shared';
 import { Bell, ChevronRight, Repeat } from 'lucide-react';
 import { formatTimeOfDay, useHour12 } from '@/lib/clock';
 import {
@@ -6,6 +12,7 @@ import {
   dueReminderText,
   engineReminder,
   onceInZone,
+  pausedText,
   reminderRing,
   ringText,
 } from '@/lib/reminderText';
@@ -55,7 +62,7 @@ export function ReminderChip({
       : null;
   const spent = reminder.kind === 'once' && ring === null;
   // Left from a schedule the tracker no longer has: it waits, quietly, to be removed or for one.
-  const paused = reminder.kind === 'due' && tracker.scheduleType === 'none';
+  const paused = reminder.kind === 'due' && !hasDueDates(tracker);
   const set = reminderSetText(reminder, zone, today);
   const next =
     snoozed && ring?.at.getTime() === snoozed.getTime()
@@ -69,7 +76,7 @@ export function ReminderChip({
             ? `Rang ${ringText(new Date(reminder.firedAt), zone, today)}`
             : 'Nothing left to ring for'
           : paused
-            ? 'Paused while it has no schedule'
+            ? pausedText(tracker)
             : dueOn === null
               ? 'Rings once it has a due date'
               : 'Rings again after the next Bounce';

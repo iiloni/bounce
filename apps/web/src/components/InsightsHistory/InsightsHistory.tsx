@@ -255,7 +255,7 @@ function LogEntry({
   onSelectTracker: (trackerId: string) => void;
 }) {
   const time = row.timeKnown ? formatTime(new Date(row.completedAt), row.zone) : null;
-  const target = targetText(row, duplicate, today);
+  const target = targetText(row, duplicate, today, tracker.scheduleType === 'usage');
   const primary = tracker.primaryTagId
     ? tags.find(({ id }) => id === tracker.primaryTagId)
     : undefined;
