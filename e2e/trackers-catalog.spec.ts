@@ -298,6 +298,9 @@ test('the desktop panel slides in and out with the gallery laid out once, keepin
   await tracker(page, 'Rent').click({ modifiers: ['ControlOrMeta'] });
   const selected = page.getByRole('status', { name: /^1 selected/ });
   await expect(selected).toBeVisible();
+  // The click scrolled Rent into view, as far down as Firefox can. The gallery beside the panel is
+  // shorter, which would pull that scroll back for good, so the page measures from its top.
+  await page.evaluate(() => window.scrollTo(0, 0));
   const card = page.getByRole('article').first();
   const resting = await card.boundingBox();
 
