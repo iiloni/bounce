@@ -156,6 +156,10 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
       resizes.current?.observe(element);
     } else {
       elements.delete(id);
+      // Gone from the page, it appears in its slot if it comes back rather than flying in from
+      // its last. One that comes back while still fading out is the same element, which keeps
+      // its place: motion would put new values back at the start as it mounts them again.
+      places.current.delete(id);
     }
   }, []);
 
@@ -188,15 +192,6 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
   // Send every card and heading to its slot: new ones jump there, moved or resized ones spring.
   // Only what is or will be on screen springs; the rest is out of sight and jumps.
   useLayoutEffect(() => {
-    const shown = new Set<string>();
-    for (const group of groups) {
-      shown.add(headingId(group.key));
-      for (const { id } of group.cards) shown.add(id);
-    }
-    // Something that comes back later appears in its slot rather than flying in from its last.
-    for (const id of places.current.keys()) {
-      if (!shown.has(id)) places.current.delete(id);
-    }
     if (!layout || pending) return;
     let resizing = false;
     let dragging = false;

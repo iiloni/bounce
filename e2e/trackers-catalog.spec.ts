@@ -365,6 +365,49 @@ const columns = (page: Page) =>
 const scrollsSideways = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 
+/** How many pairs of headings and cards in the gallery overlap, leaving out what is on its way out. */
+const overlaps = (page: Page) =>
+  page.locator('[data-catalog-canvas]').evaluate((canvas) => {
+    const boxes = [...canvas.querySelectorAll('[data-masonry]:not([data-exiting])')].map((item) =>
+      item.getBoundingClientRect(),
+    );
+    let count = 0;
+    for (const [index, a] of boxes.entries()) {
+      for (const b of boxes.slice(index + 1)) {
+        const across = a.left < b.right - 1 && b.left < a.right - 1;
+        if (across && a.top < b.bottom - 1 && b.top < a.bottom - 1) count++;
+      }
+    }
+    return count;
+  });
+
+test('cards find their slots when a filter brings them back while they fade out', async ({
+  page,
+  isMobile,
+}) => {
+  await signUp(page);
+  await openTrackers(page);
+  await seedHome(page);
+  await expect(page.getByRole('article')).toHaveCount(4);
+  const scope = await filters(page, 'Tags', isMobile);
+  const car = tagFilter(scope, 'Car', isMobile);
+  // Each click lands once the cards it took away have started fading (0.2 s), before they finish.
+  for (let round = 0; round < 3; round++) {
+    await car.click();
+    await expect(page.getByRole('article')).toHaveCount(1);
+    await page.waitForTimeout(80);
+    await car.click();
+    await page.waitForTimeout(80);
+  }
+  await expect(page.getByRole('article')).toHaveCount(4);
+  await expect.poll(() => overlaps(page)).toBe(0);
+  expect(await groups(page)).toEqual([
+    ['Car1', ['Tyres']],
+    ['Home2', ['Bed sheets', 'Descale kettle']],
+    ['No primary tag1', ['Rent']],
+  ]);
+});
+
 test('the gallery is one column on a phone and reflows on a desktop as the detail opens', async ({
   page,
   isMobile,
