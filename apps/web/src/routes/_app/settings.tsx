@@ -1,6 +1,7 @@
-import { createFileRoute, Outlet, useChildMatches } from '@tanstack/react-router';
+import { createFileRoute, Outlet, useChildMatches, useNavigate } from '@tanstack/react-router';
 import { Page } from '@/components/Page/Page';
 import { SettingsLayout } from '@/components/SettingsLayout/SettingsLayout';
+import { lastMainPage } from '@/lib/dockState';
 import { useDesktop } from '@/lib/media';
 import { settingsPageFor, useAdminAccess } from '@/lib/settings';
 
@@ -13,11 +14,17 @@ function SettingsPage() {
   });
   const admin = useAdminAccess();
   const wide = useDesktop();
+  const navigate = useNavigate();
   // An admin page opened before the server confirms the role is not listed, so it is not shown
   // as the open one either.
   const current = page?.section === 'Admin' && !admin ? null : page;
   return (
-    <Page title={wide ? 'Settings' : (current?.label ?? 'Settings')} wide={wide}>
+    <Page
+      title={wide ? 'Settings' : (current?.label ?? 'Settings')}
+      wide={wide}
+      // On a phone a pull leaves Settings as the dock's Back does.
+      onPull={wide ? undefined : () => void navigate({ to: lastMainPage.get() })}
+    >
       <SettingsLayout current={current} wide={wide} admin={admin}>
         <Outlet />
       </SettingsLayout>

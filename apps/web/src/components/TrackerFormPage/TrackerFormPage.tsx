@@ -37,7 +37,7 @@ function useNameFocus(shown: boolean) {
 let restoring: FormSnapshot | null = null;
 
 /**
- * Leaving a form with something in it, by Cancel, Back, Escape or the dock, does not ask: it
+ * Leaving a form with something in it, by Cancel, Back, Escape, the dock or a pull, does not ask: it
  * says so, with Undo to carry on where it was. An empty one just leaves.
  */
 function useDiscardWithUndo() {
@@ -84,7 +84,8 @@ export function NewTrackerPage() {
   const desktop = useDesktop();
   const { initial, latest } = useDiscardWithUndo();
   return (
-    <Page title="New tracker" wide>
+    // On a phone a pull leaves it as Cancel does, with Undo for anything in it.
+    <Page title="New tracker" wide onPull={desktop ? undefined : leave}>
       {ready && (
         <TrackerForm
           today={today}

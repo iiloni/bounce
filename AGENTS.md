@@ -65,7 +65,11 @@ schedule. Its mark everywhere is `SCHEDULE_TYPE_ICONS` (`lib/scheduleIcons.ts`).
 The app shell is Catch's (ADR 0008): a floating dock and a swipe pager (`MainPagePager`) between
 Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of
 a desktop (`SideDock`). Its tabs slide the pages at every width, beside a tracker's pane too, with
-the headers cut off at the page column's edges (`PageColumnLayer`); only a phone swipes. The dock has New tracker, which opens the tracker form (`TrackerForm`) on a
+the headers cut off at the page column's edges (`PageColumnLayer`); only a phone swipes. On a phone,
+a tracker's view over the screen, Settings and the new tracker page close by a pull down at their top
+or up at their bottom (`lib/useSwipeToDismiss.ts`, Catch's and Throw's), which leaves scrollers,
+sideways swipes, fields, open panels and sheets their touches; Settings and the form move with their
+title and the dock by one offset (`lib/settingsSwipe.ts`, `Page`'s `onPull`). The dock has New tracker, which opens the tracker form (`TrackerForm`) on a
 page of its own, `/trackers/new`, one step at a time: a name, a schedule of any type (the common
 intervals as pills, Other for any, or No schedule) and Last Done, beside a live preview of the tracker's card
 (`TrackerPreview`), which wears its primary tag's color as the form's chosen options do. Under Last

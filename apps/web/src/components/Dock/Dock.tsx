@@ -38,6 +38,7 @@ import { FILTER_PANEL_ID, filterPanel, filterPanelOpen } from '@/lib/filterPanel
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
 import { isSettingsPath, type SettingsPath, settingsPageFor, useAdminAccess } from '@/lib/settings';
+import { useSettingsSwipeY } from '@/lib/settingsSwipe';
 import { type TrackerFormDock, trackerFormDock } from '@/lib/trackerFormDock';
 import { BOUNCE_WIDTH, DOCK_BUTTON_WIDTH, trackerDockAction } from '@/lib/trackerTransition';
 import { closeTracker, openTrackerId } from '@/lib/trackerView';
@@ -128,11 +129,16 @@ export function Dock({ covered = false }: { covered?: boolean }) {
     // Moving between pages of Settings replaces history, so Back leaves it in one step.
     void navigate({ to: path, replace: true });
   }
+  // A pull that closes Settings or the new tracker page moves the whole of it, the dock too, as
+  // Catch's does (`Page`'s `onPull`).
+  const pullY = useSettingsSwipeY();
+  const pulled = inSettings || form !== null;
   const dockY = useTransform(() => {
+    const y = pulled ? pullY.get() : 0;
     const progress = dockScrollProgress.get();
     return progress === 0
-      ? 0
-      : `calc(${progress} * (var(--dock-height) + var(--dock-bottom) + 1.5rem))`;
+      ? y
+      : `calc(${y}px + ${progress} * (var(--dock-height) + var(--dock-bottom) + 1.5rem))`;
   });
 
   return (

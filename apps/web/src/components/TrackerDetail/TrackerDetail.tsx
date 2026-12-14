@@ -3,6 +3,8 @@ import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { ChevronLeft, Trash2 } from 'lucide-react';
 import {
   AnimatePresence,
+  animate,
+  type MotionValue,
   motion,
   useIsPresent,
   useMotionValue,
@@ -31,7 +33,7 @@ import { TrackerReminders } from '@/components/TrackerReminders/TrackerReminders
 import { useBackHandler } from '@/lib/backButton';
 import { useCompletions, useHome, useTrackers } from '@/lib/collections';
 import { haptics } from '@/lib/haptics';
-import { afterPaint, animateSteady, curves } from '@/lib/motion';
+import { afterPaint, animateSteady, curves, springs } from '@/lib/motion';
 import { type DetailLayout, useViewport } from '@/lib/splitView';
 import { useTags } from '@/lib/tags';
 import { deleteTracker, restoreTracker } from '@/lib/trackers';
@@ -54,6 +56,7 @@ import {
   trackerOpener,
   trackerPushed,
 } from '@/lib/trackerView';
+import { MAX_DRAG, touchOwnedElsewhere, useSwipeToDismiss } from '@/lib/useSwipeToDismiss';
 import { useToday } from '@/lib/useToday';
 import { cn } from '@/lib/utils';
 import { type DockPanel, TrackerDock } from './TrackerDock';
@@ -205,6 +208,44 @@ function TrackerSurface({
   const color =
     tracker?.primaryTagId != null ? (tagPath(tags, tracker.primaryTagId)[0]?.color ?? null) : null;
   const edges = useScrollEdges();
+  // Over the whole screen it pulls away, down from its top or up from its bottom, as Catch's note
+  // does; beside the page it is part of the layout and stays. Not while the dock has a panel open
+  // or the notes are being edited: the pull would close what is being changed.
+  const dragY = useMotionValue(0);
+  const swipes = !pane && active && panel === null;
+  // A press that folds a panel away (`TrackerDock`) still belongs to the panel, though the view
+  // can pull again by the time its touch starts. Heard on the window, before the dock hears it.
+  const panelOpen = useRef(false);
+  panelOpen.current = panel !== null;
+  const pressOnPanel = useRef(false);
+  useEffect(() => {
+    if (pane) return;
+    const onPress = () => {
+      pressOnPanel.current = panelOpen.current;
+    };
+    window.addEventListener('pointerdown', onPress, true);
+    return () => window.removeEventListener('pointerdown', onPress, true);
+  }, [pane]);
+  const swipeRef = useSwipeToDismiss({
+    dragY,
+    onDismiss: closeTracker,
+    enabled: swipes,
+    canStart: (event) =>
+      !pressOnPanel.current &&
+      !touchOwnedElsewhere(event) &&
+      !surface.current?.querySelector('[contenteditable="true"]'),
+  });
+  // A panel opened mid-pull lets the view settle back; one that is closing keeps its pull.
+  useEffect(() => {
+    if (!swipes && isPresent && dragY.get() !== 0) animate(dragY, 0, springs.snappy);
+  }, [swipes, isPresent, dragY]);
+  const scrollRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      edges.ref.current = element;
+      swipeRef(element);
+    },
+    [edges.ref, swipeRef],
+  );
   const body = ready && (
     <TrackerBody
       tracker={ready}
@@ -269,7 +310,14 @@ function TrackerSurface({
     );
   }
   return (
-    <MorphFrame trackerId={trackerId} surfaceRef={surface} name={name} color={color} dock={dock}>
+    <MorphFrame
+      trackerId={trackerId}
+      surfaceRef={surface}
+      name={name}
+      color={color}
+      dock={dock}
+      dragY={dragY}
+    >
       {/* Glass under the toolbar and over the dock only while something scrolls beneath it. */}
       <div
         aria-hidden
@@ -287,7 +335,7 @@ function TrackerSurface({
         className="absolute inset-x-0 top-0 z-20 px-3 pt-[calc(var(--safe-top)+0.5rem)] pr-[max(0.75rem,var(--safe-right))] pl-[max(0.75rem,var(--safe-left))] md:pr-6 md:pl-[calc(var(--dock-inline-space)+0.25rem)]"
       />
       <div
-        ref={edges.ref}
+        ref={scrollRef}
         onScroll={edges.update}
         data-tracker-scroll=""
         className="@container min-h-0 flex-1 overflow-y-auto overscroll-contain pt-[calc(var(--safe-top)+4.25rem)] pr-[max(1rem,var(--safe-right))] pb-[calc(var(--dock-space)+1rem)] pl-[max(1rem,var(--safe-left))] md:pr-8 md:pl-[calc(var(--dock-inline-space)+1rem)]"
@@ -309,7 +357,8 @@ const lerp = (from: number, to: number, progress: number) => from + (to - from) 
  * back into wherever that card is by then (`lib/trackerTransition.ts`). Without a card on
  * screen it settles in, or sinks away, where it is. Its content keeps the screen's size and is
  * cut off at the surface's edge, so text is never scaled. The main dock gives way to the view's
- * own as it opens (`viewProgress`).
+ * own as it opens (`viewProgress`). A pull (`dragY`) carries it with the finger, shrinking a little
+ * and rounding its corners over the page dimmed below, and lets go into the same close.
  */
 function MorphFrame({
   trackerId,
@@ -317,6 +366,7 @@ function MorphFrame({
   name,
   color,
   dock,
+  dragY,
   children,
 }: {
   trackerId: string;
@@ -324,6 +374,8 @@ function MorphFrame({
   name: string;
   color: string | null;
   dock: ReactNode;
+  /** How far a pull has moved the view, from `useSwipeToDismiss`. */
+  dragY: MotionValue<number>;
   children: ReactNode;
 }) {
   const [isPresent, safeToRemove] = usePresence();
@@ -351,10 +403,15 @@ function MorphFrame({
     const from = card.current;
     return from ? (1 - progress.get()) * from.x : 0;
   });
+  // Reduced motion keeps the view still under a pull, as Settings stays (`lib/settingsSwipe.ts`).
+  const pull = useTransform(() => (reduced ? 0 : dragY.get()));
   const y = useTransform(() => {
     tick.get();
     const from = card.current;
-    return (from ? (1 - progress.get()) * from.y : 0) + (1 - fade.get()) * (reduced ? 0 : 48);
+    const drag = pull.get();
+    // Sinking away where it is, it carries on the way it was pulled.
+    const sink = (1 - fade.get()) * (reduced ? 0 : drag < 0 ? -48 : 48);
+    return (from ? (1 - progress.get()) * from.y : 0) + drag + sink;
   });
   // The surface's own box does the cutting, not a clip path, which a phone would draw again with
   // everything under it on every frame.
@@ -373,12 +430,18 @@ function MorphFrame({
   const borderRadius = useTransform(() => {
     tick.get();
     const from = card.current;
-    return from ? lerp(from.radius, 0, progress.get()) : 0;
+    const pulled = 28 * Math.min(1, Math.abs(pull.get()) / 80);
+    return from ? lerp(from.radius, pulled, progress.get()) : pulled;
   });
   const scale = useTransform(() => {
     tick.get();
-    return card.current || reduced ? 1 : 0.94 + 0.06 * fade.get();
+    const pulled = 1 - (Math.abs(pull.get()) / MAX_DRAG) * 0.08;
+    return pulled * (card.current || reduced ? 1 : 0.94 + 0.06 * fade.get());
   });
+  // The page shows around the view only while it is pulled, dimmed as Catch's is under a note.
+  const scrimOpacity = useTransform(
+    () => Math.min(1, Math.abs(pull.get()) / MAX_DRAG) * 0.35 * progress.get() * fade.get(),
+  );
   const surfaceOpacity = useTransform(() => {
     tick.get();
     return card.current ? 1 : fade.get();
@@ -443,9 +506,13 @@ function MorphFrame({
         progress.jump(1);
       }
       tick.set(tick.get() + 1);
+      // Into a card, the pull lands with the rest; sinking away, the view keeps it.
       void (
         card.current
-          ? animateSteady(progress, 0, curves.collapse)
+          ? Promise.all([
+              animateSteady(progress, 0, curves.collapse),
+              animateSteady(dragY, 0, curves.collapse),
+            ])
           : animateSteady(fade, 0, reduced ? curves.fade : curves.collapse)
       ).then(() => {
         if (done) return;
@@ -476,6 +543,11 @@ function MorphFrame({
         style={{ pointerEvents: isPresent ? undefined : 'none' }}
         inert={!isPresent}
       >
+        <motion.div
+          aria-hidden
+          className="absolute inset-0 bg-black"
+          style={{ opacity: scrimOpacity }}
+        />
         <motion.div
           data-color={color ?? undefined}
           className={cn(

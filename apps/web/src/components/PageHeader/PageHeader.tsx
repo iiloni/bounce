@@ -3,6 +3,7 @@ import { Settings, X } from 'lucide-react';
 import {
   AnimatePresence,
   animate,
+  type MotionValue,
   motion,
   useMotionValue,
   useMotionValueEvent,
@@ -63,9 +64,12 @@ const follow = { ...slide, delay: 0.1 };
 export function PageHeader({
   title,
   selection = null,
+  offsetY,
 }: {
   title: string;
   selection?: HeaderSelection | null;
+  /** How far a pull that closes the page has moved it, which the header rides (`Page`). */
+  offsetY?: MotionValue<number>;
 }) {
   const pageSurface = usePageSurface();
   const { scrollY: windowScrollY } = useScroll();
@@ -133,7 +137,7 @@ export function PageHeader({
         // A page's search and filter panel moves its header aside with it, frame by frame, as it
         // comes and goes (`lib/filterPanel.ts`).
         className="pointer-events-auto absolute top-0 right-0 left-[var(--filter-panel-shift,0px)] pt-[var(--safe-top)]"
-        style={{ x: pageSurface?.x }}
+        style={{ x: pageSurface?.x, y: offsetY }}
       >
         <motion.div
           aria-hidden
