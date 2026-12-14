@@ -26,6 +26,11 @@ async function seedTrackers(page: Page) {
 
 type Box = { left: number; right: number; top: number; width: number };
 type Frame = { pane: number; boxes: Record<string, Box | null> };
+/** How many frames the pane was seen moving in. */
+const paneSteps = (frames: Frame[]) =>
+  frames.filter(
+    (frame, index) => index > 0 && Math.abs(frame.pane - (frames[index - 1]?.pane ?? 0)) > 0.5,
+  ).length;
 
 /**
  * Reads, frame by frame from before `act` until the pane has stood still for a while, where the
@@ -77,6 +82,8 @@ async function splitFrames(page: Page, targets: Record<string, string>, act: () 
  * in one frame, and nothing spills under the pane's edge (`within`, for what stays in the page).
  */
 function expectGlide(frames: Frame[], within: string[], atOnce: string[] = []) {
+  // The pane was seen on its way, so the page had frames in which to jump.
+  expect(paneSteps(frames), 'frames with the pane moving').toBeGreaterThanOrEqual(3);
   const names = Object.keys(frames[0]?.boxes ?? {});
   for (const name of names) {
     const boxes = frames.map((frame) => frame.boxes[name]).filter((box) => box !== null);
@@ -115,6 +122,8 @@ async function expectAtRest(page: Page) {
 }
 
 const sizes = [
+  // Wide enough to split, narrower than a desktop: the page is its phone width, with no side dock.
+  { width: 740, height: 800 },
   { width: 1280, height: 800 },
   { width: 1440, height: 900 },
   { width: 1920, height: 1080 },
@@ -189,6 +198,45 @@ for (const size of sizes) {
     await expectAtRest(page);
   });
 }
+
+test('the catalog turns back with the pane when it closes as it opens', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'A phone covers the page with the tracker instead.');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signUp(page);
+  await openTrackers(page);
+  await seedTrackers(page);
+  const card = page.locator('[data-masonry="card"]', { hasText: 'Water the ferns' });
+  await expect(card).toBeVisible();
+  await settled(card);
+  const targets = {
+    card: '[data-masonry="card"]',
+    deleted: 'section:has(> h2 [aria-expanded])',
+  };
+  // Closed again before the catalog has settled, as quickly as a window dragged across.
+  const frames = await splitFrames(page, targets, async () => {
+    await openTrackerDetail(page, 'Water the ferns');
+    await page.waitForTimeout(60);
+    await page.keyboard.press('Escape');
+  });
+  // Deleted keeps below the cards as they turn back, rather than jumping ahead of them.
+  for (const frame of frames) {
+    const { card, deleted } = frame.boxes;
+    if (card && deleted) expect(deleted.top).toBeGreaterThan(card.top);
+  }
+  const tops = frames.flatMap((frame) => (frame.boxes.deleted ? [frame.boxes.deleted.top] : []));
+  const steps = tops.slice(1).map((top, index) => Math.abs(top - (tops[index] ?? top)));
+  const distance = Math.max(...tops) - Math.min(...tops);
+  expect(Math.max(0, ...steps), JSON.stringify(tops.map(Math.round))).toBeLessThanOrEqual(
+    // A spring turned back moves fast, so a dropped frame can carry a good share of the way; a
+    // jump carries all of it.
+    Math.max(4, distance * 0.75),
+  );
+  await expect(page.locator('[data-detail-pane]')).toBeHidden();
+  await expectAtRest(page);
+});
 
 test('the page takes its place beside the pane at once under reduced motion', async ({
   page,

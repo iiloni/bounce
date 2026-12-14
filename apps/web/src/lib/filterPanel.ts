@@ -137,20 +137,27 @@ export function useFilterPanelShift(page: RefObject<HTMLElement | null>) {
     };
   }, [width, reach, shift, reduced, host, x]);
   // Where the page's content is drawn in a column of any width, as the panel has it now, which
-  // a tracker's pane glides it between (`Page`).
-  const box = useMemo<PageBox>(
-    () => ({
-      at: (column) => {
-        const reachAt = reaches ? filterPanelShift(column) : 0;
-        const from = filterPanelContentLeft(column, 0);
-        const to = filterPanelContentLeft(column, reachAt);
-        const reveal = reduced ? Number(open && reachAt > 0) : filterPanelReveal.get();
-        const laidOut = open ? reachAt : 0;
-        return { left: from + (to - from) * reveal, width: Math.min(PAGE_MAX, column - laidOut) };
-      },
-      follows: filterPanelReveal,
-    }),
-    [reaches, open, reduced],
+  // a tracker's pane glides it between (`Page`). Only a desktop has the panel, and only there is
+  // the page as wide as `PAGE_MAX`: narrower, the page finds its own box.
+  const box = useMemo<PageBox | undefined>(
+    () =>
+      desktop
+        ? {
+            at: (column) => {
+              const reachAt = reaches ? filterPanelShift(column) : 0;
+              const from = filterPanelContentLeft(column, 0);
+              const to = filterPanelContentLeft(column, reachAt);
+              const reveal = reduced ? Number(open && reachAt > 0) : filterPanelReveal.get();
+              const laidOut = open ? reachAt : 0;
+              return {
+                left: from + (to - from) * reveal,
+                width: Math.min(PAGE_MAX, column - laidOut),
+              };
+            },
+            follows: filterPanelReveal,
+          }
+        : undefined,
+    [desktop, reaches, open, reduced],
   );
   return { shift, x, box };
 }

@@ -317,11 +317,12 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
     if (canvas.target !== layout.height) {
       const first = canvas.target === null;
       canvas.target = layout.height;
-      if (first || reduced || dragging) {
+      // A drag still springs its cards to their slots, so the height springs with them.
+      if (first || reduced) {
         canvas.value.jump(layout.height);
         // Now, not on motion's next frame, so what follows the canvas is never drawn out of place.
         if (container.current) container.current.style.height = `${layout.height}px`;
-      } else if (resizing) settling.current.height = true;
+      } else if (resizing && !dragging) settling.current.height = true;
       else springHeight();
     }
     if (resizing && (settling.current.places.size > 0 || settling.current.height)) {
