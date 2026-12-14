@@ -4,7 +4,7 @@ import { compareNeedsBounce, homeFreshness, type RankedTracker } from './home';
 import type { Priority } from './schedule';
 import { trackerState } from './state';
 import { dates, holds, trackers } from './testing/arbitraries';
-import { every, log, logAll, monthly, row, tracker } from './testing/builders';
+import { every, log, logAll, monthly, row, tracker, unscheduled } from './testing/builders';
 import { plus } from './testing/reference';
 
 const ranked = (
@@ -230,5 +230,20 @@ describe('Home Freshness %', () => {
       freshness: 1,
       percent: 100,
     });
+  });
+});
+
+describe('a tracker with no schedule', () => {
+  it('counts nowhere in Home Freshness %', () => {
+    const state = trackerState(unscheduled(), [row('2026-01-01')], '2026-11-25');
+    const sheets = trackerState(every(14, 'day'), [row('2026-11-20')], '2026-11-25');
+    const weigh = (freshness: number | null) => ({
+      tracker: { priority: 'high' as const, deletedAt: null },
+      state: { freshness },
+    });
+    expect(homeFreshness([weigh(state.freshness)])).toBeNull();
+    expect(homeFreshness([weigh(state.freshness), weigh(sheets.freshness)])).toBe(
+      homeFreshness([weigh(sheets.freshness)]),
+    );
   });
 });

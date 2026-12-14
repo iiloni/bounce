@@ -6,6 +6,7 @@ import {
   monthlyTracker,
   onceReminder,
   relativeTracker,
+  unscheduledTracker,
 } from '@/test/trackers';
 import {
   detailText,
@@ -111,6 +112,7 @@ describe('the words on a card', () => {
 describe('schedules in words', () => {
   const calendar = (schedule: object) =>
     scheduleText({
+      scheduleType: 'fixed_calendar',
       schedule: {
         interval: 1,
         anchor: '2026-04-15',
@@ -123,8 +125,11 @@ describe('schedules in words', () => {
 
   it('names relative intervals', () => {
     expect(scheduleText(relativeTracker('A', 1))).toBe('Every day');
-    expect(scheduleText({ schedule: { every: 2, unit: 'week' } } as Tracker)).toBe('Every 2 weeks');
-    expect(scheduleText({ schedule: { every: 1, unit: 'month' } } as Tracker)).toBe('Every month');
+    const relative = (every: number, unit: 'week' | 'month') =>
+      scheduleText({ scheduleType: 'relative', schedule: { every, unit } });
+    expect(relative(2, 'week')).toBe('Every 2 weeks');
+    expect(relative(1, 'month')).toBe('Every month');
+    expect(scheduleText({ scheduleType: 'none', schedule: {} })).toBe('No schedule');
   });
 
   it('names calendar rules', () => {
@@ -191,6 +196,35 @@ describe('sections', () => {
     ]);
     expect(sections.freshness).toBeGreaterThan(0);
     expect(sections.freshness).toBeLessThan(100);
+  });
+
+  it('leaves trackers with no schedule off Pulse and out of Home Freshness %', () => {
+    const sponge = unscheduledTracker('Dish sponge');
+    const towels = unscheduledTracker('Kitchen towels');
+    const vacuum = relativeTracker('Vacuum', 7);
+    const rows = byTracker(completion(sponge.id, '2026-09-01'), completion(vacuum.id, TODAY));
+    const sections = pulseSections([sponge, towels, vacuum], rows, TODAY);
+    const all = [...sections.needsBounce, ...sections.comingUp, ...sections.fresh];
+    expect(all.map(({ tracker }) => tracker.name)).toEqual(['Vacuum']);
+    expect(sections.freshness).toBe(pulseSections([vacuum], rows, TODAY).freshness);
+    expect(pulseSections([sponge, towels], rows, TODAY).freshness).toBeNull();
+  });
+
+  it('reads a tracker with no schedule by how long ago it was done', () => {
+    const sponge = unscheduledTracker('Dish sponge');
+    expect(card(sponge, ['2026-11-28'])).toEqual({
+      phase: null,
+      status: '5d ago',
+      detail: 'No schedule · Last Nov 28',
+      missed: null,
+    });
+    expect(card(sponge, [TODAY])).toMatchObject({
+      status: 'Done today',
+      detail: 'No schedule · Last Today',
+    });
+    expect(card(sponge)).toMatchObject({ status: 'Not logged yet', detail: 'No schedule' });
+    const state = trackerState(sponge, [completion(sponge.id, '2026-11-28')], TODAY);
+    expect(statusPhrase(state, TODAY)).toBe('Done 5 days ago');
   });
 
   it('has no Home Freshness while nothing has been completed', () => {

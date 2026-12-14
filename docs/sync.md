@@ -15,6 +15,10 @@ assignment has its own key. Moving a tag changes only its row. An offline branch
 the local subtree and clears its assignments optimistically. Its queued transaction sends only
 the selected tag id, so the server deletes the branch as it exists when the write arrives.
 
+Protocol 3 adds trackers with no schedule (`scheduleType` `none`), whose rows a protocol 2 client
+cannot read; it pauses at the compatibility gate until it updates. Nothing stored or queued
+changes shape, so a device keeps its rows and outbox across the update.
+
 Protocol 2 introduces the tag tree. Protocol 1 clients pause at the compatibility gate.
 On upgrade the device drops the retired category cache and fetches fresh version-2 tag and
 tracker shapes. The outbox translates queued category operations and tracker references using

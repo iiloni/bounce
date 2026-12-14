@@ -85,6 +85,14 @@ const SECTIONS: { id: DetailSection; title: string; icon: LucideIcon }[] = [
   { id: 'timing', title: 'Timing & Severity', icon: Gauge },
 ];
 
+/**
+ * The details a schedule has. Timing & Severity only shapes how a tracker comes due, so a tracker
+ * with no schedule has none; its draft keeps the defaults for a schedule given later.
+ */
+function sectionsFor(mode: ScheduleDraft['mode']) {
+  return mode === 'none' ? SECTIONS.filter(({ id }) => id !== 'timing') : SECTIONS;
+}
+
 /** Where a form was left, so leaving it unsaved can be undone (`TrackerFormPage`). */
 export interface FormSnapshot {
   draft: TrackerDraft;
@@ -360,13 +368,18 @@ export function TrackerForm({
                   today={today}
                   onChange={(lastDone) => set('lastDone', lastDone)}
                   onDateChange={(date) => set('lastDoneOn', date)}
+                  scheduled={draft.schedule.mode !== 'none'}
                 />
-                <DetailShortcuts summaries={summaries} onOpen={openDetails} />
+                <DetailShortcuts
+                  sections={sectionsFor(draft.schedule.mode)}
+                  summaries={summaries}
+                  onOpen={openDetails}
+                />
               </>
             )}
             {step === DETAILS && (
               <div className="flex flex-col gap-2">
-                {SECTIONS.map(({ id, title, icon }) => (
+                {sectionsFor(draft.schedule.mode).map(({ id, title, icon }) => (
                   <DetailPanel
                     key={id}
                     id={`${ids}-${id}`}
@@ -452,9 +465,11 @@ function InlineActions({
  * group, with what it holds once something is set.
  */
 function DetailShortcuts({
+  sections,
   summaries,
   onOpen,
 }: {
+  sections: typeof SECTIONS;
   summaries: Record<DetailSection, string | null>;
   onOpen: (section: DetailSection) => void;
 }) {
@@ -465,7 +480,7 @@ function DetailShortcuts({
         Add details, if you like
       </h3>
       <div className="flex flex-wrap gap-1.5">
-        {SECTIONS.map(({ id: section, title, icon: Icon }) => (
+        {sections.map(({ id: section, title, icon: Icon }) => (
           <button
             key={section}
             type="button"

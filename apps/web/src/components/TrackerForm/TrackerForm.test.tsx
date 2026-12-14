@@ -527,6 +527,42 @@ describe('the new tracker form’s keys and surroundings', () => {
     expect(latest.current).toBeNull();
   });
 
+  it('makes a tracker with no schedule, with nothing to time and no meter in its preview', () => {
+    render(<TrackerForm today={TODAY} onDone={onDone} />);
+    named('Dish sponge');
+    const preview = screen.getByRole('region', { name: 'Preview' });
+    expect(preview.querySelector('[data-meter]')).not.toBeNull();
+    choose('No schedule');
+    const schedule = screen.getByRole('group', { name: 'Schedule' });
+    expect(schedule).toHaveTextContent('Just log when it’s done, with no due date.');
+    // No interval to pick.
+    expect(screen.queryByRole('radio', { name: 'Every week' })).toBeNull();
+    expect(preview.querySelector('[data-meter]')).toBeNull();
+    expect(preview).toHaveTextContent('Done today');
+    expect(preview).toHaveTextContent('No schedule · Last Dec 2');
+    next();
+    expect(screen.queryByRole('button', { name: /^Timing & Severity/ })).toBeNull();
+    choose('Unknown / Never');
+    expect(screen.getByText('It starts with nothing logged.')).toBeInTheDocument();
+    expect(screen.queryByText(/Needs Bounce/)).toBeNull();
+    expect(preview).toHaveTextContent('Not logged yet');
+    details(/^Tags/);
+    expect(screen.queryByRole('button', { name: /^Timing & Severity/ })).toBeNull();
+    create();
+    expect(mocks.createTracker).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Dish sponge',
+        scheduleType: 'none',
+        schedule: {},
+        leadDays: null,
+        escalation: 'standard',
+        priority: 'normal',
+      }),
+      null,
+      [],
+    );
+  });
+
   it('wears its primary tag’s color, and its preview says when it is next due', () => {
     render(<TrackerForm today={TODAY} onDone={onDone} />);
     named('Fridge');

@@ -33,7 +33,8 @@ export function reminderSetText(reminder: Reminder, zone: string, today: Calenda
 /**
  * One of a tracker's reminders in its detail: what it is set to and when it rings next, as the
  * server works it out. A one-off with nothing left to ring for is struck through until it is
- * moved or removed. A tap opens it.
+ * moved or removed, and one before each due date of a tracker that no longer has a schedule is
+ * paused. A tap opens it.
  */
 export function ReminderChip({
   reminder,
@@ -53,6 +54,8 @@ export function ReminderChip({
       ? new Date(reminder.snoozedUntil)
       : null;
   const spent = reminder.kind === 'once' && ring === null;
+  // Left from a schedule the tracker no longer has: it waits, quietly, to be removed or for one.
+  const paused = reminder.kind === 'due' && tracker.scheduleType === 'none';
   const set = reminderSetText(reminder, zone, today);
   const next =
     snoozed && ring?.at.getTime() === snoozed.getTime()
@@ -65,15 +68,17 @@ export function ReminderChip({
           ? reminder.firedAt
             ? `Rang ${ringText(new Date(reminder.firedAt), zone, today)}`
             : 'Nothing left to ring for'
-          : dueOn === null
-            ? 'Rings once it has a due date'
-            : 'Rings again after the next Bounce';
+          : paused
+            ? 'Paused while it has no schedule'
+            : dueOn === null
+              ? 'Rings once it has a due date'
+              : 'Rings again after the next Bounce';
   const Icon = reminder.kind === 'due' ? Repeat : Bell;
   return (
     <button
       type="button"
       data-reminder-chip=""
-      aria-label={`${spent ? 'Past reminder' : 'Reminder'}: ${set}. ${next}`}
+      aria-label={`${spent ? 'Past reminder' : paused ? 'Paused reminder' : 'Reminder'}: ${set}. ${next}`}
       onClick={onOpen}
       className="flex min-h-14 w-full items-center gap-3 rounded-xl bg-foreground/[0.05] px-3 py-2 text-left outline-none transition-colors duration-200 hover:bg-foreground/[0.08] focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset"
     >
@@ -83,6 +88,7 @@ export function ReminderChip({
           className={cn(
             'truncate font-medium text-sm',
             spent && 'text-muted-foreground line-through',
+            paused && 'text-muted-foreground',
           )}
         >
           {set}

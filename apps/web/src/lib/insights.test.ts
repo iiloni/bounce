@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { byTracker, completion, relativeTracker } from '@/test/trackers';
+import { byTracker, completion, relativeTracker, unscheduledTracker } from '@/test/trackers';
 import {
   averageDriftPhrase,
   averageDriftText,
@@ -33,6 +33,22 @@ describe('insightsOf', () => {
     expect(insights.rhythm.byWeekday).toEqual([0, 1, 1, 0, 1, 0, 0]);
     expect(insights.rhythm).toMatchObject({ total: 3, untimed: 1 });
     expect(insights.rhythm.byHour[12]).toBe(2);
+  });
+
+  it('leaves a tracker with no schedule out of drift and counts it in rhythm', () => {
+    const sheets = relativeTracker('Bed sheets', 14);
+    const sponge = unscheduledTracker('Dish sponge');
+    const insights = insightsOf(
+      [sheets, sponge],
+      byTracker(
+        completion(sheets.id, '2026-11-17', '2026-11-15'),
+        completion(sponge.id, '2026-11-02'),
+        // Its target is from a schedule it had before.
+        completion(sponge.id, '2026-12-03', '2026-11-20'),
+      ),
+    );
+    expect(insights.drift.map(({ tracker }) => tracker.name)).toEqual(['Bed sheets']);
+    expect(insights.rhythm.total).toBe(3);
   });
 });
 

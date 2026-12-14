@@ -1,5 +1,5 @@
 import type { CalendarDate, Tracker } from '@bounce/shared';
-import { CalendarDays, Flag, ListChecks, SearchX, Tag as TagMark, Timer } from 'lucide-react';
+import { Flag, ListChecks, SearchX, Tag as TagMark } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -42,6 +42,7 @@ import { useDesktop } from '@/lib/media';
 import { resetHoldMs } from '@/lib/meter';
 import { usePageSurface } from '@/lib/pageSurface';
 import { shortDate } from '@/lib/pulse';
+import { NoScheduleIcon, SCHEDULE_TYPE_ICONS } from '@/lib/scheduleIcons';
 import { detailPane } from '@/lib/splitView';
 import { useAwaitingSync } from '@/lib/syncStatus';
 import { useTagIdsByTracker, useTags } from '@/lib/tags';
@@ -441,14 +442,14 @@ function GroupMark({ group }: { group: CatalogGroup }) {
       );
     case 'noTag':
       return <TagMark className={cn(mark, 'text-muted-foreground')} aria-hidden />;
-    case 'scheduleType':
-      return group.type === 'relative' ? (
-        <Timer className={cn(mark, 'text-muted-foreground')} aria-hidden />
-      ) : (
-        <CalendarDays className={cn(mark, 'text-muted-foreground')} aria-hidden />
-      );
+    case 'scheduleType': {
+      const Mark = SCHEDULE_TYPE_ICONS[group.type];
+      return <Mark className={cn(mark, 'text-muted-foreground')} aria-hidden />;
+    }
     case 'priority':
       return <Flag className={cn(mark, 'text-muted-foreground')} aria-hidden />;
+    case 'noSchedule':
+      return <NoScheduleIcon className={cn(mark, 'text-muted-foreground')} aria-hidden />;
   }
 }
 

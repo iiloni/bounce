@@ -6,9 +6,10 @@ import {
   tagPath,
   trackerState,
 } from '@bounce/shared';
-import { CalendarDays, Clock, Timer, Zap } from 'lucide-react';
+import { Clock, Zap } from 'lucide-react';
 import { DueLineMeter } from '@/components/DueLineMeter/DueLineMeter';
 import { TrackerTags } from '@/components/TrackerTags/TrackerTags';
+import { SCHEDULE_TYPE_ICONS } from '@/lib/scheduleIcons';
 import { durationText, ENERGY_NAMES, statusText, timingText } from '@/lib/trackerText';
 import { cn } from '@/lib/utils';
 import { fieldsOf, scheduleOf, type TrackerDraft } from './trackerDraft';
@@ -21,7 +22,8 @@ export function draftColor(draft: TrackerDraft, tags: readonly Tag[]): Color | n
 /**
  * The tracker being made, as its card in the catalog will show it: its name, status and meter,
  * schedule, tags and effort, in its primary tag's color. It follows the form as it is filled in,
- * so each choice shows what it does, such as when it will next be due.
+ * so each choice shows what it does, such as when it will next be due. A tracker with no schedule
+ * has no meter, as its card has none.
  */
 export function TrackerPreview({
   draft,
@@ -48,7 +50,7 @@ export function TrackerPreview({
   const state =
     tracker &&
     trackerState(tracker, lastDone === null ? [] : [{ completedOn: lastDone, dueOn: null }], today);
-  const ScheduleMark = draft.schedule.mode === 'fixed_calendar' ? CalendarDays : Timer;
+  const ScheduleMark = SCHEDULE_TYPE_ICONS[draft.schedule.mode];
   const minutes = fields?.durationMinutes ?? null;
   const chips = [
     minutes !== null && minutes !== undefined && { icon: Clock, text: durationText(minutes) },
@@ -76,7 +78,7 @@ export function TrackerPreview({
         </p>
         {state && <p className="font-bold text-sm leading-snug">{statusText(state, today)}</p>}
       </div>
-      {state && (
+      {state && draft.schedule.mode !== 'none' && (
         <DueLineMeter
           status={state.status}
           lead={state.lead}

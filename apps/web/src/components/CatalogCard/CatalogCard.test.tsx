@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { makeTag } from '@/test/tags';
-import { completion, monthlyTracker, relativeTracker } from '@/test/trackers';
+import { completion, monthlyTracker, relativeTracker, unscheduledTracker } from '@/test/trackers';
 import { CatalogCard, type CatalogCardProps } from './CatalogCard';
 
 const TODAY = '2026-12-03';
@@ -49,6 +49,20 @@ it('shows the status, meter, schedule, tags and effort of a tracker', () => {
   const effort = within(card).getByRole('list', { name: 'Effort' });
   expect(within(effort).getByText('Takes 20 min')).toHaveClass('sr-only');
   expect(within(effort).getByText('Low energy')).toHaveClass('sr-only');
+});
+
+it('shows a tracker with no schedule by how long ago it was done, with no meter', () => {
+  const sponge = unscheduledTracker('Dish sponge');
+  const { card, onBounce } = show({
+    tracker: sponge,
+    state: trackerState(sponge, [completion(sponge.id, '2026-11-28')], TODAY),
+  });
+  expect(card).toHaveTextContent('5d ago');
+  expect(within(card).getByText('Done 5 days ago')).toHaveClass('sr-only');
+  expect(card).toHaveTextContent('No schedule · Last Nov 28');
+  expect(card.querySelector('[data-meter]')).toBeNull();
+  fireEvent.click(within(card).getByRole('button', { name: 'Bounce Dish sponge' }));
+  expect(onBounce).toHaveBeenCalledWith(sponge);
 });
 
 it('takes the color of its primary tag’s root, and stays plain without one', () => {

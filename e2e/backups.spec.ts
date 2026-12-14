@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
 import { APP_LOAD_TIMEOUT, bearerToken, createAccount, origin, signUp } from './helpers';
 
 // A restore replaces every account the other tests use, so restores are tested in the
@@ -167,7 +168,7 @@ test('backups answer only the admin, and download from a plain link with a ticke
   // Signing up keeps the new account's cookie in `request`, so the signed-out calls get their own.
   const anonymous = await playwright.request.newContext({
     baseURL,
-    extraHTTPHeaders: { 'X-Bounce-Protocol': '2' },
+    extraHTTPHeaders: { 'X-Bounce-Protocol': String(API_PROTOCOL_VERSION) },
   });
   const member = await createAccount(request);
   const routes = [

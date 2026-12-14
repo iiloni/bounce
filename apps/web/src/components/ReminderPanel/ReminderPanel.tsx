@@ -71,7 +71,8 @@ interface Draft {
 function initialDraft(reminder: Reminder | null, context: Context, times: ReminderTimes): Draft {
   const start = defaultOnceStart(context.today, timeInZone(context.now, context.zone), times);
   const blank: Draft = {
-    kind: 'due',
+    // Only a one-off for a tracker with no schedule, which has no due date to ring before.
+    kind: context.tracker.scheduleType === 'none' ? 'once' : 'due',
     daysBefore: 0,
     dueTime: times.morning,
     repeatDaily: false,
@@ -105,7 +106,8 @@ function draftReminder(draft: Draft, reminder: Reminder | null, context: Context
     localAt: `${draft.date}T${draft.onceTime}`,
     timeZone: context.zone,
     setOn: context.today,
-    setAt: context.now,
+    // Set now, not at the minute `now` was read: a Bounce earlier in that minute is before it.
+    setAt: new Date(Math.max(Date.now(), context.now.getTime())),
     snoozedUntil: null,
     firedAt: null,
   };
@@ -126,7 +128,9 @@ const message = (error: unknown) =>
 /**
  * One reminder: before each due date at a time, optionally every day until done, or once at a
  * date and time. Its quick times are the user's (Settings, Notifications); anything else is a
- * custom day or a time on the dial. Above it says when it rings next, as the server will.
+ * custom day or a time on the dial. Above it says when it rings next, as the server will. A
+ * tracker with no schedule is only reminded once; a reminder before its due date, left from a
+ * schedule it had, is paused until it has one again.
  */
 export function ReminderPanel({
   reminder,
@@ -145,7 +149,12 @@ export function ReminderPanel({
   const times = quickTimes(settings.reminderTimes);
   const snooze = snoozeMinutesOf(settings.snoozeMinutes);
   const [opened] = useState(() => initialDraft(reminder, context, times));
-  const [draft, setDraft] = useState(opened);
+  const [kept, setDraft] = useState(opened);
+  // A new reminder for a tracker whose schedule went while this was open can only be a one-off.
+  const draft: Draft =
+    !reminder && tracker.scheduleType === 'none' && kept.kind === 'due'
+      ? { ...kept, kind: 'once' }
+      : kept;
   const update = (changes: Partial<Draft>) => setDraft((current) => ({ ...current, ...changes }));
   const quick = Object.values(times);
   const time = draft.kind === 'due' ? draft.dueTime : draft.onceTime;
@@ -177,15 +186,17 @@ export function ReminderPanel({
       : null;
   const summary = past
     ? 'That time has passed'
-    : untouched && snoozedUntil
-      ? `Snoozed until ${ringText(snoozedUntil, zone, today)}`
-      : ring
-        ? `Rings ${ringText(ring.at, zone, today)}`
-        : draft.kind === 'once'
-          ? 'Nothing left to ring for'
-          : state.dueOn === null
-            ? 'Rings once it has a due date'
-            : 'Rings again after the next Bounce';
+    : draft.kind === 'due' && tracker.scheduleType === 'none'
+      ? 'Paused while it has no schedule'
+      : untouched && snoozedUntil
+        ? `Snoozed until ${ringText(snoozedUntil, zone, today)}`
+        : ring
+          ? `Rings ${ringText(ring.at, zone, today)}`
+          : draft.kind === 'once'
+            ? 'Nothing left to ring for'
+            : state.dueOn === null
+              ? 'Rings once it has a due date'
+              : 'Rings again after the next Bounce';
 
   // Put off one that has just rung, without setting it again. Not one already put off, which
   // this would bring forward, nor a due one with no due date to name.
@@ -269,7 +280,7 @@ export function ReminderPanel({
       </p>
 
       {/* The kind is fixed once set: the server keeps each its own fields. */}
-      {!reminder && (
+      {!reminder && tracker.scheduleType !== 'none' && (
         <ChoiceGroup<Kind>
           legend="Remind me"
           name="kind"

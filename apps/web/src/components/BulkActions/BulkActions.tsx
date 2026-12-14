@@ -52,6 +52,8 @@ export interface BulkActionsProps {
  */
 export function SelectionToolbar(props: BulkActionsProps) {
   const { trackers, canSelectAll, onSelectAll, onDone } = props;
+  // Timing only shapes how a tracker comes due: with no schedule, there is none to set.
+  const timed = trackers.some(({ scheduleType }) => scheduleType !== 'none');
   const [panel, setPanel] = useState<Panel | null>(null);
 
   function onDelete() {
@@ -83,14 +85,16 @@ export function SelectionToolbar(props: BulkActionsProps) {
           setPanel('tags');
         }}
       />
-      <ToolbarButton
-        label="Priority & timing"
-        icon={Flag}
-        onClick={() => {
-          haptics.toggle();
-          setPanel('timing');
-        }}
-      />
+      {timed && (
+        <ToolbarButton
+          label="Priority & timing"
+          icon={Flag}
+          onClick={() => {
+            haptics.toggle();
+            setPanel('timing');
+          }}
+        />
+      )}
       <ToolbarButton label="Delete" icon={Trash2} onClick={onDelete} />
       <BulkSheets {...props} panel={panel} onClose={() => setPanel(null)} />
     </div>
@@ -129,9 +133,13 @@ function BulkSheets({
   onClose,
 }: BulkActionsProps & { panel: Panel | null; onClose: () => void }) {
   const count = plural(trackers.length);
-  const apply = (edit: BulkEdit) => {
+  // Priority & timing leaves trackers with no schedule as they are, so a schedule given later
+  // starts from their own values.
+  const timed = trackers.filter(({ scheduleType }) => scheduleType !== 'none');
+  const untimed = trackers.length - timed.length;
+  const apply = (edit: BulkEdit, to: readonly Tracker[] = trackers) => {
     const undo = editTrackers(
-      trackers.map(({ id }) => id),
+      to.map(({ id }) => id),
       edit,
     );
     onClose();
@@ -168,11 +176,24 @@ function BulkSheets({
       </ManagementSurface>
       <ManagementSurface
         open={panel === 'timing'}
-        title={`Priority & timing of ${count}`}
+        title={`Priority & timing of ${plural(timed.length)}`}
         onClose={onClose}
       >
         {panel === 'timing' && (
-          <BulkTiming trackers={trackers} onApply={apply} onCancel={onClose} />
+          <>
+            {untimed > 0 && (
+              <p className="mb-4 text-muted-foreground text-sm">
+                {untimed === 1
+                  ? '1 tracker with no schedule is left as it is.'
+                  : `${untimed} trackers with no schedule are left as they are.`}
+              </p>
+            )}
+            <BulkTiming
+              trackers={timed}
+              onApply={(edit) => apply(edit, timed)}
+              onCancel={onClose}
+            />
+          </>
         )}
       </ManagementSurface>
     </>

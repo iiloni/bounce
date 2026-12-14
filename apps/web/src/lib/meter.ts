@@ -60,6 +60,9 @@ export function meterPhrase({ status, severity }: MeterState): string {
       return `Meter: occurrence missed, ${pastDue(severity)}`;
     case 'neverLogged':
       return 'Meter: nothing logged yet';
+    // Never drawn: a tracker with no schedule has no due line to stand against.
+    case 'unscheduled':
+      return 'Meter: no due date';
   }
 }
 

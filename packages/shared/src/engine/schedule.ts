@@ -71,14 +71,19 @@ export const fixedCalendarScheduleSchema = z.union([
 ]);
 export type FixedCalendarSchedule = z.infer<typeof fixedCalendarScheduleSchema>;
 
+/** A tracker that is only logged: it is never due, and says only when it was last done. */
+export const noScheduleSchema = z.strictObject({});
+export type NoSchedule = z.infer<typeof noScheduleSchema>;
+
 /** `rolling_frequency` would be another member. */
 export const trackerScheduleSchema = z.discriminatedUnion('scheduleType', [
   z.object({ scheduleType: z.literal('relative'), schedule: relativeScheduleSchema }),
   z.object({ scheduleType: z.literal('fixed_calendar'), schedule: fixedCalendarScheduleSchema }),
+  z.object({ scheduleType: z.literal('none'), schedule: noScheduleSchema }),
 ]);
 export type TrackerSchedule = z.infer<typeof trackerScheduleSchema>;
 
-export const scheduleTypeSchema = z.enum(['relative', 'fixed_calendar']);
+export const scheduleTypeSchema = z.enum(['relative', 'fixed_calendar', 'none']);
 export type ScheduleType = z.infer<typeof scheduleTypeSchema>;
 
 /** A lead time in days, or null for the default. */

@@ -109,6 +109,9 @@ export function draftOf(tracker: Tracker, tagIds: string[], today: CalendarDate)
     schedule.mode = 'relative';
     schedule.every = String(tracker.schedule.every);
     schedule.unit = tracker.schedule.unit;
+  } else if (tracker.scheduleType === 'none') {
+    // The other modes keep the new form's choices, ready for a switch back to a schedule.
+    schedule.mode = 'none';
   } else {
     const rule = tracker.schedule;
     schedule.mode = 'fixed_calendar';
@@ -199,6 +202,7 @@ export function scheduleOf(
   today: CalendarDate,
   editing?: TrackerSchedule,
 ): TrackerSchedule | null {
+  if (draft.mode === 'none') return { scheduleType: 'none', schedule: {} };
   if (draft.mode === 'relative') {
     const every = wholeNumber(draft.every, 1, 999);
     if (every === null) return null;
@@ -222,7 +226,10 @@ export function scheduleOf(
 /** The fields besides the schedule, or null while one of them is wrong. */
 export function fieldsOf(draft: TrackerDraft): TrackerChanges | null {
   const name = draft.name.trim();
-  const leadDays = override(draft.leadDays, 1, 365);
+  // Timing is out of sight with no schedule, so a wrong lead there is the default rather than
+  // something to fix.
+  const lead = override(draft.leadDays, 1, 365);
+  const leadDays = lead === undefined && draft.schedule.mode === 'none' ? null : lead;
   const durationMinutes = override(draft.durationMinutes, 1, 1440);
   if (!name || name.length > 200 || leadDays === undefined || durationMinutes === undefined) {
     return null;
@@ -249,8 +256,8 @@ export function wrongPart(
 ): 'name' | 'schedule' | 'effort' | 'timing' | null {
   const name = draft.name.trim();
   if (!name || name.length > 200) return 'name';
-  if (override(draft.leadDays, 1, 365) === undefined) return 'timing';
   const { earlyDays, lateDays, mode } = draft.schedule;
+  if (mode !== 'none' && override(draft.leadDays, 1, 365) === undefined) return 'timing';
   const calendar = mode === 'fixed_calendar';
   if (calendar && override(earlyDays, 0, 999) === undefined) return 'timing';
   if (calendar && override(lateDays, 0, 999) === undefined) return 'timing';

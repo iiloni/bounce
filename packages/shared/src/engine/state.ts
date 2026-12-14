@@ -20,7 +20,9 @@ export type TrackerStatus =
   | 'dueToday'
   | 'overdue'
   | 'missed'
-  | 'neverLogged';
+  | 'neverLogged'
+  /** A tracker with no schedule, which is never due. */
+  | 'unscheduled';
 
 export interface OccurrenceWindow {
   /** The first date a tap satisfies the occurrence. */
@@ -33,7 +35,8 @@ export interface OccurrenceWindow {
 
 /** Everything the app shows of a tracker on a date (ADR 0006). None of it is stored. */
 export interface TrackerState {
-  phase: Phase;
+  /** Null for a tracker with no schedule, which is on no section of Pulse. */
+  phase: Phase | null;
   status: TrackerStatus;
   /** Null when never logged. */
   lastCompletedOn: CalendarDate | null;
@@ -41,7 +44,10 @@ export interface TrackerState {
   dueOn: CalendarDate | null;
   /** Days until `dueOn`, negative when overdue. */
   daysUntilDue: number | null;
-  /** `e` and `I`, as in "17d / 14d". Null when `dueOn` is. */
+  /**
+   * `e` and `I`, as in "17d / 14d". Null when `dueOn` is, but for a tracker with no schedule,
+   * whose days since it was last done are known once it is logged.
+   */
   elapsedDays: number | null;
   intervalDays: number | null;
   /** Calendar only: the active occurrence, known before anything is logged. */
@@ -54,7 +60,10 @@ export interface TrackerState {
   lead: number;
   /** 0 (not overdue) to 1. */
   severity: number;
-  /** Null until the first completion, which also leaves it out of Home Freshness %. */
+  /**
+   * Null until the first completion, which also leaves it out of Home Freshness %, and always
+   * for a tracker with no schedule.
+   */
   freshness: number | null;
 }
 
@@ -84,7 +93,7 @@ export function lastCompletedOn(
 /**
  * The date a tracker is due on a given day, which its reminders hang on (ADR 0007): a relative
  * tracker's next due date, null until it is logged, or a calendar one's active occurrence,
- * also before anything is logged.
+ * also before anything is logged. A tracker with no schedule is never due.
  */
 export function currentDueOn(
   tracker: TrackerSchedule,
@@ -98,6 +107,8 @@ export function currentDueOn(
     }
     case 'fixed_calendar':
       return fromDay(activeOccurrence(compileRule(tracker.schedule), completions, toDay(on)).due);
+    case 'none':
+      return null;
   }
 }
 
@@ -263,5 +274,14 @@ export function trackerState(
         missedOn,
       };
     }
+    case 'none':
+      return {
+        ...NEVER_LOGGED,
+        phase: null,
+        status: 'unscheduled',
+        lastCompletedOn: last,
+        // Never negative, as after a move west.
+        elapsedDays: last === null ? null : Math.max(0, day - toDay(last)),
+      };
   }
 }

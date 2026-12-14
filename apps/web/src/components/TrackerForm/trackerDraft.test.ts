@@ -100,6 +100,18 @@ describe('a new tracker', () => {
     expect(scheduleOf(draft({ mode: 'fixed_calendar', weekdays: [] }), TODAY)).toBeNull();
     expect(scheduleOf(draft({ mode: 'fixed_calendar', lateDays: '-1' }), TODAY)).toBeNull();
   });
+
+  it('has no schedule to get wrong with none, and nothing to time', () => {
+    const sponge = { ...newDraft(TODAY), name: 'Sponge', schedule: draft({ mode: 'none' }) };
+    expect(scheduleOf(draft({ mode: 'none', every: '' }), TODAY)).toEqual({
+      scheduleType: 'none',
+      schedule: {},
+    });
+    // Timing is out of sight, so a lead left wrong there is the default.
+    expect(wrongPart({ ...sponge, leadDays: '0' }, TODAY)).toBeNull();
+    expect(fieldsOf({ ...sponge, leadDays: '0' })).toMatchObject({ leadDays: null });
+    expect(fieldsOf({ ...sponge, leadDays: '5' })).toMatchObject({ leadDays: 5 });
+  });
 });
 
 describe('calendar rules', () => {
@@ -223,6 +235,25 @@ describe('an edit', () => {
       monthlyBy: 'weekday',
       ordinal: 2,
       ordinalWeekday: 1,
+    });
+  });
+});
+
+describe('an edit of a tracker with no schedule', () => {
+  const sponge = tracker({ scheduleType: 'none', schedule: {} });
+
+  it('holds it with a new form’s schedule ready for a switch, and keeps its timing', () => {
+    const held = draftOf(sponge, [], TODAY);
+    expect(held.schedule).toEqual({ ...newDraft(TODAY).schedule, mode: 'none' });
+    expect(held).toMatchObject({ leadDays: '10', escalation: 'steep', priority: 'high' });
+    expect(trackerEdit(sponge, held, held, TODAY)).toMatchObject({
+      changes: {},
+      schedule: undefined,
+    });
+    const relative = { ...held, schedule: { ...held.schedule, mode: 'relative' as const } };
+    expect(trackerEdit(sponge, held, relative, TODAY)).toMatchObject({
+      changes: {},
+      schedule: { scheduleType: 'relative', schedule: { every: 1, unit: 'week' } },
     });
   });
 });

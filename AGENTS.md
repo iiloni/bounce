@@ -57,13 +57,16 @@ stable lockup in the app, and Appearance has dev and preview builds' app icon sw
 The time engine is in `packages/shared/src/engine`: schedules, occurrences, windows, tracker
 state, completion targets, Home Freshness % and when a reminder rings (ADRs 0003 to 0007).
 Completions are judged with it on both sides, by `lib/completions.ts` of the server and of the web
-app.
+app. A tracker's schedule is `relative`, `fixed_calendar` or `none`: one with no schedule is only
+logged, with no due date, meter, phase or Timing & Severity (`status` `unscheduled`, the days since
+it was done); it stays off Pulse, Home Freshness % and Drift, and its `due` reminders wait for a
+schedule. Its mark everywhere is `SCHEDULE_TYPE_ICONS` (`lib/scheduleIcons.ts`).
 
 The app shell is Catch's (ADR 0008): a floating dock and a swipe pager (`MainPagePager`) between
 Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of
 a desktop (`SideDock`). The dock has New tracker, which opens the tracker form (`TrackerForm`) on a
-page of its own, `/trackers/new`, one step at a time: a name, a schedule of either type (the common
-intervals as pills, Other for any) and Last Done, beside a live preview of the tracker's card
+page of its own, `/trackers/new`, one step at a time: a name, a schedule of any type (the common
+intervals as pills, Other for any, or No schedule) and Last Done, beside a live preview of the tracker's card
 (`TrackerPreview`), which wears its primary tag's color as the form's chosen options do. Under Last
 Done, Tags, Duration & energy and Timing & Severity open the optional details, one group at a time,
 with secondary tags and a primary tag that can be made in place. On a phone the dock carries the
@@ -143,7 +146,7 @@ deleted tracker. While selecting, the page header's corners (`HeaderSelection`, 
 the count and the actions (`SelectionToolbar` in `BulkActions`): Select all, Tags (the tracker form's tag
 fields, New tag included, with what they do not share marked Mixed) and Priority & timing, sheets
 whose Apply sets primary and secondary tags, priority, escalation and lead time in
-one write, and Delete, each with Undo (`editTrackers`, `undoBulkEdit`, `deleteTrackers` in
+one write (Priority & timing leaves trackers with no schedule as they are), and Delete, each with Undo (`editTrackers`, `undoBulkEdit`, `deleteTrackers` in
 `lib/trackers.ts`). Deleted trackers are in a collapsed Deleted section
 (`Trash`), to open, restore or remove for good after a confirmation, one at a time or chosen
 together.
@@ -243,7 +246,7 @@ on silent or vibrate (`RingerModePlugin`). There is no search beyond the catalog
 | Compose projects | `bounce` in production, `bounce_<branch>_<hash>` per worktree |
 | Development ports | 16080 to 20000, one per worktree |
 | Production port | 3200 |
-| Protocol header | `X-Bounce-Protocol`, protocol 2 |
+| Protocol header | `X-Bounce-Protocol`, protocol 3 |
 | Release channels | `stable`, `preview`, `dev` (`BOUNCE_CHANNEL`; unset is `dev`) |
 | Android application ID | `org.iloni.bounce`, plus `.preview` and `.dev` on those channels |
 

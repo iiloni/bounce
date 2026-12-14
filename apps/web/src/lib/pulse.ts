@@ -9,11 +9,13 @@ import {
   type RelativeSchedule,
   type Reminder,
   type Tracker,
+  type TrackerSchedule,
   type TrackerState,
   trackerState,
   weekdayOf,
 } from '@bounce/shared';
 import { engineReminder, reminderRing } from './reminderText';
+import { elapsedPhrase, elapsedStatus, SCHEDULE_TYPE_TEXT } from './trackerText';
 
 /** What Pulse reads of trackers, and the words it says about them (docs/spec.md, Pulse). */
 
@@ -63,7 +65,11 @@ function bySoonest(a: PulseCard, b: PulseCard) {
   return a.tracker.id < b.tracker.id ? -1 : 1;
 }
 
-/** Each tracker that is not deleted, in its section and order, on the home's date `today`. */
+/**
+ * Each tracker that is not deleted, in its section and order, on the home's date `today`. A tracker
+ * with no schedule is never due, so it is in no section and out of Home Freshness %: Pulse is the
+ * radar of what comes due, and the catalog and Insights show the rest.
+ */
 export function pulseSections(
   trackers: readonly Tracker[],
   completions: ReadonlyMap<string, readonly Completion[]>,
@@ -73,6 +79,7 @@ export function pulseSections(
   for (const tracker of trackers) {
     if (tracker.deletedAt !== null) continue;
     const state = trackerState(tracker, completions.get(tracker.id) ?? none, today);
+    if (state.phase === null) continue;
     sections[state.phase].push({ tracker, state, emphasis: emphasisOf(tracker, state) });
   }
   sections.needsBounce.sort(compareNeedsBounce);
@@ -200,6 +207,8 @@ export function statusText(state: TrackerState, today: CalendarDate): string {
       return `Missed ${shortDate(state.missedOn ?? state.dueOn ?? today, today)}`;
     case 'neverLogged':
       return 'Not logged yet';
+    case 'unscheduled':
+      return elapsedStatus(state.elapsedDays);
   }
 }
 
@@ -256,9 +265,16 @@ function calendarRule(schedule: FixedCalendarSchedule) {
   }
 }
 
-/** A schedule in plain words: "Every 2 weeks", "Monthly on the 1st". */
-export function scheduleText({ schedule }: Pick<Tracker, 'schedule'>): string {
-  return 'every' in schedule ? relativeRule(schedule) : calendarRule(schedule);
+/** A schedule in plain words: "Every 2 weeks", "Monthly on the 1st", "No schedule". */
+export function scheduleText(tracker: TrackerSchedule): string {
+  switch (tracker.scheduleType) {
+    case 'relative':
+      return relativeRule(tracker.schedule);
+    case 'fixed_calendar':
+      return calendarRule(tracker.schedule);
+    case 'none':
+      return SCHEDULE_TYPE_TEXT.none.name;
+  }
 }
 
 /**
@@ -266,6 +282,13 @@ export function scheduleText({ schedule }: Pick<Tracker, 'schedule'>): string {
  * Nov 12` for a relative tracker, its rule and due date for a calendar one.
  */
 export function detailText(tracker: Tracker, state: TrackerState, today: CalendarDate): string {
+  if (tracker.scheduleType === 'none') {
+    const rule = scheduleText(tracker);
+    const last = state.lastCompletedOn;
+    return last === null
+      ? rule
+      : `${rule} · Last ${last === today ? 'Today' : shortDate(last, today)}`;
+  }
   if (tracker.scheduleType === 'relative') {
     const { elapsedDays, intervalDays, lastCompletedOn } = state;
     if (elapsedDays === null || intervalDays === null || lastCompletedOn === null) {
@@ -313,5 +336,7 @@ export function statusPhrase(state: TrackerState, today: CalendarDate): string {
       return statusText(state, today);
     case 'neverLogged':
       return 'Not logged yet';
+    case 'unscheduled':
+      return elapsedPhrase(state.elapsedDays);
   }
 }

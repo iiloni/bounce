@@ -21,6 +21,7 @@ import { TagPicker } from '@/components/TagPicker/TagPicker';
 import { Button } from '@/components/ui/button';
 import { haptics } from '@/lib/haptics';
 import { springs } from '@/lib/motion';
+import { SCHEDULE_TYPE_ICONS } from '@/lib/scheduleIcons';
 import { useTags } from '@/lib/tags';
 import {
   durationText,
@@ -62,6 +63,8 @@ const PERIODS: Record<Frequency, string> = {
 };
 const plural = (word: string, count: string) => (count.trim() === '1' ? word : `${word}s`);
 
+const SCHEDULE_MODES: readonly ScheduleMode[] = ['relative', 'fixed_calendar', 'none'];
+
 const CUSTOM = 'custom';
 const UNSET = '';
 
@@ -97,9 +100,10 @@ export function ScheduleFields({
   hideLegend?: boolean;
 }) {
   const relative = draft.mode === 'relative';
-  const kept = editing && !relative ? scheduleOf(draft, today, editing) : null;
+  const calendar = draft.mode === 'fixed_calendar';
+  const kept = editing && calendar ? scheduleOf(draft, today, editing) : null;
   // A new rule starts today, as saving it does.
-  const schedule = relative
+  const schedule = !calendar
     ? null
     : kept && editing && isSameRule(kept, editing)
       ? kept
@@ -116,13 +120,24 @@ export function ScheduleFields({
         name={`${id}-mode`}
         value={draft.mode}
         onChange={(mode) => onChange({ mode })}
-        options={[
-          { value: 'relative', label: SCHEDULE_TYPE_TEXT.relative.name },
-          { value: 'fixed_calendar', label: SCHEDULE_TYPE_TEXT.fixed_calendar.name },
-        ]}
+        // Three across on a phone too, each name wrapping under its mark as it must.
+        optionsClassName="grid grid-cols-3 gap-1.5 [&>label]:px-1.5 [&>label]:py-2"
+        options={SCHEDULE_MODES.map((mode) => {
+          const Mark = SCHEDULE_TYPE_ICONS[mode];
+          return {
+            value: mode,
+            label: (
+              <span className="flex flex-col items-center gap-1 leading-tight">
+                <Mark className="size-4 shrink-0 opacity-70" aria-hidden />
+                {SCHEDULE_TYPE_TEXT[mode].name}
+              </span>
+            ),
+            name: SCHEDULE_TYPE_TEXT[mode].name,
+          };
+        })}
         description={SCHEDULE_TYPE_TEXT[draft.mode].explained}
       />
-      {relative ? (
+      {draft.mode === 'none' ? null : relative ? (
         <RelativeInterval id={id} draft={draft} onChange={onChange} />
       ) : (
         <>
@@ -349,6 +364,7 @@ export function LastDoneField({
   today,
   onChange,
   onDateChange,
+  scheduled = true,
 }: {
   id: string;
   value: LastDone;
@@ -356,6 +372,8 @@ export function LastDoneField({
   today: CalendarDate;
   onChange: (value: LastDone) => void;
   onDateChange: (date: CalendarDate) => void;
+  /** False for a tracker with no schedule, which is never due and so never needs a Bounce. */
+  scheduled?: boolean;
 }) {
   return (
     <ChoiceGroup<LastDone>
@@ -371,7 +389,9 @@ export function LastDoneField({
       ]}
       description={
         value === 'never'
-          ? 'It starts in Needs Bounce, with nothing logged.'
+          ? scheduled
+            ? 'It starts in Needs Bounce, with nothing logged.'
+            : 'It starts with nothing logged.'
           : value === 'past'
             ? `Done on ${fullDate(date)}.`
             : undefined
