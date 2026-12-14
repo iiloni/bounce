@@ -85,11 +85,11 @@ async function expectHomeTimeZone(page: Page, account: TestAccount) {
 
 /** Opens a page of Settings by its name in the list, from wherever the page is, without a reload. */
 async function openSettingsPage(page: Page, name: string, path: string) {
-  if (new URL(page.url()).pathname.endsWith(path)) return;
   if (!new URL(page.url()).pathname.includes('/settings/')) {
     await page.getByRole('link', { name: 'Settings' }).click({ timeout: APP_LOAD_TIMEOUT });
-    await expect(page).toHaveURL(/\/settings\//);
+    await expect(page).toHaveURL(/\/settings\//, { timeout: APP_LOAD_TIMEOUT });
   }
+  if (new URL(page.url()).pathname.endsWith(path)) return;
   const pages = page.getByRole('navigation', { name: 'Settings pages' });
   if (test.info().project.use.isMobile) {
     await page.getByRole('button', { name: /^Settings page: / }).click();
@@ -98,6 +98,14 @@ async function openSettingsPage(page: Page, name: string, path: string) {
     await pages.getByRole('link', { name, exact: true }).click();
   }
   await expect(page).toHaveURL(new RegExp(`${path}$`));
+}
+
+/** Opens Settings › Appearance and waits for the section with Pulse's switches. */
+export async function openAppearance(page: Page) {
+  await openSettingsPage(page, 'Appearance', '/settings/appearance');
+  await expect(page.getByRole('region', { name: 'Display and sound' })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
 }
 
 /** Opens Settings › Tags, the home's tags, from wherever the page is and without a reload. */
