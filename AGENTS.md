@@ -65,8 +65,10 @@ completion whose `kind` is `use`, with no target, invisible to every other compl
 (`engine/usage.ts`, `usageCount`, `withoutUses`), so offline uses add up. Its state is the same
 curves in uses (`TrackerState.usage`); it is on Pulse and in Home Freshness %, off Drift, its uses
 off Completion Rhythm, its `due` reminders paused and its one-offs cancelled only by a Bounce.
-`hasDueDates` tells the dated types apart. Its +1 (`logUse` in `lib/bounce.ts`) sits beside Bounce
-on Pulse, the catalog's cards and the tracker's dock, with an Undo toast. Its mark everywhere is
+`hasDueDates` tells the dated types apart. Its lead in uses is its schedule's `lead`, never
+`leadDays`, and with no due dates nothing is judged. Its +1 (`logUse` in `lib/bounce.ts`), every tap
+a use, sits beside Bounce on Pulse, which holds the card in place meanwhile, the catalog's cards and
+the tracker's dock, with an Undo toast. Its mark everywhere is
 `SCHEDULE_TYPE_ICONS` (`lib/scheduleIcons.ts`).
 
 The app shell is Catch's (ADR 0008): a floating dock and a swipe pager (`MainPagePager`) between
@@ -161,8 +163,8 @@ deleted tracker. While selecting, the page header's corners (`HeaderSelection`, 
 the count and the actions (`SelectionToolbar` in `BulkActions`): Select all, Tags (the tracker form's tag
 fields, New tag included, with what they do not share marked Mixed) and Priority & timing, sheets
 whose Apply sets primary and secondary tags, priority, escalation and lead time in
-one write (Priority & timing leaves trackers with no schedule as they are, and sets a lead only
-on trackers whose lead is in the same unit, days or uses), and Delete, each with Undo (`editTrackers`, `undoBulkEdit`, `deleteTrackers` in
+one write (Priority & timing leaves trackers with no schedule as they are, and sets a lead in days
+only on dated ones: a usage counter's lead, in uses, is its schedule's), and Delete, each with Undo (`editTrackers`, `undoBulkEdit`, `deleteTrackers` in
 `lib/trackers.ts`). Deleted trackers are in a collapsed Deleted section
 (`Trash`), to open, restore or remove for good after a confirmation, one at a time or chosen
 together.

@@ -615,7 +615,7 @@ export function effortSummary(draft: TrackerDraft) {
 export function timingSummary(draft: TrackerDraft) {
   const calendar = draft.schedule.mode === 'fixed_calendar';
   const counted = draft.schedule.mode === 'usage';
-  const lead = draft.leadDays.trim();
+  const lead = (counted ? draft.schedule.useLead : draft.leadDays).trim();
   const parts = [
     lead && (counted ? `Lead ${lead} ${plural('use', lead)}` : `Lead ${lead}d`),
     draft.escalation !== 'standard' && ESCALATION_NAMES[draft.escalation],
@@ -676,10 +676,12 @@ export function TimingFields({
         <OverrideField
           id={`${id}-lead`}
           legend={counted ? 'Lead' : 'Lead time'}
-          value={draft.leadDays}
-          onChange={(value) => set('leadDays', value)}
+          value={counted ? draft.schedule.useLead : draft.leadDays}
+          onChange={(value) =>
+            counted ? onScheduleChange({ useLead: value }) : set('leadDays', value)
+          }
           min={1}
-          max={365}
+          max={counted ? 999 : 365}
           inputLabel={counted ? 'Lead in uses' : 'Lead time in days'}
           unit={counted ? 'uses before due' : 'days before due'}
         />

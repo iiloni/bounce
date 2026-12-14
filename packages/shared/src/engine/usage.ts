@@ -31,11 +31,16 @@ export interface UsageEntry extends CompletedTarget {
 const instant = (value: Date | string | undefined) =>
   value === undefined ? 0 : typeof value === 'string' ? Date.parse(value) : value.getTime();
 
-/** Earliest first, as completions are ordered: date, instant, then id. */
+/**
+ * Earliest first, as completions are ordered: date, instant, then id. Where only the id would
+ * tell a use from a replacement, as two entries with no time of day on one date, the replacement
+ * comes first: undoing a removal gives an entry a new id, which must not move it across one.
+ */
 function compareEntries(a: UsageEntry, b: UsageEntry) {
   if (a.completedOn !== b.completedOn) return a.completedOn < b.completedOn ? -1 : 1;
   const instants = instant(a.completedAt) - instant(b.completedAt);
   if (instants !== 0) return instants;
+  if (isUse(a) !== isUse(b)) return isUse(a) ? 1 : -1;
   const idA = a.id ?? '';
   const idB = b.id ?? '';
   return idA === idB ? 0 : idA < idB ? -1 : 1;

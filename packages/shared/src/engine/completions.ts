@@ -1,6 +1,6 @@
 import { type CalendarDate, dateInZone, daysBetween, fromDay, instantInZone, toDay } from './dates';
 import { compileRule } from './occurrences';
-import type { TrackerSchedule } from './schedule';
+import { hasDueDates, type TrackerSchedule } from './schedule';
 import { currentDueOn, lastCompletedOn, relativeDueDay } from './state';
 import { type CompletionKind, isUse, withoutUses } from './usage';
 import { activeOccurrence, type CompletedTarget } from './windows';
@@ -39,7 +39,9 @@ export interface CompletionDates {
 /**
  * A completion's dates as they are stored, at `now` by the clock of whoever stores them: none is
  * ahead of it (ADR 0003). With a known time the date is that instant's in the zone; with only a
- * day the instant is its noon, a placeholder to order by.
+ * day the instant is its noon, a placeholder to order by. A placeholder the device already moved
+ * earlier that day, to its own clock, stays: a server that stores it later would otherwise put it
+ * at noon, after what the device logged since, and the order would change as it syncs.
  */
 export function completionDates(given: CompletionDates, now: Date): CompletionDates {
   const { timeKnown, zone } = given;
@@ -50,7 +52,10 @@ export function completionDates(given: CompletionDates, now: Date): CompletionDa
   }
   const today = dateInZone(now, zone);
   const completedOn = given.completedOn < today ? given.completedOn : today;
-  const completedAt = capped(instantInZone(completedOn, '12:00', zone));
+  const noon = instantInZone(completedOn, '12:00', zone);
+  const sent = given.completedAt;
+  const kept = sent < noon && dateInZone(sent, zone) === completedOn;
+  const completedAt = capped(kept ? sent : noon);
   return { completedAt, timeKnown, completedOn, zone };
 }
 
@@ -206,6 +211,7 @@ const targetOf = ({ dueOn, outsideWindow }: CompletionTarget): CompletionTarget 
  * removal gave it.
  *
  * Uses are not there for any of it: a use is for nothing, and a change to one changes nothing else.
+ * Nor is a tracker with no due dates, which judges nothing.
  */
 export function recomputeCompletions(
   tracker: TrackerSchedule,
@@ -225,6 +231,17 @@ export function recomputeCompletions(
     };
   }
   const completions = withoutUses(all);
+  // With no due dates nothing is judged, so entries on one date need not share a target: a new
+  // or moved entry is for nothing, one only retimed or restored keeps what it was for, and no
+  // other entry changes. A dated target is history from a schedule it had.
+  if (!hasDueDates(tracker)) {
+    if (change.type === 'remove') {
+      return { own: null, others: [], removed: { ...targetOf(before!), neighbors: [] } };
+    }
+    const retimed = change.type === 'edit' && before!.completedOn === change.completedOn;
+    const own = change.type === 'restore' ? change.removed : retimed ? before! : NO_TARGET;
+    return { own: targetOf(own), others: [], removed: null };
+  }
 
   const stored = [...completions].sort(compareCompletions);
   // Copies, so each judgement sees the targets settled before it.

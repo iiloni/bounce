@@ -102,7 +102,8 @@ since it was last bounced and comes due when the count reaches its target (`ever
 uses, picked from 3, 5, 10, 20, 50 or 100 or any other count).
 
 - **+1** logs a use, beside Bounce on Pulse, on the catalog's cards and in tracker detail's dock,
-  with its own haptic, sound and an Undo toast (“Logged a use of Razor blade: 4 of 5”) that
+  every tap a use however quick (Pulse holds the card in place meanwhile), with its own haptic,
+  sound and an Undo toast (“Logged a use of Razor blade: 4 of 5”) that
   can add a note. Log past date asks whether it was used once or bounced.
 - **Bounce** means it was replaced, cleaned or serviced: the count starts again at 0. Undo brings
   the count back.
@@ -110,9 +111,10 @@ uses, picked from 3, 5, 10, 20, 50 or 100 or any other count).
   and never conflict ([ADR 0004](decisions/0004-completions-and-conflicts.md)). The count is
   derived, never stored.
 - It has the same meter, phases and Timing & Severity as a dated tracker, counted in uses:
-  its lead (default `min(7, 25% of the count)`) is in uses, and severity grows with each use past
-  the count. Its status says “2 uses left”, “Due now” or “1 use over”, and its line “3 / 5 uses ·
-  Since Nov 12”. It has no due date, so it is never missed and is not late on any day.
+  its lead (default `min(7, 25% of the count)`) is in uses, kept apart from a dated tracker's
+  lead in days, and severity grows with each use past the count. Its status says “2 uses left”, “Due now” or “1 use over”, and its line “3 / 5 uses ·
+  Since Nov 12”. It has no due date, so it is never missed and is not late on any day. History
+  keeps what an entry from a dated schedule it had was for.
 - It is on Pulse and in Home Freshness %, ordered after dated trackers in Coming Up and Fresh by
   the uses it has left. Drift leaves it out, since it has no due dates; Completion Rhythm counts
   its Bounces but not its uses. History lists each use as “Use”.
@@ -327,7 +329,7 @@ a primary or secondary assignment anywhere in the selected subtree. The catalog 
 by Energy and Duration and searches by name. Grouping and
 filters are remembered per device. Multi-select edits or deletes many trackers, with Undo;
 priority and timing set that way leave trackers with no schedule as they are, and set a lead
-time only on trackers that count it in the same unit, days or uses.
+time in days only on dated trackers: a usage counter keeps its lead in uses.
 A deleted tracker keeps its history and can be restored or permanently removed.
 
 Tracker detail shows elapsed time with concrete dates, the notes, and the tracker's own

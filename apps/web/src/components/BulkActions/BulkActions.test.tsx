@@ -4,7 +4,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { createTag } from '@/lib/tags';
 import { editTrackers } from '@/lib/trackers';
 import { makeTag } from '@/test/tags';
-import { relativeTracker, unscheduledTracker } from '@/test/trackers';
+import { relativeTracker, unscheduledTracker, usageTracker } from '@/test/trackers';
 
 vi.mock('@/lib/trackers', () => ({
   editTrackers: vi.fn(() => null),
@@ -151,6 +151,34 @@ it('changes only the timing moved off what they share or Mixed', () => {
   fireEvent.click(screen.getByRole('radio', { name: 'Keep each escalation' }));
   fireEvent.click(apply);
   expect(onApply).toHaveBeenLastCalledWith({ changes: { leadDays: null } });
+});
+
+it('sets a lead in days only on dated trackers, leaving a usage counter’s in its schedule', () => {
+  const razor = usageTracker('Razor', 5, { leadDays: 9 });
+  const onApply = vi.fn();
+  const { unmount } = render(
+    <BulkTiming trackers={[razor]} onApply={onApply} onCancel={vi.fn()} />,
+    { wrapper: TooltipProvider },
+  );
+  expect(screen.queryByRole('group', { name: 'Lead time' })).toBeNull();
+  fireEvent.click(screen.getByRole('radio', { name: 'Low' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Apply to 1 tracker' }));
+  expect(onApply).toHaveBeenLastCalledWith({ changes: { priority: 'low' }, leadFor: new Set() });
+  unmount();
+
+  render(<BulkTiming trackers={[a, razor]} onApply={onApply} onCancel={vi.fn()} />, {
+    wrapper: TooltipProvider,
+  });
+  // The usage counter's leadDays, kept for a dated schedule, is not what A shares.
+  fireEvent.click(screen.getByRole('radio', { name: 'Custom lead time' }));
+  fireEvent.change(screen.getByRole('spinbutton', { name: 'Lead time in days' }), {
+    target: { value: '5' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Apply to 2 trackers' }));
+  expect(onApply).toHaveBeenLastCalledWith({
+    changes: { leadDays: 5 },
+    leadFor: new Set([a.id]),
+  });
 });
 
 it('sets priority and timing only on the selected trackers that have a schedule', () => {

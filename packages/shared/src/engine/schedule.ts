@@ -80,7 +80,14 @@ export type NoSchedule = z.infer<typeof noScheduleSchema>;
  * use is logged as a completion of kind `use`, and a completion of kind `complete` replaces it,
  * which starts the count again.
  */
-export const usageScheduleSchema = z.strictObject({ every: repeatSchema });
+export const usageScheduleSchema = z.strictObject({
+  every: repeatSchema,
+  /**
+   * The lead in uses, or null for the default. It is the schedule's, not the tracker's
+   * `leadDays`, so a switch between days and uses never reads one as the other.
+   */
+  lead: repeatSchema.nullable().optional(),
+});
 export type UsageSchedule = z.infer<typeof usageScheduleSchema>;
 
 /** `rolling_frequency` would be another member. */
@@ -105,7 +112,7 @@ export function hasDueDates<T extends Pick<TrackerSchedule, 'scheduleType'>>(
   return tracker.scheduleType === 'relative' || tracker.scheduleType === 'fixed_calendar';
 }
 
-/** A lead time in days, or in uses for a usage tracker, or null for the default. */
+/** A lead time in days, or null for the default. A usage tracker's is in its schedule. */
 export const leadDaysSchema = z.number().int().min(1).max(365).nullable();
 
 /** What the engine reads of a tracker. */

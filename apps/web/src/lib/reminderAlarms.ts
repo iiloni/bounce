@@ -1,6 +1,7 @@
 import {
   type Completion,
   DEFAULT_USER_SETTINGS,
+  isUse,
   type ReminderAlarm,
   reminderAlarm,
   type SnoozeMinutes,
@@ -187,7 +188,10 @@ export function watchReminderAlarms(listener: (alarms: PhoneAlarms) => Promise<b
       changed();
     }, everyChange),
     completionsCollection.subscribeChanges((changes) => {
-      if (counts('completions')) for (const { value } of changes) trackers.add(value.trackerId);
+      // A use moves no ring, so it never lets this page's rows stand for the phone's alarms.
+      if (counts('completions')) {
+        for (const { value } of changes) if (!isUse(value)) trackers.add(value.trackerId);
+      }
       changed();
     }, everyChange),
     remindersCollection.subscribeChanges((changes) => {

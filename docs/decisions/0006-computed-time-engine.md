@@ -70,7 +70,7 @@ satisfy it, and reminders hang on it ([0007](0007-reminders.md)).
 
 **A usage counter** (2026-12-14) has the same curves and outputs in uses instead of days: `I`
 is its `every`, `e` the uses since its latest completion that is not a use, and `L` its lead in
-uses, `min(7, 0.25 * I)` by default. A use past the count raises severity as a day past the due
+uses, `min(7, 0.25 * I)` by default, held in its schedule apart from `lead_days`. A use past the count raises severity as a day past the due
 date does. It has no due date or occurrence and is never missed; it is in Home Freshness % from
 its first completion of either kind. Its status is `dueToday` at exactly `I` uses and `overdue`
 past it, which the app words as “Due now” and “1 use over”. Drift leaves it out and Completion

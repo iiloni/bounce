@@ -27,10 +27,14 @@ export function tracker(
 export const every = (count: number, unit: RelativeSchedule['unit'], settings?: Settings) =>
   tracker({ every: count, unit }, settings);
 
-/** A tracker due after so many uses. */
-export const usage = (count: number, settings: Settings = {}): EngineTracker => ({
+/** A tracker due after so many uses, with its lead in uses when given. */
+export const usage = (
+  count: number,
+  settings: Settings = {},
+  lead: number | null = null,
+): EngineTracker => ({
   scheduleType: 'usage',
-  schedule: { every: count },
+  schedule: { every: count, lead },
   leadDays: null,
   escalation: 'standard',
   ...settings,

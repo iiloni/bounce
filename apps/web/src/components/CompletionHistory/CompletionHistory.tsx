@@ -116,7 +116,8 @@ export function targetText(
 ) {
   if (isUse(row)) return 'Use';
   if (row.initial) return `Last ${counted ? 'bounced' : 'done'}, entered with the tracker`;
-  if (counted)
+  // One from a dated schedule it had still says what it was for.
+  if (counted && row.dueOn === null && !row.outsideWindow)
     return ['Bounced, the count started again', duplicate && 'Also logged that day']
       .filter(Boolean)
       .join(' · ');

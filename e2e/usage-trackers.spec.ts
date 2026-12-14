@@ -63,12 +63,8 @@ async function groupBySchedule(page: Page, isMobile: boolean) {
   if (isMobile) await page.getByRole('button', { name: /^Group and filter/ }).click();
 }
 
-/**
- * +1 on a usage tracker's card. A second tap within 400 ms is taken for the first
- * (`lib/bounce.ts`), so each waits that out.
- */
+/** +1 on a usage tracker's card. Every tap is a use, however quick. */
 async function useTracker(page: Page, name: string) {
-  await page.waitForTimeout(450);
   await tracker(page, name)
     .getByRole('button', { name: `Log a use of ${name}`, exact: true })
     .click();
@@ -123,6 +119,8 @@ test('a usage counter is counted with +1, comes due on Pulse by its count and st
   await expect(card).toContainText('4 uses left');
   await logged.getByRole('button', { name: 'Undo' }).click();
   await expect(card).toContainText('5 uses left');
+  // Gone before the next use, whose toast says 1 of 5 again.
+  await expect(logged).toHaveCount(0);
   await expectAgreement(page, account, ['completions']);
   expect(await kinds(page, account)).toEqual(['complete']);
 
@@ -145,11 +143,14 @@ test('a usage counter is counted with +1, comes due on Pulse by its count and st
   const due = section(page, 'Needs Bounce').getByRole('article', { name: 'Razor blade' });
   await expect(due).toContainText('Due now');
   await expect(due).toContainText('5 / 5 uses');
+  // Two quick taps are two uses: the card holds its place for the second.
   await useTracker(page, 'Razor blade');
-  await expect(due).toContainText('1 use over');
+  await useTracker(page, 'Razor blade');
+  await expect(due).toContainText('2 uses over');
   await expectAgreement(page, account, ['completions']);
   expect(await kinds(page, account)).toEqual([
     'complete',
+    'use',
     'use',
     'use',
     'use',
@@ -174,12 +175,16 @@ test('a usage counter is counted with +1, comes due on Pulse by its count and st
   await expect(details).toContainText('Every 5 uses');
   await expect(details).toContainText('0 of 5 since its last Bounce');
   const entries = historyEntries(detail);
-  await expect(entries).toHaveCount(8);
-  await expect(entries.filter({ has: page.getByText('Use', { exact: true }) })).toHaveCount(6);
-  await expect(entries.filter({ hasText: 'Bounced, the count started again' })).toHaveCount(1);
-  await detail.getByRole('button', { name: 'Log a use', exact: true }).click();
-  await expect(details).toContainText('1 of 5 since its last Bounce');
   await expect(entries).toHaveCount(9);
+  await expect(entries.filter({ has: page.getByText('Use', { exact: true }) })).toHaveCount(7);
+  await expect(entries.filter({ hasText: 'Bounced, the count started again' })).toHaveCount(1);
+  // Its own +1 counts every tap, however quick.
+  const logUse = detail.getByRole('button', { name: 'Log a use', exact: true });
+  await logUse.click();
+  await logUse.click();
+  await expect(details).toContainText('2 of 5 since its last Bounce');
+  // A page of ten, and the rest behind Show all.
+  await expect(detail.getByRole('button', { name: 'Show all 11' })).toBeVisible();
 
   // A past date can be a use or a Bounce. A use from before the last Bounce was the old blade's.
   await detail.getByRole('button', { name: 'Log past date' }).click();
@@ -188,10 +193,10 @@ test('a usage counter is counted with +1, comes due on Pulse by its count and st
   await pickDate(panel, daysAgo(1));
   await panel.getByRole('button', { name: 'Log it' }).click();
   await expect(panel).toBeHidden();
-  await expect(entries).toHaveCount(10);
-  await expect(details).toContainText('1 of 5 since its last Bounce');
+  await expect(detail.getByRole('button', { name: 'Show all 12' })).toBeVisible();
+  await expect(details).toContainText('2 of 5 since its last Bounce');
   await expectAgreement(page, account, ['completions']);
-  expect((await kinds(page, account)).filter((kind) => kind === 'use')).toHaveLength(8);
+  expect((await kinds(page, account)).filter((kind) => kind === 'use')).toHaveLength(10);
 
   // Its due reminders wait: it is only offered a reminder just once.
   await detail.getByRole('button', { name: 'Add reminder' }).click();

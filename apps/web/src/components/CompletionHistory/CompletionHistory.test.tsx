@@ -114,6 +114,14 @@ it('says which entries of a usage counter were uses and which bounced it', () =>
   ]);
 });
 
+it('keeps what an entry from a dated schedule was for, after a switch to counting', () => {
+  const dated = completion('t', '2026-12-02', '2026-11-30');
+  expect(targetText(dated, false, TODAY, true)).toBe('Due Nov 30 · 2 days after due');
+  expect(targetText(completion('t', '2026-12-02', null), false, TODAY, true)).toBe(
+    'Bounced, the count started again',
+  );
+});
+
 it('says a use is a use on any tracker', () => {
   expect(targetText(use('t', '2026-12-01'), false, TODAY)).toBe('Use');
 });

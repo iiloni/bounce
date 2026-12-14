@@ -308,7 +308,8 @@ export function trackerState(
       const usage = { uses, every: tracker.schedule.every, lastUsedOn };
       if (replacedOn === null && lastUsedOn === null) return { ...NEVER_LOGGED, usage };
       // The same curves, with uses for days: a cycle from 0 to `every`, `uses` into it.
-      const { phase, status, lead, severity, freshness } = timing(tracker, 0, usage.every, uses);
+      const counted = { ...tracker, leadDays: tracker.schedule.lead ?? null };
+      const { phase, status, lead, severity, freshness } = timing(counted, 0, usage.every, uses);
       return {
         ...NEVER_LOGGED,
         phase,

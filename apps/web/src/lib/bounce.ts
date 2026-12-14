@@ -15,8 +15,6 @@ const lastTaps = new Map<string, number>();
  * Uses come one after another, so only a tap this soon is the same one again. A card that a use
  * moves to another section has left by then.
  */
-const REPEAT_USE_MS = 400;
-const lastUses = new Map<string, number>();
 
 /** Undo and Add note, which a Bounce's toast and a use's both offer. */
 function undoActions(id: string, onAddNote: (completionId: string) => void) {
@@ -74,15 +72,15 @@ export function bounce(
  * stands, with Undo and a note in a toast. It is felt and heard as a tap that is only logged: the
  * Bounce that starts the count again is the small win.
  *
- * Returns the use's id, or null when the tracker is gone or the tap repeats one just made.
+ * Every tap is a use, however quick: two uses are two taps. Pulse holds the card in place
+ * meanwhile, so a second tap lands where the first did.
+ *
+ * Returns the use's id, or null when the tracker is gone.
  */
 export function logUse(
   tracker: Tracker,
   { onAddNote }: { onAddNote: (completionId: string) => void },
 ): string | null {
-  const tapped = Date.now();
-  if (tapped - (lastUses.get(tracker.id) ?? Number.NEGATIVE_INFINITY) < REPEAT_USE_MS) return null;
-  lastUses.set(tracker.id, tapped);
   const id = complete(tracker.id, undefined, null, 'use');
   if (id === null) return null;
   feel('logged');

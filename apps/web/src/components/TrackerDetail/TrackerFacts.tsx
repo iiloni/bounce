@@ -62,11 +62,12 @@ export function TrackerFacts({
     tracker.durationMinutes !== null && durationText(tracker.durationMinutes),
     tracker.energy !== null && `${ENERGY_NAMES[tracker.energy]} energy`,
   ].filter(Boolean);
+  // A usage tracker's lead is in uses, in its schedule; its `leadDays` waits for a dated one.
+  const useLead = tracker.scheduleType === 'usage' ? (tracker.schedule.lead ?? null) : null;
   const timing = [
-    tracker.leadDays !== null &&
-      (tracker.scheduleType === 'usage'
-        ? `Lead ${usesText(tracker.leadDays)}`
-        : `Lead time ${tracker.leadDays}d`),
+    tracker.scheduleType === 'usage'
+      ? useLead !== null && `Lead ${usesText(useLead)}`
+      : tracker.leadDays !== null && `Lead time ${tracker.leadDays}d`,
     tracker.escalation !== 'standard' && `${ESCALATION_NAMES[tracker.escalation]} escalation`,
     tracker.priority !== 'normal' && `${PRIORITY_NAMES[tracker.priority]} priority`,
     tracker.scheduleType === 'fixed_calendar' &&
@@ -115,7 +116,9 @@ export function TrackerFacts({
             <span className="tabular-nums">
               {usage.uses} of {usage.every}
             </span>
-            <span className="text-muted-foreground"> since its last Bounce</span>
+            {state.lastCompletedOn !== null && (
+              <span className="text-muted-foreground"> since its last Bounce</span>
+            )}
           </Row>
         )}
         {usage?.lastUsedOn && (

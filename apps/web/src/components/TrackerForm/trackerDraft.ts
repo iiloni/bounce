@@ -49,6 +49,8 @@ export interface ScheduleDraft {
   lateDays: string;
   /** A usage tracker's uses before it is due again. */
   uses: string;
+  /** A usage tracker's lead in uses, which its schedule holds: `leadDays` is in days. */
+  useLead: string;
 }
 
 export interface TrackerDraft {
@@ -89,6 +91,7 @@ export function newDraft(today: CalendarDate): TrackerDraft {
       earlyDays: '',
       lateDays: '',
       uses: '10',
+      useLead: '',
     },
     lastDone: 'today',
     lastDoneOn: today,
@@ -118,6 +121,7 @@ export function draftOf(tracker: Tracker, tagIds: string[], today: CalendarDate)
   } else if (tracker.scheduleType === 'usage') {
     schedule.mode = 'usage';
     schedule.uses = String(tracker.schedule.every);
+    schedule.useLead = text(tracker.schedule.lead ?? null);
   } else {
     const rule = tracker.schedule;
     schedule.mode = 'fixed_calendar';
@@ -211,7 +215,9 @@ export function scheduleOf(
   if (draft.mode === 'none') return { scheduleType: 'none', schedule: {} };
   if (draft.mode === 'usage') {
     const every = wholeNumber(draft.uses, 1, 999);
-    return every === null ? null : { scheduleType: 'usage', schedule: { every } };
+    const lead = override(draft.useLead, 1, 999);
+    if (every === null || lead === undefined) return null;
+    return { scheduleType: 'usage', schedule: { every, lead } };
   }
   if (draft.mode === 'relative') {
     const every = wholeNumber(draft.every, 1, 999);
@@ -236,10 +242,11 @@ export function scheduleOf(
 /** The fields besides the schedule, or null while one of them is wrong. */
 export function fieldsOf(draft: TrackerDraft): TrackerChanges | null {
   const name = draft.name.trim();
-  // Timing is out of sight with no schedule, so a wrong lead there is the default rather than
-  // something to fix.
+  // A lead in days is out of sight with no schedule, and on a usage tracker, whose lead in uses is
+  // its schedule's: a wrong one there is the default rather than something to fix.
   const lead = override(draft.leadDays, 1, 365);
-  const leadDays = lead === undefined && draft.schedule.mode === 'none' ? null : lead;
+  const days = draft.schedule.mode !== 'none' && draft.schedule.mode !== 'usage';
+  const leadDays = lead === undefined && !days ? null : lead;
   const durationMinutes = override(draft.durationMinutes, 1, 1440);
   if (!name || name.length > 200 || leadDays === undefined || durationMinutes === undefined) {
     return null;
@@ -266,8 +273,10 @@ export function wrongPart(
 ): 'name' | 'schedule' | 'effort' | 'timing' | null {
   const name = draft.name.trim();
   if (!name || name.length > 200) return 'name';
-  const { earlyDays, lateDays, mode } = draft.schedule;
-  if (mode !== 'none' && override(draft.leadDays, 1, 365) === undefined) return 'timing';
+  const { earlyDays, lateDays, mode, useLead } = draft.schedule;
+  if (mode === 'usage' && override(useLead, 1, 999) === undefined) return 'timing';
+  const dated = mode === 'relative' || mode === 'fixed_calendar';
+  if (dated && override(draft.leadDays, 1, 365) === undefined) return 'timing';
   const calendar = mode === 'fixed_calendar';
   if (calendar && override(earlyDays, 0, 999) === undefined) return 'timing';
   if (calendar && override(lateDays, 0, 999) === undefined) return 'timing';

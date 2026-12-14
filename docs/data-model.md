@@ -87,7 +87,7 @@ tracker cascades its assignments.
 | `primaryTagId` | Client | Nullable. |
 | `scheduleType` | Client | `relative`, `fixed_calendar`, `usage` or `none`. |
 | `schedule` | Client | JSON, validated against `scheduleType`. |
-| `leadDays` | Client | Nullable override of the lead, 1 to 365 **(default)**. Null means `min(7, 0.25 * I)`. On a usage counter it counts uses, not days, and `I` is its `every`. Kept, unused, on a tracker with no schedule, as `escalation` and `priority` are. |
+| `leadDays` | Client | Nullable override of the lead, 1 to 365 **(default)**. Null means `min(7, 0.25 * I)`. Always in days: a usage counter's lead is its schedule's `lead`. Kept, unused, on a tracker with no schedule or a usage counter, as `escalation` and `priority` are on one with no schedule. |
 | `escalation` | Client | `gentle`, `standard` (initial) or `steep`. |
 | `priority` | Client | `low`, `normal` (initial) or `high`. |
 | `durationMinutes` | Client | Nullable estimate, 1 to 1440 **(default)**. |
@@ -142,11 +142,17 @@ has a target, and its `due` reminders, which a schedule it had may have left, do
 has one again. Its `once` reminders ring as on any tracker. Switching a tracker to or from `none`
 is a schedule edit like any other, and changes no completion's target.
 
-`usage`: `{ "every": 5 }`, a count of uses from 1 to 999 **(default)**; other fields are refused.
+`usage`: `{ "every": 5, "lead": 2 }`. `every` is a count of uses from 1 to 999 **(default)**, and
+`lead` its lead in uses, 1 to 999, or null or absent for `min(7, 0.25 * every)`; other fields are
+refused. The lead is the schedule's rather than `leadDays`, so a switch between days and uses never
+reads one as the other, and an edit queued for the other kind of schedule cannot set it.
 The tracker is due when the uses logged since its last completion that is not a use reach
 `every` ([ADR 0006](decisions/0006-computed-time-engine.md)). No completion of it has a target,
 and its `due` reminders are paused as with `none`. Switching to or from `usage` changes no
 completion: uses stay, count for nothing under a dated schedule and count again under `usage`.
+Uses are counted in the completions' order; where only ids would tell a use from another
+completion, as two with no time of day on one date, the other completion comes first, so an undone
+removal, whose entry has a new id, never moves a use across it.
 
 The device sets `startsOn`:
 
@@ -177,7 +183,8 @@ The device sets `startsOn`:
 **Dates.** With a known time, `completedOn` is the date of the capped `completedAt` in
 `zone`. With only a day, `completedOn` is the day picked, at most today in `zone`, and
 `completedAt` is noon that day (capped): a placeholder for ordering, never shown or used for
-time of day. Instants are from 1900 to 2999 **(default)**, as dates are. The server goes by the
+time of day. A placeholder the device already capped earlier that day, at its own clock, stays,
+so a server that stores it later orders it as the device did. Instants are from 1900 to 2999 **(default)**, as dates are. The server goes by the
 zone the device sent, which was the home's when it was made, also when the home has moved since.
 
 **Order.** Completions are ordered by `completedOn`, then `completedAt`, then `id`. The first
@@ -190,7 +197,9 @@ on a date is primary; the others on it are duplicates. The duplicate test is der
 - A duplicate: the primary's `dueOn` and `outsideWindow`. A duplicate of an `initial` entry
   has null.
 - `relative`: the previous completion date plus the interval, or null when there is none.
-- `none` and `usage`: null.
+- `none` and `usage`: null. With no due dates nothing is judged: entries on one date need not share
+  a target, a new or moved one has none, one retimed on its date or restored keeps its own, and no
+  other completion changes. A target from a dated schedule it had stays.
 - `fixed_calendar`: the occurrence the date satisfies ([ADR 0005](decisions/0005-fixed-calendar-windows.md)),
   or null before an early window, set or default, opens or before `startsOn`. The default
   window depends on the `completedOn` of the completions that name the previous occurrence.

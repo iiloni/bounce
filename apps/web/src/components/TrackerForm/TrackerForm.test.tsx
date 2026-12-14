@@ -582,12 +582,17 @@ describe('the new tracker form’s keys and surroundings', () => {
     expect(screen.getByRole('group', { name: 'Last bounced' })).toBeInTheDocument();
     details(/^Timing & Severity/);
     expect(screen.getByRole('group', { name: 'Lead' })).toBeInTheDocument();
+    choose('Custom lead');
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Lead in uses' }), {
+      target: { value: '2' },
+    });
     create();
+    // Its lead in uses is its schedule's, and its lead in days stays the default.
     expect(mocks.createTracker).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'Razor blade',
         scheduleType: 'usage',
-        schedule: { every: 7 },
+        schedule: { every: 7, lead: 2 },
         leadDays: null,
       }),
       expect.anything(),

@@ -81,7 +81,7 @@ describe.skipIf(!testPostgres)('usage counters against Postgres', { timeout: 60_
   }, 60_000);
   afterAll(() => server?.stop());
 
-  it('is created with a count of uses, from 1 to 999 and in no unit', async () => {
+  it('is created with a count of uses, from 1 to 999 and in no unit, its lead in uses its own', async () => {
     const id = await tracker({ ...USAGE, leadDays: 2, priority: 'high' });
     expect(await trackerRow(id)).toMatchObject({
       schedule_type: 'usage',
@@ -90,7 +90,22 @@ describe.skipIf(!testPostgres)('usage counters against Postgres', { timeout: 60_
       priority: 'high',
     });
     await tracker({ scheduleType: 'usage', schedule: { every: 999 } });
-    for (const schedule of [{ every: 0 }, { every: 1000 }, { every: 5, unit: 'day' }, {}]) {
+    // Its lead in uses is the schedule's; its lead in days stays for a dated schedule.
+    const led = await tracker({
+      scheduleType: 'usage',
+      schedule: { every: 5, lead: 2 },
+      leadDays: 14,
+    });
+    expect(await trackerRow(led)).toMatchObject({ schedule: { every: 5, lead: 2 }, lead_days: 14 });
+    const refusedSchedules = [
+      { every: 0 },
+      { every: 1000 },
+      { every: 5, unit: 'day' },
+      { every: 5, lead: 0 },
+      { every: 5, lead: 1000 },
+      {},
+    ];
+    for (const schedule of refusedSchedules) {
       const refused = await request('trackers', {
         body: newTracker({ scheduleType: 'usage', schedule }),
         as: ada,
