@@ -206,6 +206,43 @@ test('a desktop slides between the pages its dock picks, beside an open tracker 
   await expect(page).toHaveURL(/\/insights\?tracker=/);
 });
 
+/**
+ * What each view transition's picture of the page it leaves shows: the page headings on screen
+ * as the transition starts.
+ */
+async function watchTransitions(page: Page) {
+  await page.evaluate(() => {
+    const store = window as unknown as { leaving: string[][] };
+    store.leaving = [];
+    const start = document.startViewTransition.bind(document);
+    document.startViewTransition = ((options: Parameters<typeof start>[0]) => {
+      store.leaving.push(
+        [...document.querySelectorAll('h1')]
+          .filter((heading) => heading.closest('[inert]') === null)
+          .map((heading) => heading.textContent ?? ''),
+      );
+      return start(options);
+    }) as typeof start;
+  });
+}
+
+test('a page another route replaces is still on screen as the transition starts', async ({
+  page,
+  isMobile,
+}) => {
+  await signUp(page);
+  await expect(heading(page, 'Pulse')).toBeVisible();
+  await watchTransitions(page);
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await expect(heading(page, isMobile ? 'Appearance' : 'Settings')).toBeVisible();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(heading(page, 'Pulse')).toBeVisible();
+  await page.getByRole('button', { name: 'New tracker', exact: true }).click();
+  await expect(page.getByRole('form', { name: 'New tracker' })).toBeVisible();
+  const leaving = await page.evaluate(() => (window as unknown as { leaving: string[][] }).leaving);
+  expect(leaving).toEqual([['Pulse'], [isMobile ? 'Appearance' : 'Settings'], ['Pulse']]);
+});
+
 test('Settings has a way back to the page it was opened from', async ({ page, isMobile }) => {
   await signUp(page);
   await pages(page).getByRole('link', { name: 'Insights' }).click();

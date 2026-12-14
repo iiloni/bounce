@@ -520,31 +520,34 @@
 /*
  * Page transitions (View Transitions API; lib/pageTransition.ts, after Throw's ADR 0013). Pages
  * slide a short way in the direction of travel while cross-fading. Snapshots move instead of
- * the page itself, so fixed and sticky UI keeps working. Catch's timings.
+ * the page itself, so fixed and sticky UI keeps working. Catch's slide.
  */
 ::view-transition {
   background: var(--background);
 }
-/* Position eases out; opacity fades quickly so the two pages barely overlap. */
+/*
+ * The two pages fade on one timing: the browser adds them together, so their opacities sum to
+ * one and the screen never shows neither. Fading out first left a moment of nothing between them.
+ */
 html:active-view-transition-type(forward)::view-transition-old(root) {
   animation:
     500ms var(--ease-emphasized) both page-to-left,
-    180ms ease-out both page-fade-out;
+    260ms ease-out both page-fade-out;
 }
 html:active-view-transition-type(forward)::view-transition-new(root) {
   animation:
     500ms var(--ease-emphasized) both page-from-right,
-    260ms ease-out 60ms both page-fade-in;
+    260ms ease-out both page-fade-in;
 }
 html:active-view-transition-type(back)::view-transition-old(root) {
   animation:
     500ms var(--ease-emphasized) both page-to-right,
-    180ms ease-out both page-fade-out;
+    260ms ease-out both page-fade-out;
 }
 html:active-view-transition-type(back)::view-transition-new(root) {
   animation:
     500ms var(--ease-emphasized) both page-from-left,
-    260ms ease-out 60ms both page-fade-in;
+    260ms ease-out both page-fade-in;
 }
 /*
  * The desktop's dock stays put, so the moving page is clipped where the page column starts

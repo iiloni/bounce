@@ -84,7 +84,11 @@ export function MainPagePager({
   children: ReactNode;
 }) {
   const router = useRouter();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  // The route on screen, not the one loading: the router names the next location before a view
+  // transition takes its picture of this one, which would then show the next page, or none.
+  const pathname = useRouterState({
+    select: (state) => (state.resolvedLocation ?? state.location).pathname,
+  });
   const active = mainPage(pathname);
   const surface = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();

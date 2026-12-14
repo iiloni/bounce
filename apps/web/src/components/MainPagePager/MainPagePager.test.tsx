@@ -11,6 +11,8 @@ const state = vi.hoisted(() => ({
   complete: null as (() => void) | null,
   navigate: vi.fn(),
   reduced: false,
+  /** A route the router has started loading but not yet rendered. */
+  loading: null as string | null,
   observers: [] as (() => void)[],
 }));
 const router = { navigate: state.navigate, subscribe: () => () => {} };
@@ -20,8 +22,15 @@ vi.mock('@tanstack/react-router', () => ({
   useRouterState: ({
     select,
   }: {
-    select: (value: { location: { pathname: string } }) => unknown;
-  }) => select({ location: { pathname: state.path } }),
+    select: (value: {
+      location: { pathname: string };
+      resolvedLocation?: { pathname: string };
+    }) => unknown;
+  }) =>
+    select({
+      location: { pathname: state.loading ?? state.path },
+      resolvedLocation: { pathname: state.path },
+    }),
 }));
 vi.mock('@/lib/pageSwipe', async () => ({
   ...(await vi.importActual<typeof import('@/lib/pageSwipe')>('@/lib/pageSwipe')),
@@ -54,6 +63,7 @@ beforeEach(() => {
   state.complete = null;
   state.navigate.mockClear();
   state.reduced = false;
+  state.loading = null;
   state.observers = [];
   vi.stubGlobal(
     'ResizeObserver',
@@ -290,5 +300,21 @@ describe('MainPagePager', () => {
     expect(progress?.get()).toBe(1);
     expect(pageSwipePosition.get()).toBeNull();
     expect(screen.queryByText('Insights view')).not.toBeInTheDocument();
+  });
+
+  it('keeps the page on screen while the router loads another route', async () => {
+    state.path = '/';
+    const view = render(<MainPagePager swipe>Other route</MainPagePager>);
+    const shown = await screen.findByText('Pulse view');
+    // A view transition takes its picture of the page it leaves now.
+    state.loading = '/settings/appearance';
+    view.rerender(<MainPagePager swipe>Other route</MainPagePager>);
+    expect(screen.getByText('Pulse view')).toBe(shown);
+    expect(screen.queryByText('Other route')).not.toBeInTheDocument();
+    state.loading = null;
+    state.path = '/settings/appearance';
+    view.rerender(<MainPagePager swipe>Other route</MainPagePager>);
+    expect(screen.getByText('Other route')).toBeInTheDocument();
+    expect(screen.queryByText('Pulse view')).not.toBeInTheDocument();
   });
 });

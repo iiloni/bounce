@@ -104,7 +104,9 @@ confirmation would stand in the way of the common case, leaving on purpose. The 
 make one as well, an empty view that asks for a name first; that is left for later.
 
 **Motion.** Other navigations use view transitions with `forward` and `back` types
-(`lib/pageTransition.ts`), clipped beside the desktop's dock; both docks stay live through them. A
+(`lib/pageTransition.ts`), a short slide while the pages cross-fade on one timing, clipped beside
+the desktop's dock; both docks stay live through them. The pager shows the route the router has
+resolved, not the one it is loading, so the transition's picture of the page it leaves is that page. A
 page flung into its top or bottom bounces (`lib/scrollBounce.ts`). Springs come from
 `lib/motion.ts`. Reduced motion turns page transitions into a 150 ms cross-fade, and makes the pager
 and the dock jump.
