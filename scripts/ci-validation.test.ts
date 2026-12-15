@@ -1,19 +1,22 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
 const passing = {
   EVENT_NAME: 'pull_request',
   E2E_REQUESTED: 'true',
-  DOCS_ONLY: 'false',
+  SCOPE: 'full',
   MERGE_APPROVED: 'true',
+  PR_APPROVED_NOW: 'true',
   REUSE_RESULT: 'success',
   RUN_CHECKS: 'true',
   CHECK_RESULT: 'success',
-  DESKTOP_RESULT: 'success',
   NATIVE_RESULT: 'success',
+  DESKTOP_RESULT: 'success',
   ANDROID_RESULT: 'success',
 };
 
@@ -63,10 +66,7 @@ test('a merge-approved PR passes only when every prerequisite succeeds', () => {
 
 test('main, manual dispatch and merge queue run full validation without a PR label', () => {
   for (const EVENT_NAME of ['push', 'workflow_dispatch', 'merge_group']) {
-    assert.equal(
-      validate({ EVENT_NAME, E2E_REQUESTED: 'false', MERGE_APPROVED: 'false' }).status,
-      0,
-    );
+    assert.equal(validate({ EVENT_NAME, MERGE_APPROVED: 'false' }).status, 0);
     assert.equal(validate({ EVENT_NAME, ANDROID_RESULT: 'skipped' }).status, 1);
   }
 });
@@ -99,11 +99,10 @@ test('a PR label change can reuse full CI only with verified current approval', 
     DESKTOP_RESULT: 'skipped',
     ANDROID_RESULT: 'skipped',
   };
-  for (const EVENT_ACTION of ['labeled', 'unlabeled']) {
-    const result = validate({ ...reused, EVENT_ACTION });
-    assert.equal(result.status, 0);
-    assert.match(result.stdout, /Full CI already passed for this merge commit in run 12345/);
-  }
+  const result = validate(reused);
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /Full CI already passed for this merge commit in run 12345/);
+  assert.equal(validate({ ...reused, EVENT_ACTION: 'unlabeled' }).status, 1);
   assert.match(
     validate({ ...reused, MERGE_APPROVED: 'false' }).stdout,
     /but merge approval is still required/,
@@ -112,7 +111,7 @@ test('a PR label change can reuse full CI only with verified current approval', 
     ['REUSE_RESULT', 'failure'],
     ['EVENT_ACTION', 'synchronize'],
     ['EVENT_NAME', 'merge_group'],
-    ['DOCS_ONLY', 'true'],
+    ['SCOPE', 'docs'],
     ['E2E_REQUESTED', 'false'],
     ['PR_CI_SOURCE', ''],
     ['PR_CI_SOURCE', 'unknown'],
@@ -124,19 +123,9 @@ test('a PR label change can reuse full CI only with verified current approval', 
   }
 });
 
-test('a code change needs its Android builds, with or without E2E', () => {
-  for (const NATIVE_RESULT of ['failure', 'cancelled', 'skipped', '']) {
-    for (const DOCS_ONLY of ['false', '']) {
-      const result = validate({ DOCS_ONLY, NATIVE_RESULT });
-      assert.equal(result.status, 1);
-      assert.match(result.stdout, /Native Android builds must pass/);
-    }
-  }
-});
-
 test('a documentation-only PR or main push passes on checks alone', () => {
   const docs = {
-    DOCS_ONLY: 'true',
+    SCOPE: 'docs',
     E2E_REQUESTED: 'false',
     NATIVE_RESULT: 'skipped',
     DESKTOP_RESULT: 'skipped',
@@ -155,15 +144,15 @@ test('a documentation-only PR or main push passes on checks alone', () => {
   for (const EVENT_NAME of ['workflow_dispatch', 'merge_group', '']) {
     assert.equal(validate({ ...docs, EVENT_NAME }).status, 1);
   }
-  for (const DOCS_ONLY of ['false', '']) {
-    assert.equal(validate({ ...docs, DOCS_ONLY }).status, 1);
-    assert.equal(validate({ ...docs, DOCS_ONLY, EVENT_NAME: 'push' }).status, 1);
+  for (const SCOPE of ['full', '']) {
+    assert.equal(validate({ ...docs, SCOPE }).status, 1);
+    assert.equal(validate({ ...docs, SCOPE, EVENT_NAME: 'push' }).status, 1);
   }
 });
 
 test('a documentation-only PR still needs merge approval, and tests when asked to', () => {
   const unapproved = validate({
-    DOCS_ONLY: 'true',
+    SCOPE: 'docs',
     E2E_REQUESTED: 'false',
     MERGE_APPROVED: 'false',
     NATIVE_RESULT: 'skipped',
@@ -175,10 +164,10 @@ test('a documentation-only PR still needs merge approval, and tests when asked t
     unapproved.stdout,
     /documentation-only change, but merge approval is still required/,
   );
-  // `run e2e` requested the suite, so its result counts again. The APKs are built for code only.
-  assert.equal(validate({ DOCS_ONLY: 'true', NATIVE_RESULT: 'skipped' }).status, 0);
-  assert.equal(validate({ DOCS_ONLY: 'true', ANDROID_RESULT: 'failure' }).status, 1);
-  assert.equal(validate({ DOCS_ONLY: 'true', DESKTOP_RESULT: 'skipped' }).status, 1);
+  // `run e2e` requested the suite, so its result counts again.
+  assert.equal(validate({ FORCE_FULL: 'true' }).status, 0);
+  assert.equal(validate({ FORCE_FULL: 'true', ANDROID_RESULT: 'failure' }).status, 1);
+  assert.equal(validate({ FORCE_FULL: 'true', DESKTOP_RESULT: 'skipped' }).status, 1);
 });
 
 test('missing test-plan outputs cannot turn skipped jobs into successful validation', () => {
@@ -186,23 +175,90 @@ test('missing test-plan outputs cannot turn skipped jobs into successful validat
   assert.equal(validate({ E2E_REQUESTED: '' }).status, 1);
 });
 
-test('CI runs E2E for `run e2e`, and otherwise for code that is approved or already on main', () => {
-  const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
-  const expression = workflow.match(/^\s+E2E_REQUESTED: \$\{\{ (contains\(.+) \}\}$/m)?.[1];
-  assert.ok(expression);
+test('a scoped result requires its promised jobs, approval and the right event', () => {
+  const skipped = {
+    NATIVE_RESULT: 'skipped',
+    DESKTOP_RESULT: 'skipped',
+    ANDROID_RESULT: 'skipped',
+    SELECTED_RESULT: 'skipped',
+  };
+  const plans = {
+    server: { NATIVE_RESULT: 'skipped' },
+    web: {},
+    specs: { ...skipped, SELECTED_RESULT: 'success' },
+    native: { ...skipped, NATIVE_RESULT: 'success', E2E_REQUESTED: 'false' },
+  };
+  for (const [SCOPE, results] of Object.entries(plans)) {
+    const plan = { SCOPE, ...results };
+    assert.equal(validate(plan).status, 0, SCOPE);
+    for (const [key, value] of [
+      ['MERGE_APPROVED', 'false'],
+      ['PR_APPROVED_NOW', 'false'],
+      ['FORCE_FULL', 'true'],
+      ['EVENT_NAME', 'push'],
+      ['EVENT_NAME', 'workflow_dispatch'],
+      ['CHECK_RESULT', 'skipped'],
+    ]) {
+      assert.equal(validate({ ...plan, [key]: value }).status, 1);
+    }
+    for (const value of ['skipped', 'failure', 'cancelled', '']) {
+      for (const key of ['NATIVE_RESULT', 'DESKTOP_RESULT', 'ANDROID_RESULT', 'SELECTED_RESULT']) {
+        if (
+          ({ SELECTED_RESULT: 'skipped', ...passing, ...plan } as Record<string, string>)[key] ===
+          'success'
+        ) {
+          assert.equal(validate({ ...plan, [key]: value }).status, 1, `${SCOPE} ${key}=${value}`);
+        }
+      }
+    }
+  }
+  for (const SCOPE of ['', 'other']) assert.equal(validate({ SCOPE }).status, 1);
+});
+
+test('only main can accept tree evidence and it never authorizes a release dispatch', () => {
+  const plan = { RUN_CHECKS: 'false', PR_CI_SOURCE: '123', CHECK_RESULT: 'skipped' };
+  assert.equal(validate({ ...plan, EVENT_NAME: 'push' }).status, 0);
+  assert.equal(validate({ ...plan, EVENT_NAME: 'push', PR_CI_SOURCE: 'bad' }).status, 1);
+  assert.equal(validate({ ...plan, EVENT_NAME: 'workflow_dispatch' }).status, 1);
+});
+
+const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+
+test('unrelated labels cannot cancel tests or issue a passing validation check', () => {
   assert.match(workflow, /types: \[opened, synchronize, reopened, labeled, unlabeled\]/);
+  const group = workflow.match(/group: ci-\$\{\{ (.+) \}\}/)?.[1];
+  const guard = workflow.match(/reuse:\n {4}if: \$\{\{ (.+) \}\}/)?.[1];
+  const name = workflow.match(/name: \$\{\{ (.+\|\| 'validation') \}\}/)?.[1];
+  assert.ok(group && guard && name);
+  for (const label of ['', 'maintenance', 'ai review', 'run e2e', 'merge on pass']) {
+    const relevant = !label || label === 'run e2e' || label === 'merge on pass';
+    const context = {
+      github: {
+        event_name: 'pull_request',
+        event: { label: label ? { name: label } : undefined, pull_request: { number: 7 } },
+        run_id: 100,
+      },
+      format: (_pattern: string, n: number) => `pr-${n}`,
+      needs: { reuse: { result: relevant ? 'success' : 'skipped' } },
+    };
+    assert.equal(runInNewContext(group, context), relevant ? 'pr-7' : 100);
+    assert.equal(runInNewContext(guard, context), relevant);
+    assert.equal(runInNewContext(name, context) === 'validation', relevant);
+  }
+});
+
+test('only approval or a full test request starts PR E2E', () => {
+  const expression = workflow.match(/^\s+E2E_REQUESTED: \$\{\{ (steps\..+) \}\}$/m)?.[1];
+  assert.ok(expression);
   assert.match(
     workflow,
-    /MERGE_APPROVED: \$\{\{ contains\(github\.event\.pull_request\.labels\.\*\.name, 'merge on pass'\) \}\}/,
+    /FORCE_FULL: \$\{\{ contains\(github.event.pull_request.labels.\*.name, 'run e2e'\) \}\}/,
   );
-
-  for (const event of [
-    'pull_request',
-    'push',
-    'workflow_dispatch',
-    'workflow_call',
-    'merge_group',
-  ]) {
+  assert.match(
+    workflow,
+    /MERGE_APPROVED: \$\{\{ contains\(github.event.pull_request.labels.\*.name, 'merge on pass'\) \}\}/,
+  );
+  for (const event of ['pull_request', 'push', 'workflow_dispatch', 'merge_group']) {
     for (const labels of [
       [],
       ['maintenance'],
@@ -210,24 +266,85 @@ test('CI runs E2E for `run e2e`, and otherwise for code that is approved or alre
       ['merge on pass'],
       ['run e2e', 'merge on pass'],
     ]) {
-      // An empty output is a scope step that wrote nothing.
-      for (const docsOnly of ['true', 'false', '']) {
+      for (const scope of ['full', 'docs', 'web', 'native', 'server', 'specs']) {
         const requested = runInNewContext(
           expression.replaceAll('github.event.pull_request.labels.*.name', 'labels'),
           {
             github: { event_name: event },
-            steps: { scope: { outputs: { docs_only: docsOnly } } },
+            steps: { scope: { outputs: { scope } } },
             labels,
             contains: (values: string[], value: string) => values.includes(value),
           },
         );
         assert.equal(
           requested,
-          labels.includes('run e2e') ||
-            (docsOnly !== 'true' && (event !== 'pull_request' || labels.includes('merge on pass'))),
-          `${event}: ${labels.join(', ')}; docs only: ${docsOnly}`,
+          !['docs', 'native'].includes(scope) &&
+            (event !== 'pull_request' ||
+              labels.includes('run e2e') ||
+              labels.includes('merge on pass')),
         );
       }
+    }
+  }
+});
+
+test('only the integration files run again in Docker, on one server or full shard', () => {
+  const command = workflow.match(
+    /- if: (.+)\n +run: \.\/scripts\/dev\.sh exec pnpm --filter @bounce\/server test \.integration\.test\.ts/,
+  );
+  assert.ok(command);
+  assert.doesNotMatch(workflow, /dev\.sh test\b/);
+  for (const scope of ['web', 'server', 'full', 'specs']) {
+    const shards: (string | number)[][] = ['desktop', 'android', 'selected'].flatMap((PROJECT) =>
+      [1, 2]
+        .filter((shard) =>
+          runInNewContext(command[1], {
+            env: { PROJECT },
+            matrix: { shard },
+            needs: { reuse: { outputs: { scope } } },
+          }),
+        )
+        .map((shard) => [PROJECT, shard]),
+    );
+    assert.deepEqual(shards, ['server', 'full'].includes(scope) ? [['android', 1]] : []);
+  }
+});
+
+test('the check runner only tests and builds affected packages', (t) => {
+  const path = mkdtempSync(join(tmpdir(), 'ci-check-'));
+  t.after(() => rmSync(path, { recursive: true, force: true }));
+  for (const program of ['pnpm', 'node']) {
+    writeFileSync(join(path, program), '#!/bin/sh\necho "$@"\n', { mode: 0o755 });
+  }
+  const run = (scope: string) =>
+    spawnSync('bash', [new URL('./ci-check.sh', import.meta.url).pathname, scope], {
+      cwd: path,
+      encoding: 'utf8',
+      env: { PATH: `${path}:${process.env.PATH}` },
+    });
+  const common = ['brand:check', 'lint', 'typecheck', '--test scripts/*.test.ts'];
+  for (const scope of ['full', 'docs', 'web', 'server', 'specs', 'native']) {
+    const result = run(scope);
+    assert.equal(result.status, 0);
+    const commands = result.stdout.trim().split('\n');
+    if (scope === 'full' || scope === 'docs') assert.deepEqual(commands, ['check']);
+    else if (scope === 'specs' || scope === 'native') assert.deepEqual(commands, common);
+    else
+      assert.deepEqual(commands, [
+        ...common,
+        `--filter @bounce/${scope} test`,
+        `--filter @bounce/${scope} build`,
+      ]);
+  }
+  assert.equal(run('unknown').status, 1);
+});
+
+test('all Postgres-dependent tests are included by the Docker filter', () => {
+  const paths = globSync('apps/server/src/**/*.test.ts');
+  assert.ok(paths.length > 0);
+  for (const path of paths) {
+    if (/\b(BOUNCE_TEST_POSTGRES|testPostgres)\b/.test(readFileSync(path, 'utf8'))) {
+      assert.ok(path.endsWith('.integration.test.ts'), path);
     }
   }
 });

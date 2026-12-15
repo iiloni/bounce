@@ -114,8 +114,9 @@ neither overwrites a tag.
 `release.yml` takes a pushed `v*` tag, or a dispatch on an existing release tag. It rejects branch
 refs, validates the version and signing inputs, and waits for successful **check, android build,
 e2e (desktop), e2e (android)** jobs for that exact commit. With no full pass there, it requests CI
-on the tag and waits up to 30 minutes. Failed CI needs an explicit rerun. A PR's merge-commit CI
-does not stand in for the tagged commit's.
+on the tag and waits up to 30 minutes. Failed CI needs an explicit rerun. A green push
+that reused an approved PR tree or skipped jobs for documentation still needs full CI on the
+tag. PR validation cannot satisfy the release gate.
 
 The signed APK and the multi-platform image build in parallel. Only after both succeed, and
 only while the tag still points at the commit they were built from, does publication upload the
