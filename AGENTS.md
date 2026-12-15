@@ -310,8 +310,7 @@ checkout's stack. Never hard-code container or project names.
   documentation changes, `accessibility` for accessibility work and `maintenance` for CI,
   build tooling, dependencies, refactoring or test infrastructure. Choose labels that
   reflect the actual scope; do not create new labels or apply unrelated issue-status
-  labels during routine PR work. Set descriptive labels before `merge on pass`, because
-  label edits also trigger CI. Descriptive labels do not authorize merging.
+  labels during routine PR work. Descriptive label edits neither restart CI nor authorize merging.
 - Iterate on the draft without `merge on pass`. Regular checks run on updates.
   Run targeted local E2E for affected behavior with the host-scaled worker count. Reserve
   `--workers=1` for low-memory hosts or isolating a flaky test. Do not run the full local E2E suite
@@ -327,13 +326,13 @@ checkout's stack. Never hard-code container or project names.
   coverage (for example, shared navigation, sync or test infrastructure changes), or when
   the user explicitly requests one. Offload it to GitHub by adding `run e2e` to the draft
   with `gh pr edit <number> --add-label 'run e2e'`; agents may do this without merge approval.
-  For other changes, rely on the full E2E guard before merge. The full Docker E2E suite
-  starts with either `run e2e` or `merge on pass` and on later pushes while either remains.
+  For other changes, `merge on pass` runs the tests selected for the whole PR by
+  `scripts/change-scope.ts` (see `docs/ci.md`). `run e2e` forces the full suite.
   After the requested E2E jobs finish, inspect their results and remove `run e2e` with
   `gh pr edit <number> --remove-label 'run e2e'` if upcoming commits do not need another
   full run. Keep it while fixing E2E failures or iterating on sweeping changes that still
   warrant full coverage, and reapply it later when another full run is justified.
-  Wait until the run finishes before removing it: label changes cancel superseded CI runs.
+  Wait until the run finishes before removing it. CI label edits cancel superseded runs.
   `run e2e` requests tests only: keep the PR a draft and do not enable auto-merge or merge
   without separate approval. See `docs/ci.md` for repository setup and commands.
 - Use the AI review process below when the developer requests or approves a review,
@@ -361,7 +360,9 @@ checkout's stack. Never hard-code container or project names.
 - A PR does not have to be up to date with `main` to merge: its checks ran on GitHub's
   merge of the branch with `main` as it stood then, and a passing result stays valid when
   other PRs land. Do not update the branch just because `main` advanced, since every
-  update reruns the full suite.
+  update reruns the selected tests. A single squash on the tested base with the same Git
+  tree can reuse the verified PR jobs on `main`. Releases still require full checks on the
+  exact tagged commit.
 - When validation passes, look at what reached `main` since the branch last included it
   (`git fetch origin main`, then `git diff --stat HEAD...origin/main`) before merging. If
   none of it touches the files or the behavior your PR changes, squash-merge as it is (`gh pr merge <number> --squash`;
@@ -554,7 +555,9 @@ a shared package: the apps release independently.
 - Traces slow every E2E test, so only the rerun of a failed test records one
   (`playwright.config.ts`). A test that passes on its rerun is reported as flaky, which fails CI.
 - Integration tests that need Postgres read `BOUNCE_TEST_POSTGRES`, which is set only inside a
-  stack. CI's `check` job skips them; the stack's own `./scripts/dev.sh test` runs them.
+  stack. Name these files `*.integration.test.ts`. CI runs just those server tests in Docker
+  on the first Android shard for server and full plans. The local `./scripts/dev.sh check`
+  still runs all tests against the stack.
 - A shard count in `ci.yml` can change freely. Each E2E project's result is reported by its
   `e2e (<project>)` job, whose name the CI reuse scripts look for.
 - `lib/localStore.ts` makes one `SQLiteConnection` per page on Android. A second one's consistency
