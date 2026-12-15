@@ -182,6 +182,53 @@ test('the shared Android monochrome keeps transparent habit-detail knockouts', a
   assert.equal(data[(tile * 432 + solid) * 4 + 3], 255);
 });
 
+test('the status bar icon fills 20 dp of its 24 dp box, with its knockouts cut out', async () => {
+  for (const [density, size] of [
+    ['mdpi', 24],
+    ['xxxhdpi', 96],
+  ] as const) {
+    const { data, info } = await sharp(`${launcher}/drawable-${density}/ic_stat_bounce.png`)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    assert.deepEqual([info.width, info.height, info.channels], [size, size, 4]);
+    let [left, top, right, bottom]: number[] = [size, size, 0, 0];
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        if (data[(y * size + x) * 4 + 3]! <= 8) continue;
+        [left, top] = [Math.min(left, x), Math.min(top, y)];
+        [right, bottom] = [Math.max(right, x + 1), Math.max(bottom, y + 1)];
+      }
+    }
+    const dp = size / 24;
+    // The mark is taller than wide: 20 dp tall, centered, as Android pads a small icon.
+    assert(Math.abs(bottom - top - 20 * dp) <= 1, `${density}: ${bottom - top} px tall`);
+    assert(Math.abs(top + bottom - size) <= 1, `${density}: not centered vertically`);
+    assert(Math.abs(left + right - size) <= 1, `${density}: not centered horizontally`);
+  }
+  // Android paints a small icon's alpha alone: the circle and line must be holes in the tile.
+  // The mono mark spans (160, 116) to (864, 894) of its canvas; its longer side maps to 20 dp.
+  const { data } = await sharp(`${launcher}/drawable-xxxhdpi/ic_stat_bounce.png`)
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const side = (778 * 24) / 20;
+  const toPixel = (x: number, y: number) => [
+    Math.floor(((x - (1024 - side) / 2) * 96) / side),
+    Math.floor(((y - (1010 - side) / 2) * 96) / side),
+  ];
+  const radians = (10 * Math.PI) / 180;
+  for (const [localX, localY, alpha] of [
+    [-55, -65, 0],
+    [4, 70, 0],
+    [0, 0, 255],
+  ] as const) {
+    const [px, py] = toPixel(
+      512 + localX * Math.cos(radians) - localY * Math.sin(radians),
+      326 + localX * Math.sin(radians) + localY * Math.cos(radians),
+    );
+    assert.equal(data[(py! * 96 + px!) * 4 + 3], alpha);
+  }
+});
+
 test('flavors keep no placeholder launcher or splash artwork', async () => {
   const main = await readdir(launcher);
   assert(!main.includes('mipmap'), 'A density-free mipmap would shadow the generated icons.');

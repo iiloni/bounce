@@ -132,6 +132,14 @@ public class ReminderAlarmsTest {
     }
 
     @Test
+    public void theTestNotificationWearsTheStatusBarIcon() {
+        ReminderAlarms.test(context);
+        Notification posted = notifications.getNotification("test", 0);
+        assertNotNull(posted);
+        assertEquals(R.drawable.ic_stat_bounce, posted.getSmallIcon().getResId());
+    }
+
+    @Test
     public void setsOneExactAlarmForTheSoonestRingOfEveryAccount() throws Exception {
         sync(ADA, alarm(SHEETS, NOW + 10 * MINUTE, NOW + 20 * MINUTE));
         sync(BOB, alarm(FILTER, NOW + 5 * MINUTE));
@@ -156,7 +164,7 @@ public class ReminderAlarmsTest {
         assertEquals("Due today", String.valueOf(posted.extras.getCharSequence(Notification.EXTRA_TEXT)));
         assertEquals(NOW - MINUTE, posted.when);
         assertNull(posted.extras.getCharSequence(Notification.EXTRA_SUB_TEXT));
-        assertEquals(R.mipmap.ic_launcher_monochrome, posted.getSmallIcon().getResId());
+        assertEquals(R.drawable.ic_stat_bounce, posted.getSmallIcon().getResId());
         assertEquals(AppIcons.glowColor(context, AppIcons.selectedIndex(context)), posted.color);
         Intent open = Shadows.shadowOf(posted.contentIntent).getSavedIntent();
         assertEquals(ReminderAlarms.ACTION_OPEN, open.getAction());
