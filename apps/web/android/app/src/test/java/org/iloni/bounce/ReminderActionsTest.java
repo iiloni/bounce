@@ -466,6 +466,7 @@ public class ReminderActionsTest {
         Notification again = shown(ADA, SHEETS);
         assertNotNull(again);
         assertEquals("Due tomorrow", String.valueOf(again.extras.getCharSequence(Notification.EXTRA_TEXT)));
+        assertEquals(R.drawable.ic_stat_bounce, again.getSmallIcon().getResId());
         assertEquals(NOW + 15 * MINUTE, button(ADA, SHEETS, "Snooze").getLongExtra(ReminderAlarms.RING, 0));
         assertEquals(DUE, button(ADA, SHEETS, "Bounce").getStringExtra(ReminderAlarms.DUE_ON));
     }

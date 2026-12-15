@@ -161,6 +161,48 @@ for (const channel of ['stable', 'preview', 'dev']) {
   }
 }
 
+// The notification small icon. Android scales the whole drawable into the status bar's 24 dp
+// box and paints its alpha alone, so the adaptive monochrome layer, with its safe-zone inset,
+// would draw the mark at under half that size. This crops the mono mark's canvas to the mark,
+// centered with its longer side at 20 dp of the 24, Android's small-icon padding. The tile's
+// circle and line are luminance-mask knockouts in the source, so they render as holes.
+const monoMark = await readFile(resolve(sourceRoot, 'shared/bounce-mark-mono-light.svg'), 'utf8');
+const monoCanvas = 'width="1024" height="1024" viewBox="0 0 1024 1024"';
+assert(
+  monoMark.includes(monoCanvas),
+  'The mono mark’s canvas changed; review the status bar icon.',
+);
+const markBounds = await (async () => {
+  const { data } = await sharp(Buffer.from(monoMark))
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  let [left, top, right, bottom] = [1024, 1024, 0, 0];
+  for (let y = 0; y < 1024; y++) {
+    for (let x = 0; x < 1024; x++) {
+      if (data[(y * 1024 + x) * 4 + 3] === 0) continue;
+      [left, top] = [Math.min(left, x), Math.min(top, y)];
+      [right, bottom] = [Math.max(right, x + 1), Math.max(bottom, y + 1)];
+    }
+  }
+  return { left, top, right, bottom };
+})();
+const statusSide =
+  (Math.max(markBounds.right - markBounds.left, markBounds.bottom - markBounds.top) * 24) / 20;
+const statusX = (markBounds.left + markBounds.right - statusSide) / 2;
+const statusY = (markBounds.top + markBounds.bottom - statusSide) / 2;
+for (const [density, scale] of densities) {
+  const size = 24 * scale;
+  const cropped = monoMark.replace(
+    monoCanvas,
+    `width="${size}" height="${size}" viewBox="${statusX} ${statusY} ${statusSide} ${statusSide}"`,
+  );
+  await output(
+    `${nativeRoot}/main/res/drawable-${density}/ic_stat_bounce.png`,
+    await sharp(Buffer.from(cropped)).resize(size, size).ensureAlpha().png().toBuffer(),
+  );
+}
+
 for (const ink of ['dark', 'light']) {
   await copy(
     `wordmarks/bounce-wordmark-${ink}.svg`,

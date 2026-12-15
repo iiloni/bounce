@@ -1092,9 +1092,11 @@ final class ReminderAlarms {
 
     private static NotificationCompat.Builder notification(Context context, String title, String body) {
         // The small icon is Bounce's mark on every channel, in the accent of the chosen app icon.
+        // It is its own drawable, cropped to the mark: the launcher's monochrome layer keeps the
+        // adaptive safe zone, which would draw the mark at half the status bar's box.
         int icon = AppIcons.selectedIndex(context);
         return new NotificationCompat.Builder(context, CHANNEL)
-                .setSmallIcon(R.mipmap.ic_launcher_monochrome)
+                .setSmallIcon(R.drawable.ic_stat_bounce)
                 .setColor(AppIcons.glowColor(context, icon))
                 .setContentTitle(title)
                 .setContentText(body.isEmpty() ? null : body)

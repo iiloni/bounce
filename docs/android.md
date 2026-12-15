@@ -134,8 +134,10 @@ still stands.
   that was set, with no word to the app: the next refresh, or opening the app, sets it again, so a
   ring due before then is missed.
 - **Notifications.** One per reminder, tagged with its account and id, on the Reminders channel,
-  named after its account when several are signed in. A tap opens the tracker's detail as that
-  account, loading `/?account=<id>&tracker=<id>` when another is showing. A reminder that leaves
+  named after its account when several are signed in. Each, the test included, wears
+  `ic_stat_bounce`, the mark generated to fill the status bar's box
+  ([branding.md](branding.md#android-resources)), tinted with the chosen app icon's glow. A tap
+  opens the tracker's detail as that account, loading `/?account=<id>&tracker=<id>` when another is showing. A reminder that leaves
   the list takes its notification with it. Turning the Reminders channel off in Android's settings
   reads as blocked, and Settings opens that channel's page.
 - **Accounts.** Signing an account out, or its session ending, takes its alarms, token and

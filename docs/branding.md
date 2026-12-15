@@ -149,6 +149,12 @@ overlays and its check refuses them. The preview and dev manifests set the appli
 - Each channel's adaptive icon pairs its own background with its own foreground, since the rings
   and the circle take the channel's color. On Android 13 and later it also has the shared
   monochrome layer, which the system tints.
+- The notification small icon, `drawable-*/ic_stat_bounce.png`, is the shared mono mark
+  (`bounce-mark-mono-light.svg`) with its canvas cropped to the mark, its taller side 20 dp of the
+  24 dp box, centered. Android draws it from its alpha alone, in the status bar's color and the
+  shade's tint, so the circle and line are holes, as in the source. It is one for every channel.
+  The monochrome layer would not do: Android scales its whole 108 dp canvas into the box, which
+  draws the mark at about 11 dp.
 - From Android 12 the system splash shows the launched alias's adaptive icon. Earlier versions
   use the 288 dp `splash*` PNG of the same channel (`AppIcons.compatSplashIcon`). The launch
   screen's glow is a color of that channel's background (`splashGlow*` in `values/colors.xml`);
