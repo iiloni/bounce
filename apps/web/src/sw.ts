@@ -7,6 +7,7 @@ import {
 } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { notificationPath, openTrackerMessage } from './lib/notificationLink';
+import { notificationIconUrl, rememberedNotificationIcon } from './lib/notifications';
 
 declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: { url: string; revision: string | null }[];
@@ -19,10 +20,8 @@ self.addEventListener('message', (event) => {
 clientsClaim();
 cleanupOutdatedCaches();
 const precached = self.__WB_MANIFEST;
-// Release channels have icons of their own; the precache list names this build's.
-const appIcon = precached
-  .map((entry) => (typeof entry === 'string' ? entry : entry.url))
-  .find((url) => url.endsWith('pwa-192x192.png'));
+// Every build precaches each channel's artwork, for the app icon switcher.
+const precachedUrls = precached.map((entry) => (typeof entry === 'string' ? entry : entry.url));
 precacheAndRoute(precached);
 registerRoute(
   new NavigationRoute(createHandlerBoundToURL('/index.html'), { denylist: [/^\/api\//] }),
@@ -50,11 +49,17 @@ function pushMessage(event: PushEvent) {
 }
 
 self.addEventListener('push', (event) => {
-  const { title, body, trackerId, userId } = pushMessage(event);
+  event.waitUntil(showReminder(pushMessage(event)));
+});
+
+async function showReminder({ title, body, trackerId, userId }: ReturnType<typeof pushMessage>) {
+  // The icon the device chose in Settings › Appearance, read at each push so a change applies
+  // to the next reminder without updating the worker.
+  const chosen = await rememberedNotificationIcon();
   // `renotify` is in browsers but not yet in TypeScript's types.
   const options: NotificationOptions & { renotify: boolean } = {
     body,
-    icon: appIcon,
+    icon: notificationIconUrl(precachedUrls, chosen, import.meta.env.BOUNCE_CHANNEL),
     // A reminder that rings again replaces its last notification instead of stacking. Each
     // account's test replaces only its own, which opens that account.
     tag: trackerId ?? `bounce:${userId ?? ''}`,
@@ -63,8 +68,8 @@ self.addEventListener('push', (event) => {
     // Whose it is: the browser may be signed in to several accounts.
     data: { trackerId, userId },
   };
-  event.waitUntil(self.registration.showNotification(title, options));
-});
+  await self.registration.showNotification(title, options);
+}
 
 /**
  * The window showing an account: tabs can show different accounts, and a notification is

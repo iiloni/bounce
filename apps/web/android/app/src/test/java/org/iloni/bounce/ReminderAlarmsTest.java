@@ -140,6 +140,29 @@ public class ReminderAlarmsTest {
     }
 
     @Test
+    public void notificationsTakeTheChosenAppIconsAccent() throws Exception {
+        String[] icons = {"stable", "preview", "dev"};
+        int channel = AppIcons.defaultIndex(context);
+        ReminderAlarms.test(context);
+        assertEquals(AppIcons.glowColor(context, channel), notifications.getNotification("test", 0).color);
+        // A preview build switched to Stable and back, and dev through every icon.
+        int ring = 0;
+        for (int round = 0; round < 2; round++) {
+            for (int i = channel; i >= 0; i--) {
+                AppIcons.set(context, icons[i]);
+                String id = String.format("019bd4c0-0000-7000-8000-0000000001%02d", ring++);
+                JSONObject due = alarm(id, NOW - MINUTE);
+                sync(ADA, due);
+                ReminderAlarms.update(context, answers(true, due));
+                Notification posted = shown(id);
+                assertNotNull(icons[i], posted);
+                assertEquals(icons[i], AppIcons.glowColor(context, i), posted.color);
+                assertEquals(R.drawable.ic_stat_bounce, posted.getSmallIcon().getResId());
+            }
+        }
+    }
+
+    @Test
     public void setsOneExactAlarmForTheSoonestRingOfEveryAccount() throws Exception {
         sync(ADA, alarm(SHEETS, NOW + 10 * MINUTE, NOW + 20 * MINUTE));
         sync(BOB, alarm(FILTER, NOW + 5 * MINUTE));

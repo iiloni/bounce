@@ -1,4 +1,6 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { rememberNotificationIcon } from '@/lib/notifications';
+import { memoryCaches } from '@/test/cacheStorage';
 
 vi.mock('workbox-core', () => ({ clientsClaim: vi.fn() }));
 vi.mock('workbox-precaching', () => ({
@@ -11,8 +13,11 @@ vi.mock('workbox-routing', () => ({ NavigationRoute: class {}, registerRoute: vi
 type Listener = (event: unknown) => void;
 const listeners = new Map<string, Listener>();
 const scope = {
+  // Every build precaches each channel's artwork, for the app icon switcher.
   __WB_MANIFEST: [
     { url: 'index.html', revision: '1' },
+    { url: 'dev/pwa-192x192.png', revision: '1' },
+    { url: 'preview/pwa-192x192.png', revision: '1' },
     { url: 'pwa-192x192.png', revision: '1' },
   ],
   location: new URL('https://bounce.example/'),
@@ -76,9 +81,15 @@ beforeAll(async () => {
   await import('./sw');
 });
 beforeEach(() => {
+  vi.stubEnv('BOUNCE_CHANNEL', 'preview');
+  vi.stubGlobal('caches', memoryCaches().caches);
   scope.registration.showNotification.mockClear();
   scope.clients.openWindow.mockClear();
   windows();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.stubGlobal('caches', undefined);
 });
 
 describe('a push message', () => {
@@ -94,11 +105,37 @@ describe('a push message', () => {
       'Bounce notifications are on',
       expect.objectContaining({
         body: 'Reminders will show up here.',
-        icon: 'pwa-192x192.png',
+        icon: 'preview/pwa-192x192.png',
         tag: 'bounce:ada',
         renotify: true,
         data: { trackerId: null, userId: 'ada' },
       }),
+    );
+  });
+
+  it('wears the app icon the device chose, read at each push', async () => {
+    const shows = async (icon: string) => {
+      await push({ title: 'Bed sheets', body: '', trackerId: null, userId: 'ada' });
+      expect(scope.registration.showNotification).toHaveBeenLastCalledWith(
+        'Bed sheets',
+        expect.objectContaining({ icon }),
+      );
+    };
+    await shows('preview/pwa-192x192.png');
+    // A preview build switched to Stable in Settings › Appearance.
+    await rememberNotificationIcon('stable');
+    await shows('pwa-192x192.png');
+    // A choice the build does not offer keeps its own.
+    await rememberNotificationIcon('dev');
+    await shows('preview/pwa-192x192.png');
+  });
+
+  it("keeps the build's own icon where the Cache API is missing", async () => {
+    vi.stubGlobal('caches', undefined);
+    await push({ title: 'Bed sheets', body: '', trackerId: null, userId: 'ada' });
+    expect(scope.registration.showNotification).toHaveBeenCalledWith(
+      'Bed sheets',
+      expect.objectContaining({ icon: 'preview/pwa-192x192.png' }),
     );
   });
 

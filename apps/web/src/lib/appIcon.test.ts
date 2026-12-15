@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { memoryCaches } from '@/test/cacheStorage';
 
 const mocks = vi.hoisted(() => ({
   platform: 'web',
@@ -19,6 +20,7 @@ import {
   useAppIconPreference,
   useApplyAppIcon,
 } from './appIcon';
+import { rememberedNotificationIcon } from './notifications';
 
 const href = (selector: string, index = 0) =>
   document.querySelectorAll(selector)[index]?.getAttribute('href');
@@ -36,6 +38,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   for (const link of document.head.querySelectorAll('link')) link.remove();
 });
 
@@ -100,6 +103,25 @@ describe('applying the app icon', () => {
     expect(href('link[rel="manifest"]')).toBe('/manifest-stable.webmanifest');
     applied.unmount();
     expect(mocks.setIcon).not.toHaveBeenCalled();
+  });
+
+  it("hands the choice to the service worker's reminder notifications", async () => {
+    vi.stubEnv('BOUNCE_CHANNEL', 'preview');
+    vi.stubGlobal('caches', memoryCaches().caches);
+    const preference = renderHook(useAppIconPreference);
+    renderHook(useApplyAppIcon);
+    await waitFor(async () => expect(await rememberedNotificationIcon()).toBe('preview'));
+    act(() => preference.result.current.setIcon('stable'));
+    await waitFor(async () => expect(await rememberedNotificationIcon()).toBe('stable'));
+  });
+
+  it('leaves the Android app its own notifications', async () => {
+    mocks.platform = 'android';
+    vi.stubGlobal('caches', memoryCaches().caches);
+    localStorage.setItem(APP_ICON_KEY, JSON.stringify('preview'));
+    renderHook(useApplyAppIcon);
+    await waitFor(() => expect(mocks.setIcon).toHaveBeenCalled());
+    expect(await rememberedNotificationIcon()).toBeNull();
   });
 
   it('restores the Android launcher icon at launch', async () => {

@@ -133,14 +133,27 @@ existing shortcuts. Each flavor's `default_*_icon` booleans enable its own alias
 refuses icons the build does not offer. The preview is the alias's own adaptive icon, drawn at
 256 px with the platform's mask. Splash screens and in-app artwork always show the actual build.
 
+Reminder notifications follow the choice as far as each platform lets them. A Web Push
+notification wears the chosen icon's precached `pwa-192x192.png`: the page keeps its choice in a
+Cache API entry (`rememberNotificationIcon` in `lib/notifications.ts`), since a service worker
+cannot read local storage, and `sw.ts` reads it at each push, falling back to the build's own icon
+when nothing was chosen, the build does not offer the choice or the Cache API is missing (an
+insecure origin). The browser decides where the icon shows, and some draw their own instead. On
+Android the small icon is one mark for every channel, tinted with the chosen icon's glow, and a
+shade that draws app icons shows the application icon below.
+
 ## Android resources
 
 `apps/web/android/app/src/main/res` holds every channel's launcher artwork, so the switcher can
 choose any of them: stable under the plain names (`ic_launcher`, `ic_launcher_background`,
 `ic_launcher_foreground`, `ic_launcher_monochrome`) and preview and dev beside it with `_preview`
 and `_dev` suffixes. Flavor source sets carry no launcher artwork; the generator removes stale
-overlays and its check refuses them. The preview and dev manifests set the application's own icon
-(app info, recents) to their channel's.
+overlays and its check refuses them. Each launcher alias uses its channel's icon for both icon and
+round icon. The application icon (app info, recents, and the notification shade where it draws
+app icons, as Samsung's One UI and SystemUI's redesigned shade do) is fixed in the APK, and no
+switcher choice changes it: stable and preview builds use Stable's, as Catch's and Throw's do, so a
+preview build set to Stable shows Stable in the shade; the dev manifest sets Dev's. A preview build
+that keeps the Preview icon therefore shows Stable's there too.
 
 - Every density from mdpi to xxxhdpi has PNGs.
 - Legacy icons use the small source, since a launcher shows them at 48 dp.

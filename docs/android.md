@@ -136,7 +136,10 @@ still stands.
 - **Notifications.** One per reminder, tagged with its account and id, on the Reminders channel,
   named after its account when several are signed in. Each, the test included, wears
   `ic_stat_bounce`, the mark generated to fill the status bar's box
-  ([branding.md](branding.md#android-resources)), tinted with the chosen app icon's glow. A tap
+  ([branding.md](branding.md#android-resources)), tinted with the chosen app icon's glow
+  (`AppIcons.selectedIndex`). A shade that draws app icons on notifications in its place, as
+  Samsung's One UI and SystemUI's redesigned shade do, shows the APK's application icon, which no
+  switch changes at runtime: Stable's on stable and preview builds, Dev's on dev. A tap
   opens the tracker's detail as that account, loading `/?account=<id>&tracker=<id>` when another is showing. A reminder that leaves
   the list takes its notification with it. Turning the Reminders channel off in Android's settings
   reads as blocked, and Settings opens that channel's page.
