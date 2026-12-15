@@ -463,12 +463,21 @@ export async function restoreTrackerFromCatalog(page: Page, name: string) {
 export async function expectStored(page: Page, collection: Collection, count: number) {
   await expect
     .poll(
-      () =>
-        page.evaluate(async (id) => {
+      async () => {
+        const rows = await page.evaluate(async (id) => {
           const collections = await import(/* @vite-ignore */ '/src/lib/collections.ts');
           const { adapter } = collections[`${id}Collection`].config.persistence;
+          if (typeof adapter.scanRows !== 'function') return null;
           return ((await adapter.scanRows(id)) as unknown[]).length;
-        }, collection),
+        }, collection);
+        if (rows !== null) return rows;
+        const warning = (await page.consoleMessages()).findLast((message) =>
+          message.text().startsWith('Local storage is unavailable'),
+        );
+        throw new Error(
+          `${collection} is in memory only. ${warning?.text() ?? 'No database opened.'}`,
+        );
+      },
       { timeout: APP_LOAD_TIMEOUT },
     )
     .toBe(count);

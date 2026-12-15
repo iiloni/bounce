@@ -393,16 +393,55 @@ function startInTurn(database: BrowserWASQLiteDatabase, name: string): BrowserWA
   };
 }
 
+/**
+ * wa-sqlite cleans up abandoned .ahp-* directories before opening any database. Two
+ * workers can list the same directory and the second removal fails with NotFoundError.
+ * This lock covers just worker startup, across all accounts sharing the OPFS root.
+ */
+async function openInTurn(open: () => Promise<BrowserWASQLiteDatabase>) {
+  const initialize = async () => {
+    try {
+      return await open();
+    } catch (error) {
+      // An older tab can still race us. TanStack terminates the failed worker and
+      // reports filesystem errors as INTERNAL, without the original DOMException name.
+      if (!(error instanceof Error && 'code' in error && error.code === 'INTERNAL')) throw error;
+      return open();
+    }
+  };
+  const signal = AbortSignal.timeout(TURN_MS);
+  try {
+    return await navigator.locks.request('bounce:opfs-open', { signal }, initialize);
+  } catch (error) {
+    // A stuck tab must not block startup. Aborting a pending request cancels its callback.
+    if (signal.aborted && error === signal.reason) return initialize();
+    throw error;
+  }
+}
+
 async function openBrowserDatabase(name: string): Promise<LocalDatabase> {
-  const {
+  if (!navigator.storage?.getDirectory || !navigator.locks?.request)
+    throw new Error('Local SQLite requires OPFS and Web Locks');
+  const sqlite = await import('@tanstack/browser-db-sqlite-persistence');
+  const database = await openInTurn(() =>
+    sqlite.openBrowserWASQLiteOPFSDatabase({ databaseName: databaseFile(name) }),
+  );
+  try {
+    return browserStore(name, startInTurn(database, name), sqlite);
+  } catch (error) {
+    await database.close?.();
+    throw error;
+  }
+}
+
+function browserStore(
+  name: string,
+  database: BrowserWASQLiteDatabase,
+  {
     BrowserCollectionCoordinator,
     createBrowserWASQLitePersistence,
-    openBrowserWASQLiteOPFSDatabase,
-  } = await import('@tanstack/browser-db-sqlite-persistence');
-  const database = startInTurn(
-    await openBrowserWASQLiteOPFSDatabase({ databaseName: databaseFile(name) }),
-    name,
-  );
+  }: typeof import('@tanstack/browser-db-sqlite-persistence'),
+): LocalDatabase {
   const persistence = createBrowserWASQLitePersistence({ database });
   type CoordinatorAdapter = NonNullable<
     ConstructorParameters<typeof BrowserCollectionCoordinator>[0]['adapter']
