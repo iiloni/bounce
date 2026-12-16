@@ -73,6 +73,42 @@ public class AppIconsTest {
     }
 
     @Test
+    public void theApplicationIconIsStablesExceptOnDev() {
+        // Shades that draw app icons on notifications (One UI, SystemUI's redesign) show this
+        // icon, and no switch changes it.
+        int expected = context.getPackageName().endsWith(".dev") ? R.mipmap.ic_launcher_dev : R.mipmap.ic_launcher;
+        assertEquals(expected, context.getApplicationInfo().icon);
+        AppIcons.set(context, ICONS[0]);
+        assertEquals(expected, context.getApplicationInfo().icon);
+    }
+
+    @Test
+    public void aDirectLaunchSplashMatchesTheIconTheSystemDraws() {
+        // A notification's tap opens MainActivity itself, which has no icon of its own: Android
+        // 12+ draws the application icon, and earlier versions draw the compat splash.
+        int application = context.getPackageName().endsWith(".dev") ? 2 : 0;
+        assertEquals(application, AppIcons.applicationIndex(context));
+        for (int i = channel; i >= 0; i--) {
+            AppIcons.set(context, ICONS[i]);
+            int expected = android.os.Build.VERSION.SDK_INT >= 31 ? application : i;
+            assertEquals(expected, AppIcons.launchIndex(context, component("MainActivity")));
+        }
+    }
+
+    @Test
+    public void theSelectedIconFollowsTheSwitcher() {
+        assertEquals(channel, AppIcons.selectedIndex(context));
+        for (int round = 0; round < 2; round++) {
+            for (int i = channel; i >= 0; i--) {
+                AppIcons.set(context, ICONS[i]);
+                assertEquals(i, AppIcons.selectedIndex(context));
+            }
+            AppIcons.set(context, ICONS[channel]);
+            assertEquals(channel, AppIcons.selectedIndex(context));
+        }
+    }
+
+    @Test
     public void launchSplashFollowsTheSelectedAlias() {
         for (int i = 0; i <= channel; i++) {
             AppIcons.set(context, ICONS[i]);

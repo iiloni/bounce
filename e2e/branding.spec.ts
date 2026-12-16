@@ -114,10 +114,17 @@ test('a dev build switches its app icon from Appearance and keeps it over a relo
   const preview = section.getByRole('img');
   await expect(preview).toHaveAttribute('src', '/dev/pwa-512x512.png');
   await expect.poll(() => loaded(preview)).toBe(true);
+  // Where the service worker reads the icon its reminder notifications show.
+  const notificationIcon = () =>
+    page.evaluate(() =>
+      import('/src/lib/notifications.ts').then((m) => m.rememberedNotificationIcon()),
+    );
+  await expect.poll(notificationIcon).toBe('dev');
 
   await section.getByRole('button', { name: 'Stable', exact: true }).click();
   await expect(preview).toHaveAttribute('src', '/pwa-512x512.png');
   await expect(preview).toHaveAccessibleName('Stable app icon');
+  await expect.poll(notificationIcon).toBe('stable');
   expect(await iconLinks(page)).toEqual([
     '/favicon.ico',
     '/favicon-mark.svg',
@@ -138,6 +145,7 @@ test('a dev build switches its app icon from Appearance and keeps it over a relo
   await section.getByRole('button', { name: 'Preview', exact: true }).click();
   await expect(preview).toHaveAttribute('src', '/preview/pwa-512x512.png');
   await expect.poll(() => loaded(preview)).toBe(true);
+  await expect.poll(notificationIcon).toBe('preview');
   for (const theme of ['Light', 'Dark']) {
     await page.getByRole('button', { name: theme, exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());

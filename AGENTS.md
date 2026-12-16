@@ -190,7 +190,9 @@ tracker detail's history shares. Insights leaves out deleted trackers.
 
 Web Push is Catch's (ADR 0007): `apps/server/src/push` sends it, `/api/push` keeps each user's
 browser subscriptions, and `lib/push.ts` subscribes the device for every account signed in on it and
-takes an account off as it signs out. The service worker shows a message, and a tap opens its account on its tracker's detail, Bounce
+takes an account off as it signs out. The service worker shows a message, wearing the app icon chosen in
+Appearance, which `useApplyAppIcon` keeps in the Cache API for it (`rememberNotificationIcon` in
+`lib/notifications.ts`, the channel rules in `lib/appIconChannels.ts`), and a tap opens its account on its tracker's detail, Bounce
 one tap away: a new window at `/?account=<id>&tracker=<id>` (`lib/notificationLink.ts`), or a
 message to a window already showing the account. The link is the view's own address, which the
 router reads; `lib/trackerLinks.ts` hears the message, and `_app.tsx` opens the detail. Settings › Notifications
@@ -199,7 +201,9 @@ rings its own exact alarms (ADR 0007, `docs/android.md`). The page works out its
 rings from the device's rows (`lib/reminderAlarms.ts`, the engine's `upcomingRings`) and hands them,
 with the server and a token, to `RemindersPlugin` (`lib/nativeReminders.ts`), which `lib/push.ts`
 drives in place of Web Push and `lib/localData.ts` clears per account. `ReminderAlarms` keeps them
-per account, in device-protected storage, and sets one exact alarm for the soonest; `ReminderReceiver`
+per account, in device-protected storage, and sets one exact alarm for the soonest. Its notifications
+tint the mark with the chosen app icon's glow (`AppIcons.selectedIndex`); a shade that draws app icons
+shows the APK's own, Stable's on stable and preview builds and Dev's on dev. `ReminderReceiver`
 rings it after `ReminderCheck` asks `GET /api/reminders/:id/ring` whether it still stands, ringing
 whenever there is no answer, and `ReminderRefreshService` takes `GET /api/reminders/alarms` hourly. A
 list from the server lands only if the app gave the phone nothing newer, and the page's own replaces
