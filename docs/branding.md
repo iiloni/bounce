@@ -131,7 +131,8 @@ support varies. On Android, `AppIconsPlugin` enables one of MainActivity's `Stab
 `PreviewIcon` and `DevIcon` launcher aliases; MainActivity stays enabled for other intents and
 existing shortcuts. Each flavor's `default_*_icon` booleans enable its own alias, and the plugin
 refuses icons the build does not offer. The preview is the alias's own adaptive icon, drawn at
-256 px with the platform's mask. Splash screens and in-app artwork always show the actual build.
+256 px with the platform's mask. The Android splash follows the icon it launched from (below), and
+in-app artwork is always Stable's.
 
 Reminder notifications follow the choice as far as each platform lets them. A Web Push
 notification wears the chosen icon's precached `pwa-192x192.png`: the page keeps its choice in a
@@ -168,10 +169,11 @@ that keeps the Preview icon therefore shows Stable's there too.
   shade's tint, so the circle and line are holes, as in the source. It is one for every channel.
   The monochrome layer would not do: Android scales its whole 108 dp canvas into the box, which
   draws the mark at about 11 dp.
-- From Android 12 the system splash shows the launched alias's adaptive icon. Earlier versions
-  use the 288 dp `splash*` PNG of the same channel (`AppIcons.compatSplashIcon`). The launch
-  screen's glow is a color of that channel's background (`splashGlow*` in `values/colors.xml`);
-  preview's is Throw's preview glow.
+- From Android 12 the system splash shows the launched alias's adaptive icon, or the application
+  icon when MainActivity opens directly, as a notification's tap does. Earlier versions use the
+  288 dp `splash*` PNG of the chosen icon (`AppIcons.compatSplashIcon`). The launch screen's glow
+  is a color of that same channel's background (`splashGlow*` in `values/colors.xml`), picked by
+  `AppIcons.launchIndex`; preview's is Throw's preview glow.
 
 Sync a channel's web build before building it natively (`docs/android.md`). `AppIconsTest` checks
 the aliases, the splash choice and each channel's rendered preview in every flavor.

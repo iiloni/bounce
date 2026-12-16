@@ -83,6 +83,19 @@ public class AppIconsTest {
     }
 
     @Test
+    public void aDirectLaunchSplashMatchesTheIconTheSystemDraws() {
+        // A notification's tap opens MainActivity itself, which has no icon of its own: Android
+        // 12+ draws the application icon, and earlier versions draw the compat splash.
+        int application = context.getPackageName().endsWith(".dev") ? 2 : 0;
+        assertEquals(application, AppIcons.applicationIndex(context));
+        for (int i = channel; i >= 0; i--) {
+            AppIcons.set(context, ICONS[i]);
+            int expected = android.os.Build.VERSION.SDK_INT >= 31 ? application : i;
+            assertEquals(expected, AppIcons.launchIndex(context, component("MainActivity")));
+        }
+    }
+
+    @Test
     public void theSelectedIconFollowsTheSwitcher() {
         assertEquals(channel, AppIcons.selectedIndex(context));
         for (int round = 0; round < 2; round++) {

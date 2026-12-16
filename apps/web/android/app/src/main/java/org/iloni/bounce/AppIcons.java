@@ -44,7 +44,18 @@ final class AppIcons {
         for (int i = 0; i <= fallback; i++) {
             if (component(context, i).equals(launched)) return i;
         }
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S ? selectedIndex(context) : fallback;
+        // Android 12+ draws a direct launch (a notification's tap) with the application icon.
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S ? selectedIndex(context) : applicationIndex(context);
+    }
+
+    /**
+     * The application icon's channel: Stable's on stable and preview builds, Dev's on dev. App
+     * info, recents and shades that draw app icons show it, and no switch changes it.
+     */
+    static int applicationIndex(Context context) {
+        int icon = context.getApplicationInfo().icon;
+        if (icon == R.mipmap.ic_launcher_dev) return 2;
+        return icon == R.mipmap.ic_launcher_preview ? 1 : 0;
     }
 
     /** The icon the switcher chose: the launcher alias it left enabled, else the channel's own. */
