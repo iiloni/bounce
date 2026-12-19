@@ -380,10 +380,18 @@ async function check(browserType, { upstream, origin, join }) {
     // A server this build cannot speak to: nothing is sent, shown as such and lost.
     proxy.protocol = { min: API_PROTOCOL_VERSION + 1, max: API_PROTOCOL_VERSION + 1 };
     await page.reload();
+    // The prompt says so first, and hides the page from assistive technology until put off.
+    const keepWorkingOffline = async () => {
+      const required = page.getByRole('dialog', { name: 'Update required to sync' });
+      await required.getByRole('button', { name: 'Keep working offline' }).click();
+      await required.waitFor({ state: 'detached' });
+    };
+    await keepWorkingOffline();
     await page.getByRole('alert').getByText('This page is older than the Bounce server').waitFor();
     await add(page, 'Shed');
     await page.waitForTimeout(1500);
     await page.reload();
+    await keepWorkingOffline();
     await tag(page, 'Shed').waitFor();
     proxy.protocol = null;
     await page.reload();

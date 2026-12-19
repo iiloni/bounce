@@ -1,6 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
-import { APP_LOAD_TIMEOUT, endSession, expectHomeOf, freshEmail, signIn, signUp } from './helpers';
+import {
+  APP_LOAD_TIMEOUT,
+  endSession,
+  expectHomeOf,
+  freshEmail,
+  keepWorkingOffline,
+  signIn,
+  signUp,
+} from './helpers';
 
 test.describe('a device in Kathmandu', () => {
   test.use({ timezoneId: 'Asia/Kathmandu' });
@@ -106,8 +114,10 @@ test('a page the server has outgrown says so, and recovers by reloading', async 
     }),
   );
   await page.reload();
+  // The prompt hides the page from assistive technology until it is put off.
+  await keepWorkingOffline(page);
   const notice = page.getByRole('alert').filter({ hasText: 'older than the Bounce server' });
-  await expect(notice).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(notice).toBeVisible();
   await page.unroute('**/api/shapes/**');
   await notice.getByRole('button', { name: 'Reload' }).click();
   await expect(page.getByText('Nothing to bounce yet')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });

@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
-import { addTag, signUp, syncStatus, tag } from './helpers';
+import { addTag, keepWorkingOffline, signUp, syncStatus, tag } from './helpers';
 
 const current = '00000000-0000-4000-8000-000000000001';
 const newer = '00000000-0000-4000-8000-000000000002';
@@ -109,22 +109,32 @@ test('Settings › Update names the server’s release and lists its channel’s
   await expect(page.getByRole('button', { name: /Update to/ })).toHaveCount(0);
 });
 
-test('an update the server requires says so, and work goes on without it', async ({ page }) => {
+test('an update the server requires says so, even with no newer build known, and work goes on without it', async ({
+  page,
+}) => {
   await signUp(page);
   const nextVersion = API_PROTOCOL_VERSION + 1;
   await page.route('**/api/compatibility', (route) =>
     route.fulfill({ json: { min: nextVersion, max: nextVersion } }),
   );
   await check(page);
+  const prompt = page.getByRole('dialog', { name: 'Update required to sync' });
+  await expect(prompt).toBeVisible();
+  await expect(prompt.getByRole('button', { name: 'Reload to update' })).toBeVisible();
+  await keepWorkingOffline(page);
+  // Put off, the notice on the page goes on saying so.
   const notice = page.getByRole('alert').filter({ hasText: 'older than the Bounce server' });
   await expect(notice).toBeVisible();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await check(page);
+  await expect(prompt).toHaveCount(0);
   await addTag(page, 'Kitchen');
   await expect(syncStatus(page)).toHaveText('Update the app to sync · 1 unsaved');
   await expect(tag(page, 'Kitchen')).toBeVisible();
 
   // Version discovery skips the protocol gate, so the Update page still knows the server.
   await page.goto('/settings/update');
+  // A new page asks again.
+  await keepWorkingOffline(page);
   await expect(page.getByText('Server version').locator('..').locator('..')).toContainText(
     'Development channel',
   );

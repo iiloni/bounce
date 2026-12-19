@@ -8,6 +8,7 @@ import {
   endSession,
   expectStored,
   expectTags,
+  keepWorkingOffline,
   newSession,
   openHomeOf,
   openTags,
@@ -221,13 +222,17 @@ test('a server that speaks another protocol gets no writes, and loses none', asy
   const account = await signUp(page);
   await context.route('**/api/compatibility', (route) => route.fulfill({ json: newer }));
   await page.reload();
+  // The prompt hides the page from assistive technology until it is put off.
+  await keepWorkingOffline(page);
   const notice = page.getByRole('alert').filter({ hasText: 'older than the Bounce server' });
-  await expect(notice).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(notice).toBeVisible();
   const writes = watchWrites(context);
   await addTag(page, 'Kitchen');
   await expect(syncStatus(page)).toHaveText('Update the app to sync · 1 unsaved');
   await page.reload();
-  await expect(tag(page, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  // Each load asks again.
+  await keepWorkingOffline(page);
+  await expect(tag(page, 'Kitchen')).toBeVisible();
   await expect(notice).toBeVisible();
   // Longer than a first retry would take.
   await page.waitForTimeout(3000);
@@ -248,7 +253,8 @@ test('a server upgraded under an open page pauses the queue, and its return resu
   await expectStored(page, 'homes', 1);
   const error = { code: 'INCOMPATIBLE_PROTOCOL', error: 'Update required', protocol: newer };
   await context.route('**/api/tags', (route) => route.fulfill({ status: 426, json: error }));
-  await addTag(page, 'Kitchen');
+  // The refused write brings up the prompt while the tag is being added.
+  await Promise.all([addTag(page, 'Kitchen'), keepWorkingOffline(page)]);
   await expect(syncStatus(page)).toHaveText('Update the app to sync · 1 unsaved');
   await addTag(page, 'Garden');
   await expect(syncStatus(page)).toHaveText('Update the app to sync · 2 unsaved');
