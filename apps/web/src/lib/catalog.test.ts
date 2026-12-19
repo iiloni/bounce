@@ -112,6 +112,7 @@ describe('filtering', () => {
   });
 
   it('by energy and duration bands, leaving out trackers without them', () => {
+    expect(durationBand(1)).toBe('short');
     expect(durationBand(15)).toBe('short');
     expect(durationBand(16)).toBe('medium');
     expect(durationBand(60)).toBe('medium');
