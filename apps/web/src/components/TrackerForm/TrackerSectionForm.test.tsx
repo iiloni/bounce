@@ -79,6 +79,24 @@ describe('TrackerSectionForm', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it('takes a one-minute duration in one tap', () => {
+    show('effort');
+    choose('1 min');
+    expect(screen.queryByLabelText('Duration in minutes')).not.toBeInTheDocument();
+    press('Save');
+    expect(mocks.editTracker).toHaveBeenCalledWith('tracker-1', {
+      changes: { durationMinutes: 1 },
+      schedule: undefined,
+      tags: { added: [], removed: [] },
+    });
+  });
+
+  it('shows a saved one-minute duration as its preset, not Other', () => {
+    show('effort', { ...rent, durationMinutes: 1 });
+    expect(screen.getByRole('radio', { name: '1 min' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Other' })).not.toBeChecked();
+  });
+
   it('saves a changed window with the rest of the rule as it was', () => {
     show('timing');
     const priority = screen.getByRole('group', { name: 'Priority' });

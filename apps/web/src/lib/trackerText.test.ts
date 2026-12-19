@@ -154,5 +154,5 @@ describe('status', () => {
 });
 
 it('reads durations', () => {
-  expect([5, 60, 90].map(durationText)).toEqual(['5 min', '1 h', '1 h 30 min']);
+  expect([1, 5, 60, 90].map(durationText)).toEqual(['1 min', '5 min', '1 h', '1 h 30 min']);
 });
