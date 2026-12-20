@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-router';
 import { act, render, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { pageTopBlur } from '@/components/PageTopBlur/PageTopBlur';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { type HeaderSelection, PageHeader } from './PageHeader';
@@ -71,4 +72,13 @@ it('turns its corners into the count and the actions of what is selected', async
   expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
   screen.getByRole('button', { name: 'Clear selection' }).click();
   expect(onClose).toHaveBeenCalled();
+});
+
+it('keeps its controls in the page column and leaves the blur to the shell', async () => {
+  await open();
+  const header = document.querySelector('[data-page-header]');
+  expect(header?.closest('[data-page-column-layer]')).not.toBeNull();
+  expect(header?.querySelector('.page-top-blur')).toBeNull();
+  // At the top of the page, the title rides it and the blur stays out.
+  expect(pageTopBlur.get()).toEqual({ collapsed: false, offsetY: undefined });
 });

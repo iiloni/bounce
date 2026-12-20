@@ -6,6 +6,7 @@ import { AppUpdatePrompt } from '@/components/AppUpdatePrompt/AppUpdatePrompt';
 import { Dock, SideDock } from '@/components/Dock/Dock';
 import { MainPagePager } from '@/components/MainPagePager/MainPagePager';
 import { PageBottomBlur } from '@/components/PageBottomBlur/PageBottomBlur';
+import { PageTopBlur } from '@/components/PageTopBlur/PageTopBlur';
 import { TrackerDetailHost } from '@/components/TrackerDetail/TrackerDetail';
 import { WebUpdatePrompt } from '@/components/WebUpdatePrompt/WebUpdatePrompt';
 import { useDesktop } from '@/lib/media';
@@ -54,6 +55,8 @@ export function AppShell() {
       >
         Skip to content
       </a>
+      {/* Before the column, so its header, the filter panel and a tracker's pane sit over it. */}
+      <PageTopBlur />
       <div className="flex min-h-dvh">
         {/*
           The page bounces off its scroll edges by `top`, which leaves its fixed header, the dock

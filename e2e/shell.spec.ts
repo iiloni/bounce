@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { addTracker, openTrackerDetail, settled, signUp, tracker } from './helpers';
+import { addTracker, openTrackerDetail, openTrackers, settled, signUp, tracker } from './helpers';
 
 const heading = (page: Page, name: string) => page.getByRole('heading', { level: 1, name });
 const pages = (page: Page) => page.getByRole('navigation', { name: 'Main' });
@@ -407,4 +407,76 @@ test('the title turns into its pill and back without jumping', async ({ page }) 
   await leave('tap');
   await expect(scrollToTop).toBeDisabled();
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+/** Where the top blur and the page's title are drawn, and whether the blur is in. */
+const topEdges = (page: Page) =>
+  page.evaluate(() => {
+    const box = (selector: string) => {
+      const rect = document.querySelector(selector)?.getBoundingClientRect();
+      return rect ? { left: rect.left, right: rect.right } : null;
+    };
+    const blur = document.querySelector('[data-page-top-blur]');
+    return {
+      viewport: document.documentElement.clientWidth,
+      blur: box('[data-page-top-blur]'),
+      blurs: document.querySelectorAll('.page-top-blur').length,
+      opacity: blur ? Number(getComputedStyle(blur).opacity) : null,
+      column: box('[data-pager-page]:not([inert]) [data-page-column-layer]'),
+      title: box('[data-pager-page]:not([inert]) [data-page-header] h1'),
+      pane: box('[data-detail-pane]'),
+      // The filter panel comes after the blur at the same z-index, so it sits over it.
+      panelOver: (() => {
+        const panel = document.querySelector('[data-catalog-filter-panel]');
+        return panel && blur
+          ? Boolean(blur.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING)
+          : null;
+      })(),
+    };
+  });
+
+test("the top blur spans the screen beside the dock, the filter panel and a tracker's pane", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'A phone has neither the side dock nor the pane beside the page.');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signUp(page);
+  await page.evaluate(async () => {
+    const { createTracker } = await import(/* @vite-ignore */ '/src/lib/trackers.ts');
+    for (let day = 1; day <= 12; day++)
+      createTracker(
+        { scheduleType: 'relative', schedule: { every: day, unit: 'day' }, name: `Chore ${day}` },
+        null,
+      );
+  });
+  await openTrackers(page);
+  await openTrackerDetail(page, 'Chore 1');
+  await settled(page.locator('[data-detail-pane]'));
+  await page.mouse.move(400, 400);
+  await page.mouse.wheel(0, 600);
+  await expect.poll(async () => (await topEdges(page)).opacity).toBe(1);
+  const split = await topEdges(page);
+  // One blur, edge to edge, under the dock and the pane alike.
+  expect(split.blurs).toBe(1);
+  expect(split.blur).toEqual({ left: 0, right: split.viewport });
+  // The header's controls still keep to the column, between the dock and the pane.
+  expect(split.column?.left).toBeGreaterThan(0);
+  // `--detail-pane` is whole pixels; the pane's edge need not be.
+  expect(split.column?.right).toBeLessThanOrEqual((split.pane?.left ?? 0) + 1);
+  expect(split.title?.left).toBeGreaterThanOrEqual(split.column?.left ?? Infinity);
+  expect(split.title?.right).toBeLessThanOrEqual(split.column?.right ?? 0);
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-detail-pane]')).toHaveCount(0);
+  await page.getByRole('button', { name: /^Search and filter/ }).click();
+  await expect(page.locator('[data-catalog-filter-panel]')).toBeVisible();
+  const filtered = await topEdges(page);
+  expect(filtered.blur).toEqual({ left: 0, right: filtered.viewport });
+  expect(filtered.panelOver).toBe(true);
+
+  // Back at the top, it goes as the title comes back.
+  await page.mouse.move(800, 400);
+  await page.mouse.wheel(0, -2000);
+  await expect.poll(async () => (await topEdges(page)).opacity).toBe(0);
 });
