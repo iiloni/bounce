@@ -40,7 +40,9 @@ beside it (`--dock-inline-space`). The header is the phone's at every width, so 
 indicator, Settings and the account are in one place everywhere. Moving between the three pages
 slides them on the pager's spring, as on a phone, without swiping, beside an open tracker's pane
 too; the pages and their fixed headers are cut off at the column's edges (`PageColumnLayer`), so
-nothing slides beside the dock or under the pane. Catch keeps its dock at the
+nothing slides beside the dock or under the pane. The glass the pages scroll under at the top spans
+the screen instead, behind the dock, the filter panel and the pane, and stands still while the pages
+slide (`PageTopBlur`, Catch's), so no seam shows at the column's edges. Catch keeps its dock at the
 bottom on desktops; this one is a candidate to port back if it serves well.
 
 **A tracker opens in one view, beside the page or over it.** Where the screen is at least 672 ×

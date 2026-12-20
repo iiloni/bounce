@@ -17,6 +17,7 @@ import { AccountSwitcher } from '@/components/AccountSwitcher/AccountSwitcher';
 import { BrandLockup } from '@/components/BrandLockup/BrandLockup';
 import { Hint } from '@/components/Hint/Hint';
 import { PageColumnLayer } from '@/components/PageColumnLayer/PageColumnLayer';
+import { usePageTopBlur } from '@/components/PageTopBlur/PageTopBlur';
 import { SyncIndicator } from '@/components/SyncIndicator/SyncIndicator';
 import { UpdateDot } from '@/components/UpdateDot/UpdateDot';
 import { springs } from '@/lib/motion';
@@ -60,7 +61,8 @@ const follow = { ...slide, delay: 0.1 };
 /**
  * The header of every page, Catch's: a fixed header whose large centred title moves into the
  * top left corner as a glass pill once the page has scrolled a little, taking the brand's
- * place there, with the page's controls in a toolbar at the top right.
+ * place there, with the page's controls in a toolbar at the top right. The controls keep to the
+ * page column; the blur behind them spans the screen (`PageTopBlur`).
  */
 export function PageHeader({
   title,
@@ -113,6 +115,9 @@ export function PageHeader({
   // the title's pill does once it is there; the centred title keeps to the middle.
   const cornerShift = useHeaderGutterShift(box);
   const titleShift = useTransform(() => (collapsed ? cornerShift.get() : 0));
+  // The blur under the header spans the screen beside the column (`PageTopBlur`), so only the page
+  // on screen drives it.
+  usePageTopBlur(pageSurface?.active ?? true, collapsed, offsetY);
 
   useEffect(() => {
     const stop = () => scrollAnimation.current?.stop();
@@ -147,13 +152,6 @@ export function PageHeader({
         className="pointer-events-auto absolute top-0 right-0 left-[var(--filter-panel-shift,0px)] pt-[var(--safe-top)]"
         style={{ x: pageSurface?.x, y: offsetY }}
       >
-        <motion.div
-          aria-hidden
-          className="page-top-blur pointer-events-none absolute inset-x-0 top-0 h-[calc(var(--safe-top)+8rem)]"
-          initial={false}
-          animate={{ opacity: collapsed ? 1 : 0 }}
-          transition={{ duration: 0.2 }}
-        />
         <div className="relative mx-auto h-[var(--header-height)] max-w-7xl pr-[var(--safe-right)] pl-[var(--safe-left)]">
           {/* Fixed, not in the page: scrolling would carry it under the system status bar. */}
           <motion.div

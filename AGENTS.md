@@ -76,7 +76,8 @@ the tracker's dock, with an Undo toast. Its mark everywhere is
 The app shell is Catch's (ADR 0008): a floating dock and a swipe pager (`MainPagePager`) between
 Pulse, Trackers and Insights, with the dock at the bottom of a phone and on its side at the left of
 a desktop (`SideDock`). Its tabs slide the pages at every width, beside a tracker's pane too, with
-the headers cut off at the page column's edges (`PageColumnLayer`); only a phone swipes. On a phone,
+the headers cut off at the page column's edges (`PageColumnLayer`) and the glass under them across
+the screen (`PageTopBlur`); only a phone swipes. On a phone,
 a tracker's view over the screen, Settings and the new tracker page close by a pull down at their top
 or up at their bottom (`lib/useSwipeToDismiss.ts`, Catch's and Throw's), which leaves scrollers,
 sideways swipes, fields, open panels and sheets their touches; Settings and the form move with their
