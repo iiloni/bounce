@@ -138,17 +138,20 @@ for (const size of sizes) {
     await page.setViewportSize(size);
     await signUp(page);
     await seedTrackers(page);
-    const card = page.locator('li', { hasText: 'Water the ferns' });
+    const card = page.locator('[data-pulse-canvas] [data-masonry="card"]', {
+      hasText: 'Water the ferns',
+    });
     await expect(card).toBeVisible();
     await settled(card);
+    // A gallery page, as the catalog is: its lanes spring their cards to the new width.
     const targets = {
       body: '[data-page-body]',
-      section: 'section h2',
-      card: 'li',
+      section: '[data-masonry="heading"] h2',
+      card: '[data-masonry="card"]',
       header: '[data-pager-page]:not([inert]) [data-page-header] h1',
     };
     const open = await splitFrames(page, targets, () => openTrackerDetail(page, 'Water the ferns'));
-    expectGlide(open, ['body', 'card', 'section']);
+    expectGlide(open, ['card', 'section'], ['body']);
     await expectAtRest(page);
     await expect(page.locator('[data-detail-pane]')).toBeVisible();
 
@@ -158,7 +161,7 @@ for (const size of sizes) {
         .getByRole('button', { name: 'Close', exact: true })
         .click(),
     );
-    expectGlide(close, ['body', 'card', 'section']);
+    expectGlide(close, ['card', 'section'], ['body']);
     await expect(page.locator('[data-detail-pane]')).toBeHidden();
     await expectAtRest(page);
   });
@@ -174,7 +177,9 @@ for (const size of sizes) {
     await signUp(page);
     await openTrackers(page);
     await seedTrackers(page);
-    const card = page.locator('[data-masonry="card"]', { hasText: 'Water the ferns' });
+    const card = page.locator('[data-catalog-canvas] [data-masonry="card"]', {
+      hasText: 'Water the ferns',
+    });
     await expect(card).toBeVisible();
     await settled(card);
     const targets = {
@@ -208,7 +213,9 @@ test('the catalog turns back with the pane when it closes as it opens', async ({
   await signUp(page);
   await openTrackers(page);
   await seedTrackers(page);
-  const card = page.locator('[data-masonry="card"]', { hasText: 'Water the ferns' });
+  const card = page.locator('[data-catalog-canvas] [data-masonry="card"]', {
+    hasText: 'Water the ferns',
+  });
   await expect(card).toBeVisible();
   await settled(card);
   const targets = {
@@ -247,7 +254,9 @@ test('the page takes its place beside the pane at once under reduced motion', as
   await page.setViewportSize({ width: 1280, height: 800 });
   await signUp(page);
   await seedTrackers(page);
-  await expect(page.locator('li', { hasText: 'Water the ferns' })).toBeVisible();
+  await expect(
+    page.locator('[data-pulse-canvas] [data-masonry="card"]', { hasText: 'Water the ferns' }),
+  ).toBeVisible();
   const open = await splitFrames(page, { body: '[data-page-body]' }, () =>
     openTrackerDetail(page, 'Water the ferns'),
   );

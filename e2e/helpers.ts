@@ -357,6 +357,15 @@ export async function expectAgreement(
   }
 }
 
+const PULSE_GROUPS = { 'Needs Bounce': 'needsBounce', 'Coming Up': 'comingUp', Fresh: 'fresh' };
+
+/**
+ * A section of Pulse: its heading and its cards, which its lanes draw in the catalog's masonry
+ * (`CatalogMasonry`), each in its group, leaving out any fading away.
+ */
+export const pulseSection = (page: Page, name: keyof typeof PULSE_GROUPS) =>
+  page.locator(`[data-masonry][data-group="${PULSE_GROUPS[name]}"]:not([data-exiting])`);
+
 export const tracker = (page: Page, name: string) =>
   page.getByRole('article', { name, exact: true });
 

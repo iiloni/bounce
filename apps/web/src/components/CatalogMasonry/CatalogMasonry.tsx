@@ -12,9 +12,8 @@ import {
 } from 'react';
 import {
   catalogColumnsFor,
-  GAP,
-  gridFor,
-  groupedMasonry,
+  laneColumnWidth,
+  laneMasonry,
   type MasonryGroupSizes,
   type Point,
 } from '@/lib/masonry';
@@ -37,7 +36,7 @@ type Size = { width: number; height: number };
 
 /**
  * Where a card or heading is drawn and how wide. `target` is the slot it is at or moving to, and
- * `targetWidth` the width it has or is growing to; a heading spans the canvas and has none.
+ * `targetWidth` the width it has or is growing to.
  */
 type Place = {
   x: MotionValue<number>;
@@ -60,6 +59,9 @@ const itemsOf = (groups: readonly MasonryGroup[]): Item[] =>
 
 const NOTHING_LEAVING: ReadonlyMap<string, Item> = new Map();
 
+/** The catalog's one lane, as many columns wide as its width allows. */
+const catalogLanes = (width: number) => [catalogColumnsFor(width)];
+
 /**
  * The Trackers catalog's gallery, Catch's masonry (its `NoteGrid`): each card goes to the top of
  * the shortest column of its group, so the cards keep their own heights. Every group is laid out
@@ -68,8 +70,22 @@ const NOTHING_LEAVING: ReadonlyMap<string, Item> = new Map();
  * straight to its new slot, across groups too; headings glide as the groups above them change,
  * and what comes or goes fades. Every card stays in the page, in reading order (each heading,
  * then its cards), for the keyboard, a screen reader and the browser's own search.
+ *
+ * The catalog's groups go one under another across the whole width. `lanesFor` sets lanes side by
+ * side instead, as Pulse's are (`laneMasonry`): each group goes to the shortest, its heading as
+ * wide as the lane, and a card that changes group springs across lanes too.
  */
-export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) {
+export function CatalogMasonry({
+  groups,
+  lanesFor = catalogLanes,
+  page = 'catalog',
+}: {
+  groups: readonly MasonryGroup[];
+  /** Columns per lane at a width. One lane, as wide as the canvas, by default. */
+  lanesFor?: (width: number) => readonly number[];
+  /** Whose canvas it is, which names it (`data-catalog-canvas`), as both stay in the pager. */
+  page?: 'catalog' | 'pulse';
+}) {
   const reduced = useReducedMotion() ?? false;
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -121,9 +137,11 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
     drawn.current = true;
   }, []);
 
-  const grid = gridFor(width, catalogColumnsFor(width), GAP);
-  const { columnWidth } = grid;
+  const lanes = lanesFor(width);
+  const columnWidth = laneColumnWidth(width, lanes);
   const sizes = useRef({ width, columnWidth });
+  // How wide each heading is to be: its lane's width, which measuring needs ahead of the layout.
+  const headingWidths = useRef(new Map<string, number>());
   const resized = useRef({ width: columnWidth, at: 0 });
   // Cards waiting to spring to a new width, and the call that will start them.
   const settling = useRef({ places: new Set<Place>(), height: false, cancel: () => {} });
@@ -145,22 +163,23 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
     heights: group.cards.map(({ id }) => heightOf(id, columnWidth, CARD_ESTIMATE)),
   }));
   // Unmeasured, the canvas has no width to lay out: anything placed then would spring from there.
-  const layout = width > 0 ? groupedMasonry(groupSizes, grid) : null;
+  const layout = width > 0 ? laneMasonry(groupSizes, width, lanes) : null;
+  const headingWidthOf = (index: number) => layout?.groups[index]?.width ?? width;
   // What is drawn for the first time (at this width) is measured before anything moves, so
   // nothing springs from a guessed height to its real one.
   const pending = groups.some(
-    (group) =>
-      !isMeasured(headingId(group.key), width) ||
+    (group, index) =>
+      !isMeasured(headingId(group.key), headingWidthOf(index)) ||
       group.cards.some(({ id }) => !isMeasured(id, columnWidth)),
   );
   // Without a ResizeObserver (as in tests) nothing is measured, and nothing is hidden for it.
   const canMeasure = typeof ResizeObserver !== 'undefined';
   const hidden = (id: string) => canMeasure && !measured.current.has(id);
 
-  function placeOf(id: string) {
+  function placeOf(id: string, initialWidth = columnWidth) {
     let place = places.current.get(id);
     if (!place) {
-      place = { x: motionValue(0), y: motionValue(0), width: motionValue(columnWidth) };
+      place = { x: motionValue(0), y: motionValue(0), width: motionValue(initialWidth) };
       places.current.set(id, place);
     }
     return place;
@@ -169,19 +188,23 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
   const measure = useCallback(() => {
     const { width, columnWidth } = sizes.current;
     if (width === 0) return;
-    // A card still growing or shrinking to this width is measured as it will be, once: its
-    // height on the way there says nothing, and it resizes on every frame.
-    const settled: [string, HTMLElement][] = [];
-    const resizing: [string, HTMLElement, string][] = [];
-    for (const [id, element] of cards.current) {
+    // A card or heading still growing or shrinking to its width is measured as it will be, once:
+    // its height on the way there says nothing, and it resizes on every frame.
+    const settled: [string, HTMLElement, number][] = [];
+    const resizing: [string, HTMLElement, number, string][] = [];
+    const sort = (id: string, element: HTMLElement, target: number) => {
       const live = places.current.get(id)?.width.get();
-      if (live === undefined || live === columnWidth) settled.push([id, element]);
-      else if (measured.current.get(id)?.width !== columnWidth) {
-        resizing.push([id, element, element.style.width]);
+      if (live === undefined || live === target) settled.push([id, element, target]);
+      else if (measured.current.get(id)?.width !== target) {
+        resizing.push([id, element, target, element.style.width]);
       }
+    };
+    for (const [id, element] of cards.current) sort(id, element, columnWidth);
+    for (const [id, element] of headings.current) {
+      sort(id, element, headingWidths.current.get(id) ?? width);
     }
-    // Written together, then read together, so the browser lays the cards out once.
-    for (const [, element] of resizing) element.style.width = `${columnWidth}px`;
+    // Written together, then read together, so the browser lays them out once.
+    for (const [, element, target] of resizing) element.style.width = `${target}px`;
     let changed = false;
     const record = (id: string, at: number, height: number) => {
       const previous = measured.current.get(id);
@@ -189,12 +212,10 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
       measured.current.set(id, { width: at, height });
       changed = true;
     };
-    for (const [id, element] of [...settled, ...resizing]) {
-      record(id, columnWidth, element.offsetHeight);
+    for (const [id, element, target] of [...settled, ...resizing]) {
+      record(id, target, element.offsetHeight);
     }
-    // Headings span the canvas, so they are already as wide as they will be.
-    for (const [id, element] of headings.current) record(id, width, element.offsetHeight);
-    for (const [, element, live] of resizing) element.style.width = live;
+    for (const [, element, , live] of resizing) element.style.width = live;
     if (changed) remeasured();
   }, []);
 
@@ -236,6 +257,9 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
 
   useLayoutEffect(() => {
     sizes.current = { width, columnWidth };
+    headingWidths.current = new Map(
+      groups.map((group, index) => [headingId(group.key), headingWidthOf(index)]),
+    );
   });
 
   // Measure what is new before the first paint, so it appears already in place.
@@ -306,7 +330,7 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
       const placed = layout.groups[index];
       const sized = groupSizes[index];
       if (!placed || !sized) return;
-      send(headingId(group.key), { x: 0, y: placed.headingY }, sized.heading);
+      send(headingId(group.key), { x: placed.x, y: placed.headingY }, sized.heading, placed.width);
       group.cards.forEach(({ id }, card) => {
         const slot = placed.slots[card];
         if (slot) send(id, slot, sized.heights[card] ?? 0, columnWidth);
@@ -342,7 +366,7 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
   return (
     <motion.div
       ref={container}
-      data-catalog-canvas
+      {...{ [`data-${page}-canvas`]: '' }}
       className="relative w-full"
       style={{ height: layout ? height.current.value : undefined }}
     >
@@ -354,7 +378,12 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
             id={item.id}
             group={item.group}
             heading={item.heading}
-            place={placeOf(item.id)}
+            place={placeOf(
+              item.id,
+              item.heading
+                ? headingWidthOf(groups.findIndex(({ key }) => key === item.group))
+                : columnWidth,
+            )}
             hidden={hidden(item.id)}
             reduced={reduced}
             register={register}
@@ -425,14 +454,14 @@ const MasonryItem = memo(function MasonryItem({
       inert={!present}
       aria-hidden={present ? undefined : true}
       style={{
-        x: heading ? 0 : place.x,
+        x: place.x,
         y: place.y,
-        width: heading ? undefined : place.width,
+        width: place.width,
         // Cards pass over headings on their way to another group, and over what is leaving.
         zIndex: present && !heading ? 1 : 0,
         visibility: hidden ? 'hidden' : undefined,
       }}
-      className={heading ? 'absolute inset-x-0 top-0' : 'absolute top-0 left-0'}
+      className="absolute top-0 left-0"
     >
       {/*
         The fade is on an element of its own. Motion puts the values of an element with `initial`

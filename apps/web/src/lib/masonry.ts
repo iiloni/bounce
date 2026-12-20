@@ -1,7 +1,7 @@
 /**
- * Catch's shortest-column masonry (its `lib/masonry.ts`), for the Trackers catalog: every group
- * of cards laid out in one coordinate space, so a card keeps its place, and its spring, when it
- * changes group.
+ * Catch's shortest-column masonry (its `lib/masonry.ts`), for the Trackers catalog and Pulse:
+ * every group of cards laid out in one coordinate space, so a card keeps its place, and its
+ * spring, when it changes group.
  */
 
 export type Point = { x: number; y: number };
@@ -76,20 +76,70 @@ export function masonry(heights: readonly number[], grid: Grid) {
 
 export type MasonryGroupSizes = { heading: number; heights: readonly number[] };
 
+/** Between lanes, which are further apart than the columns within one. */
+export const LANE_GAP = GROUP_GAP;
+
 /**
- * Groups one under another, each a heading `heading` tall above its cards' masonry, all in one
- * coordinate space: where each heading and card goes, and the height of the whole.
+ * Pulse's lanes at a `width` wide, as columns per lane: one stack on a phone; from 576px, Needs
+ * Bounce's lane beside the rest's; and from 896px, where the catalog has three columns, two of
+ * them for Needs Bounce, so its cards are the catalog's width there too.
  */
-export function groupedMasonry(groups: readonly MasonryGroupSizes[], grid: Grid) {
-  let top = 0;
-  const placed = groups.map(({ heading, heights }, index) => {
-    if (index > 0) top += GROUP_GAP;
-    const headingY = top;
-    const cardsTop = headingY + heading + grid.gap;
-    const columns = new Columns(grid, cardsTop);
-    const slots = heights.map((height) => columns.place(height));
-    top = heights.length > 0 ? columns.bottom(cardsTop) : headingY + heading;
-    return { headingY, slots };
+export function pulseLanesFor(width: number): readonly number[] {
+  if (width >= 896) return [2, 1];
+  if (width >= 576) return [1, 1];
+  return [1];
+}
+
+/** The width of every column when `lanes` (columns per lane) share `width`. */
+export function laneColumnWidth(width: number, lanes: readonly number[]) {
+  const columns = lanes.reduce((sum, count) => sum + count, 0);
+  const gaps = (columns - lanes.length) * GAP + (lanes.length - 1) * LANE_GAP;
+  return Math.max(0, (width - gaps) / Math.max(1, columns));
+}
+
+export type PlacedGroup = { x: number; width: number; headingY: number; slots: Point[] };
+
+/**
+ * Groups in lanes side by side, all in one coordinate space: each group goes, whole, to the top of
+ * the shortest lane (leftmost on a tie, so the first is always the first lane's), a heading as
+ * wide as the lane above its cards' masonry across the lane's columns. With one lane, groups go
+ * one under another across the whole width, as the catalog's do. Where each heading and card
+ * goes, how wide each heading is, and the height of the whole.
+ */
+export function laneMasonry(
+  groups: readonly MasonryGroupSizes[],
+  width: number,
+  lanes: readonly number[],
+) {
+  const columnWidth = laneColumnWidth(width, lanes);
+  let left = 0;
+  const geometry = lanes.map((columns) => {
+    const lane = {
+      x: Math.round(left),
+      width: columns * columnWidth + (columns - 1) * GAP,
+      grid: { columns, columnWidth, gap: GAP },
+    };
+    left += lane.width + LANE_GAP;
+    return lane;
   });
-  return { groups: placed, height: top };
+  const tops = lanes.map(() => 0);
+  const used = lanes.map(() => false);
+  const placed: PlacedGroup[] = groups.map(({ heading, heights }) => {
+    let index = 0;
+    for (let i = 1; i < tops.length; i++) {
+      if ((tops[i] ?? 0) < (tops[index] ?? 0)) index = i;
+    }
+    const lane = geometry[index] ?? { x: 0, width, grid: gridFor(width, 1) };
+    const headingY = (tops[index] ?? 0) + (used[index] ? GROUP_GAP : 0);
+    const cardsTop = headingY + heading + GAP;
+    const columns = new Columns(lane.grid, cardsTop);
+    const slots = heights.map((height) => {
+      const slot = columns.place(height);
+      return { x: lane.x + slot.x, y: slot.y };
+    });
+    tops[index] = heights.length > 0 ? columns.bottom(cardsTop) : headingY + heading;
+    used[index] = true;
+    return { x: lane.x, width: lane.width, headingY, slots };
+  });
+  return { columnWidth, groups: placed, height: Math.max(0, ...tops) };
 }

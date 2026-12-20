@@ -1,22 +1,18 @@
 import type { CalendarDate, Color, Tracker, TrackerState } from '@bounce/shared';
-import { Bell, CalendarX2, Check, History } from 'lucide-react';
-import { motion } from 'motion/react';
+import { History } from 'lucide-react';
 import { type MouseEvent, memo } from 'react';
 import { DueLineMeter } from '@/components/DueLineMeter/DueLineMeter';
 import { IconButton } from '@/components/IconButton/IconButton';
+import {
+  BounceButton,
+  CardStatusLine,
+  CardTitle,
+  EffortChips,
+  UseButton,
+} from '@/components/TrackerCard/TrackerCard';
 import { haptics } from '@/lib/haptics';
 import { OWN_PRESS, useLongPress } from '@/lib/longPress';
-import { springs } from '@/lib/motion';
-import {
-  type PulseCard as Card,
-  detailText,
-  type Emphasis,
-  missedText,
-  type SectionName,
-  statusPhrase,
-  statusText,
-} from '@/lib/pulse';
-import { SCHEDULE_MARK_PHRASES, SCHEDULE_TYPE_ICONS } from '@/lib/scheduleIcons';
+import type { PulseCard as Card, Emphasis, SectionName } from '@/lib/pulse';
 import { cn } from '@/lib/utils';
 
 /** Which section a card is in, which sets how loudly it reads. */
@@ -43,9 +39,9 @@ interface Props {
   color?: Color | null;
 }
 
-/** Each section's spacing. Every section pads its sides alike, so the meter's due line stands at one x down the column. */
+/** Each section's spacing. Every section pads its sides alike, so the meter's due line stands at one x down a lane. */
 const spacing: Record<PulseSection, string> = {
-  needsBounce: 'gap-3.5 py-[1.125rem]',
+  needsBounce: 'gap-3.5 pt-[1.125rem] pb-4',
   comingUp: 'gap-3 py-4',
   fresh: 'gap-3 py-4',
 };
@@ -109,10 +105,6 @@ const buttons: Record<PulseSection, string> = {
   fresh: 'border border-border text-muted-foreground hover:bg-foreground/5 hover:text-foreground',
 };
 
-/** +1 is the quieter of a usage tracker's two buttons: Bounce stays the one that reads as due. */
-const useButton = 'border border-border text-foreground hover:bg-foreground/5';
-const tintedUseButton = 'border border-foreground/15 text-foreground hover:bg-foreground/5';
-
 /** The neutral fills would blur into a tint, so the quieter buttons are drawn in its ink, as the catalog card's is. */
 const tintedButtons: Record<PulseSection, string> = {
   needsBounce: buttons.needsBounce,
@@ -122,12 +114,15 @@ const tintedButtons: Record<PulseSection, string> = {
 };
 
 /**
- * A tracker on Pulse: a calm card that leads with its name and a bold plain status beside one-tap
- * Bounce, shows the due-line meter at full width, and keeps its dates, a miss and a pending
- * reminder on one quiet line below it that wraps as it must. A tap on the card opens its tracker,
- * whose view has the rest. A long-press logs a past date, which a mouse or keyboard also finds as
- * a button, as in the view's dock, that shows on hover or focus. Touch screens have no such
- * button, so the text keeps the card's width.
+ * A tracker on Pulse, laid out as its catalog card is (`TrackerCard`), so what is learned on one
+ * carries to the other: its name across the card's whole width, one line of its bold plain status,
+ * its dates, a miss and a pending reminder, wrapping as it must, the due-line meter at full width,
+ * and a footer of its duration and energy with one-tap Bounce at the bottom right, where the
+ * reading ends and a right thumb reaches. Pulse leaves out the catalog's tags: it is about what
+ * needs attention, not where a tracker belongs. A tap on the card opens its tracker, whose view
+ * has the rest. A long-press logs a past date, which a mouse or keyboard also finds as a button
+ * beside Bounce, as in the view's dock, that shows on hover or focus. Touch screens have no such
+ * button.
  */
 export const PulseCard = memo(function PulseCard({
   card: { tracker, state, emphasis },
@@ -147,9 +142,7 @@ export const PulseCard = memo(function PulseCard({
     haptics.longPress();
     onLogPast(tracker);
   });
-  const missed = missedText(state, today);
   const urgent = section === 'needsBounce' && emphasis === 'severe';
-  const ScheduleMark = SCHEDULE_TYPE_ICONS[tracker.scheduleType];
   const counts = tracker.scheduleType === 'usage' && onUse;
 
   // The name is the card's button for the keyboard and screen readers; anywhere else on the card
@@ -184,70 +177,31 @@ export const PulseCard = memo(function PulseCard({
         open && 'ring-2 ring-brand ring-inset',
       )}
     >
-      <div className="flex items-start gap-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5">
-          <h3
-            className={cn(
-              'break-words font-semibold leading-snug',
-              section === 'needsBounce' ? 'text-[1.0625rem]' : 'text-base',
-              section === 'fresh' && 'font-medium',
-            )}
-          >
-            {onSelectTracker ? (
-              <button
-                type="button"
-                onClick={() => onSelectTracker(tracker.id)}
-                className="-mx-1 cursor-pointer rounded-md px-1 text-left outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
-              >
-                {tracker.name}
-              </button>
-            ) : (
-              tracker.name
-            )}
-          </h3>
-          <p
-            className={cn(
-              'font-display font-semibold leading-snug tracking-[-0.01em]',
-              section === 'needsBounce' ? 'text-base' : 'text-[0.9375rem]',
-              urgent && 'text-attention',
-              section === 'fresh' && 'text-muted-foreground',
-            )}
-          >
-            <span aria-hidden>{statusText(state, today)}</span>
-            <span className="sr-only">{statusPhrase(state, today)}</span>
-          </p>
-        </div>
-        {counts && (
-          <motion.button
-            type="button"
-            {...{ [OWN_PRESS]: '' }}
-            aria-label={`Log a use of ${tracker.name}`}
-            onClick={() => onUse(tracker)}
-            whileTap={{ scale: 0.92 }}
-            transition={springs.snappy}
-            className={cn(
-              'flex h-12 min-w-12 shrink-0 cursor-pointer select-none items-center justify-center rounded-full px-3 font-semibold text-sm tabular-nums outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50',
-              color ? tintedUseButton : useButton,
-            )}
-          >
-            <span aria-hidden>+1</span>
-          </motion.button>
-        )}
-        <motion.button
-          type="button"
-          {...{ [OWN_PRESS]: '' }}
-          aria-label={`Bounce ${tracker.name}`}
-          onClick={() => onBounce(tracker)}
-          whileTap={{ scale: 0.92 }}
-          transition={springs.snappy}
+      <div className="flex min-w-0 flex-col gap-1">
+        <CardTitle
+          name={tracker.name}
+          onActivate={onSelectTracker && (() => onSelectTracker(tracker.id))}
           className={cn(
-            'flex h-12 min-w-12 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-full px-4 font-semibold text-sm outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50',
-            (color ? tintedButtons : buttons)[section],
+            section === 'needsBounce' ? 'text-[1.0625rem]' : 'text-base',
+            section === 'fresh' && 'font-medium',
           )}
-        >
-          <Check className="size-4" strokeWidth={2.5} aria-hidden />
-          <span aria-hidden>Bounce</span>
-        </motion.button>
+        />
+        <CardStatusLine
+          tracker={tracker}
+          state={state}
+          today={today}
+          reminder={reminder}
+          className="text-muted-foreground"
+          statusClassName={cn(
+            'font-display font-semibold tracking-[-0.01em]',
+            section === 'needsBounce' ? 'text-base' : 'text-[0.9375rem]',
+            urgent
+              ? 'text-attention'
+              : section === 'fresh'
+                ? 'text-muted-foreground'
+                : 'text-foreground',
+          )}
+        />
       </div>
       <DueLineMeter
         status={state.status}
@@ -256,36 +210,30 @@ export const PulseCard = memo(function PulseCard({
         priority={tracker.priority}
         resetting={resetting}
       />
-      <div className="flex min-w-0 items-start gap-2">
-        <div className="flex min-w-0 flex-1 flex-wrap gap-x-4 gap-y-1 text-[0.8125rem] text-muted-foreground leading-5">
-          <p className="flex min-w-0 items-start gap-1.5">
-            <ScheduleMark className="mt-[0.1875rem] size-3.5 shrink-0" aria-hidden />
-            <span className="sr-only">{SCHEDULE_MARK_PHRASES[tracker.scheduleType]}</span>
-            <span className="min-w-0 break-words">{detailText(tracker, state, today)}</span>
-          </p>
-          {missed && (
-            <p className="flex min-w-0 items-start gap-1.5">
-              <CalendarX2 className="mt-[0.1875rem] size-3.5 shrink-0" aria-hidden />
-              <span className="min-w-0 break-words">{missed}</span>
-            </p>
+      {/*
+        Its effort, then its buttons as one item at the end of the row, so that when both do not
+        fit, the buttons take a row of their own and Bounce stays at the bottom right.
+      */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2">
+        <EffortChips tracker={tracker} />
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {onLogPast && (
+            <IconButton
+              label={`Log past date for ${tracker.name}`}
+              {...{ [OWN_PRESS]: '' }}
+              onClick={() => onLogPast(tracker)}
+              className="size-11 shrink-0 text-muted-foreground opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within/card:opacity-100 group-hover/card:opacity-100 pointer-coarse:hidden"
+            >
+              <History aria-hidden />
+            </IconButton>
           )}
-          {reminder && (
-            <p className="flex min-w-0 items-start gap-1.5">
-              <Bell className="mt-[0.1875rem] size-3.5 shrink-0" aria-hidden />
-              <span className="min-w-0 break-words">{reminder}</span>
-            </p>
-          )}
+          {counts && <UseButton tracker={tracker} onUse={onUse} />}
+          <BounceButton
+            tracker={tracker}
+            onBounce={onBounce}
+            className={cn('min-w-[7.25rem] px-4', (color ? tintedButtons : buttons)[section])}
+          />
         </div>
-        {onLogPast && (
-          <IconButton
-            label={`Log past date for ${tracker.name}`}
-            {...{ [OWN_PRESS]: '' }}
-            onClick={() => onLogPast(tracker)}
-            className="-my-3 -mr-3 size-11 shrink-0 text-muted-foreground opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within/card:opacity-100 group-hover/card:opacity-100 pointer-coarse:hidden"
-          >
-            <History aria-hidden />
-          </IconButton>
-        )}
       </div>
     </article>
   );

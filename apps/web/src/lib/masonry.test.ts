@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { catalogColumnsFor, GAP, GROUP_GAP, gridFor, groupedMasonry, masonry } from './masonry';
+import {
+  catalogColumnsFor,
+  GAP,
+  GROUP_GAP,
+  gridFor,
+  LANE_GAP,
+  laneColumnWidth,
+  laneMasonry,
+  masonry,
+  pulseLanesFor,
+} from './masonry';
 
 describe('catalogColumnsFor', () => {
   it('keeps the gallery’s one, two and three columns', () => {
@@ -45,18 +55,20 @@ describe('masonry', () => {
   });
 });
 
-describe('groupedMasonry', () => {
+describe('laneMasonry in one lane', () => {
   it('lays groups out one under another in one space, each under its heading', () => {
-    const grid = gridFor(312, 2);
-    const { groups, height } = groupedMasonry(
+    const { groups, height } = laneMasonry(
       [
         { heading: 28, heights: [100, 40, 30] },
         { heading: 56, heights: [20] },
       ],
-      grid,
+      312,
+      [2],
     );
     const firstTop = 28 + GAP;
     expect(groups[0]).toEqual({
+      x: 0,
+      width: 312,
       headingY: 0,
       slots: [
         { x: 0, y: firstTop },
@@ -66,6 +78,8 @@ describe('groupedMasonry', () => {
     });
     const secondHeading = firstTop + 100 + GROUP_GAP;
     expect(groups[1]).toEqual({
+      x: 0,
+      width: 312,
       headingY: secondHeading,
       slots: [{ x: 0, y: secondHeading + 56 + GAP }],
     });
@@ -73,19 +87,83 @@ describe('groupedMasonry', () => {
   });
 
   it('starts every group’s columns level, below the tallest of the last', () => {
-    const grid = gridFor(312, 2);
-    const { groups } = groupedMasonry(
+    const { groups } = laneMasonry(
       [
         { heading: 20, heights: [10, 200] },
         { heading: 20, heights: [10, 10] },
       ],
-      grid,
+      312,
+      [2],
     );
     const top = 20 + GAP + 200 + GROUP_GAP + 20 + GAP;
     expect(groups[1]?.slots.map(({ y }) => y)).toEqual([top, top]);
   });
 
   it('is empty with no groups', () => {
-    expect(groupedMasonry([], gridFor(300, 1))).toEqual({ groups: [], height: 0 });
+    expect(laneMasonry([], 300, [1])).toEqual({ columnWidth: 300, groups: [], height: 0 });
+  });
+
+  it('has the catalog grid’s columns', () => {
+    for (const width of [390, 700, 1001]) {
+      const columns = catalogColumnsFor(width);
+      expect(laneColumnWidth(width, [columns])).toBe(gridFor(width, columns).columnWidth);
+    }
+  });
+});
+
+describe('pulseLanesFor', () => {
+  it('stacks on a phone, then sets Needs Bounce’s lane beside the rest, two columns wide at three', () => {
+    expect(pulseLanesFor(390)).toEqual([1]);
+    expect(pulseLanesFor(575)).toEqual([1]);
+    expect(pulseLanesFor(576)).toEqual([1, 1]);
+    expect(pulseLanesFor(895)).toEqual([1, 1]);
+    expect(pulseLanesFor(896)).toEqual([2, 1]);
+  });
+});
+
+describe('laneMasonry in lanes', () => {
+  it('puts each group, whole, at the top of the shortest lane, the first lane first', () => {
+    const width = 2 * 150 + LANE_GAP;
+    const { columnWidth, groups, height } = laneMasonry(
+      [
+        { heading: 20, heights: [100] },
+        { heading: 20, heights: [30, 30] },
+        { heading: 40, heights: [] },
+      ],
+      width,
+      [1, 1],
+    );
+    expect(columnWidth).toBe(150);
+    const right = 150 + LANE_GAP;
+    expect(groups[0]).toEqual({ x: 0, width: 150, headingY: 0, slots: [{ x: 0, y: 20 + GAP }] });
+    expect(groups[1]).toEqual({
+      x: right,
+      width: 150,
+      headingY: 0,
+      slots: [
+        { x: right, y: 20 + GAP },
+        { x: right, y: 20 + GAP + 30 + GAP },
+      ],
+    });
+    // The second lane ends sooner, so the third group goes under it.
+    const secondEnds = 20 + GAP + 30 + GAP + 30;
+    expect(groups[2]).toEqual({
+      x: right,
+      width: 150,
+      headingY: secondEnds + GROUP_GAP,
+      slots: [],
+    });
+    expect(height).toBe(Math.max(20 + GAP + 100, secondEnds + GROUP_GAP + 40));
+  });
+
+  it('lays a group out in masonry across its lane’s columns', () => {
+    const width = 3 * 100 + GAP + LANE_GAP;
+    const { groups } = laneMasonry([{ heading: 10, heights: [50, 20, 20] }], width, [2, 1]);
+    expect(groups[0]?.width).toBe(2 * 100 + GAP);
+    expect(groups[0]?.slots).toEqual([
+      { x: 0, y: 10 + GAP },
+      { x: 100 + GAP, y: 10 + GAP },
+      { x: 100 + GAP, y: 10 + GAP + 20 + GAP },
+    ]);
   });
 });
