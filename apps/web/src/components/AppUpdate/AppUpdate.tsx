@@ -68,6 +68,16 @@ export function AppUpdate() {
           </SettingsRow>
         )}
         <div className="flex flex-col gap-3 px-4 py-3">
+          {incompatibility && (
+            <p role="alert" className="text-destructive text-sm">
+              {incompatibility === 'client-too-old'
+                ? android
+                  ? 'This app needs an update to sync with your server. Install the matching app version below or from GitHub releases.'
+                  : 'This app needs an update to sync with your server. Reload to load the latest app; if this continues, close and reopen Bounce to apply its update.'
+                : 'Your server needs an update to sync with this app. Ask your server administrator to update Bounce.'}{' '}
+              Your trackers and queued changes stay on this device until sync resumes.
+            </p>
+          )}
           {android && server && app && (
             <p className="text-muted-foreground text-sm">
               {available

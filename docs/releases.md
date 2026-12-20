@@ -187,8 +187,9 @@ Open editors hold it off through `lib/useUpdateReloadBlocked.ts`.
 
 Release versions are separate from the API protocol. A 426 pauses sync and keeps local rows and
 the outbox. A client the server has outgrown is told so first in a dialog, **Update required to
-sync**, which a newly required update shows even after its build was put off as optional, and
-then, once **Keep working offline** puts that off, on every page (`SessionNotice`): a browser
-reloads, and the Android app opens Settings › Update. A server that is too old asks for
-a server upgrade. `/api/updates` and `/api/updates/releases` need a session but skip the protocol
+sync**, which a newly required update shows even after its build was put off as optional. Once
+**Keep working offline** puts that off, the header's sync label says **Update the app to sync**,
+and Settings › Update explains it beside the browser's reload or the Android app's install. A
+server that is too old is said the same way, **Update the server to sync**, and asks for a server
+upgrade. `/api/updates` and `/api/updates/releases` need a session but skip the protocol
 gate, so that recovery works; neither changes the protocol or a synced collection.

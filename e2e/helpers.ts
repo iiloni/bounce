@@ -285,6 +285,10 @@ export async function keepWorkingOffline(page: Page) {
 /** What the header says about sync: nothing when all is well. */
 export const syncStatus = (page: Page) => page.locator('[data-sync-indicator]').getByRole('status');
 
+/** The header's word that the session has ended, with its Sign in again. */
+export const signedOut = (page: Page) =>
+  page.locator('[data-sync-indicator]').filter({ hasText: 'Signed out' });
+
 export type Collection =
   | 'homes'
   | 'tags'

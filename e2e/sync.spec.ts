@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
 import {
   APP_LOAD_TIMEOUT,
@@ -15,6 +15,7 @@ import {
   renameTag,
   SYNC_TIMEOUT,
   shapeRows,
+  signedOut,
   signIn,
   signUp,
   syncStatus,
@@ -224,8 +225,7 @@ test('a server that speaks another protocol gets no writes, and loses none', asy
   await page.reload();
   // The prompt hides the page from assistive technology until it is put off.
   await keepWorkingOffline(page);
-  const notice = page.getByRole('alert').filter({ hasText: 'older than the Bounce server' });
-  await expect(notice).toBeVisible();
+  await expect(syncStatus(page)).toHaveText('Update the app to sync');
   const writes = watchWrites(context);
   await addTag(page, 'Kitchen');
   await expect(syncStatus(page)).toHaveText('Update the app to sync · 1 unsaved');
@@ -233,15 +233,14 @@ test('a server that speaks another protocol gets no writes, and loses none', asy
   // Each load asks again.
   await keepWorkingOffline(page);
   await expect(tag(page, 'Kitchen')).toBeVisible();
-  await expect(notice).toBeVisible();
+  await expect(syncStatus(page)).toHaveText('Update the app to sync · 1 unsaved');
   // Longer than a first retry would take.
   await page.waitForTimeout(3000);
   expect(writes).toEqual([]);
 
   await context.unroute('**/api/compatibility');
-  await notice.getByRole('button', { name: 'Reload' }).click();
+  await page.reload();
   await expectTags(page, account, ['Kitchen']);
-  await expect(notice).toHaveCount(0);
   await expect(syncStatus(page)).toHaveCount(0);
 });
 
@@ -275,8 +274,7 @@ test('a tab carries on once another has signed the account in again', async ({ p
   await second.goto('/');
   await openHomeOf(second, account);
   await endSession(page.request, account);
-  const notice = (tab: Page) =>
-    tab.getByRole('alert').filter({ hasText: 'Your session has ended.' });
+  const notice = signedOut;
   for (const tab of [page, second])
     await expect(notice(tab)).toBeVisible({ timeout: SYNC_TIMEOUT });
 
@@ -297,7 +295,7 @@ test('an ended session keeps the queue until the same account signs in again', a
   await expectTags(page, account, ['Kitchen']);
   await expectStored(page, 'tags', 1);
   await endSession(page.request, account);
-  const notice = page.getByRole('alert').filter({ hasText: 'Your session has ended.' });
+  const notice = signedOut(page);
   await expect(notice).toBeVisible({ timeout: SYNC_TIMEOUT });
   await addTag(page, 'Garden');
   await expect(syncStatus(page)).toHaveText('Signed out · 1 unsaved');

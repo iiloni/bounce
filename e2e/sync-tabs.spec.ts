@@ -11,6 +11,7 @@ import {
   renameTag,
   SYNC_TIMEOUT,
   saveTagForm,
+  signedOut,
   signUp,
   syncStatus,
   tag,
@@ -275,7 +276,7 @@ test('a browser without IndexedDB asks before a new sign-in loses what it could 
   await page.addInitScript(withoutIndexedDb);
   const account = await signUp(page);
   await endSession(page.request, account);
-  const notice = page.getByRole('alert').filter({ hasText: 'Your session has ended.' });
+  const notice = signedOut(page);
   await expect(notice).toBeVisible({ timeout: SYNC_TIMEOUT });
   await addTag(page, 'Kitchen');
   const answers = [false, true];

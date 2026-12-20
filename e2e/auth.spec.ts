@@ -5,9 +5,10 @@ import {
   endSession,
   expectHomeOf,
   freshEmail,
-  keepWorkingOffline,
+  signedOut,
   signIn,
   signUp,
+  syncStatus,
 } from './helpers';
 
 test.describe('a device in Kathmandu', () => {
@@ -65,7 +66,7 @@ test('a session the server ended asks to sign in again, and returns to its page'
   const account = await signUp(page);
   await endSession(page.request, account);
   await page.reload();
-  const notice = page.getByRole('alert').filter({ hasText: 'Your session has ended.' });
+  const notice = signedOut(page);
   await notice.getByRole('button', { name: 'Sign in again' }).click();
   await expect(page).toHaveURL(/\/login\?redirect=/, { timeout: APP_LOAD_TIMEOUT });
   await signIn(page, account);
@@ -114,14 +115,13 @@ test('a page the server has outgrown says so, and recovers by reloading', async 
     }),
   );
   await page.reload();
-  // The prompt hides the page from assistive technology until it is put off.
-  await keepWorkingOffline(page);
-  const notice = page.getByRole('alert').filter({ hasText: 'older than the Bounce server' });
-  await expect(notice).toBeVisible();
+  const prompt = page.getByRole('dialog', { name: 'Update required to sync' });
+  await expect(prompt).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await page.unroute('**/api/shapes/**');
-  await notice.getByRole('button', { name: 'Reload' }).click();
+  await prompt.getByRole('button', { name: 'Reload to update' }).click();
   await expect(page.getByText('Nothing to bounce yet')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-  await expect(notice).toHaveCount(0);
+  await expect(prompt).toHaveCount(0);
+  await expect(syncStatus(page)).toHaveCount(0);
 });
 
 test('the protocol gate refuses other clients with 426 @api', async ({ playwright, baseURL }) => {

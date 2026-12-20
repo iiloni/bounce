@@ -122,19 +122,20 @@ test('an update the server requires says so, even with no newer build known, and
   await expect(prompt).toBeVisible();
   await expect(prompt.getByRole('button', { name: 'Reload to update' })).toBeVisible();
   await keepWorkingOffline(page);
-  // Put off, the notice on the page goes on saying so.
-  const notice = page.getByRole('alert').filter({ hasText: 'older than the Bounce server' });
-  await expect(notice).toBeVisible();
+  // Put off, the header goes on saying so.
+  await expect(syncStatus(page)).toHaveText('Update the app to sync');
   await check(page);
   await expect(prompt).toHaveCount(0);
   await addTag(page, 'Kitchen');
   await expect(syncStatus(page)).toHaveText('Update the app to sync · 1 unsaved');
   await expect(tag(page, 'Kitchen')).toBeVisible();
 
-  // Version discovery skips the protocol gate, so the Update page still knows the server.
+  // Version discovery skips the protocol gate, so the Update page still knows the server, and
+  // says what to do.
   await page.goto('/settings/update');
   // A new page asks again.
   await keepWorkingOffline(page);
+  await expect(page.getByRole('alert')).toContainText('This app needs an update to sync');
   await expect(page.getByText('Server version').locator('..').locator('..')).toContainText(
     'Development channel',
   );

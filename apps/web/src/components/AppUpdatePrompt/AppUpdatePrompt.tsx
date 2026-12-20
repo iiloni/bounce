@@ -16,7 +16,8 @@ const UNSCOPED_DISMISSAL_KEY = 'bounce-update-prompt';
 
 /**
  * Offers the Android app the server's newer release, or says the server requires one, which
- * Settings › Update installs. Once a required update is put off, `SessionNotice` keeps saying so.
+ * Settings › Update installs. Once a required update is put off, the header's sync label and
+ * Settings › Update go on saying so.
  */
 export function AppUpdatePrompt() {
   const { incompatibility } = useSyncStatus();

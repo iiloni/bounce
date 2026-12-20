@@ -9,7 +9,7 @@ import { reloadForWebUpdate, useWebUpdates } from '@/lib/webUpdates';
 
 /**
  * Offers a newer web build, or says the server requires one. Once a required update is put off,
- * `SessionNotice` keeps saying so.
+ * the header's sync label and Settings › Update go on saying so.
  */
 export function WebUpdatePrompt() {
   const { target, reloading, error } = useWebUpdates();

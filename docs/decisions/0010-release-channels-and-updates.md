@@ -33,9 +33,9 @@ apps as a small patch ([releases.md](../releases.md)):
   the checksum, package, version, increasing code and signing certificate.
 - The update prompts are Throw's centred dialogs, in a browser and in the Android app alike: an
   optional update says **App update available**, and one the server requires says **Update
-  required to sync**, with **Keep working offline** to put it off. Putting it off leaves
-  `SessionNotice` on every page, which a browser reloads from and the Android app opens
-  Settings › Update from.
+  required to sync**, with **Keep working offline** to put it off. Then, as in Throw, the
+  header's sync label says **Update the app to sync** and Settings › Update says why, with the
+  reload or the install. There is no banner on the page.
 
 Differences from Throw:
 

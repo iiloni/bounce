@@ -387,7 +387,7 @@ async function check(browserType, { upstream, origin, join }) {
       await required.waitFor({ state: 'detached' });
     };
     await keepWorkingOffline();
-    await page.getByRole('alert').getByText('This page is older than the Bounce server').waitFor();
+    await syncStatus(page).getByText('Update the app to sync').waitFor();
     await add(page, 'Shed');
     await page.waitForTimeout(1500);
     await page.reload();
