@@ -251,15 +251,24 @@ the home's midnight.
 ### Cards
 
 Pulse is a focused, lower-density radar, not a list of settings rows: each tracker is a spacious
-card in one centred column, at a comfortable reading width on a desktop and with generous
-padding on a phone. A card leads with the tracker's name and a bold plain status, beside an
-unmistakable one-tap Bounce button at least 44 px tall; then the meter at full width (its due
-line at the same x on every card, down the column); then one quiet line, wrapping as it must,
-pairing relative time with concrete dates, with a miss and a pending reminder beside them. A tap
-on the card opens its tracker, and the card stays marked while it is open beside the page. Log past
-date, for a mouse or keyboard, is a button that shows on hover or focus, as in the tracker view's
-dock; a touch screen has none, so the text keeps the card's width, and a long-press logs a past
-date. A card wears its primary tag's root color, as its catalog card and its view do, so on a
+card, laid out as its card in the catalog is, so what is learned on one page carries to the other.
+Its name has the card's whole width; then one line, wrapping as it must, of its bold plain status
+and its dates, pairing relative time with concrete dates, with a miss and a pending reminder beside
+them; then the meter at full width (its due line at the same x on every card); then a
+footer of its duration and energy, with an unmistakable one-tap Bounce, at least 44 px tall and in
+the app's own radius rather than a pill's, at its bottom right, where the reading ends and a right
+thumb reaches. Pulse leaves out the catalog's tags: it directs attention to what needs it, not to
+where a tracker belongs. A tap on the card opens its tracker, and the card stays marked while it is
+open beside the page. Log past date, for a mouse or keyboard, is a button beside Bounce that shows on
+hover or focus, as in the tracker view's dock; a touch screen has none, and a long-press logs a past
+date.
+
+The sections are laid out as the catalog's groups are: one under another, each heading across the
+page above its cards in the catalog's masonry, one column on a phone and two or three as the page's
+width allows. Cards are the catalog's width, and a card that changes section, as after a Bounce,
+springs to its new place.
+
+A card wears its primary tag's root color, as its catalog card and its view do, so on a
 phone the view grows out of it in one color; a tracker without a colored primary tag keeps the
 neutral card. Needs Bounce's cards are the fullest, all of the tint and lifted; Coming Up's are
 quieter and lighter, with less of it; and Fresh's, behind a disclosure bar with its count, are
@@ -282,10 +291,10 @@ A card leads with a bold, plain status:
 A never-logged calendar tracker reads as overdue or missed once its first occurrence is
 **(default)**, so a real deadline is not hidden. It gets the Missed line too.
 
-Below it, a `relative` card shows elapsed time and the interval with the last date
+Beside it, a `relative` card shows elapsed time and the interval with the last date
 (`17d / 14d · Last Nov 12`). A calendar card shows its rule and due date, with "Missed Dec 1"
 while the occurrence before the active one is a miss: rent unpaid since Dec 1 reads "Due
-today" on Jan 1 with "Missed Dec 1" below. The line changes neither the status nor its
+today" on Jan 1 with "Missed Dec 1" beside it. The line changes neither the status nor its
 severity, meter or rank. A pending one-off reminder shows quietly ("Reminder Tue 5:00 PM").
 
 ### The indicator

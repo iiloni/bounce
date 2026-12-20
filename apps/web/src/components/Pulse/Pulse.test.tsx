@@ -102,18 +102,24 @@ beforeEach(() => {
 });
 
 const region = (name: RegExp) => screen.getByRole('region', { name });
-const names = (element: HTMLElement) =>
-  within(element)
-    .queryAllByRole('article')
-    .map((card) => card.getAttribute('aria-label'));
+const heading = (name: RegExp) => screen.getByRole('heading', { level: 2, name });
+/** The cards a section shows, in order, leaving out any fading away. */
+const cardsOf = (section: string) => [
+  ...document.querySelectorAll<HTMLElement>(
+    `[data-masonry="card"][data-group="${section}"]:not([data-exiting]) article`,
+  ),
+];
+const names = (section: string) => cardsOf(section).map((card) => card.getAttribute('aria-label'));
 
 it('shows Home Freshness, then each section with its count, Fresh collapsed', () => {
   render(<Pulse />);
   expect(region(/^Home Freshness$/)).toHaveTextContent(/\d+%/);
-  const needs = region(/^Needs Bounce/);
-  expect(within(needs).getByRole('heading', { level: 2 })).toHaveTextContent('Needs Bounce2');
-  expect(names(needs)).toEqual(['Bed sheets', 'Water filter']);
-  expect(names(region(/^Coming Up/))).toEqual(['Fridge']);
+  expect(heading(/^Needs Bounce/)).toHaveTextContent('Needs Bounce2');
+  expect(names('needsBounce')).toEqual(['Bed sheets', 'Water filter']);
+  expect(heading(/^Coming Up/)).toHaveTextContent('Coming Up1');
+  expect(names('comingUp')).toEqual(['Fridge']);
+  // In the catalog's masonry: each card in its section's group.
+  expect(cardsOf('needsBounce')[0]).toHaveAttribute('data-section', 'needsBounce');
 
   const fresh = screen.getByRole('button', { name: /^Fresh/ });
   expect(fresh).toHaveAttribute('aria-expanded', 'false');
@@ -127,7 +133,7 @@ it('shows Home Freshness, then each section with its count, Fresh collapsed', ()
 it('reads well without Home Freshness, when the setting hides it or nothing counts', () => {
   const { rerender } = render(<Pulse showHomeFreshness={false} />);
   expect(screen.queryByRole('region', { name: 'Home Freshness' })).not.toBeInTheDocument();
-  expect(region(/^Needs Bounce/)).toBeInTheDocument();
+  expect(heading(/^Needs Bounce/)).toBeInTheDocument();
   data.trackers = [filter];
   rerender(<Pulse />);
   expect(screen.queryByRole('region', { name: 'Home Freshness' })).not.toBeInTheDocument();
@@ -136,8 +142,11 @@ it('reads well without Home Freshness, when the setting hides it or nothing coun
 it('says so calmly when nothing needs a bounce, and when there is nothing at all', () => {
   data.trackers = [vacuum];
   const { rerender } = render(<Pulse />);
-  expect(region(/^Needs Bounce/)).toHaveTextContent('Nothing needs a bounce right now.');
-  expect(screen.queryByRole('region', { name: /^Coming Up/ })).not.toBeInTheDocument();
+  expect(heading(/^Needs Bounce/).parentElement).toHaveTextContent(
+    'Nothing needs a bounce right now.',
+  );
+  expect(names('needsBounce')).toEqual([]);
+  expect(screen.queryByRole('heading', { name: /^Coming Up/ })).not.toBeInTheDocument();
   data.trackers = [];
   rerender(<Pulse />);
   expect(screen.getByText('Nothing to bounce yet')).toBeInTheDocument();
@@ -166,14 +175,14 @@ function bounceSheetsToday() {
 it('holds a bounced card in place while its meter resets, then moves it on', async () => {
   render(<Pulse />);
   bounceSheetsToday();
-  const needs = region(/^Needs Bounce/);
   // It shows its new state where it was, and its meter plays the reset.
-  expect(names(needs)).toEqual(['Bed sheets', 'Water filter']);
-  const card = within(needs).getByRole('article', { name: 'Bed sheets' });
+  expect(names('needsBounce')).toEqual(['Bed sheets', 'Water filter']);
+  const card = screen.getByRole('article', { name: 'Bed sheets' });
+  expect(card).toHaveAttribute('data-section', 'needsBounce');
   expect(card).toHaveTextContent('In 14d');
   expect(within(card).getByRole('img')).toHaveAccessibleName('Meter: well before the due line');
   // Home Freshness % rises at once.
-  await waitFor(() => expect(names(region(/^Needs Bounce/))).toEqual(['Water filter']), {
+  await waitFor(() => expect(names('needsBounce')).toEqual(['Water filter']), {
     timeout: 3000,
   });
   expect(screen.getByRole('button', { name: /^Fresh/ })).toHaveTextContent('2');

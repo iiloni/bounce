@@ -12,6 +12,7 @@ import {
   openTrackerDetail,
   openTrackers,
   pickDate,
+  pulseSection,
   serverRows,
   signUp,
   type TestAccount,
@@ -158,9 +159,7 @@ test('a tracker with no schedule is made, logged and kept off Pulse', async ({
     .click();
   await expect(page.getByRole('heading', { level: 1, name: 'Pulse' })).toBeVisible();
   await expect(
-    page
-      .getByRole('region', { name: /^Needs Bounce/ })
-      .getByRole('article', { name: 'Dish sponge' }),
+    pulseSection(page, 'Needs Bounce').getByRole('article', { name: 'Dish sponge' }),
   ).toBeVisible();
 });
 

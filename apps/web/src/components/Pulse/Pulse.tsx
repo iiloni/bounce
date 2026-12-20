@@ -9,9 +9,10 @@ import {
 } from '@bounce/shared';
 import { useLiveQuery } from '@tanstack/react-db';
 import { Activity, ChevronDown } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useReducedMotion } from 'motion/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { CatalogMasonry, type MasonryGroup } from '@/components/CatalogMasonry/CatalogMasonry';
 import { CompletionNote } from '@/components/CompletionNote/CompletionNote';
 import {
   type CompletionRequest,
@@ -27,7 +28,6 @@ import { outcomeOf, removeCompletion } from '@/lib/completions';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
 import { useLocalRowsReady } from '@/lib/localRows';
 import { resetHoldMs } from '@/lib/meter';
-import { springs } from '@/lib/motion';
 import {
   type PulseCard as Card,
   type HeldPlace,
@@ -54,6 +54,10 @@ export interface PulseProps {
 /**
  * Pulse, the passive radar of what needs attention: Home Freshness %, then Needs Bounce by rank,
  * Coming Up by due date, and Fresh, collapsed. It follows the home's date as it changes.
+ *
+ * The sections are laid out as the catalog's groups are (`CatalogMasonry`): each heading across
+ * the page above its cards in the catalog's masonry, one column on a phone and two or three as the
+ * page's width allows. A card that changes section springs to its new place.
  */
 export function Pulse({ showHomeFreshness = true, onSelectTracker }: PulseProps) {
   const { home, isLoading: homeLoading } = useHome();
@@ -161,23 +165,60 @@ function PulseContent({
   const { needsBounce, comingUp, fresh } = shown;
   const { freshness } = sections;
   const count = needsBounce.length + comingUp.length + fresh.length;
-  const list = (cards: Card[], section: PulseSection) => (
-    <CardList
-      cards={cards}
-      section={section}
-      today={today}
-      reminders={reminderLines}
-      colors={colors}
-      held={held}
-      onBounce={onBounce}
-      onUse={onUse}
-      onSelectTracker={onSelectTracker}
-      onLogPast={onLogPast}
-    />
-  );
+  // The pane beside the page shows the open tracker; its card stays marked, as in the catalog.
+  const openId = openTrackerId.use();
+  const cards = (list: Card[], section: PulseSection) =>
+    list.map((card) => ({
+      id: card.tracker.id,
+      card: (
+        <PulseCard
+          card={card}
+          section={section}
+          today={today}
+          reminder={reminderLines.get(card.tracker.id) ?? null}
+          color={colors.get(card.tracker.id) ?? null}
+          resetting={held.has(card.tracker.id)}
+          onBounce={onBounce}
+          onUse={onUse}
+          onSelectTracker={onSelectTracker}
+          onLogPast={onLogPast}
+          open={openId === card.tracker.id}
+        />
+      ),
+    }));
+  const groups: MasonryGroup[] = [
+    {
+      key: 'needsBounce',
+      heading: (
+        <div className="flex flex-col gap-3">
+          <SectionHeading title="Needs Bounce" count={needsBounce.length} />
+          {needsBounce.length === 0 && (
+            <p className="rounded-2xl border border-border/70 border-dashed px-5 py-4 text-muted-foreground text-sm">
+              Nothing needs a bounce right now.
+            </p>
+          )}
+        </div>
+      ),
+      cards: cards(needsBounce, 'needsBounce'),
+    },
+  ];
+  if (comingUp.length > 0) {
+    groups.push({
+      key: 'comingUp',
+      heading: <SectionHeading title="Coming Up" count={comingUp.length} />,
+      cards: cards(comingUp, 'comingUp'),
+    });
+  }
+  if (fresh.length > 0) {
+    groups.push({
+      key: 'fresh',
+      heading: <FreshBar count={fresh.length} open={freshOpen} onOpenChange={setFreshOpen} />,
+      cards: freshOpen ? cards(fresh, 'fresh') : [],
+    });
+  }
 
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-col gap-8 pb-4">
+    <div className="flex w-full flex-col gap-8 pb-4">
       {count === 0 ? (
         <EmptyState icon={Activity} title="Nothing to bounce yet">
           Add a chore with New tracker, and Pulse will show when it needs doing.
@@ -185,25 +226,7 @@ function PulseContent({
       ) : (
         <>
           {showHomeFreshness && freshness !== null && <HomeFreshness value={freshness} />}
-          <Section title="Needs Bounce" count={needsBounce.length}>
-            {needsBounce.length === 0 ? (
-              <p className="rounded-2xl border border-border/70 border-dashed px-5 py-4 text-muted-foreground text-sm">
-                Nothing needs a bounce right now.
-              </p>
-            ) : (
-              list(needsBounce, 'needsBounce')
-            )}
-          </Section>
-          {comingUp.length > 0 && (
-            <Section title="Coming Up" count={comingUp.length}>
-              {list(comingUp, 'comingUp')}
-            </Section>
-          )}
-          {fresh.length > 0 && (
-            <FreshSection count={fresh.length} open={freshOpen} onOpenChange={setFreshOpen}>
-              {list(fresh, 'fresh')}
-            </FreshSection>
-          )}
+          <CatalogMasonry groups={groups} page="pulse" />
         </>
       )}
       <CompletionNote completionId={noteFor} onClose={closeNote} />
@@ -278,123 +301,40 @@ function Count({ value }: { value: number }) {
   );
 }
 
-function Section({
-  title,
-  count,
-  children,
-}: {
-  title: string;
-  count: number;
-  children: ReactNode;
-}) {
-  const id = useId();
+function SectionHeading({ title, count }: { title: string; count: number }) {
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-3">
-      <h2
-        id={id}
-        className="flex items-center gap-2 px-1 font-display font-semibold text-lg tracking-[-0.01em]"
-      >
-        {title}
-        <Count value={count} />
-      </h2>
-      {children}
-    </section>
+    <h2 className="flex items-center gap-2 px-1 font-display font-semibold text-lg tracking-[-0.01em]">
+      {title}
+      <Count value={count} />
+    </h2>
   );
 }
 
 /** Fresh, collapsed behind a calm bar with its count until it is asked for. */
-function FreshSection({
+function FreshBar({
   count,
   open,
   onOpenChange,
-  children,
 }: {
   count: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  children: ReactNode;
 }) {
-  const id = useId();
   return (
-    <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-3">
-      <h2 id={`${id}-heading`}>
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={id}
-          onClick={() => onOpenChange(!open)}
-          className="flex min-h-12 w-full cursor-pointer items-center gap-2 rounded-2xl bg-foreground/[0.04] px-4 text-left font-display font-semibold text-base text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        >
-          <span className="flex-1">Fresh</span>
-          <Count value={count} />
-          <ChevronDown
-            className={cn('size-4 transition-transform', open && 'rotate-180')}
-            aria-hidden
-          />
-        </button>
-      </h2>
-      <div id={id} hidden={!open}>
-        {open && children}
-      </div>
-    </section>
-  );
-}
-
-function CardList({
-  cards,
-  section,
-  today,
-  reminders,
-  colors,
-  held,
-  onBounce,
-  onUse,
-  onSelectTracker,
-  onLogPast,
-}: {
-  cards: Card[];
-  section: PulseSection;
-  today: CalendarDate;
-  reminders: ReadonlyMap<string, string>;
-  colors: ReadonlyMap<string, Color>;
-  /** Cards holding their place while their meters reset. */
-  held: ReadonlyMap<string, HeldPlace>;
-  onBounce: (tracker: Tracker) => void;
-  onUse: (tracker: Tracker) => void;
-  onSelectTracker?: (trackerId: string) => void;
-  onLogPast: (tracker: Tracker) => void;
-}) {
-  // The pane beside the page shows the open tracker; its card stays marked, as in the catalog.
-  const openId = openTrackerId.use();
-  return (
-    <ul className={cn('relative flex flex-col', section === 'needsBounce' ? 'gap-3' : 'gap-2.5')}>
-      {/* A card that leaves its section springs out, and the rest close up behind it. */}
-      <AnimatePresence initial={false} mode="popLayout">
-        {cards.map((card) => (
-          <motion.li
-            key={card.tracker.id}
-            layout="position"
-            initial={{ opacity: 0, scale: 0.97 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, x: 48, scale: 0.97 }}
-            transition={springs.smooth}
-          >
-            <PulseCard
-              card={card}
-              section={section}
-              today={today}
-              reminder={reminders.get(card.tracker.id) ?? null}
-              color={colors.get(card.tracker.id) ?? null}
-              resetting={held.has(card.tracker.id)}
-              onBounce={onBounce}
-              onUse={onUse}
-              onSelectTracker={onSelectTracker}
-              onLogPast={onLogPast}
-              open={openId === card.tracker.id}
-            />
-          </motion.li>
-        ))}
-      </AnimatePresence>
-    </ul>
+    <h2>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => onOpenChange(!open)}
+        className="flex min-h-12 w-full cursor-pointer items-center gap-2 rounded-2xl bg-foreground/[0.04] px-4 text-left font-display font-semibold text-base text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      >
+        <span className="flex-1">Fresh</span>
+        <Count value={count} />
+        <ChevronDown
+          className={cn('size-4 transition-transform', open && 'rotate-180')}
+          aria-hidden
+        />
+      </button>
+    </h2>
   );
 }

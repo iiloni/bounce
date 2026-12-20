@@ -14,6 +14,7 @@ import {
   openTrackerDetail,
   openTrackers,
   pickDate,
+  pulseSection,
   SYNC_TIMEOUT,
   serverRows,
   signUp,
@@ -30,8 +31,7 @@ const daysAgo = (days: number) => addDays(dateInZone(new Date(), ZONE), -days);
 const toast = (page: Page, text: string | RegExp) =>
   page.locator('[data-sonner-toast]').filter({ hasText: text });
 
-const section = (page: Page, name: string) =>
-  page.getByRole('region', { name: new RegExp(`^${name}`) });
+const section = pulseSection;
 
 /** The catalog's groups as the page shows them: each heading, with its count, and its cards. */
 const groups = (page: Page) =>

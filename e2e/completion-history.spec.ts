@@ -5,6 +5,7 @@ import {
   disconnect,
   dockPanel,
   pickDate,
+  pulseSection,
   SYNC_TIMEOUT,
   shownRows,
   signUp,
@@ -25,8 +26,7 @@ const written = (date: string) => {
   return date.slice(0, 4) === today().slice(0, 4) ? short : `${short}, ${date.slice(0, 4)}`;
 };
 
-const section = (page: Page, name: string) =>
-  page.getByRole('region', { name: new RegExp(`^${name}`) });
+const section = pulseSection;
 const toast = (page: Page, text: string | RegExp) =>
   page.locator('[data-sonner-toast]').filter({ hasText: text });
 const logSheet = (page: Page) => page.getByRole('dialog', { name: 'Log past date' });

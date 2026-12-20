@@ -51,9 +51,9 @@ view without its note expansion), and the page stays usable and narrows for it, 
 catalog's cards reflow by their container queries. Fixed UI over the page leaves `--detail-pane`
 free. The page column takes its new width at once, so the page lays out once, and everything on
 the page glides to its new place on the pane's spring, as in Catch (`pageGlideAt`): the page crosses
-evenly from its gutter with the pane out to its gutter with it in, a page of rows (Pulse, Insights,
-Settings) narrowing or widening as it goes, while the catalog's masonry springs its cards and its
-height to their new places (Deleted follows its width), and the header's left corner stays over the
+evenly from its gutter with the pane out to its gutter with it in, a page of rows (Insights,
+Settings) narrowing or widening as it goes, while the masonry of the catalog and of Pulse
+springs its cards and its height to their new places (Deleted follows its width), and the header's left corner stays over the
 page's edge (`useHeaderGutterShift`). Nothing is moved at rest. Elsewhere, on a phone, it covers the whole screen, as a Catch note opens there; the page
 below takes no input and the pager does not swipe. Either way it is the same view
 (`TrackerDetailHost`) with the same dock. It replaced a modal sheet on phones, which put Undo
