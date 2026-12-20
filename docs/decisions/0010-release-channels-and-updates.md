@@ -31,15 +31,17 @@ apps as a small patch ([releases.md](../releases.md)):
 - Web prompts compare uncached build IDs and reload only after writes are durable. The Android
   app installs only the server's exact, newer version in its own channel, and only after checking
   the checksum, package, version, increasing code and signing certificate.
+- The update prompts are Throw's centred dialogs, in a browser and in the Android app alike: an
+  optional update says **App update available**, and one the server requires says **Update
+  required to sync**, with **Keep working offline** to put it off. Then, as in Throw, the
+  header's sync label says **Update the app to sync** and Settings › Update says why, with the
+  reload or the install. There is no banner on the page.
 
 Differences from Throw:
 
 - `AppUpdatesPlugin` follows redirects itself and refuses any hop that leaves HTTPS,
   `github.com/iiloni/bounce/releases/download/` or GitHub's release asset hosts, where Throw
   trusts Java's automatic redirects. The checksum and certificate checks are Throw's.
-- A required update is said by `SessionNotice` on every page, as Bounce already did, rather than
-  by a dialog; the Android prompt offers only an optional update, and the notice opens
-  Settings › Update for a required one.
 - There is no combined deployment example, update helper or backup-before-migrate step here:
   Bounce documents building and running its own image (DEVELOPMENT.md), and server backups are
   their own decision.

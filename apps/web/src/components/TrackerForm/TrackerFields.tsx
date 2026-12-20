@@ -526,7 +526,7 @@ export function TagFields({
 
 export type SetField = <K extends keyof TrackerDraft>(field: K, value: TrackerDraft[K]) => void;
 
-const DURATIONS = ['5', '15', '30', '60', '120'];
+const DURATIONS = ['1', '5', '15', '30', '60', '120'];
 
 export function EffortFields({
   id,

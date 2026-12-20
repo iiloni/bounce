@@ -15,6 +15,7 @@ import {
   openTags,
   SYNC_TIMEOUT,
   saveTagForm,
+  signedOut,
   signIn,
   signOutAccount,
   signUp,
@@ -116,7 +117,7 @@ test('signing in as another account after a session ended leaves its queue alone
   await expectTags(page, first, ['Synced']);
   await expectStored(page, 'tags', 1);
   await endSession(page.request, first);
-  const notice = page.getByRole('alert').filter({ hasText: 'Your session has ended.' });
+  const notice = signedOut(page);
   await expect(notice).toBeVisible({ timeout: SYNC_TIMEOUT });
   await addTag(page, 'Queued');
 

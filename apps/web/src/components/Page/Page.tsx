@@ -1,7 +1,6 @@
 import { motion } from 'motion/react';
 import { type ReactNode, type RefObject, useCallback, useLayoutEffect, useRef } from 'react';
 import { type HeaderSelection, PageHeader } from '@/components/PageHeader/PageHeader';
-import { SessionNotice } from '@/components/SessionNotice/SessionNotice';
 import { settingsDragY, useSettingsSwipeY } from '@/lib/settingsSwipe';
 import {
   centeredBox,
@@ -101,7 +100,6 @@ export function Page({
         className="flex flex-col gap-6 pt-4 pr-[max(1rem,var(--safe-right))] pl-[max(1rem,var(--safe-left))] md:px-8"
         style={pulls ? { y: swipeY } : undefined}
       >
-        <SessionNotice />
         {children}
       </motion.div>
     </div>
