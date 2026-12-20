@@ -563,6 +563,9 @@ a shared package: the apps release independently.
   Vite's dev server does not. A script, frame or request to another origin works in
   development and is blocked in production until the policy allows it. Its WebAssembly and
   data URL allowances are for the device database.
+- Import `test`, `expect` and Playwright types from `./fixtures` in E2E specs. Its browser
+  fixture restarts app loads that Chromium drops with `net::ERR_NETWORK_CHANGED` when
+  another stack changes the host's networks. The app retries its own data requests.
 - An E2E test that only uses `request` is tagged `@api` and runs once in the `api` project
   instead of once per layout. The `android` project is Chromium with a phone viewport.
 - Traces slow every E2E test, so only the rerun of a failed test records one

@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
 import { z } from 'zod';
+import { expect, test } from './fixtures';
 import { createAccount } from './helpers';
 
 const pushKey = z.object({ publicKey: z.string() });

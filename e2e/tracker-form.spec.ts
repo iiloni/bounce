@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page, test } from './fixtures';
 import { choose, disconnect, shownRows, signUp } from './helpers';
 
 const toast = (page: Page, text: string | RegExp) =>

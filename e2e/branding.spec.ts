@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from './fixtures';
 import { signUp } from './helpers';
 
 /** The contrast of an element's text against its own fill, or against the page. */

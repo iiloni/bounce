@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
 import { API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
+import { expect, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   addTag,

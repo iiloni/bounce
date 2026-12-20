@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { createAccount } from './helpers';
 
 test('the API reports health with closed headers @api', async ({ request }) => {

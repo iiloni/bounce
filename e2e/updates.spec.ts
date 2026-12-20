@@ -1,5 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
 import { API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
+import { expect, type Page, test } from './fixtures';
 import { addTag, keepWorkingOffline, signUp, syncStatus, tag } from './helpers';
 
 const current = '00000000-0000-4000-8000-000000000001';

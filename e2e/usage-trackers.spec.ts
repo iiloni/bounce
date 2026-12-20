@@ -1,5 +1,5 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
 import { addDays, dateInZone } from '../packages/shared/src/engine/dates.ts';
+import { expect, type Locator, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   bounceTracker,
