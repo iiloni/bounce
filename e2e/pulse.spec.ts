@@ -1,4 +1,3 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
 import { COLORS } from '../packages/shared/src/colors.ts';
 import {
   addDays,
@@ -6,6 +5,7 @@ import {
   instantInZone,
   weekdayOf,
 } from '../packages/shared/src/engine/dates.ts';
+import { expect, type Locator, type Page, test } from './fixtures';
 import {
   addTracker,
   bounceTracker,

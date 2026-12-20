@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page, test } from './fixtures';
 import { addTracker, openTrackerDetail, openTrackers, settled, signUp, tracker } from './helpers';
 
 const heading = (page: Page, name: string) => page.getByRole('heading', { level: 1, name });

@@ -1,5 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
 import { addDays, dateInZone, weekdayOf } from '../packages/shared/src/engine/dates.ts';
+import { expect, type Page, test } from './fixtures';
 import {
   addTracker,
   bounceTracker,

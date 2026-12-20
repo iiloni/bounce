@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
+import { type APIRequestContext, expect, type Page, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, bearerToken, createAccount, origin, signUp } from './helpers';
 
 // A restore replaces every account the other tests use, so restores are tested in the

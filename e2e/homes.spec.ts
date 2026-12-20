@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
 import { TIME_ZONE_HEADER } from '../packages/shared/src/homes.ts';
+import { expect, test } from './fixtures';
 import { bearerToken, createAccount, freshEmail, origin, shapeRows } from './helpers';
 
 const signUpWith = (

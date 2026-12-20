@@ -1,6 +1,6 @@
-import { type APIRequestContext, expect, test } from '@playwright/test';
 import { z } from 'zod';
 import { API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
+import { type APIRequestContext, expect, test } from './fixtures';
 import { createAccount, shapeRows, type TestAccount } from './helpers';
 
 const newTag = (name: string) => ({
