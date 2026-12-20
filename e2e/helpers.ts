@@ -273,8 +273,21 @@ export async function deleteTag(page: Page, name: string) {
   await expect(tag(page, name)).toHaveCount(0);
 }
 
+/** Puts off the update the server requires, as a user who carries on offline does. */
+export async function keepWorkingOffline(page: Page) {
+  const prompt = page.getByRole('dialog', { name: 'Update required to sync' });
+  await prompt
+    .getByRole('button', { name: 'Keep working offline' })
+    .click({ timeout: SYNC_TIMEOUT });
+  await expect(prompt).toHaveCount(0);
+}
+
 /** What the header says about sync: nothing when all is well. */
 export const syncStatus = (page: Page) => page.locator('[data-sync-indicator]').getByRole('status');
+
+/** The header's word that the session has ended, with its Sign in again. */
+export const signedOut = (page: Page) =>
+  page.locator('[data-sync-indicator]').filter({ hasText: 'Signed out' });
 
 export type Collection =
   | 'homes'

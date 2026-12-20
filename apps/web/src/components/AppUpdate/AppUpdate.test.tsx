@@ -97,6 +97,31 @@ describe('update settings', () => {
     await screen.findByText('No releases in this channel yet.');
   });
 
+  it('explains an update the server requires, and how to get it, once the prompt is put off', async () => {
+    state.android = false;
+    updateSyncStatus({ incompatibility: 'client-too-old' });
+    const { unmount } = render(<AppUpdate />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Reload to load the latest app');
+    expect(screen.getByRole('alert')).toHaveTextContent('queued changes stay on this device');
+    fireEvent.click(screen.getByRole('button', { name: 'Reload to update' }));
+    expect(reloadForWebUpdate).toHaveBeenCalled();
+    await screen.findByText('No releases in this channel yet.');
+    unmount();
+
+    state.android = true;
+    render(<AppUpdate />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Install the matching app version');
+    expect(screen.queryByRole('button', { name: 'Reload to update' })).not.toBeInTheDocument();
+    await screen.findByText('No releases in this channel yet.');
+  });
+
+  it('asks for the server to be updated when it is the one behind', async () => {
+    updateSyncStatus({ incompatibility: 'server-too-old' });
+    render(<AppUpdate />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Your server needs an update');
+    await screen.findByText('No releases in this channel yet.');
+  });
+
   it('lists the channel’s releases, and offers to try again when GitHub cannot be reached', async () => {
     vi.mocked(api.releases).mockRejectedValueOnce(new Error('offline'));
     render(<AppUpdate />);

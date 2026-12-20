@@ -1,7 +1,9 @@
 import { useNavigate, useRouterState } from '@tanstack/react-router';
+import { useEffect } from 'react';
 import { z } from 'zod';
-import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { haptics } from '@/lib/haptics';
 import { getServerUrl } from '@/lib/serverUrl';
 import { UPDATE_SETTINGS_PATH } from '@/lib/settings';
 import { usePersistentState } from '@/lib/storage';
@@ -9,52 +11,72 @@ import { useSyncStatus } from '@/lib/syncStatus';
 import { useAndroidUpdateAvailable, useUpdates } from '@/lib/updates';
 import { useUpdateReloadBlocked } from '@/lib/useUpdateReloadBlocked';
 
-/** The server and version whose prompt was put off, so a relaunch does not ask again. */
-const DISMISSED_KEY = 'bounce-update-prompt';
+/** Where a dismissal was kept before it was scoped to the installed app. */
+const UNSCOPED_DISMISSAL_KEY = 'bounce-update-prompt';
 
 /**
- * Offers the Android app the server's newer release, which Settings › Update installs. One the
- * server requires is `SessionNotice`'s to say, as `WebUpdatePrompt` leaves it for a browser.
+ * Offers the Android app the server's newer release, or says the server requires one, which
+ * Settings › Update installs. Once a required update is put off, the header's sync label and
+ * Settings › Update go on saying so.
  */
 export function AppUpdatePrompt() {
-  const available = useAndroidUpdateAvailable();
-  const { server } = useUpdates();
   const { incompatibility } = useSyncStatus();
   const blocked = useUpdateReloadBlocked();
+  const required = incompatibility === 'client-too-old';
+  const available = useAndroidUpdateAvailable();
+  const { app, server } = useUpdates();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const [dismissed, setDismissed] = usePersistentState(DISMISSED_KEY, z.string().nullable(), null);
-  const target = `${getServerUrl()} ${server?.version ?? ''}`;
+  // Scoped to the installed app, so a new install or another server asks afresh.
+  const [dismissed, setDismissed] = usePersistentState(
+    `bounce-update-prompt:${getServerUrl()}:${app?.channel ?? ''}:${app?.version ?? ''}`,
+    z.string().nullable(),
+    null,
+  );
+  // A newly required update must be explained even if this version was put off as optional.
+  const target = `${required ? 'required:' : ''}${server?.version ?? ''}`;
   const dismiss = () => setDismissed(target);
+  useEffect(() => {
+    try {
+      localStorage.removeItem(UNSCOPED_DISMISSAL_KEY);
+    } catch {
+      // Storage that refuses is storage that holds nothing to forget.
+    }
+  }, []);
   return (
-    <ManagementSurface
+    <Dialog
       open={
-        available &&
+        (available || (required && Boolean(app))) &&
         dismissed !== target &&
-        !incompatibility &&
-        !blocked &&
-        pathname !== UPDATE_SETTINGS_PATH
+        pathname !== UPDATE_SETTINGS_PATH &&
+        !blocked
       }
-      title="App update available"
-      onClose={dismiss}
+      onOpenChange={(open) => {
+        if (!open) dismiss();
+      }}
     >
-      <p className="mb-5 text-muted-foreground text-sm">
-        Your server runs Bounce {server?.version}. Update this app to match it. Your changes stay on
-        this device.
-      </p>
-      <div className="flex justify-end gap-2 pb-1">
-        <Button variant="ghost" onClick={dismiss}>
-          Later
-        </Button>
-        <Button
-          onClick={() => {
-            dismiss();
-            void navigate({ to: UPDATE_SETTINGS_PATH });
-          }}
-        >
-          Go to Update
-        </Button>
-      </div>
-    </ManagementSurface>
+      <DialogContent>
+        <DialogTitle>{required ? 'Update required to sync' : 'App update available'}</DialogTitle>
+        <DialogDescription>
+          {required
+            ? 'Update your Android app to resume syncing. Your trackers and queued changes stay on this device.'
+            : `Your server is running Bounce ${server?.version}. Update your Android app to match it.`}
+        </DialogDescription>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" onClick={dismiss}>
+            {required ? 'Keep working offline' : 'Later'}
+          </Button>
+          <Button
+            onClick={() => {
+              haptics.selection();
+              dismiss();
+              void navigate({ to: UPDATE_SETTINGS_PATH });
+            }}
+          >
+            Go to Update
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

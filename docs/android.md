@@ -81,8 +81,8 @@ the updater's checks.
   checking its checksum, package, version, code and signing certificate, and hands it to
   Android's installer through a FileProvider limited to `cache/updates/`. It asks for
   `REQUEST_INSTALL_PACKAGES`; Android still asks the owner to allow it and to confirm. Settings ›
-  Update installs it, a prompt offers it, and the page notice opens Update when the server
-  requires it. Dev builds get none.
+  Update installs it, and a prompt offers it, or opens Update when the server requires it. Dev
+  builds get none.
 - **Notifications.** No Web Push: the app rings its own alarms, below.
 
 ## Reminders

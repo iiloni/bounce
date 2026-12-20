@@ -1,6 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
-import { APP_LOAD_TIMEOUT, endSession, expectHomeOf, freshEmail, signIn, signUp } from './helpers';
+import {
+  APP_LOAD_TIMEOUT,
+  endSession,
+  expectHomeOf,
+  freshEmail,
+  signedOut,
+  signIn,
+  signUp,
+  syncStatus,
+} from './helpers';
 
 test.describe('a device in Kathmandu', () => {
   test.use({ timezoneId: 'Asia/Kathmandu' });
@@ -57,7 +66,7 @@ test('a session the server ended asks to sign in again, and returns to its page'
   const account = await signUp(page);
   await endSession(page.request, account);
   await page.reload();
-  const notice = page.getByRole('alert').filter({ hasText: 'Your session has ended.' });
+  const notice = signedOut(page);
   await notice.getByRole('button', { name: 'Sign in again' }).click();
   await expect(page).toHaveURL(/\/login\?redirect=/, { timeout: APP_LOAD_TIMEOUT });
   await signIn(page, account);
@@ -106,12 +115,13 @@ test('a page the server has outgrown says so, and recovers by reloading', async 
     }),
   );
   await page.reload();
-  const notice = page.getByRole('alert').filter({ hasText: 'older than the Bounce server' });
-  await expect(notice).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  const prompt = page.getByRole('dialog', { name: 'Update required to sync' });
+  await expect(prompt).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await page.unroute('**/api/shapes/**');
-  await notice.getByRole('button', { name: 'Reload' }).click();
+  await prompt.getByRole('button', { name: 'Reload to update' }).click();
   await expect(page.getByText('Nothing to bounce yet')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-  await expect(notice).toHaveCount(0);
+  await expect(prompt).toHaveCount(0);
+  await expect(syncStatus(page)).toHaveCount(0);
 });
 
 test('the protocol gate refuses other clients with 426 @api', async ({ playwright, baseURL }) => {

@@ -45,8 +45,10 @@ Android version codes are 1,100,000,000 plus the Release run number. The server 
 release at `/api/updates`, outside the protocol gate, and its channel's releases at
 `/api/updates/releases`. `lib/updates.ts` checks the server, the installed app and the web build
 (`lib/webUpdates.ts`); Settings › Update shows them, `UpdateDot` marks the ways into Settings,
-`WebUpdatePrompt` and `AppUpdatePrompt` offer an optional update, and `SessionNotice` a required
-one.
+`WebUpdatePrompt` and `AppUpdatePrompt` (Throw's dialogs, on `ui/dialog.tsx`) offer an optional
+update or say a required one is needed to sync; once that is put off, the header's
+`SyncIndicator` and Settings › Update go on saying so. An ended session is the indicator's too, with
+Sign in again. There is no banner on the page.
 
 The brand is the owner's source package in `bounce-brand/` (`docs/branding.md`).
 `scripts/generate-brand-assets.mjs` makes every favicon, PWA icon, lockup and Android launcher and
