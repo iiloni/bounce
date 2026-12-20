@@ -471,7 +471,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(part('Windows', '[data-meter-severity]')).toHaveAttribute('data-tone', 'calm');
     await expect(meterOf(page, 'Trash')).toHaveAccessibleName(/^Meter: .*past the due line$/);
 
-    // One due line, at the same x on every card, so down each lane, once Fresh's cards have
+    // One due line, at the same x on every card, so down each column, once Fresh's cards have
     // grown into their places.
     const lines = () =>
       page

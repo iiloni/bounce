@@ -143,10 +143,11 @@ for (const size of sizes) {
     });
     await expect(card).toBeVisible();
     await settled(card);
-    // A gallery page, as the catalog is: its lanes spring their cards to the new width.
+    // A gallery page, as the catalog is: its masonry springs its cards to the new width.
     const targets = {
       body: '[data-page-body]',
-      section: '[data-masonry="heading"] h2',
+      // Its heading spans the canvas, as the catalog's do; its count moves with it.
+      section: '[data-masonry="heading"] h2 > span',
       card: '[data-masonry="card"]',
       header: '[data-pager-page]:not([inert]) [data-page-header] h1',
     };

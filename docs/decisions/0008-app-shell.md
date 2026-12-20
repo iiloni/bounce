@@ -50,7 +50,7 @@ catalog's cards reflow by their container queries. Fixed UI over the page leaves
 free. The page column takes its new width at once, so the page lays out once, and everything on
 the page glides to its new place on the pane's spring, as in Catch (`pageGlideAt`): the page crosses
 evenly from its gutter with the pane out to its gutter with it in, a page of rows (Insights,
-Settings) narrowing or widening as it goes, while the masonry of the catalog and of Pulse's lanes
+Settings) narrowing or widening as it goes, while the masonry of the catalog and of Pulse
 springs its cards and its height to their new places (Deleted follows its width), and the header's left corner stays over the
 page's edge (`useHeaderGutterShift`). Nothing is moved at rest. Elsewhere, on a phone, it covers the whole screen, as a Catch note opens there; the page
 below takes no input and the pager does not swipe. Either way it is the same view

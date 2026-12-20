@@ -27,7 +27,6 @@ import { remindersCollection, useCompletions, useHome, useTrackers } from '@/lib
 import { outcomeOf, removeCompletion } from '@/lib/completions';
 import { useLaunchScreenReady } from '@/lib/launchScreen';
 import { useLocalRowsReady } from '@/lib/localRows';
-import { pulseLanesFor } from '@/lib/masonry';
 import { resetHoldMs } from '@/lib/meter';
 import {
   type PulseCard as Card,
@@ -56,10 +55,9 @@ export interface PulseProps {
  * Pulse, the passive radar of what needs attention: Home Freshness %, then Needs Bounce by rank,
  * Coming Up by due date, and Fresh, collapsed. It follows the home's date as it changes.
  *
- * The sections are lanes in the catalog's masonry (`CatalogMasonry`, `pulseLanesFor`): one stack
- * on a phone; beside it, Needs Bounce leads the left lane and Coming Up the right, and Fresh goes
- * under whichever is shorter. Where the catalog has three columns, Needs Bounce's lane has two of
- * them. Cards are the catalog's width there, and one that changes section springs to its new place.
+ * The sections are laid out as the catalog's groups are (`CatalogMasonry`): each heading across
+ * the page above its cards in the catalog's masonry, one column on a phone and two or three as the
+ * page's width allows. A card that changes section springs to its new place.
  */
 export function Pulse({ showHomeFreshness = true, onSelectTracker }: PulseProps) {
   const { home, isLoading: homeLoading } = useHome();
@@ -228,7 +226,7 @@ function PulseContent({
       ) : (
         <>
           {showHomeFreshness && freshness !== null && <HomeFreshness value={freshness} />}
-          <CatalogMasonry groups={groups} lanesFor={pulseLanesFor} page="pulse" />
+          <CatalogMasonry groups={groups} page="pulse" />
         </>
       )}
       <CompletionNote completionId={noteFor} onClose={closeNote} />

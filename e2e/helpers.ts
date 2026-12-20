@@ -360,7 +360,7 @@ export async function expectAgreement(
 const PULSE_GROUPS = { 'Needs Bounce': 'needsBounce', 'Coming Up': 'comingUp', Fresh: 'fresh' };
 
 /**
- * A section of Pulse: its heading and its cards, which its lanes draw in the catalog's masonry
+ * A section of Pulse: its heading and its cards, which it draws in the catalog's masonry
  * (`CatalogMasonry`), each in its group, leaving out any fading away.
  */
 export const pulseSection = (page: Page, name: keyof typeof PULSE_GROUPS) =>

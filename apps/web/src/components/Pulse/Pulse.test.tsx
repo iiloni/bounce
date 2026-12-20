@@ -118,7 +118,7 @@ it('shows Home Freshness, then each section with its count, Fresh collapsed', ()
   expect(names('needsBounce')).toEqual(['Bed sheets', 'Water filter']);
   expect(heading(/^Coming Up/)).toHaveTextContent('Coming Up1');
   expect(names('comingUp')).toEqual(['Fridge']);
-  // In the catalog's masonry, as lanes: each card in its section's group.
+  // In the catalog's masonry: each card in its section's group.
   expect(cardsOf('needsBounce')[0]).toHaveAttribute('data-section', 'needsBounce');
 
   const fresh = screen.getByRole('button', { name: /^Fresh/ });

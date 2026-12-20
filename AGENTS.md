@@ -131,10 +131,9 @@ catalog's card is, from the parts they share (`TrackerCard`): its name across th
 its bold status, dates, a miss and a pending reminder, the meter, then a footer of its duration and
 energy with Bounce, in the `--radius` rather than a pill, at the bottom right; Pulse leaves out the
 tags. A tap on it opens its tracker, and it stays marked while that is open in the pane. The
-sections are lanes in the catalog's masonry (`CatalogMasonry` with `pulseLanesFor` and
-`laneMasonry` in `lib/masonry.ts`): one stack on a phone; from two of the catalog's columns, Needs
-Bounce leads the left lane and Coming Up the right, Fresh under whichever is shorter; and at three,
-Needs Bounce's lane is two columns wide. Pulse is a `gallery` page, and a card that changes section
+sections are laid out as the catalog's groups are, in its masonry (`CatalogMasonry`, `page="pulse"`):
+each heading across the page above its cards, one column on a phone and two or three as the page's
+width allows. Pulse is a `gallery` page, and a card that changes section
 springs to its new place. Home Freshness % is hidden when the user turns off Show Home Freshness %.
 `lib/clock.ts` gives Pulse the home's date, read on a tick, when the app comes back and at the
 home's midnight. Each card shows the due-line meter (`components/DueLineMeter`, its geometry,

@@ -39,7 +39,7 @@ interface Props {
   color?: Color | null;
 }
 
-/** Each section's spacing. Every section pads its sides alike, so the meter's due line stands at one x down a lane. */
+/** Each section's spacing. Every section pads its sides alike, so the meter's due line stands at one x on every card. */
 const spacing: Record<PulseSection, string> = {
   needsBounce: 'gap-3.5 pt-[1.125rem] pb-4',
   comingUp: 'gap-3 py-4',

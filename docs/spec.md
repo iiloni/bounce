@@ -254,7 +254,7 @@ Pulse is a focused, lower-density radar, not a list of settings rows: each track
 card, laid out as its card in the catalog is, so what is learned on one page carries to the other.
 Its name has the card's whole width; then one line, wrapping as it must, of its bold plain status
 and its dates, pairing relative time with concrete dates, with a miss and a pending reminder beside
-them; then the meter at full width (its due line at the same x on every card of a lane); then a
+them; then the meter at full width (its due line at the same x on every card); then a
 footer of its duration and energy, with an unmistakable one-tap Bounce, at least 44 px tall and in
 the app's own radius rather than a pill's, at its bottom right, where the reading ends and a right
 thumb reaches. Pulse leaves out the catalog's tags: it directs attention to what needs it, not to
@@ -263,11 +263,10 @@ open beside the page. Log past date, for a mouse or keyboard, is a button beside
 hover or focus, as in the tracker view's dock; a touch screen has none, and a long-press logs a past
 date.
 
-The sections are lanes, in the catalog's masonry. A phone stacks them in one column. Where the page
-is wide enough for two of the catalog's columns, Needs Bounce leads the left lane and Coming Up the
-right, and Fresh goes under whichever is shorter; where it has three, Needs Bounce's lane has two of
-them, its cards in masonry. Cards are the catalog's width, and a card that changes section, as after
-a Bounce, springs to its new place.
+The sections are laid out as the catalog's groups are: one under another, each heading across the
+page above its cards in the catalog's masonry, one column on a phone and two or three as the page's
+width allows. Cards are the catalog's width, and a card that changes section, as after a Bounce,
+springs to its new place.
 
 A card wears its primary tag's root color, as its catalog card and its view do, so on a
 phone the view grows out of it in one color; a tracker without a colored primary tag keeps the
