@@ -124,13 +124,19 @@ panel, and Pulse's cards in a sheet (`CompletionSheet`). Pulse, the default page
 Home Freshness %, Needs Bounce ranked by `compareNeedsBounce`, Coming Up and a collapsed Fresh, as
 cards with one-tap Bounce, an Undo toast and Add note (`lib/bounce.ts`; its words are in
 `lib/pulse.ts`), and Log past date from a long-press (`useLongPress`, `lib/longPress.ts`) or,
-for a mouse or keyboard, a button on the card, which shows on hover or focus and not on a touch
+for a mouse or keyboard, a button beside Bounce, which shows on hover or focus and not on a touch
 screen, also with an Undo toast. A card wears the view's section card (`VIEW_CARD`), or its
 primary tag's root color as the catalog's and the view do (`bg-tint`, fullest in Needs Bounce,
 lighter in Coming Up and a wash in Fresh, with `tint-ink` and the meter's tint tokens in
-`styles.css` keeping contrast on every color; severity shows by its edge), with its
-name and status beside Bounce, the meter, then one quiet line of its dates, a miss and a pending
-reminder; a tap on it opens its tracker, and it stays marked while that is open in the pane. Home Freshness % is hidden when the user turns off Show Home Freshness %.
+`styles.css` keeping contrast on every color; severity shows by its edge). It is laid out as the
+catalog's card is, from the parts they share (`TrackerCard`): its name across the card, one line of
+its bold status, dates, a miss and a pending reminder, the meter, then a footer of its duration and
+energy with Bounce, in the `--radius` rather than a pill, at the bottom right; Pulse leaves out the
+tags. A tap on it opens its tracker, and it stays marked while that is open in the pane. The
+sections are laid out as the catalog's groups are, in its masonry (`CatalogMasonry`, `page="pulse"`):
+each heading across the page above its cards, one column on a phone and two or three as the page's
+width allows. Pulse is a `gallery` page, and a card that changes section
+springs to its new place. Home Freshness % is hidden when the user turns off Show Home Freshness %.
 `lib/clock.ts` gives Pulse the home's date, read on a tick, when the app comes back and at the
 home's midnight. Each card shows the due-line meter (`components/DueLineMeter`, its geometry,
 motion and words in `lib/meter.ts`), which the catalog's cards and tracker detail share. After a
@@ -156,7 +162,7 @@ allows, every group in one canvas keyed by tracker, so a change of grouping, fil
 tag springs each card to its new slot, across groups too, while headings glide and what comes or
 goes fades. Every card stays in the page, in reading order. A card has the name, one line of its bold status, schedule
 and last date, the due-line meter, and one row of its tags, duration and energy with one-tap Bounce
-and its Undo toast; a tap on the card opens its detail, which has the rest. Cards are
+and its Undo toast, in the parts Pulse's cards share (`TrackerCard`); a tap on the card opens its detail, which has the rest. Cards are
 selected together as Catch's notes are (`lib/catalogSelection.ts`): Catch's corner check
 (`SelectCheck`), which a mouse finds on hover, and border mark a selected card; Ctrl or Cmd and
 Shift for a range, Ctrl or Cmd+A, or on a phone a long-press and then taps. Escape, Back or leaving

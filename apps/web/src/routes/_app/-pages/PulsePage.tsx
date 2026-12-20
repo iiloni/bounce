@@ -7,7 +7,7 @@ import { useShowHomeFreshness } from '@/lib/userSettings';
 export default function PulsePage() {
   const showHomeFreshness = useShowHomeFreshness();
   return (
-    <Page title="Pulse">
+    <Page title="Pulse" gallery>
       <Pulse showHomeFreshness={showHomeFreshness} onSelectTracker={openTrackerDetail} />
     </Page>
   );

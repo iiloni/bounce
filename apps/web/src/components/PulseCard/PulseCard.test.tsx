@@ -1,5 +1,5 @@
 import { type Tracker, trackerState } from '@bounce/shared';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { HOLD_MS } from '@/lib/longPress';
 import { emphasisOf } from '@/lib/pulse';
@@ -145,19 +145,43 @@ it('opens from a tap anywhere on the card but its own controls', () => {
   expect(onSelectTracker).toHaveBeenCalledTimes(2);
 });
 
-it('keeps the dates, a miss and a reminder on one quiet line below the meter', () => {
+it('keeps its dates, a miss and a reminder on one line under its name, above the meter', () => {
   const rent = monthlyTracker('Rent', [1], '2026-10-01');
   const { card } = show(rent, ['2026-10-01'], 'needsBounce', {
     reminder: 'Reminder Sat 5:00 PM',
   });
+  const line = screen.getByText('Monthly on the 1st · Due Dec 1').closest('p')!;
+  expect(line).toHaveTextContent(/overdue.*Due Dec 1.*Missed Nov 1.*Reminder Sat 5:00 PM$/);
   const meter = card.querySelector('[data-meter]')!;
-  const dates = screen.getByText('Monthly on the 1st · Due Dec 1');
-  const line = dates.closest('p')!.parentElement!;
-  expect(line).toHaveTextContent(/Due Dec 1.*Missed Nov 1.*Reminder Sat 5:00 PM/);
-  expect(meter.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  // The name and status share their row with Bounce alone.
-  const bounce = screen.getByRole('button', { name: 'Bounce Rent' });
-  expect(bounce.parentElement).toHaveTextContent(/^Rent.*Bounce$/);
+  expect(line.compareDocumentPosition(meter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // The name has the card's whole width: no button shares its row.
+  const name = screen.getByRole('heading', { level: 3, name: 'Rent' });
+  expect(within(name.parentElement!).queryAllByRole('button')).toEqual([]);
+});
+
+it('ends with its effort and Bounce at the bottom right, less round than a pill', () => {
+  const sheets = relativeTracker('Bed sheets', 14, { durationMinutes: 20, energy: 'low' });
+  const { card } = show(sheets, ['2026-11-16']);
+  const bounce = screen.getByRole('button', { name: 'Bounce Bed sheets' });
+  const meter = card.querySelector('[data-meter]')!;
+  expect(meter.compareDocumentPosition(bounce) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(bounce.parentElement?.lastElementChild).toBe(bounce);
+  expect(bounce.parentElement).toHaveClass('ml-auto');
+  expect(bounce).toHaveClass('rounded-lg', 'h-11');
+  expect(bounce).not.toHaveClass('rounded-full');
+  const effort = within(card).getByRole('list', { name: 'Effort' });
+  expect(within(effort).getByText('Takes 20 min')).toHaveClass('sr-only');
+  expect(within(effort).getByText('Low energy')).toHaveClass('sr-only');
+  // Its effort first, then its buttons, which wrap as one when both do not fit.
+  expect(effort.nextElementSibling).toBe(bounce.parentElement);
+  expect(effort.parentElement).toHaveClass('flex-wrap');
+  // Pulse is about what needs attention, so it leaves out the catalog's tags.
+  expect(within(card).queryByRole('button', { name: /Kitchen/ })).toBeNull();
+});
+
+it('leaves effort out when a tracker has none', () => {
+  show(relativeTracker('Bins', 7), ['2026-11-30']);
+  expect(screen.queryByRole('list', { name: 'Effort' })).toBeNull();
 });
 
 it('logs a past date on a long-press, but not on a slide, a scroll or a held Bounce', () => {

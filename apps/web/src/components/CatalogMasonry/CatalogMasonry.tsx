@@ -61,7 +61,7 @@ const itemsOf = (groups: readonly MasonryGroup[]): Item[] =>
 const NOTHING_LEAVING: ReadonlyMap<string, Item> = new Map();
 
 /**
- * The Trackers catalog's gallery, Catch's masonry (its `NoteGrid`): each card goes to the top of
+ * The Trackers catalog's gallery, and Pulse's, Catch's masonry (its `NoteGrid`): each card goes to the top of
  * the shortest column of its group, so the cards keep their own heights. Every group is laid out
  * in one canvas, positioned absolutely from the cards' measured heights, and cards are keyed by
  * their tracker, so a change of grouping, filter or a tracker's tag springs each card that stays
@@ -69,7 +69,14 @@ const NOTHING_LEAVING: ReadonlyMap<string, Item> = new Map();
  * and what comes or goes fades. Every card stays in the page, in reading order (each heading,
  * then its cards), for the keyboard, a screen reader and the browser's own search.
  */
-export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) {
+export function CatalogMasonry({
+  groups,
+  page = 'catalog',
+}: {
+  groups: readonly MasonryGroup[];
+  /** Whose canvas it is, which names it (`data-catalog-canvas`), as Pulse's lays its sections out too. */
+  page?: 'catalog' | 'pulse';
+}) {
   const reduced = useReducedMotion() ?? false;
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -342,7 +349,7 @@ export function CatalogMasonry({ groups }: { groups: readonly MasonryGroup[] }) 
   return (
     <motion.div
       ref={container}
-      data-catalog-canvas
+      {...{ [`data-${page}-canvas`]: '' }}
       className="relative w-full"
       style={{ height: layout ? height.current.value : undefined }}
     >
