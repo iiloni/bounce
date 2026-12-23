@@ -374,8 +374,7 @@ checkout's stack. Never hard-code container or project names.
   merge of the branch with `main` as it stood then, and a passing result stays valid when
   other PRs land. Do not update the branch just because `main` advanced, since every
   update reruns the selected tests. A single squash on the tested base with the same Git
-  tree can reuse the verified PR jobs on `main`. Releases still require full checks on the
-  exact tagged commit.
+  tree can reuse the verified PR jobs, on `main` and when it is released.
 - When validation passes, look at what reached `main` since the branch last included it
   (`git fetch origin main`, then `git diff --stat HEAD...origin/main`) before merging. If
   none of it touches the files or the behavior your PR changes, squash-merge as it is (`gh pr merge <number> --squash`;
@@ -501,12 +500,29 @@ checkout's stack. Never hard-code container or project names.
   `<Name>.test.tsx` next to them.
 - Keep comments for the *why*; do not narrate the code.
 
+### Shared files
+
+`foundation.json` lists the files kept the same in Catch, Throw, Bounce and Dial through
+[foundation](https://github.com/iiloni/foundation). `check` and CI fail when one was edited only
+here. To change one:
+
+1. Edit and test it here as usual.
+2. Carry the edit into a worktree of the `foundation` checkout beside this repo, on a new branch:
+   `node scripts/foundation.ts propose <worktree>`. Open a draft PR there that names every app it
+   affects. The owner approves it like any other PR.
+3. Once it has merged, run `node scripts/foundation.ts sync` here and commit the result with the
+   change that needed it. The other apps get their own sync PRs.
+
+If this app has to go first or needs a lasting difference, add the file to `forks` in
+`foundation.json` with the reason. Foundation's sync PRs (`foundation/sync`) merge when CI passes,
+without another approval; leave them alone unless one fails.
+
 ### Porting from Throw and Catch
 
 Much of what Bounce needs already exists in Throw, and some of it only in Catch. Port a piece
 when a task needs it rather than ahead of time. Keep the file's path from Throw, so a fix in one
 app carries to the other as a small patch. Do not add a dependency on either repository or make
-a shared package: the apps release independently.
+a shared package: the apps release independently, and only the files above are shared.
 
 ## Gotchas
 
