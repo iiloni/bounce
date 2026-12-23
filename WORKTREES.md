@@ -5,9 +5,9 @@ reload), Postgres and Electric, each with its own volumes. Project names and hos
 generated per checkout, so several agents can work and run migrations without touching each
 other's data. With `flock` installed, each worktree runs one `check`, `test`, `build`,
 `production-smoke` or `e2e` at a time, and those runs take turns for a host test slot.
-The slots are shared with Catch and Throw: every repo's runs wait in one queue, in
-`$DEV_TURN_DIR` (by default `dev-turn-slots-<uid>` under `$XDG_RUNTIME_DIR`, else
-`$TMPDIR` or `/tmp`). A queue lock admits waiters in the order they arrived, so a run is
+The slots are shared with the companion repos (Catch, Throw and Dial): every repo's runs
+wait in one queue, in `$DEV_TURN_DIR` (by default `dev-turn-slots-<uid>` under
+`$XDG_RUNTIME_DIR`, else `$TMPDIR` or `/tmp`). A queue lock admits waiters in the order they arrived, so a run is
 never overtaken by one that started later, whichever repo it belongs to. A run waiting
 for a slot lists the occupied slots, and exiting releases them. Without `flock`, these
 commands run immediately in every checkout.

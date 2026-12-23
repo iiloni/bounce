@@ -16,7 +16,8 @@ apps as a small patch ([releases.md](../releases.md)):
 
 - Explicit stable and preview tags; dev builds are never published. GHCR multi-platform images
   hold the web build; signed APKs and their SHA-256 files go on GitHub Releases. Release waits
-  for full CI at the exact tagged commit. Tagging and preview promotion are manual workflows that
+  for full CI at the tagged commit or, since [0011](0011-shared-files.md), verified CI on the approved
+  PR for the same files. Tagging and preview promotion are manual workflows that
   never run checked-out code with write permissions.
 - **Publishing is off until the owner turns it on**: every workflow refuses to build, tag or
   publish unless the repository variable `RELEASES_ENABLED` is `true`, which needs the signing
