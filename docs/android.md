@@ -75,7 +75,7 @@ the updater's checks.
 - **Back.** Closes the newest overlay, then goes back, then leaves the app open in the background.
   An overlay registers with `useBackHandler` (`lib/backButton.ts`).
 - **Resume.** `ResumeRepaint` makes the WebView draw again after the app returns from the
-  background.
+  background, and after a background memory trim handled with the window already shown.
 - **Updates.** No service worker or `build.json`: the app updates as a whole. `AppUpdatesPlugin`
   installs the server's exact, newer release of the app's own channel from GitHub Releases, after
   checking its checksum, package, version, code and signing certificate, and hands it to
