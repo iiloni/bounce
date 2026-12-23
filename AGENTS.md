@@ -492,7 +492,8 @@ checkout's stack. Never hard-code container or project names.
 - Style with Tailwind utilities and the tokens in `apps/web/src/styles.css`. Tokens already
   handle dark mode via `light-dark()`, so avoid `dark:` variants. The neutrals are Catch's and
   Throw's; `--brand` is Bounce's cobalt (`docs/branding.md`), which a new accent must match in
-  contrast.
+  contrast. The chosen pill of a settings picker or a filter's choice is `segment-chosen`, lighter
+  than its track in dark mode; on the phone's glass (`SegmentedTabs`) it is a tint of the ink.
 - Design for touch first: no hover-only controls on mobile widths, and targets at least 44 px
   tall. The app draws edge to edge, so pad fixed UI with the `--safe-*` tokens.
 - Controls appear only when they are usable. Do not add UI that advertises capability.

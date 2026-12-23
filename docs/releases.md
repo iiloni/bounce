@@ -132,6 +132,24 @@ release resumes from its draft. A published release cannot be overwritten: choos
 Retry the existing Release run to keep its version code; rerunning Tag release makes another
 version. To recover a promotion, dispatch Release on the stable tag it already created.
 
+If GitHub refuses to create the stable tag (403 `Resource not accessible by integration`), the
+likely cause is that a file in `.github/workflows` differs between the preview's commit and `main`,
+for example because a CI change was merged after the preview. GitHub does not state the reason, but
+the built-in `GITHUB_TOKEN` cannot be given the `workflows` permission that the API lists for this
+request. No tag is created, no release starts, and rerunning does not help while the files still
+differ. Create and push the tag with your own Git credentials; the failed run's summary has these
+commands filled in with the version and the preview's full commit SHA:
+
+```bash
+git fetch origin --tags
+git tag -a -m "Bounce 0.1.0" v0.1.0 <full preview commit SHA>
+git push origin v0.1.0
+```
+
+Pushing the tag starts Release, so do not dispatch it as well. **Tag release** can meet the same
+refusal when its commit is not the tip of `main`: on another branch, or when `main` advanced while
+the run was queued. Its summary gives the same commands for that commit.
+
 Examples, **only after authorization and setup**:
 
 ```bash

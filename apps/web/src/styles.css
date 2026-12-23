@@ -28,6 +28,12 @@
   --border: light-dark(oklch(0.885 0.01 85), oklch(0.34 0.012 70));
   --input: var(--border);
   --ring: var(--brand);
+  /*
+   * The chosen segment of a segmented control in dark mode (`segment-chosen`): lighter than any
+   * track it rests on, where the card and the page are darker, and lit along its top.
+   */
+  --segment: oklch(0.375 0.012 70);
+  --segment-highlight: light-dark(transparent, oklch(1 0 0 / 0.07));
 
   /*
    * The stable icon's cobalt, authored here rather than imported: the brand package keeps its
@@ -250,6 +256,15 @@
     background-color: var(--chosen-bg, var(--card));
     backdrop-filter: none;
   }
+}
+
+/*
+ * The chosen segment's pill. Light mode lifts it off its track with a shadow, white or in the
+ * `--segment-light` a control sets; dark mode, where a shadow does not show, with a lighter fill.
+ */
+@utility segment-chosen {
+  @apply shadow-sm inset-shadow-[0_1px_0_var(--segment-highlight)];
+  background-color: light-dark(var(--segment-light, var(--card)), var(--segment));
 }
 
 /*

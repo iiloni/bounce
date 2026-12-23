@@ -173,6 +173,39 @@ export async function openInTurn<T>(key: string, signal: AbortSignal, open: () =
   }
 }
 
+/** What a pooled connection that Electric already closed fails with. */
+const STALE_SOCKET_CODES = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET']);
+
+/** Longer than a closed connection takes to fail, and well within a turn (`TURN_WAIT_MS`). */
+const STALE_WITHIN_MS = 1000;
+
+function isStaleSocket(error: unknown) {
+  // fetch's own error keeps the socket's in its cause, sometimes one level down.
+  for (let cause = error, depth = 0; cause instanceof Error && depth < 4; depth++) {
+    if ('code' in cause && STALE_SOCKET_CODES.has(String(cause.code))) return true;
+    cause = cause.cause;
+  }
+  return false;
+}
+
+/**
+ * Reads a shape from Electric, once more if the connection it went out on had been closed.
+ * Electric closes idle connections on its own schedule, and a read sent as it does fails at
+ * once. A shape read changes nothing, so it is safe to send again, unless its `client` is gone.
+ * One that fails later had reached Electric, and the next in turn may be building the shape by
+ * then, so it is not.
+ */
+export async function fetchShape(url: URL, client: AbortSignal, init?: RequestInit) {
+  const sent = performance.now();
+  try {
+    return await fetch(url, init);
+  } catch (error) {
+    const atOnce = performance.now() - sent < STALE_WITHIN_MS;
+    if (client.aborted || !atOnce || !isStaleSocket(error)) throw error;
+    return fetch(url, init);
+  }
+}
+
 /**
  * Auth proxy in front of Electric. Clients never talk to Electric directly;
  * the server decides which table and rows each user can sync.
@@ -213,8 +246,8 @@ export const shapeRoutes = new Hono<AppEnv>()
     let response: Response;
     try {
       response = await (upstream.searchParams.get('offset') === '-1'
-        ? openInTurn(`${user.id}/${name}`, signal, () => fetch(upstream))
-        : fetch(upstream, { signal }));
+        ? openInTurn(`${user.id}/${name}`, signal, () => fetchShape(upstream, signal))
+        : fetchShape(upstream, signal, { signal }));
     } catch (error) {
       // Nobody is left to answer: the tab closed, or stopped waiting.
       if (signal.aborted) return new Response(null, { status: 499 });
