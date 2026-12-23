@@ -374,8 +374,7 @@ checkout's stack. Never hard-code container or project names.
   merge of the branch with `main` as it stood then, and a passing result stays valid when
   other PRs land. Do not update the branch just because `main` advanced, since every
   update reruns the selected tests. A single squash on the tested base with the same Git
-  tree can reuse the verified PR jobs on `main`. Releases still require full checks on the
-  exact tagged commit.
+  tree can reuse the verified PR jobs, on `main` and when it is released.
 - When validation passes, look at what reached `main` since the branch last included it
   (`git fetch origin main`, then `git diff --stat HEAD...origin/main`) before merging. If
   none of it touches the files or the behavior your PR changes, squash-merge as it is (`gh pr merge <number> --squash`;
