@@ -1,6 +1,8 @@
+import { createServer } from 'node:http';
+import type { AddressInfo, Socket } from 'node:net';
 import { createMiddleware } from 'hono/factory';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { openInTurn, shapeRoutes } from './shapes';
+import { fetchShape, openInTurn, shapeRoutes } from './shapes';
 
 vi.mock('../lib/requireUser', () => ({
   requireUser: createMiddleware(async (c, next) => {
@@ -103,5 +105,158 @@ describe('a client that goes away', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
     expect((await shapeRoutes.request('/tags?offset=5_0&handle=h')).status).toBe(500);
+  });
+});
+
+describe('fetchShape', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  const url = new URL('http://electric:3000/v1/shape?table=tags&offset=-1');
+  const { signal } = new AbortController();
+  const failed = (code: string, nested = false) => {
+    const socket = Object.assign(new Error(`read ${code}`), { code });
+    return new TypeError('fetch failed', {
+      cause: nested ? new Error('other side closed', { cause: socket }) : socket,
+    });
+  };
+  function fetches() {
+    const fetcher = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetcher);
+    return fetcher;
+  }
+
+  it.each([
+    ['ECONNRESET', false],
+    ['UND_ERR_SOCKET', false],
+    ['EPIPE', false],
+    ['ECONNRESET', true],
+  ])('reads again after %s (nested: %s)', async (code, nested) => {
+    const answer = new Response('[]');
+    const fetcher = fetches()
+      .mockRejectedValueOnce(failed(code, nested))
+      .mockResolvedValueOnce(answer);
+    expect(await fetchShape(url, signal, { signal })).toBe(answer);
+    expect(fetcher.mock.calls).toEqual([
+      [url, { signal }],
+      [url, { signal }],
+    ]);
+  });
+
+  it('reads again only once', async () => {
+    const second = failed('ECONNRESET');
+    const fetcher = fetches()
+      .mockRejectedValueOnce(failed('ECONNRESET'))
+      .mockRejectedValueOnce(second);
+    await expect(fetchShape(url, signal)).rejects.toBe(second);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['a refused connection', failed('ECONNREFUSED')],
+    ['an abort', new DOMException('This operation was aborted', 'AbortError')],
+    ['an error with no cause', new TypeError('fetch failed')],
+  ])('does not read again after %s', async (_, error) => {
+    const fetcher = fetches().mockRejectedValue(error);
+    await expect(fetchShape(url, signal)).rejects.toBe(error);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not read again once Electric has been at it for a while', async () => {
+    vi.useFakeTimers();
+    const error = failed('UND_ERR_SOCKET');
+    const fetcher = fetches().mockImplementation(
+      () => new Promise((_, reject) => setTimeout(() => reject(error), 1000)),
+    );
+    const read = expect(fetchShape(url, signal)).rejects.toBe(error);
+    await vi.advanceTimersByTimeAsync(1000);
+    await read;
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes on Electric's own error without reading again", async () => {
+    const answer = new Response('{}', { status: 500 });
+    const fetcher = fetches().mockResolvedValue(answer);
+    expect(await fetchShape(url, signal)).toBe(answer);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['offset=-1', 'offset=5_0&handle=h'])(
+    'does not read again for a client that is gone: %s',
+    async (query) => {
+      const client = new AbortController();
+      const fetcher = fetches().mockImplementation(async () => {
+        client.abort();
+        throw failed('ECONNRESET');
+      });
+      const answer = await shapeRoutes.request(`/tags?${query}`, { signal: client.signal });
+      expect(answer.status).toBe(499);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('reads again before the next in turn', async () => {
+    const events: string[] = [];
+    fetches().mockImplementation(async () => {
+      events.push('read');
+      if (events.length === 1) throw failed('ECONNRESET');
+      return new Response('[]');
+    });
+    await Promise.all([
+      openInTurn('user/tags', signal, () => fetchShape(url, signal)),
+      openInTurn('user/tags', signal, async () => events.push('next')),
+    ]);
+    expect(events).toEqual(['read', 'read', 'next']);
+  });
+});
+
+describe('an idle connection Electric has just closed', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Electric, which closes each connection as a second read reaches it. */
+  async function closingElectric() {
+    const used = new Set<Socket>();
+    let closed = 0;
+    const server = createServer(({ socket }, response) => {
+      if (used.has(socket)) {
+        closed++;
+        socket.resetAndDestroy();
+        return;
+      }
+      used.add(socket);
+      response.end('[]');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const real = fetch;
+    vi.stubGlobal('fetch', (url: URL, init?: RequestInit) =>
+      real(new URL(url.pathname + url.search, `http://127.0.0.1:${port}`), init),
+    );
+    return {
+      closed: () => closed,
+      stop: () => {
+        server.closeAllConnections();
+        server.close();
+      },
+    };
+  }
+
+  it.each(['offset=-1', 'offset=5_0&handle=h'])('does not fail the read: %s', async (query) => {
+    const electric = await closingElectric();
+    try {
+      const read = async () => {
+        const answer = await shapeRoutes.request(`/tags?${query}`);
+        return { status: answer.status, body: await answer.text() };
+      };
+      expect(await read()).toEqual({ status: 200, body: '[]' });
+      // Until undici has put the connection back in its pool.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(await read()).toEqual({ status: 200, body: '[]' });
+      expect(electric.closed()).toBe(1);
+    } finally {
+      electric.stop();
+    }
   });
 });

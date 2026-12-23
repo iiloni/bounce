@@ -164,7 +164,7 @@ export async function shapeRows(request: APIRequestContext, shape: string, accou
     const response = await request.get(`/api/shapes/${shape}?${query}`, {
       headers: account.headers,
     });
-    expect(response.ok()).toBeTruthy();
+    expect(response.ok(), `GET /api/shapes/${shape} answered ${response.status()}`).toBeTruthy();
     for (const { key, value, headers } of shapeMessages.parse(await response.json())) {
       if (!key) continue;
       if (headers.operation === 'delete') rows.delete(key);
