@@ -1,26 +1,33 @@
 import { expect, type Locator, type Page, test } from './fixtures';
 import { signUp } from './helpers';
 
-/** The contrast of an element's text against its own fill, or against the page. */
-async function contrast(locator: Locator, surface: 'self' | 'page') {
-  return locator.evaluate((element, surface) => {
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d')!;
-    const luminance = (color: string) => {
-      context.fillStyle = color;
-      context.fillRect(0, 0, 1, 1);
-      const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((channel) => {
-        const value = channel / 255;
-        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-      });
-      return r! * 0.2126 + g! * 0.7152 + b! * 0.0722;
-    };
-    const foreground = luminance(getComputedStyle(element).color);
-    const background = luminance(
-      getComputedStyle(surface === 'self' ? element : document.body).backgroundColor,
-    );
-    return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
-  }, surface);
+/** The contrast of an element's text against its own fill, or of its text or fill with the page. */
+async function contrast(
+  locator: Locator,
+  surface: 'self' | 'page',
+  ink: 'color' | 'backgroundColor' = 'color',
+) {
+  return locator.evaluate(
+    (element, { surface, ink }) => {
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d')!;
+      const luminance = (color: string) => {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((channel) => {
+          const value = channel / 255;
+          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        });
+        return r! * 0.2126 + g! * 0.7152 + b! * 0.0722;
+      };
+      const foreground = luminance(getComputedStyle(element)[ink]);
+      const background = luminance(
+        getComputedStyle(surface === 'self' ? element : document.body).backgroundColor,
+      );
+      return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+    },
+    { surface, ink },
+  );
 }
 
 const loaded = (image: Locator) =>
@@ -150,6 +157,16 @@ test('a dev build switches its app icon from Appearance and keeps it over a relo
     await page.getByRole('button', { name: theme, exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
     await settle(page, [theme, 'Preview']);
+    // The page is darker than any track in the dark theme, so a chosen option well clear of it is
+    // the lighter fill, not the card's or the page's own.
+    if (theme === 'Dark')
+      for (const name of [theme, 'Preview', 'Automatic']) {
+        const chosen = page
+          .getByRole('button', { name, exact: true, pressed: true })
+          .locator('span[aria-hidden]');
+        expect(await contrast(chosen, 'page', 'backgroundColor')).toBeGreaterThanOrEqual(1.5);
+        expect(await contrast(chosen, 'self')).toBeGreaterThanOrEqual(4.5);
+      }
     await page.screenshot({ path: info.outputPath(`appearance-${theme.toLowerCase()}.png`) });
   }
 });

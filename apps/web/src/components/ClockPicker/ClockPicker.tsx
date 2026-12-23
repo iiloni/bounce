@@ -41,7 +41,7 @@ export function ClockPicker({ value, onChange }: Props) {
               <motion.span
                 layoutId="clock-indicator"
                 aria-hidden
-                className="absolute inset-0 rounded-xl bg-background shadow-sm"
+                className="absolute inset-0 segment-chosen rounded-xl [--segment-light:var(--background)]"
                 transition={springs.snappy}
               />
             )}

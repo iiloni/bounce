@@ -105,7 +105,7 @@ function Choice<T extends string>({
       <legend className="sr-only">{label}</legend>
       <motion.span
         aria-hidden
-        className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-lg bg-background shadow-sm"
+        className="pointer-events-none absolute top-1 bottom-1 left-1 segment-chosen rounded-lg [--segment-light:var(--background)]"
         style={{ width: `calc((100% - 0.5rem) / ${options.length})` }}
         initial={false}
         animate={{ x: `${index * 100}%` }}
@@ -245,7 +245,7 @@ function TagMatchControl({
             className={cn(
               'pointer-events-none absolute',
               compact
-                ? 'inset-y-0.5 left-0.5 w-10 rounded-md bg-background shadow-sm'
+                ? 'inset-y-0.5 left-0.5 w-10 segment-chosen rounded-md [--segment-light:var(--background)]'
                 : 'inset-y-1 left-1 w-12 rounded-lg bg-foreground/[0.08] shadow-[inset_0_1px_0_var(--glass-highlight)]',
             )}
             initial={false}
