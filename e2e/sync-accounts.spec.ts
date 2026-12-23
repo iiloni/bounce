@@ -300,8 +300,10 @@ test('the sign-in page opens nobody’s data', async ({ page, isMobile }) => {
   await expect(page.getByRole('button', { name: /^Back to / })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
+  // Add account changes the route within the signed-in document, which goes on reading its shapes
+  // until the reload replaces it. Every document from there on is the sign-in page's own.
+  await page.reload({ waitUntil: 'commit' });
   shapes.length = 0;
-  await page.reload();
   await expect(page.getByRole('button', { name: /^Back to / })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
