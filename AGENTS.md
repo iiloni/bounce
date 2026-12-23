@@ -597,7 +597,8 @@ a shared package: the apps release independently, and only the files above are s
   check would close the first's databases.
 - On Android a route that reads rows holds the launch screen (`holdsLaunchScreen`), and an overlay
   that is not in the URL closes on Back through `useBackHandler`.
-- `ResumeRepaint.java` is Throw's. Keep it a copy, so that its fixes carry over.
+- `ResumeRepaint.java` is a shared file (above). `MainActivity` is this app's own and calls it from
+  its lifecycle and `onTrimMemory`; keep those calls when changing it.
 - Favicons, PWA icons, lockups and Android launcher and splash PNGs are generated. Change
   `bounce-brand/` and run `pnpm brand:generate` in the stack; `pnpm check` refuses hand edits and
   any brand source whose hash is not in its manifest.
