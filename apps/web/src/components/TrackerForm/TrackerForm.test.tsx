@@ -12,6 +12,11 @@ vi.mock('motion/react', async (original) => ({
   AnimatePresence: ({ children }: { children: ReactNode }) => children,
 }));
 
+// No test here is about a hint, and a new tag's sheet has a tooltip on each of its many icons.
+vi.mock('@/components/Hint/Hint', () => ({
+  Hint: ({ children }: { children: ReactNode }) => children,
+}));
+
 const mocks = vi.hoisted(() => ({
   createTracker: vi.fn(() => 'new-id'),
   createTag: vi.fn((name: string) => (name === 'Car' ? 'primary-new' : 'tag-new')),
@@ -291,11 +296,13 @@ describe('a new tracker', () => {
     details();
     const [primaryNew, secondaryNew] = screen.getAllByRole('button', { name: 'New tag' });
     fireEvent.click(primaryNew!);
+    // By label and text: a role lookup works out the name of every icon's button in the sheet, which
+    // made this the test that a busy machine stretched past its time limit.
     const sheet = screen.getByRole('dialog', { name: 'New tag' });
     fireEvent.change(within(sheet).getByLabelText('Name'), { target: { value: 'Car' } });
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Car' }));
+    fireEvent.click(within(sheet).getByLabelText('Car', { selector: 'button' }));
     // Saving the tag does not send the tracker's form around it.
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Save tag' }));
+    fireEvent.click(within(sheet).getByText('Save tag', { selector: 'button' }));
     // The first color no top-level tag holds.
     expect(mocks.createTag).toHaveBeenCalledWith('Car', {
       name: 'Car',
@@ -309,7 +316,7 @@ describe('a new tracker', () => {
     fireEvent.click(secondaryNew!);
     const second = screen.getByRole('dialog', { name: 'New tag' });
     fireEvent.change(within(second).getByLabelText('Name'), { target: { value: 'Outdoor' } });
-    fireEvent.click(within(second).getByRole('button', { name: 'Save tag' }));
+    fireEvent.click(within(second).getByText('Save tag', { selector: 'button' }));
     expect(mocks.createTag).toHaveBeenLastCalledWith(
       'Outdoor',
       expect.objectContaining({ parentId: null, color: null }),
