@@ -1,6 +1,6 @@
 {
   "source": "iiloni/foundation",
-  "commit": "59623721d3ff4b3e2f4b97ff882967ca0f3aa163",
+  "commit": "35fd9997a729561a1bbd7db170e21cad9b948f21",
   "app": {
     "slug": "bounce",
     "name": "Bounce",
@@ -9,8 +9,10 @@
     "records": "trackers"
   },
   "files": {
+    "apps/web/android/app/src/main/java/org/iloni/acme/HapticFeedbackPlugin.java": "452b944e1e698007908275a2901273791ec85ab427903c7bf5372a86f35c00d4",
     "apps/web/android/app/src/main/java/org/iloni/acme/ResumeRepaint.java": "7933ff85012486f4a7f1712c641b890672cfbd6c438192b8e26e0145c958deb9",
     "apps/web/android/app/src/test/java/org/iloni/acme/ResumeRepaintTest.java": "ef8c4c77efbe1446727fae6e88c417148c66c28b31d79d11103a68c1ced24c14",
+    "apps/web/src/base.css": "390152ec205e2bbf4395638a54606e0f2c2f616c64a57edb816a64993a834164",
     "apps/web/src/lib/motion.test.ts": "963f7c6bb68b6944afb418707282d5f24042741805534eb540460af6f425086a",
     "apps/web/src/lib/motion.ts": "4ca1257aeb37d5bce6e8f25c1feef7fc1b04537ec8f63b9879f6a52b59588c7d",
     "e2e/fixtures.ts": "4b4e08f2aa64567ddde1fa00d12520b756954e4c2b3b788fe035b7081ae66950",

@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "./base.css";
 
 /*
  * Theme tokens use light-dark(), so switching theme only means changing
@@ -127,27 +128,6 @@
   :root {
     --dock-inline-space: calc(var(--side-dock-left) + var(--side-dock-width) + 1rem);
   }
-}
-
-/* Android uses touch scrolling, including inside sheets and menus. */
-:root[data-platform="android"],
-:root[data-platform="android"] * {
-  scrollbar-width: none;
-}
-:root[data-platform="android"]::-webkit-scrollbar,
-:root[data-platform="android"] *::-webkit-scrollbar {
-  display: none;
-}
-:root[data-platform="android"] [data-slot="scroll-area-scrollbar"] {
-  display: none;
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
 }
 
 @theme {
@@ -494,37 +474,10 @@
   accent-color: var(--brand);
 }
 
-/* Toasts are as wide as their text and centered, where Sonner gives them one fixed width. */
-[data-sonner-toaster][data-y-position] [data-sonner-toast] {
-  left: 0;
-  right: 0;
-  width: fit-content;
-  max-width: 100%;
-  margin-inline: auto;
-}
-/* Phones pin the column between side offsets; its full width would overhang the right one. */
-@media (max-width: 600px) {
-  [data-sonner-toaster][data-y-position] {
-    width: auto;
-  }
-}
-
 @layer base {
-  * {
-    @apply border-border outline-ring/50;
-  }
   html {
-    -webkit-tap-highlight-color: transparent;
     /* A field scrolled into view clears the keyboard, and the status bar above. */
     scroll-padding: calc(var(--safe-top) + 1rem) 0 calc(var(--keyboard) + 1rem);
-  }
-  body {
-    @apply bg-background font-sans text-foreground antialiased;
-    overscroll-behavior-y: none;
-  }
-  button:not(:disabled),
-  a[href] {
-    cursor: pointer;
   }
 }
 
@@ -546,9 +499,7 @@
  * slide a short way in the direction of travel while cross-fading. Snapshots move instead of
  * the page itself, so fixed and sticky UI keeps working. Catch's slide.
  */
-::view-transition {
-  background: var(--background);
-}
+
 /*
  * The two pages fade on one timing: the browser adds them together, so their opacities sum to
  * one and the screen never shows neither. Fading out first left a moment of nothing between them.
