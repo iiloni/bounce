@@ -1,0 +1,27 @@
+{
+  "source": "iiloni/foundation",
+  "commit": "8d3d5160c29d34d14a19b1a1f32eaa6e17c843b5",
+  "app": {
+    "slug": "bounce",
+    "name": "Bounce",
+    "env": "BOUNCE",
+    "javaPackage": "org.iloni.bounce",
+    "records": "trackers"
+  },
+  "files": {
+    "e2e/fixtures.ts": "4b4e08f2aa64567ddde1fa00d12520b756954e4c2b3b788fe035b7081ae66950",
+    "scripts/change-scope.ts": "389020aa6a73a33559712e2555f4106dc2659a9a1c2f00c377a11256203744e1",
+    "scripts/changelog.ts": "f6aa74daf80864f6912b8a3a95ce753993d5c7f440e28a3f3bfb4117a8ed0900",
+    "scripts/ci-check.sh": "e1324a04ffda73699862b5474bc301649fbc13afc4232fa90801a9f894f7502a",
+    "scripts/ci-validation.sh": "1e0445d4ae411cb3e0639b2e73b11f2168ded705e0aa2a21d9d53688388b4e84",
+    "scripts/foundation.ts": "c656ed5845dfc73b4a6e4bbd12f4b4ab5d9855595f895fb2b28e880354aadc8a",
+    "scripts/pr-ci-reuse.test.ts": "0920dbf8112374f2d9b61df6221d183d6d401655dd93f5b36048fde5c92be5ae",
+    "scripts/pr-ci-reuse.ts": "591b6262a06f90e993b501b1a97af11a6f44f96fef7d702aa12efc58efced99b",
+    "scripts/turn-queue.sh": "ee3059a9398734f4389ade1926bb664bf948b3b0bdd8ae494eef5fa0424fab32",
+    "scripts/turn-queue.test.ts": "960b4a3bd7a953751099d31cb645a2e54dab5ab8f1ee5b725bb896cfca9de8fe",
+    "scripts/wait-for-ci.test.ts": "10e36039cdd302b12d9659245804283730e9e027f787523ea485d51634e0a544",
+    "scripts/wait-for-ci.ts": "84afd5854482695cbd73621148372223f4e7ecad0ea7f45c2420b752ee143495",
+    "scripts/worktree-processes.sh": "c647499a5a0413650cd3b43fff47ebfc3a7b3448a60f326740188468f9cd2c3f"
+  },
+  "forks": {}
+}

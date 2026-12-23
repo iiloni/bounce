@@ -112,11 +112,16 @@ stable tag at its commit and dispatches Release. Both share the `bounce-tag-rele
 neither overwrites a tag.
 
 `release.yml` takes a pushed `v*` tag, or a dispatch on an existing release tag. It rejects branch
-refs, validates the version and signing inputs, and waits for successful **check, android build,
-e2e (desktop), e2e (android)** jobs for that exact commit. With no full pass there, it requests CI
-on the tag and waits up to 30 minutes. Failed CI needs an explicit rerun. A green push
-that reused an approved PR tree or skipped jobs for documentation still needs full CI on the
-tag. PR validation cannot satisfy the release gate.
+refs, and validates the version and signing inputs. Stable and preview use the same CI gate. A full
+pass of **check, android build, e2e (desktop), e2e (android)** on the exact tagged commit qualifies
+at once. Otherwise Release waits for active CI and checks the
+[approved PR](ci.md#what-gets-merged) that introduced the commit on `main`: it compares the tagged
+tree and parent, computes the required scope from their diff and verifies every job for that scope or
+a full suite. A green push with skipped jobs proves nothing by itself.
+
+If Release cannot verify either pass, it requests full CI on the tag once and waits up to 30 minutes.
+Without a full pass on the commit, failed or cancelled CI there blocks the release until someone
+reruns it.
 
 The signed APK and the multi-platform image build in parallel. Only after both succeed, and
 only while the tag still points at the commit they were built from, does publication upload the

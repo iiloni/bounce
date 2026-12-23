@@ -30,7 +30,7 @@ still open with `merge on pass` on the tested head. Without approval, validation
 when every test passes. `run e2e` forces the full plan, including native builds, without
 granting approval. Adding `merge on pass` can reuse a full suite on the same PR and exact
 merge commit. See [What gets merged](#what-gets-merged) for reuse on `main` and
-[releases](releases.md) for exact-commit validation.
+[releases](releases.md) for validation of tagged commits.
 
 Optional [AI code review](ai-reviews.md) is requested separately with the `ai review`
 label. It can run while a PR is a draft, is advisory, and does not authorize merging.
@@ -277,9 +277,14 @@ the jobs for that scope or a full suite passed. If approval reused a draft run, 
 the original full test results again. A changed base, tree mismatch, failed latest run or
 missing evidence triggers full CI. An explicit rerun bypasses PR tree reuse.
 
-A push that reused PR validation has skipped jobs. Release still requires all four full
-jobs on the exact tagged commit and dispatches CI on the tag if needed. Manual CI and
-merge groups never use PR tree evidence.
+For both release channels, [Release](../scripts/wait-for-ci.ts) first looks for a full
+pass on the exact tagged commit. Otherwise it waits for pending CI and independently
+checks the approved PR using the same verifier. The tag must point to the squash, with
+the tested tree and single parent. Release recomputes the PR scope from that diff,
+including documentation-only changes, and checks the actual jobs. Skipped jobs on
+`main` alone never qualify. Missing or mismatched evidence triggers full CI on the tag.
+Failed CI on the commit still requires an explicit retry. Manual CI (including that
+fallback) and merge groups never use PR tree evidence.
 
 A red `main` only blocks releasing that commit. Agents finish with their own PR merged
 and do not watch `main` afterwards; when `main` needs to be green again, the maintainer

@@ -35,4 +35,4 @@ differs from 0018: it is `open` or `closed`, as in Catch, and a valid invite alw
 - A fix to copied code is made by hand in each repository that needs it. CI and releases
   stay independent.
 - **Revisit trigger:** consider sharing code when the same fix has been made in all three
-  apps three times within a quarter.
+  apps three times within a quarter. [0011](0011-shared-files.md) now shares some files.
