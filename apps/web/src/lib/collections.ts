@@ -480,24 +480,35 @@ const executor = startOfflineExecutor({
   },
 });
 
-/** The reading of what the outbox already held: until it is done, and for good if it failed. */
+/** The reading of what the outbox already held: until it is done, or tried again if it failed. */
 let reading: Promise<void> | null = null;
 // biome-ignore lint/complexity/useLiteralKeys: private, as below.
 const readQueue = executor['loadAndReplayTransactions'].bind(executor);
-// Also when this tab takes the outbox over from another. The package sends new writes while it
-// still reads the older ones then, and after it has failed to.
-// biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of both.
-executor['loadAndReplayTransactions'] = () => {
+function readOutbox() {
   const read = readQueue();
   reading = read;
   read.then(
     () => {
       if (reading === read) reading = null;
     },
-    () => {},
+    (error: unknown) => console.error('The outbox could not be read.', error),
   );
   return read;
-};
+}
+// Also when this tab takes the outbox over from another. The package sends new writes while it
+// still reads the older ones then, and after it has failed to. The page opens all the same when
+// it cannot be read: the rows still show, and `olderWritesRead` holds the writes back.
+// biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of both.
+executor['loadAndReplayTransactions'] = () => readOutbox().catch(() => {});
+
+/**
+ * Settles once the older writes are read, so that a new one goes after them. A reading that
+ * failed is tried once more, by the first of the writes that waited for it. While they cannot be
+ * read a write is refused, and reported, rather than sent ahead of them.
+ */
+function olderWritesRead(read: Promise<void>) {
+  return read.catch(() => (reading === read ? readOutbox() : reading));
+}
 
 function soleLeader() {
   return {
@@ -513,11 +524,7 @@ updateConnection();
 window.addEventListener('offline', updateConnection);
 onlineDetector.subscribe(updateConnection);
 
-await executor.waitForInit().catch((error: unknown) => {
-  // The rows still show. Writes are refused, and reported, rather than sent ahead of those
-  // that could not be read.
-  console.error('The outbox could not be read.', error);
-});
+await executor.waitForInit();
 
 /**
  * Queue times order the outbox, so they only go up: two writes in one millisecond, or a clock
@@ -540,7 +547,7 @@ function createWrite(metadata: WriteMetadata) {
     { mutationFnName: 'push', autoCommit: false, metadata },
     pushWrites,
     async (queued) => {
-      if (reading) await reading;
+      if (reading) await olderWritesRead(reading);
       const timed = { ...queued, createdAt: nextQueueTime() };
       // At once, and once more by the executor, which only gets to it after the change is on
       // screen: a page killed right then would lose what its user saw.

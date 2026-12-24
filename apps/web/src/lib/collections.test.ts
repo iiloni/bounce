@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   asked: vi.fn(),
   storing: Promise.resolve(),
   reading: Promise.resolve(),
+  read: vi.fn(),
   /** Whether another tab keeps the outbox, and how it hands it over. */
   follows: false,
   handOver: () => {},
@@ -43,6 +44,7 @@ vi.mock('./localStore', async (original) => ({
       },
       delete: async (key: string) => void mocks.stored.delete(key),
       keys: async () => {
+        mocks.read();
         await mocks.reading;
         return [...mocks.stored.keys()];
       },
@@ -130,6 +132,11 @@ const ignore = (transaction: { isPersisted: { promise: Promise<unknown> } }) =>
   transaction.isPersisted.promise.catch(() => {});
 const sent = () => mocks.send.mock.calls.map(([what]) => what);
 const names = () => [...collections.tagsCollection.values()].map(({ name }) => name);
+/** Every reading of what the outbox holds fails from now on. */
+function unreadable() {
+  mocks.reading = Promise.reject(new DOMException('Unreadable', 'UnknownError'));
+  mocks.reading.catch(() => {});
+}
 
 beforeEach(async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -140,6 +147,7 @@ beforeEach(async () => {
   mocks.asked.mockReset();
   mocks.storing = Promise.resolve();
   mocks.reading = Promise.resolve();
+  mocks.read.mockReset();
   mocks.follows = false;
   mocks.durable = true;
   mocks.toast.mockReset();
@@ -402,8 +410,7 @@ describe('taking the outbox over from a tab that closed', () => {
 
   it('sends nothing ahead of what it could not read', async () => {
     await follow();
-    mocks.reading = Promise.reject(new DOMException('Unreadable', 'UnknownError'));
-    mocks.reading.catch(() => {});
+    unreadable();
     await takeOver();
     await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow('Unreadable');
     expect(names()).toEqual([]);
@@ -413,6 +420,39 @@ describe('taking the outbox over from a tab that closed', () => {
       description: 'It could not be stored on this device.',
     });
   });
+
+  it('reads it again for the next writes, once for them all, and sends them after it', async () => {
+    await follow();
+    unreadable();
+    await takeOver();
+    mocks.reading = Promise.resolve();
+    mocks.read.mockClear();
+    ignore(create('2', 'Garden'));
+    ignore(create('3', 'Attic'));
+    await vi.waitFor(() =>
+      expect(sent()).toEqual(['create Kitchen', 'create Garden', 'create Attic']),
+    );
+    expect(mocks.read).toHaveBeenCalledOnce();
+    expect(mocks.toast).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+  });
+});
+
+it('opens although it cannot read the outbox, and reads it again for the next write', async () => {
+  mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+  ignore(create('1', 'Kitchen'));
+  await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+  unreadable();
+  await load();
+  mocks.send.mockReset().mockResolvedValue(done);
+  await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow('Unreadable');
+  expect(sent()).toEqual([]);
+
+  mocks.reading = Promise.resolve();
+  ignore(create('3', 'Attic'));
+  await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen', 'create Attic']));
+  await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
 });
 
 it('is not offline when the server itself turns a write down', async () => {
