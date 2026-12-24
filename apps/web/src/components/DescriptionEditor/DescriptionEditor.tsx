@@ -23,6 +23,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { type NoteBlock, safeHref } from '@/lib/notes';
 import { useResolvedTheme } from '@/lib/theme';
 import type { EditorControls, FormattingState, TextStyle } from './editorControls';
+import { keepTappedCaret } from './tapFocus';
 
 /**
  * Throw's editor, narrowed to reference text: headings, paragraphs, lists and checklists, with
@@ -82,6 +83,7 @@ export function DescriptionEditor({
   const theme = useResolvedTheme();
   const editor = useCreateBlockNote({
     schema: notesEditorSchema,
+    extensions: [keepTappedCaret],
     initialContent: initialContent.length
       ? (initialContent as PartialBlock[])
       : [{ type: 'paragraph' }],

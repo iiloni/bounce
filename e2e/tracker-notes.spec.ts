@@ -185,3 +185,55 @@ test('notes from another device show in the preview, blocks the editor lacks as 
   await expect(notes.getByText('Press test').locator('..')).toContainText('1.');
   await expect(detail(page, 'Smoke alarm')).toBeVisible();
 });
+
+test.describe('with a touch screen', () => {
+  test.use({ hasTouch: true });
+
+  test('a tap that focuses the notes editor puts the caret where it lands', async ({
+    page,
+    browserName,
+  }) => {
+    const account = await signUp(page);
+    await addTracker(page, 'Smoke alarm', 365);
+    const [row] = await serverRows(page.request, account, 'trackers');
+    const paragraph = (text: string) => ({
+      type: 'paragraph',
+      content: [{ type: 'text', text, styles: {} }],
+    });
+    const response = await page.request.patch(`/api/trackers/${String(row?.id)}`, {
+      headers: account.headers,
+      data: { notes: [paragraph('First line'), paragraph('Middle line'), paragraph('Last line')] },
+    });
+    expect(response.ok()).toBe(true);
+    await openDetail(page, 'Smoke alarm');
+    const notes = detail(page, 'Smoke alarm').getByRole('region', { name: 'Notes' });
+    await expect(notes).toContainText('Last line', { timeout: SYNC_TIMEOUT });
+    await notes.getByRole('button', { name: 'Edit notes' }).click();
+    const editor = notes.locator('[contenteditable="true"]');
+    // At the end of the last line, which it leaves for elsewhere on the page.
+    await expect(editor).toBeFocused({ timeout: APP_LOAD_TIMEOUT });
+    await notes.getByRole('heading', { name: 'Notes' }).tap();
+    await expect(editor).not.toBeFocused();
+
+    // Firefox moves the caret before it focuses the editor, Chromium after. CI runs Chromium
+    // alone, so there the caret is moved first too, to where the tap is about to put it.
+    if (browserName === 'chromium') {
+      await page.evaluate(() => {
+        const place = ({ clientX, clientY }: MouseEvent) => {
+          const caret = document.caretPositionFromPoint(clientX, clientY);
+          if (caret) getSelection()?.collapse(caret.offsetNode, caret.offset);
+        };
+        window.addEventListener('mousedown', place, { capture: true, once: true });
+      });
+    }
+    await editor.getByText('Middle line', { exact: true }).tap();
+    await expect(editor).toBeFocused();
+    // ProseMirror settles its caret 20 ms after it gains focus.
+    await page.waitForTimeout(100);
+    await page.keyboard.type('X');
+    const lines = editor.locator('[data-content-type="paragraph"]');
+    await expect(lines.nth(1)).toContainText('X');
+    await expect(lines.first()).toHaveText('First line');
+    await expect(lines.last()).toHaveText('Last line');
+  });
+});
