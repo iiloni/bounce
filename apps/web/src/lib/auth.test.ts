@@ -294,6 +294,20 @@ describe('several accounts on one device', () => {
     expect(auth.getSignedInUser()).toBeNull();
   });
 
+  it('saves no new name for an account that another tab is signing out', async () => {
+    await signInBoth();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    mocks.updateUser.mockImplementation(async () => {
+      // Marked, and not yet forgotten.
+      localStorage.setItem(auth.removedKey(other.id), 'true');
+      setItem.mockClear();
+      return { error: null, data: { status: true } };
+    });
+    await auth.changeAccountName('New Name');
+    expect(setItem).not.toHaveBeenCalled();
+    setItem.mockRestore();
+  });
+
   it('forgets one account and leaves the rest', async () => {
     await signInBoth();
     auth.forgetAccount(user.id);

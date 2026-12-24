@@ -1,6 +1,7 @@
 import { TAG_COLOR_CONFLICT, type TxidResponse } from '@bounce/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { RELOAD_MS } from './outboxLeader';
 import { migrateTagWrites } from './tagMigration';
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   asked: vi.fn(),
   storing: Promise.resolve(),
   reading: Promise.resolve(),
+  read: vi.fn(),
   /** Whether another tab keeps the outbox, and how it hands it over. */
   follows: false,
   handOver: () => {},
@@ -42,6 +44,7 @@ vi.mock('./localStore', async (original) => ({
       },
       delete: async (key: string) => void mocks.stored.delete(key),
       keys: async () => {
+        mocks.read();
         await mocks.reading;
         return [...mocks.stored.keys()];
       },
@@ -85,10 +88,14 @@ Object.defineProperty(navigator, 'locks', {
       if (!mocks.follows) return callback({});
       if (options.ifAvailable) return callback(null);
       await new Promise<void>((resolve) => {
-        mocks.handOver = resolve;
+        mocks.handOver = () => {
+          mocks.follows = false;
+          resolve();
+        };
       });
       return callback({});
     },
+    query: async () => ({ held: mocks.follows ? [{ name: 'bounce-outbox-user-1' }] : [] }),
   },
 });
 
@@ -126,6 +133,11 @@ const ignore = (transaction: { isPersisted: { promise: Promise<unknown> } }) =>
   transaction.isPersisted.promise.catch(() => {});
 const sent = () => mocks.send.mock.calls.map(([what]) => what);
 const names = () => [...collections.tagsCollection.values()].map(({ name }) => name);
+/** Every reading of what the outbox holds fails from now on. */
+function unreadable() {
+  mocks.reading = Promise.reject(new DOMException('Unreadable', 'UnknownError'));
+  mocks.reading.catch(() => {});
+}
 
 beforeEach(async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -136,6 +148,7 @@ beforeEach(async () => {
   mocks.asked.mockReset();
   mocks.storing = Promise.resolve();
   mocks.reading = Promise.resolve();
+  mocks.read.mockReset();
   mocks.follows = false;
   mocks.durable = true;
   mocks.toast.mockReset();
@@ -365,6 +378,13 @@ describe('taking the outbox over from a tab that closed', () => {
     expect(status.getSyncStatus().sharedTab).toBe(true);
   }
 
+  /** The first tab closes, and is not back in the time a reload takes. */
+  async function takeOver() {
+    mocks.handOver();
+    await vi.advanceTimersByTimeAsync(RELOAD_MS);
+    await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+  }
+
   it('sends what that tab left before anything new', async () => {
     await follow();
     let finish = () => {};
@@ -373,8 +393,7 @@ describe('taking the outbox over from a tab that closed', () => {
     });
     // As if made before the clock of the other tab was put right.
     vi.setSystemTime(Date.now() - 24 * 3_600_000);
-    mocks.handOver();
-    await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+    await takeOver();
     ignore(create('2', 'Garden'));
     await vi.advanceTimersByTimeAsync(1000);
     expect(sent()).toEqual([]);
@@ -390,12 +409,72 @@ describe('taking the outbox over from a tab that closed', () => {
     await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
   });
 
+  /** The first tab closes. A page that only reloads would still have time to come back. */
+  async function close() {
+    mocks.handOver();
+    await vi.advanceTimersByTimeAsync(RELOAD_MS / 10);
+    expect(status.getSyncStatus().sharedTab).toBe(true);
+  }
+
+  it('does so at once for a new write, which goes after what that tab left', async () => {
+    await follow();
+    await close();
+    ignore(create('2', 'Garden'));
+    ignore(create('3', 'Attic'));
+    await vi.waitFor(() =>
+      expect(sent()).toEqual(['create Kitchen', 'create Garden', 'create Attic']),
+    );
+    expect(status.getSyncStatus().sharedTab).toBe(false);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+  });
+
+  it('does so at once for a write made offline, which is kept', async () => {
+    await follow();
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await close();
+    ignore(create('2', 'Garden'));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    expect(names()).toEqual(['Kitchen', 'Garden']);
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('shows a new write over an older one of the same row', async () => {
+    await follow();
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await close();
+    ignore(create('1', 'Larder'));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    expect(names()).toEqual(['Larder']);
+  });
+
+  it('sends a new write straight away when that tab was back first', async () => {
+    await follow();
+    await close();
+    mocks.follows = true;
+    await create('2', 'Garden').isPersisted.promise;
+    expect(sent()).toEqual(['create Garden']);
+    expect(mocks.stored.size).toBe(1);
+    expect(status.getSyncStatus()).toMatchObject({ sharedTab: true, pending: 0 });
+  });
+
+  it('undoes and reports a new write it cannot send when that tab was back first', async () => {
+    await follow();
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await close();
+    mocks.follows = true;
+    await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow('Server unreachable');
+    expect(names()).toEqual([]);
+    expect(mocks.stored.size).toBe(1);
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+      description: 'Bounce is open in another tab, and only that tab can save changes offline.',
+    });
+  });
+
   it('sends nothing ahead of what it could not read', async () => {
     await follow();
-    mocks.reading = Promise.reject(new DOMException('Unreadable', 'UnknownError'));
-    mocks.reading.catch(() => {});
-    mocks.handOver();
-    await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+    unreadable();
+    await takeOver();
     await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow('Unreadable');
     expect(names()).toEqual([]);
     expect(sent()).toEqual([]);
@@ -404,6 +483,39 @@ describe('taking the outbox over from a tab that closed', () => {
       description: 'It could not be stored on this device.',
     });
   });
+
+  it('reads it again for the next writes, once for them all, and sends them after it', async () => {
+    await follow();
+    unreadable();
+    await takeOver();
+    mocks.reading = Promise.resolve();
+    mocks.read.mockClear();
+    ignore(create('2', 'Garden'));
+    ignore(create('3', 'Attic'));
+    await vi.waitFor(() =>
+      expect(sent()).toEqual(['create Kitchen', 'create Garden', 'create Attic']),
+    );
+    expect(mocks.read).toHaveBeenCalledOnce();
+    expect(mocks.toast).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+  });
+});
+
+it('opens although it cannot read the outbox, and reads it again for the next write', async () => {
+  mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+  ignore(create('1', 'Kitchen'));
+  await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+  unreadable();
+  await load();
+  mocks.send.mockReset().mockResolvedValue(done);
+  await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow('Unreadable');
+  expect(sent()).toEqual([]);
+
+  mocks.reading = Promise.resolve();
+  ignore(create('3', 'Attic'));
+  await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen', 'create Attic']));
+  await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
 });
 
 it('is not offline when the server itself turns a write down', async () => {

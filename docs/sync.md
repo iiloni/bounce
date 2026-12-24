@@ -57,9 +57,15 @@ not Electric's, shows the device offline until the stream or a write gets throug
 
 **Tabs.** One tab per account keeps the outbox (`lib/outboxLeader.ts`), and the next in line
 takes it over when that one closes, and reads what was left in it before it sends anything new.
-The others send straight away and need a connection. In the browser, tabs that start at
-once use the SQLite database one after another, because the file changes hands slowly
-(`startInTurn` in `lib/localStore.ts`).
+It waits 10 seconds first, so that a tab which only reloads has its outbox back: what a tab left
+unsent when it closed goes out that much later, unless a page opened meanwhile takes the outbox at
+once. So does a waiting tab with a change of its own, which is queued behind what was left: sent
+straight away it would be undone by the older changes that follow. A tab that was only reloading
+then comes back without the outbox. While what was left cannot be read, a new write tries the
+reading again, and is refused rather than sent ahead of it if that fails too. The other tabs send
+straight away and need a connection. In the browser, tabs that start at once use the SQLite
+database one after another, because the file changes hands slowly (`startInTurn` in
+`lib/localStore.ts`).
 
 **Android.** The app is one page, so it needs no Web Locks and no tabs take turns. Native
 connections outlive the page that opened them: `nativeConnections` is the page's only

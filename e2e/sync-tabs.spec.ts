@@ -62,6 +62,58 @@ test('a second tab sends straight away, and says so when it cannot', async ({ pa
   for (const tab of [page, second]) await expect(syncStatus(tab)).toHaveCount(0);
 });
 
+test('the tab with the queue keeps it over a reload, though another is in line', async ({
+  page,
+  context,
+}) => {
+  const account = await signUp(page);
+  const second = await openTab(page);
+  await openHomeOf(second, account);
+  await expectStored(page, 'homes', 1);
+  const reconnect = await disconnect(context);
+  await addTag(page, 'Kitchen');
+  await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
+
+  await page.reload();
+  await openHomeOf(page, account);
+  await expect(tag(page, 'Kitchen')).toBeVisible();
+  await addTag(page, 'Garden');
+  await expect(syncStatus(page)).toHaveText('Offline · 2 unsaved');
+  await expect(syncStatus(second)).toHaveText('Offline · use the other tab');
+
+  await reconnect();
+  await expectTags(page, account, ['Garden', 'Kitchen']);
+  for (const tab of [page, second])
+    await expect(syncStatus(tab)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
+});
+
+test('a change made just after the tab with the queue closed goes after what it left', async ({
+  page,
+  context,
+}) => {
+  const account = await signUp(page);
+  await addTag(page, 'Kitchen');
+  await expectTags(page, account, ['Kitchen']);
+  const second = await openTab(page);
+  await openHomeOf(second, account);
+  await expect(tag(second, 'Kitchen')).toBeVisible();
+  const reconnect = await disconnect(context, WRITES);
+  await renameTag(page, 'Kitchen', 'Pantry');
+  await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
+  await page.close();
+
+  await renameTag(second, 'Kitchen', 'Larder');
+  await expect(syncStatus(second)).toHaveText('Offline · 2 unsaved');
+  await expect(tag(second, 'Larder')).toBeVisible();
+  await expect(tag(second, 'Pantry')).toHaveCount(0);
+
+  const writes = watchWrites(context);
+  await reconnect();
+  await expect(syncStatus(second)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
+  expect(writes.map(({ what }) => what).slice(-2)).toEqual(['PATCH Pantry', 'PATCH Larder']);
+  await expectTags(second, account, ['Larder']);
+});
+
 for (const [what, reached] of [
   ['before its write reached the server', false],
   ['after its write reached the server', true],
