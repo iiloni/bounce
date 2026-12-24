@@ -283,7 +283,6 @@ test('the keyboard reaches the content, the dock and New tracker', async ({ page
 /** Where the page's title was drawn on each frame, and the middle of its row. */
 type TitleFrames = {
   frames: {
-    time: number;
     left: number;
     right: number;
     top: number;
@@ -296,23 +295,45 @@ type TitleFrames = {
   width: number;
 };
 
+/** How far the page's clock moves on each frame (ms), once `clockByFrame` runs it. */
+const FRAME_MS = 1000 / 60;
+
 /**
- * Scrolls the page to each of `tops` in turn, `apart` ms after the last, each at once as a
- * fling's last frame leaves it, or taps the title's pill, and reads where the title is drawn on
- * every frame for a second.
+ * Runs the page's clock by its frames, a sixtieth of a second each however long one took, and
+ * sends the window `frame-drawn` before each next one is drawn. Motion keeps time by
+ * `performance.now()` as its own callback runs, not by the frame's timestamp, so on a busy
+ * machine neither that timestamp nor a timer after the frame says how long the title moved for.
+ * Call it with nothing moving: its callback then comes before Motion's in every frame.
  */
-function titleFrames(page: Page, name: string, tops: number[] | 'tap', apart = 0) {
+async function clockByFrame(page: Page) {
+  await page.evaluate((frameMs) => {
+    let now = performance.now();
+    performance.now = () => now;
+    const frame = () => {
+      window.dispatchEvent(new Event('frame-drawn'));
+      now += frameMs;
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }, FRAME_MS);
+}
+
+/**
+ * Scrolls the page to each of `tops` in turn, `apart` frames after the last, each at once as a
+ * fling's last frame leaves it, or taps the title's pill, and reads where the title is drawn on
+ * every frame for a second of the page's clock (`clockByFrame`).
+ */
+function titleFrames(page: Page, name: string, tops: number[] | 'tap', apart = 1) {
   return heading(page, name).evaluate(
     (title, { tops, apart }) =>
       new Promise<TitleFrames>((resolve) => {
         const row = title.parentElement?.parentElement?.getBoundingClientRect();
         const column = document.querySelector('[data-page-column]');
         const frames: TitleFrames['frames'] = [];
-        const start = performance.now();
-        const read = (time: number) => {
+        const onFrame = () => {
           const box = title.getBoundingClientRect();
-          frames.push({
-            time: time - start,
+          // The first is where it was before the page moves.
+          const index = frames.push({
             left: box.left,
             right: box.right,
             top: box.top,
@@ -321,26 +342,21 @@ function titleFrames(page: Page, name: string, tops: number[] | 'tap', apart = 0
             scroll: window.scrollY,
             bounce: column ? Number.parseFloat(getComputedStyle(column).top) || 0 : 0,
           });
-        };
-        // Read once every animation of the frame has had its turn, whichever ran first.
-        const sample = (time: number) =>
-          setTimeout(() => {
-            read(time);
-            if (time - start < 1000) requestAnimationFrame(sample);
-            else
-              resolve({
-                frames,
-                middle: row ? row.left + row.width / 2 : 0,
-                width: window.innerWidth,
-              });
+          if (tops === 'tap') {
+            if (index === 1) title.parentElement?.querySelector('button')?.click();
+          } else {
+            const top = tops[(index - 1) / apart];
+            if (top !== undefined) window.scrollTo({ top, behavior: 'instant' });
+          }
+          if (index <= 60) return;
+          window.removeEventListener('frame-drawn', onFrame);
+          resolve({
+            frames,
+            middle: row ? row.left + row.width / 2 : 0,
+            width: window.innerWidth,
           });
-        // Where it was before the page moves.
-        read(start);
-        if (tops === 'tap') title.parentElement?.querySelector('button')?.click();
-        else
-          for (const [index, top] of tops.entries())
-            setTimeout(() => window.scrollTo({ top, behavior: 'instant' }), index * apart);
-        requestAnimationFrame(sample);
+        };
+        window.addEventListener('frame-drawn', onFrame);
       }),
     { tops, apart },
   );
@@ -348,7 +364,6 @@ function titleFrames(page: Page, name: string, tops: number[] | 'tap', apart = 0
 
 /** The title stays on the screen, never passes the middle of its row and never jumps. */
 function expectSmooth({ frames, middle, width }: TitleFrames) {
-  expect(frames.length).toBeGreaterThan(10);
   for (const [index, frame] of frames.entries()) {
     expect(frame.right - frame.left).toBeGreaterThan(0);
     expect(frame.left).toBeGreaterThanOrEqual(0);
@@ -367,9 +382,8 @@ function expectSmooth({ frames, middle, width }: TitleFrames) {
       Math.abs(Math.max(frame.bounce, 0) - Math.max(before.bounce, 0));
     // ...and otherwise moves only by its spring, well under a pixel a millisecond. A pill
     // leaving the corner as the page reached the top used to drop 20 px in one frame.
-    const elapsed = Math.max(frame.time - last.time, 1000 / 60);
     const moved = Math.max(Math.abs(frame.top - last.top) - ride, 0);
-    expect(moved / elapsed, `frame ${index}: ${JSON.stringify([last, frame])}`).toBeLessThan(0.8);
+    expect(moved / FRAME_MS, `frame ${index}: ${JSON.stringify([last, frame])}`).toBeLessThan(0.8);
   }
 }
 
@@ -383,6 +397,7 @@ test('the title turns into its pill and back without jumping', async ({ page }) 
     room.style.height = '3000px';
     document.body.append(room);
   });
+  await clockByFrame(page);
   const scrollToTop = page.getByRole('button', { name: 'Scroll to top' });
   const leave = async (tops: number[] | 'tap', apart?: number) => {
     expectSmooth(await titleFrames(page, 'Trackers', tops, apart));
@@ -393,15 +408,12 @@ test('the title turns into its pill and back without jumping', async ({ page }) 
   await leave([0]);
   await expect(scrollToTop).toBeDisabled();
   // Turned back halfway, and again, before the springs settle.
-  await leave([400, 0, 400], 120);
-  await leave([0, 400, 0], 120);
+  await leave([400, 0, 400], 7);
+  await leave([0, 400, 0], 7);
   await expect(scrollToTop).toBeDisabled();
   // A slow scroll back over the edge, a few pixels a frame.
   await leave([400]);
-  await leave(
-    Array.from({ length: 30 }, (_, step) => 60 - 2 * step),
-    16,
-  );
+  await leave(Array.from({ length: 30 }, (_, step) => 60 - 2 * step));
   // The pill's own way back to the top.
   await leave([1200]);
   await leave('tap');
