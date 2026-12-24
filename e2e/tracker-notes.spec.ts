@@ -3,6 +3,7 @@ import {
   APP_LOAD_TIMEOUT,
   addTracker,
   disconnect,
+  expectAgreement,
   expectStored,
   SYNC_TIMEOUT,
   serverRows,
@@ -184,6 +185,71 @@ test('notes from another device show in the preview, blocks the editor lacks as 
   await expect(notes.locator('[contenteditable]')).toHaveCount(0);
   await expect(notes.getByText('Press test').locator('..')).toContainText('1.');
   await expect(detail(page, 'Smoke alarm')).toBeVisible();
+});
+
+test('notes the server took before the app closed are kept by an edit made offline after it', async ({
+  page,
+  context,
+}) => {
+  test.slow();
+  const account = await signUp(page);
+  await addTracker(page, 'Smoke alarm', 365);
+  const [row] = await serverRows(page.request, account, 'trackers');
+  const id = String(row?.id);
+  const seeded = await page.request.patch(`/api/trackers/${id}`, {
+    headers: account.headers,
+    data: { notes: [{ type: 'paragraph', content: [{ type: 'text', text: 'AAA', styles: {} }] }] },
+  });
+  expect(seeded.ok()).toBe(true);
+  await openDetail(page, 'Smoke alarm');
+  const notesOf = (tab: Page) => detail(tab, 'Smoke alarm').getByRole('region', { name: 'Notes' });
+  await expect(notesOf(page)).toContainText('AAA', { timeout: SYNC_TIMEOUT });
+  await expectAgreement(page, account, ['trackers']);
+
+  const append = async (tab: Page, text: string) => {
+    const notes = notesOf(tab);
+    await notes.getByRole('button', { name: 'Edit notes' }).click({ timeout: APP_LOAD_TIMEOUT });
+    await expect(notes.locator('[contenteditable="true"]')).toBeFocused({
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    await tab.keyboard.press('ControlOrMeta+End');
+    await tab.keyboard.type(text);
+    await notes.getByRole('button', { name: 'Done' }).click();
+  };
+  const serverNotes = async () => {
+    const [current] = await serverRows(page.request, account, 'trackers');
+    return JSON.stringify(current?.notes);
+  };
+
+  // The server takes the edit, and nothing streams it back.
+  await page.route('**/api/shapes/**', (route) => route.abort('connectionrefused'));
+  const taken = page.waitForResponse(
+    (response) => response.request().method() === 'PATCH' && response.ok(),
+  );
+  await append(page, ' BBB');
+  await taken;
+  // Nothing is left to send, and time for the device to note that.
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { getPendingWriteIds } = await import(/* @vite-ignore */ '/src/lib/syncStatus.ts');
+        return getPendingWriteIds().length;
+      }),
+    )
+    .toBe(0);
+  await page.waitForTimeout(500);
+
+  // The app closes, and opens again without a connection.
+  const reconnect = await disconnect(context);
+  const url = page.url();
+  await page.close();
+  const reopened = await context.newPage();
+  await reopened.goto(url);
+  await expect(notesOf(reopened)).toContainText('AAA', { timeout: APP_LOAD_TIMEOUT });
+  await append(reopened, ' CCC');
+  await reconnect();
+  await expect.poll(serverNotes, { timeout: SYNC_TIMEOUT }).toContain('CCC');
+  expect(await serverNotes()).toContain('AAA BBB CCC');
 });
 
 test.describe('with a touch screen', () => {

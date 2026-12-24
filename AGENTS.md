@@ -563,6 +563,8 @@ a shared package: the apps release independently, and only the files above are s
 - Loading `lib/collections` opens the account's database and outbox. Import it only from
   components the router loads lazily: anything else would open them on the sign-in page, or before
   `finishSignOuts` has deleted what a signed-out account left.
+- A write the server has taken leaves the outbox and is shown from `lib/takenWrites.ts` until its
+  rows are saved on the device. It must never cover a newer row: the rule is in `docs/sync.md`.
 - The outbox gives up on errors whose message names a 4xx. Retried errors keep their fixed messages
   (`classifyWriteError`).
 - Electric names the rows of a shape by its key columns, so `home_id` is synced with every collection

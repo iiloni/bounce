@@ -12,9 +12,10 @@ import {
   type StorageAdapter,
   WebOnlineDetector,
 } from '@tanstack/offline-transactions';
-import { z } from 'zod';
+import { isPast, logPosition, RESUME_KEY, resumeState } from './shapeLog';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
 import { dropCategoryCache, migrateTagWrites } from './tagMigration';
+import type { SavedRows, TakenStore } from './takenWrites';
 
 /**
  * The device's copy of one user's synced data, a SQLite database that collections persist
@@ -23,6 +24,7 @@ import { dropCategoryCache, migrateTagWrites } from './tagMigration';
  */
 export type LocalDatabase = {
   persistence: PersistedCollectionPersistence;
+  rows: SavedRows;
   /** Closes and deletes the database. The page must reload afterwards. */
   destroy: () => Promise<void>;
 };
@@ -53,6 +55,8 @@ export type Outbox = {
   storage: StorageAdapter;
   /** Whether the writes outlive the page. */
   durable: boolean;
+  /** The writes the server has taken, kept in the same database. Null where nothing is. */
+  taken: TakenStore | null;
   /** Deletes it, for good: a send still under way cannot bring it back. */
   destroy: () => Promise<void>;
 };
@@ -69,6 +73,7 @@ export async function openOutbox(userId: string | null): Promise<Outbox> {
       return {
         storage,
         durable: true,
+        taken: storage,
         destroy: () => {
           storage.close();
           return deleteOutbox(userId);
@@ -82,20 +87,28 @@ export async function openOutbox(userId: string | null): Promise<Outbox> {
     }
   }
   const storage = new MemoryStorage();
-  return { storage, durable: false, destroy: storage.clear };
+  return { storage, durable: false, taken: null, destroy: storage.clear };
 }
 
 const OUTBOX_STORE = 'transactions';
+/** How the library names a queued write, and this app one that the server has taken. */
+const QUEUED = 'tx:';
+const TAKEN = 'taken:';
+/** Every key with a prefix that ends in a colon. */
+const keysOf = (prefix: string) =>
+  IDBKeyRange.bound(prefix, `${prefix.slice(0, -1)};`, false, true);
 
 /**
  * The outbox's storage. Unlike the library's, which takes a failed read for an empty outbox,
  * it passes every failure on. It also lets go of the database when another tab deletes it, so
  * a sign-out there is not held up, nor the next sign-in behind it.
  */
-class OutboxDatabase implements StorageAdapter {
+class OutboxDatabase implements StorageAdapter, TakenStore {
   private database: IDBDatabase | null = null;
   private opening: Promise<IDBDatabase> | null = null;
   private closed = false;
+  /** Another tab has deleted the database, as it signed the account out. */
+  private deleted = false;
 
   constructor(private readonly name: string) {}
 
@@ -108,6 +121,28 @@ class OutboxDatabase implements StorageAdapter {
   set = (key: string, value: string) => this.change((store) => store.put(value, key));
   delete = (key: string) => this.change((store) => store.delete(key));
   clear = () => this.change((store) => store.clear());
+
+  take = async (id: string, value: string) => {
+    // Opening it again would leave a signed-out account's write on the device.
+    if (this.deleted) throw new Error('The outbox was deleted');
+    await this.change((store) => {
+      store.put(value, `${TAKEN}${id}`);
+      return store.delete(`${QUEUED}${id}`);
+    });
+  };
+  all = async () => {
+    const keys = (await this.keys()).filter((key) => key.startsWith(TAKEN));
+    const values = await Promise.all(
+      keys.map((key) => this.read((store): IDBRequest<unknown> => store.get(key))),
+    );
+    return keys.flatMap((key, index) => {
+      const value = values[index];
+      return typeof value === 'string' ? [{ id: key.slice(TAKEN.length), value }] : [];
+    });
+  };
+  forget = async (id: string) => {
+    if (!this.deleted) await this.delete(`${TAKEN}${id}`);
+  };
 
   close() {
     this.closed = true;
@@ -130,6 +165,7 @@ class OutboxDatabase implements StorageAdapter {
         this.database = database;
         database.onclose = forget;
         database.onversionchange = () => {
+          this.deleted = true;
           forget();
           database.close();
         };
@@ -207,7 +243,11 @@ export function countQueuedWrites(userId: string): Promise<number> {
     request.onsuccess = () => {
       const outbox = request.result;
       try {
-        const count = outbox.transaction(OUTBOX_STORE).objectStore(OUTBOX_STORE).count();
+        // Not those the server has taken.
+        const count = outbox
+          .transaction(OUTBOX_STORE)
+          .objectStore(OUTBOX_STORE)
+          .count(keysOf(QUEUED));
         count.onsuccess = () => resolve(count.result);
         count.onerror = () => reject(count.error);
       } catch (error) {
@@ -238,30 +278,6 @@ async function removeBrowserDatabase(name: string) {
   }
 }
 
-/** How far along Electric's log of a shape the saved rows are, which it saves with them. */
-const resumeSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('resume'),
-    handle: z.string(),
-    offset: z.string(),
-    requiresTagState: z.boolean().optional(),
-  }),
-  z.object({ kind: z.literal('reset') }),
-]);
-
-function resumeState(metadata: readonly { key: string; value?: unknown }[] = []) {
-  const state = metadata.find(({ key }) => key === 'electric:resume');
-  return resumeSchema.safeParse(state?.value).data;
-}
-
-/** Whether Electric's log offset `a` is past `b`. They look like `26800584_4` or `0_inf`. */
-function isPast(a: string, b: string) {
-  const parts = (offset: string) => offset.split('_').map((n) => (n === 'inf' ? Infinity : +n));
-  const [tx = 0, op = 0] = parts(a);
-  const [otherTx = 0, otherOp = 0] = parts(b);
-  return tx > otherTx || (tx === otherTx && op > otherOp);
-}
-
 /** Runs a collection's saves one at a time, in every page that has the database open. */
 type SaveQueue = (collectionId: string, save: () => Promise<void>) => Promise<void>;
 
@@ -274,10 +290,13 @@ type SaveQueue = (collectionId: string, save: () => Promise<void>) => Promise<vo
  *
  * It relies on the collections syncing eagerly: then every full snapshot truncates.
  */
-function saveInOrder(adapter: PersistenceAdapter, inTurn: SaveQueue) {
-  const apply = adapter.applyCommittedTx.bind(adapter);
+function saveInOrder(
+  adapter: PersistenceAdapter,
+  inTurn: SaveQueue,
   /** Collections of which this page streamed rows that were not saved. */
-  const behind = new Set<string>();
+  behind: Set<string>,
+) {
+  const apply = adapter.applyCommittedTx.bind(adapter);
 
   async function save(id: string, transaction: PersistedTx) {
     const next = resumeState(transaction.collectionMetadataMutations);
@@ -330,16 +349,27 @@ function saveInOrder(adapter: PersistenceAdapter, inTurn: SaveQueue) {
 /** The collections' adapters, each made to save in order. The packages make one per schema version. */
 function orderedAdapters(persistence: PersistedCollectionPersistence, inTurn: SaveQueue) {
   const ordered = new Set<PersistenceAdapter>();
-  return (
+  const byCollection = new Map<string, PersistenceAdapter>();
+  const behind = new Set<string>();
+  const rows: SavedRows = {
+    savedPosition: async (id) => {
+      const metadata = await byCollection.get(id)?.loadCollectionMetadata?.(id);
+      return logPosition(metadata?.find(({ key }) => key === RESUME_KEY)?.value);
+    },
+    isBehind: (id) => behind.has(id),
+  };
+  const resolve = (
     options: Parameters<
       NonNullable<PersistedCollectionPersistence['resolvePersistenceForCollection']>
     >[0],
   ) => {
     const resolved = persistence.resolvePersistenceForCollection?.(options) ?? persistence;
-    if (!ordered.has(resolved.adapter)) saveInOrder(resolved.adapter, inTurn);
+    if (!ordered.has(resolved.adapter)) saveInOrder(resolved.adapter, inTurn, behind);
     ordered.add(resolved.adapter);
+    byCollection.set(options.collectionId, resolved.adapter);
     return resolved;
   };
+  return { resolve, rows };
 }
 
 /** How long a tab that starts waits for others. */
@@ -472,7 +502,7 @@ function browserStore(
   // older rows over newer ones, and after missing a message show nothing for up to half a
   // minute while it asked a leader that may not be there.
   coordinator.publish = () => {};
-  const resolveAdapter = orderedAdapters(persistence, (id, save) =>
+  const { resolve, rows } = orderedAdapters(persistence, (id, save) =>
     navigator.locks.request(`${name}:${id}:save`, save),
   );
   return {
@@ -480,11 +510,12 @@ function browserStore(
       ...persistence,
       coordinator,
       resolvePersistenceForCollection: (options) => {
-        const resolved = resolveAdapter(options);
+        const resolved = resolve(options);
         adapters.set(options.collectionId, resolved.adapter);
         return { ...resolved, coordinator };
       },
     },
+    rows,
     destroy: async () => {
       coordinator.dispose();
       await database.close?.();
@@ -551,13 +582,14 @@ async function openNativeDatabase(name: string): Promise<LocalDatabase> {
   // The app is one page, so saves only wait for one another here. Live reload serves it from an
   // origin without Web Locks.
   const saving = new Map<string, Promise<void>>();
-  const resolveAdapter = orderedAdapters(persistence, (id, save) => {
+  const { resolve, rows } = orderedAdapters(persistence, (id, save) => {
     const saved = (saving.get(id) ?? Promise.resolve()).then(save, save);
     saving.set(id, saved);
     return saved;
   });
   return {
-    persistence: { ...persistence, resolvePersistenceForCollection: resolveAdapter },
+    persistence: { ...persistence, resolvePersistenceForCollection: resolve },
+    rows,
     destroy: () => removeNativeDatabase(name),
   };
 }

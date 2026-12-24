@@ -552,6 +552,26 @@ it('is done with a write once the server has it, not once it streams back', asyn
   expect(sent()).toEqual(['create Kitchen']);
 });
 
+it('goes on showing what the server has for as long as nothing streams it back', async () => {
+  mocks.send.mockResolvedValue({ txid: 7 });
+  const written = create('1', 'Kitchen');
+  await vi.advanceTimersByTimeAsync(40_000);
+  await written.isPersisted.promise;
+  expect(names()).toEqual(['Kitchen']);
+  // Also once a later change to it is refused, which undoes only that one.
+  mocks.send.mockRejectedValue(new errors.ApiError(400, '{"error":"x"}', true));
+  ignore(
+    collections.write(() =>
+      collections.tagsCollection.update(sampleTag('1', '').id, (tag) => {
+        tag.name = 'Pantry';
+      }),
+    ),
+  );
+  expect(names()).toEqual(['Pantry']);
+  await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalled());
+  await vi.waitFor(() => expect(names()).toEqual(['Kitchen']));
+});
+
 describe('what is under a tracker', () => {
   const id = (last: string) => `019bd4c0-0000-7000-8000-0000000000${last}`;
   const [sheets, quick, tap, next] = [id('a1'), id('b1'), id('c1'), id('c2')];
