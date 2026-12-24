@@ -43,10 +43,11 @@ async function splitFrames(page: Page, targets: Record<string, string>, act: () 
     const store = window as unknown as { splitFrames: Frame[]; splitDone: boolean };
     store.splitFrames = [];
     store.splitDone = false;
-    const start = performance.now();
+    let start: number | undefined;
     let still = 0;
     let moved = false;
     const read = (time: number) => {
+      start ??= time;
       const root = document.querySelector('[data-pager-page]:not([inert])') ?? document;
       const boxes: Record<string, Box | null> = {};
       for (const [name, selector] of Object.entries(targets)) {
@@ -72,7 +73,7 @@ async function splitFrames(page: Page, targets: Record<string, string>, act: () 
       } else if (moved) {
         still++;
       }
-      if (still < 15 && time - start < 5000) requestAnimationFrame(read);
+      if (still < 15 && time - start < 20_000) requestAnimationFrame(read);
       else store.splitDone = true;
     };
     requestAnimationFrame(read);
@@ -109,11 +110,31 @@ function springReach(ms: number) {
 const SLIGHT = 4;
 
 /**
+ * A spring keeps time, so on a busy machine a slow frame carries a card further: each step of
+ * `path` is judged by how far the spring can go of its `distance` in the time the step took.
+ */
+function expectSteps(name: string, path: { at: number; place: number }[], distance: number) {
+  const places = JSON.stringify(path.map(({ place }) => Math.round(place)));
+  path.forEach(({ at, place }, index) => {
+    const previous = path[index - 1];
+    if (!previous) return;
+    const step = Math.abs(place - previous.place);
+    if (step <= SLIGHT) return;
+    // A frame may be read before or after Motion has drawn it, so a step can hold the movement
+    // of the frame before it too.
+    const took = at - (path[index - 2] ?? previous).at;
+    expect(
+      step,
+      `${name} moves ${distance}px, ${step}px of it within ${Math.round(took)}ms: ${places}`,
+    ).toBeLessThanOrEqual(Math.max(SLIGHT, distance * springReach(took)));
+  });
+}
+
+/**
  * Every element moves to its new place a step at a time, and nothing spills under the pane's edge
- * (`within`, for what stays in the page). Springs keep time, so on a busy machine a slow frame
- * carries a card further: a step is judged by how far the spring can go in the time it took. That
- * would excuse a jump in a very long frame, and the longest is the one that mounts the pane, so
- * nothing may move before the pane does.
+ * (`within`, for what stays in the page). Judging a step by its time (`expectSteps`) would excuse
+ * a jump in a very long frame, and the longest is the one that mounts the pane, so nothing may move
+ * before the pane does.
  */
 function expectGlide(frames: Frame[], within: string[], atOnce: string[] = []) {
   // The pane was seen on its way, so the page had frames in which to jump.
@@ -135,25 +156,18 @@ function expectGlide(frames: Frame[], within: string[], atOnce: string[] = []) {
       : (['left', 'width', 'top'] as const)) {
       const distance = Math.abs(last[side] - first[side]);
       const path = JSON.stringify(drawn.map(({ box }) => Math.round(box[side])));
-      drawn.forEach(({ at, box, early }, index) => {
-        const previous = drawn[index - 1];
-        if (!previous) return;
-        if (early) {
-          expect(
-            Math.abs(box[side] - first[side]),
-            `${name}'s ${side} waits for the pane: ${path}`,
-          ).toBeLessThanOrEqual(SLIGHT);
-        }
-        const step = Math.abs(box[side] - previous.box[side]);
-        if (step <= SLIGHT) return;
-        // A frame may be read before or after Motion has drawn it, so a step can hold the movement
-        // of the frame before it too.
-        const took = at - (drawn[index - 2] ?? previous).at;
+      for (const { box, early } of drawn) {
+        if (!early) continue;
         expect(
-          step,
-          `${name}'s ${side} moves ${distance}px, ${step}px of it within ${Math.round(took)}ms: ${path}`,
-        ).toBeLessThanOrEqual(Math.max(SLIGHT, distance * springReach(took)));
-      });
+          Math.abs(box[side] - first[side]),
+          `${name}'s ${side} waits for the pane: ${path}`,
+        ).toBeLessThanOrEqual(SLIGHT);
+      }
+      expectSteps(
+        `${name}'s ${side}`,
+        drawn.map(({ at, box }) => ({ at, place: box[side] })),
+        distance,
+      );
     }
   }
   for (const frame of frames) {
@@ -162,6 +176,42 @@ function expectGlide(frames: Frame[], within: string[], atOnce: string[] = []) {
       if (box) expect(box.right, `${name} beside the pane`).toBeLessThanOrEqual(frame.pane + 1);
     }
   }
+}
+
+/**
+ * Runs the page's clock at a fraction of its speed, or at its own again (1). Motion and the app
+ * both read it, so everything moves as it would, over more frames.
+ */
+async function slowClock(page: Page, times: number) {
+  await page.evaluate((times) => {
+    // Its own clock is on the prototype.
+    Reflect.deleteProperty(performance, 'now');
+    if (times === 1) return;
+    const now = performance.now.bind(performance);
+    const start = now();
+    performance.now = () => start + (now() - start) / times;
+  }, times);
+}
+
+/** Closes the tracker from within the page, in the frame that `selector` is seen 30 px moved. */
+async function closeOnceMoved(page: Page, selector: string) {
+  await page.evaluate((selector) => {
+    const top = () =>
+      document
+        .querySelector('[data-pager-page]:not([inert])')
+        ?.querySelector(selector)
+        ?.getBoundingClientRect().top ?? 0;
+    const from = top();
+    const look = () => {
+      if (Math.abs(top() - from) < 30) requestAnimationFrame(look);
+      else {
+        (document.activeElement ?? document.body).dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        );
+      }
+    };
+    requestAnimationFrame(look);
+  }, selector);
 }
 
 /** Nothing on the page is left moved once the pane has come or gone. */
@@ -271,29 +321,62 @@ test('the catalog turns back with the pane when it closes as it opens', async ({
   await settled(card);
   const targets = {
     card: '[data-masonry="card"]',
+    // It goes to another row beside the pane, so it springs down and back as Deleted does.
+    last: '[data-masonry="card"]:last-child',
     deleted: 'section:has(> h2 [aria-expanded])',
   };
-  // Closed again before the catalog has settled, as quickly as a window dragged across.
+  // Closed again before the catalog has settled, as quickly as a window dragged across, which the
+  // masonry tells by the 150 ms between the two widths (`RESIZE_SETTLE_MS`). A busy machine takes
+  // longer than that to close it, so the page's clock is slowed.
+  await slowClock(page, 8);
   const frames = await splitFrames(page, targets, async () => {
+    await closeOnceMoved(page, targets.deleted);
     await openTrackerDetail(page, 'Water the ferns');
-    await page.waitForTimeout(60);
-    await page.keyboard.press('Escape');
   });
+  // The pane's last few pixels would take seconds.
+  await slowClock(page, 1);
   // Deleted keeps below the cards as they turn back, rather than jumping ahead of them.
   for (const frame of frames) {
     const { card, deleted } = frame.boxes;
     if (card && deleted) expect(deleted.top).toBeGreaterThan(card.top);
   }
-  const tops = frames.flatMap((frame) => (frame.boxes.deleted ? [frame.boxes.deleted.top] : []));
-  const steps = tops.slice(1).map((top, index) => Math.abs(top - (tops[index] ?? top)));
-  const distance = Math.max(...tops) - Math.min(...tops);
-  expect(Math.max(0, ...steps), JSON.stringify(tops.map(Math.round))).toBeLessThanOrEqual(
-    // A spring turned back moves fast, so a dropped frame can carry a good share of the way; a
-    // jump carries all of it.
-    Math.max(4, distance * 0.75),
-  );
   await expect(page.locator('[data-detail-pane]')).toBeHidden();
   await expectAtRest(page);
+
+  // Where they were heading as the pane opened, which they may have turned back short of.
+  const open = await splitFrames(page, targets, () => openTrackerDetail(page, 'Water the ferns'));
+  await expectAtRest(page);
+  const path = (from: Frame[], name: 'last' | 'deleted') =>
+    from.flatMap(({ at, boxes }) => {
+      const box = boxes[name];
+      return box ? [{ at, place: box.top }] : [];
+    });
+  const wayOf = (name: 'last' | 'deleted') =>
+    (path(open, name).at(-1)?.place ?? 0) - (path(open, name)[0]?.place ?? 0);
+  const deleted = path(frames, 'deleted');
+  const last = path(frames, 'last');
+  const way = wayOf('deleted');
+  expect(way, 'Deleted has a way to go').toBeGreaterThan(100);
+  expect(wayOf('last'), 'the last card has a way to go').toBeGreaterThan(100);
+
+  // Turned back, a spring sets off from rest again: Motion drops the velocity of one given a
+  // `visualDuration` and `bounce`. So neither spring outruns `springReach`, over the way it had to
+  // go, which a bounce past the end adds a little to.
+  const places = deleted.map(({ place }) => place);
+  expectSteps("Deleted's top", deleted, Math.max(way, Math.max(...places) - Math.min(...places)));
+
+  // That would excuse a jump in a very long frame, however far. But Deleted and the last card
+  // spring together, so in every frame, however long, they are as far along as each other.
+  expect(paneSteps(frames), 'frames with the pane moving').toBeGreaterThanOrEqual(3);
+  expect(last.length).toBe(deleted.length);
+  deleted.forEach(({ place }, index) => {
+    const along = ((last[index]?.place ?? 0) - (last[0]?.place ?? 0)) / wayOf('last');
+    const expected = (places[0] ?? 0) + along * way;
+    expect(
+      Math.abs(place - expected),
+      `Deleted is at ${place}px with the last card, which puts it at ${expected}px: ${JSON.stringify(places.map(Math.round))}`,
+    ).toBeLessThanOrEqual(SLIGHT);
+  });
 });
 
 test('the page takes its place beside the pane at once under reduced motion', async ({
