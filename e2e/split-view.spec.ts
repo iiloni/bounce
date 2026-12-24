@@ -25,7 +25,8 @@ async function seedTrackers(page: Page) {
 }
 
 type Box = { left: number; right: number; top: number; width: number };
-type Frame = { pane: number; boxes: Record<string, Box | null> };
+/** `at` is when it was read (ms), which says how long the frame took. */
+type Frame = { at: number; pane: number; boxes: Record<string, Box | null> };
 /** How many frames the pane was seen moving in. */
 const paneSteps = (frames: Frame[]) =>
   frames.filter(
@@ -58,7 +59,11 @@ async function splitFrames(page: Page, targets: Record<string, string>, act: () 
           : null;
       }
       const pane = document.querySelector('[data-detail-pane]')?.getBoundingClientRect();
-      const frame = { pane: pane ? pane.left : window.innerWidth, boxes };
+      const frame = {
+        at: performance.now(),
+        pane: pane ? pane.left : window.innerWidth,
+        boxes,
+      };
       const last = store.splitFrames.at(-1);
       store.splitFrames.push(frame);
       if (last && Math.abs(last.pane - frame.pane) > 0.5) {
@@ -78,17 +83,50 @@ async function splitFrames(page: Page, targets: Record<string, string>, act: () 
 }
 
 /**
- * Every element moves to its new place a step at a time, none of them more than half the way
- * in one frame, and nothing spills under the pane's edge (`within`, for what stays in the page).
+ * The most of its way that anything on the page can cover in `ms`, from 0 to 1: the cards' spring
+ * (`springs.smooth` in `lib/motion.ts`, the quickest here) over its fastest stretch, worked out as
+ * Motion does.
+ */
+function springReach(ms: number) {
+  const visualDuration = 400;
+  const damping = 1 - 0.15;
+  const frequency = (2 * Math.PI) / (visualDuration * 1.2);
+  const ringing = frequency * Math.sqrt(1 - damping ** 2);
+  const progress = (time: number) =>
+    time <= 0
+      ? 0
+      : 1 -
+        Math.exp(-damping * frequency * time) *
+          (Math.cos(ringing * time) + ((damping * frequency) / ringing) * Math.sin(ringing * time));
+  let most = 0;
+  for (let from = -ms; from < visualDuration; from += 4) {
+    most = Math.max(most, progress(from + ms) - progress(from));
+  }
+  return most;
+}
+
+/** Movement too small to see as a jump, in pixels. */
+const SLIGHT = 4;
+
+/**
+ * Every element moves to its new place a step at a time, and nothing spills under the pane's edge
+ * (`within`, for what stays in the page). Springs keep time, so on a busy machine a slow frame
+ * carries a card further: a step is judged by how far the spring can go in the time it took. That
+ * would excuse a jump in a very long frame, and the longest is the one that mounts the pane, so
+ * nothing may move before the pane does.
  */
 function expectGlide(frames: Frame[], within: string[], atOnce: string[] = []) {
   // The pane was seen on its way, so the page had frames in which to jump.
   expect(paneSteps(frames), 'frames with the pane moving').toBeGreaterThanOrEqual(3);
+  const paneMoves = frames.findIndex(({ pane }) => Math.abs(pane - (frames[0]?.pane ?? 0)) > 0.5);
   const names = Object.keys(frames[0]?.boxes ?? {});
   for (const name of names) {
-    const boxes = frames.map((frame) => frame.boxes[name]).filter((box) => box !== null);
-    const first = boxes[0];
-    const last = boxes.at(-1);
+    const drawn = frames.flatMap(({ at, boxes }, index) => {
+      const box = boxes[name];
+      return box ? [{ at, box, early: index < paneMoves }] : [];
+    });
+    const first = drawn[0]?.box;
+    const last = drawn.at(-1)?.box;
     expect(first, `${name} is drawn`).toBeTruthy();
     if (!first || !last) continue;
     // A gallery's box takes its new width at once, which its cards spring to.
@@ -96,14 +134,26 @@ function expectGlide(frames: Frame[], within: string[], atOnce: string[] = []) {
       ? (['left', 'top'] as const)
       : (['left', 'width', 'top'] as const)) {
       const distance = Math.abs(last[side] - first[side]);
-      const steps = boxes
-        .slice(1)
-        .map((box, index) => Math.abs(box[side] - (boxes[index]?.[side] ?? 0)));
-      const largest = Math.max(0, ...steps);
-      expect(
-        largest,
-        `${name}'s ${side} moves ${distance}px, ${largest}px in one frame: ${JSON.stringify(boxes.map((box) => Math.round(box[side])))}`,
-      ).toBeLessThanOrEqual(Math.max(4, distance * 0.5));
+      const path = JSON.stringify(drawn.map(({ box }) => Math.round(box[side])));
+      drawn.forEach(({ at, box, early }, index) => {
+        const previous = drawn[index - 1];
+        if (!previous) return;
+        if (early) {
+          expect(
+            Math.abs(box[side] - first[side]),
+            `${name}'s ${side} waits for the pane: ${path}`,
+          ).toBeLessThanOrEqual(SLIGHT);
+        }
+        const step = Math.abs(box[side] - previous.box[side]);
+        if (step <= SLIGHT) return;
+        // A frame may be read before or after Motion has drawn it, so a step can hold the movement
+        // of the frame before it too.
+        const took = at - (drawn[index - 2] ?? previous).at;
+        expect(
+          step,
+          `${name}'s ${side} moves ${distance}px, ${step}px of it within ${Math.round(took)}ms: ${path}`,
+        ).toBeLessThanOrEqual(Math.max(SLIGHT, distance * springReach(took)));
+      });
     }
   }
   for (const frame of frames) {
