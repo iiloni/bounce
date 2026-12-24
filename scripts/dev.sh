@@ -160,6 +160,9 @@ case "$command" in
         # HMR timestamps give direct imports in tests a second copy of module state.
         # Start with a fresh Vite process and wait for the API before signing up users.
         "${compose[@]}" up -d --no-deps --wait --force-recreate app
+        # A table's first shape locks it, which can fail a test's write.
+        "${compose[@]}" exec -T app pnpm --silent --filter @bounce/server exec \
+            tsx ../../scripts/prepare-shapes.mjs
         E2E_BASE_URL="http://localhost:$(env_value BOUNCE_PORT)" \
             pnpm --dir "$repo_root" exec playwright test "$@"
         ;;
