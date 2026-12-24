@@ -57,7 +57,9 @@ not Electric's, shows the device offline until the stream or a write gets throug
 
 **Tabs.** One tab per account keeps the outbox (`lib/outboxLeader.ts`), and the next in line
 takes it over when that one closes, and reads what was left in it before it sends anything new.
-The others send straight away and need a connection. In the browser, tabs that start at
+It waits 10 seconds first, so that a tab which only reloads has its outbox back: what a tab left
+unsent when it closed goes out that much later, unless a page opened meanwhile takes the outbox at
+once. The other tabs send straight away and need a connection. In the browser, tabs that start at
 once use the SQLite database one after another, because the file changes hands slowly
 (`startInTurn` in `lib/localStore.ts`).
 

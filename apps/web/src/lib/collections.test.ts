@@ -1,6 +1,7 @@
 import { TAG_COLOR_CONFLICT, type TxidResponse } from '@bounce/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { RELOAD_MS } from './outboxLeader';
 import { migrateTagWrites } from './tagMigration';
 
 const mocks = vi.hoisted(() => ({
@@ -85,7 +86,10 @@ Object.defineProperty(navigator, 'locks', {
       if (!mocks.follows) return callback({});
       if (options.ifAvailable) return callback(null);
       await new Promise<void>((resolve) => {
-        mocks.handOver = resolve;
+        mocks.handOver = () => {
+          mocks.follows = false;
+          resolve();
+        };
       });
       return callback({});
     },
@@ -365,6 +369,13 @@ describe('taking the outbox over from a tab that closed', () => {
     expect(status.getSyncStatus().sharedTab).toBe(true);
   }
 
+  /** The first tab closes, and is not back in the time a reload takes. */
+  async function takeOver() {
+    mocks.handOver();
+    await vi.advanceTimersByTimeAsync(RELOAD_MS);
+    await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+  }
+
   it('sends what that tab left before anything new', async () => {
     await follow();
     let finish = () => {};
@@ -373,8 +384,7 @@ describe('taking the outbox over from a tab that closed', () => {
     });
     // As if made before the clock of the other tab was put right.
     vi.setSystemTime(Date.now() - 24 * 3_600_000);
-    mocks.handOver();
-    await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+    await takeOver();
     ignore(create('2', 'Garden'));
     await vi.advanceTimersByTimeAsync(1000);
     expect(sent()).toEqual([]);
@@ -394,8 +404,7 @@ describe('taking the outbox over from a tab that closed', () => {
     await follow();
     mocks.reading = Promise.reject(new DOMException('Unreadable', 'UnknownError'));
     mocks.reading.catch(() => {});
-    mocks.handOver();
-    await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+    await takeOver();
     await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow('Unreadable');
     expect(names()).toEqual([]);
     expect(sent()).toEqual([]);
