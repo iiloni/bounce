@@ -95,6 +95,7 @@ Object.defineProperty(navigator, 'locks', {
       });
       return callback({});
     },
+    query: async () => ({ held: mocks.follows ? [{ name: 'bounce-outbox-user-1' }] : [] }),
   },
 });
 
@@ -406,6 +407,68 @@ describe('taking the outbox over from a tab that closed', () => {
     );
     await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
     await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+  });
+
+  /** The first tab closes. A page that only reloads would still have time to come back. */
+  async function close() {
+    mocks.handOver();
+    await vi.advanceTimersByTimeAsync(RELOAD_MS / 10);
+    expect(status.getSyncStatus().sharedTab).toBe(true);
+  }
+
+  it('does so at once for a new write, which goes after what that tab left', async () => {
+    await follow();
+    await close();
+    ignore(create('2', 'Garden'));
+    ignore(create('3', 'Attic'));
+    await vi.waitFor(() =>
+      expect(sent()).toEqual(['create Kitchen', 'create Garden', 'create Attic']),
+    );
+    expect(status.getSyncStatus().sharedTab).toBe(false);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+  });
+
+  it('does so at once for a write made offline, which is kept', async () => {
+    await follow();
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await close();
+    ignore(create('2', 'Garden'));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    expect(names()).toEqual(['Kitchen', 'Garden']);
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('shows a new write over an older one of the same row', async () => {
+    await follow();
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await close();
+    ignore(create('1', 'Larder'));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    expect(names()).toEqual(['Larder']);
+  });
+
+  it('sends a new write straight away when that tab was back first', async () => {
+    await follow();
+    await close();
+    mocks.follows = true;
+    await create('2', 'Garden').isPersisted.promise;
+    expect(sent()).toEqual(['create Garden']);
+    expect(mocks.stored.size).toBe(1);
+    expect(status.getSyncStatus()).toMatchObject({ sharedTab: true, pending: 0 });
+  });
+
+  it('undoes and reports a new write it cannot send when that tab was back first', async () => {
+    await follow();
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await close();
+    mocks.follows = true;
+    await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow('Server unreachable');
+    expect(names()).toEqual([]);
+    expect(mocks.stored.size).toBe(1);
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+      description: 'Bounce is open in another tab, and only that tab can save changes offline.',
+    });
   });
 
   it('sends nothing ahead of what it could not read', async () => {

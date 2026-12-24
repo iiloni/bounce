@@ -37,6 +37,7 @@ function fakeLocks() {
         }
       });
     },
+    query: async () => ({ held: held ? [{ name: 'outbox' }] : [] }),
   };
 }
 
@@ -62,6 +63,22 @@ it('leaves the outbox to a tab that reloads, though others are in line', async (
   reloaded.releaseLeadership();
   await vi.advanceTimersByTimeAsync(RELOAD_MS);
   expect([second, third].map((tab) => tab.isLeader())).toEqual([true, false]);
+});
+
+it('leaves the outbox to a tab that reloads twice in a row', async () => {
+  const [before, second] = [1, 2].map(() => new OutboxLeader('outbox'));
+  if (!before || !second) throw new Error('Missing leaders');
+  await before.requestLeadership();
+  await second.requestLeadership();
+  before.releaseLeadership();
+  await vi.advanceTimersByTimeAsync(RELOAD_MS / 5);
+  const once = new OutboxLeader('outbox');
+  expect(await once.requestLeadership()).toBe(true);
+  await vi.advanceTimersByTimeAsync(RELOAD_MS * 0.7);
+  once.releaseLeadership();
+  await vi.advanceTimersByTimeAsync(RELOAD_MS / 2);
+  expect(second.isLeader()).toBe(false);
+  expect(await new OutboxLeader('outbox').requestLeadership()).toBe(true);
 });
 
 it('gives the outbox to one tab, and to the next in line when that one closes', async () => {

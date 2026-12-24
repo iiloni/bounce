@@ -24,7 +24,7 @@ import { electricCollectionOptions } from '@tanstack/electric-db-collection';
 import {
   BroadcastChannelLeader,
   NonRetriableError,
-  type OfflineConfig,
+  type OfflineTransaction,
   OfflineTransactionAPI,
   startOfflineExecutor,
 } from '@tanstack/offline-transactions';
@@ -353,7 +353,11 @@ async function sendLegacyColor(send: NonNullable<Writer['insert']>, mutation: Pe
  * optimistic state hands over to synced rows without flicker. The outbox retries whatever
  * this throws, except `NonRetriableError`, which drops the write and rolls it back.
  */
-async function pushWrites({ transaction }: Parameters<OfflineConfig['mutationFns'][string]>[0]) {
+async function pushWrites({
+  transaction,
+}: {
+  transaction: Pick<OfflineTransaction, 'id' | 'mutations' | 'metadata'>;
+}) {
   const waits: { collection: WritableCollection; txid: number }[] = [];
   try {
     const branch: unknown = transaction.metadata?.deleteTagBranch;
@@ -445,6 +449,8 @@ function reportUnsaved(reason: string) {
 
 const onlineDetector = createOnlineDetector();
 const leaderName = outboxName(user?.id ?? '');
+const leader =
+  outbox.durable && OutboxLeader.isSupported() ? new OutboxLeader(leaderName) : undefined;
 
 // Already durable: they came from the outbox.
 const restoredWrites = new Set<string>();
@@ -461,11 +467,8 @@ const executor = startOfflineExecutor({
   mutationFns: { push: pushWrites },
   storage: outbox.storage,
   // Browsers offer Web Locks to secure origins only. An outbox in memory is this tab's alone.
-  leaderElection: !outbox.durable
-    ? soleLeader()
-    : OutboxLeader.isSupported()
-      ? new OutboxLeader(leaderName)
-      : new BroadcastChannelLeader(leaderName),
+  leaderElection:
+    leader ?? (outbox.durable ? new BroadcastChannelLeader(leaderName) : soleLeader()),
   onlineDetector,
   onLeadershipChange: (isLeader) => updateSyncStatus({ sharedTab: !isLeader }),
   // Called with the writes an earlier visit, or the tab that had the outbox before this one,
@@ -485,7 +488,7 @@ let reading: Promise<void> | null = null;
 // biome-ignore lint/complexity/useLiteralKeys: private, as below.
 const readQueue = executor['loadAndReplayTransactions'].bind(executor);
 function readOutbox() {
-  const read = readQueue();
+  const read = readQueue().then(showUnderNewer);
   reading = read;
   read.then(
     () => {
@@ -508,6 +511,27 @@ executor['loadAndReplayTransactions'] = () => readOutbox().catch(() => {});
  */
 function olderWritesRead(read: Promise<void>) {
   return read.catch(() => (reading === read ? readOutbox() : reading));
+}
+
+/**
+ * Has the older writes show under those this page made before it read them. The package restores
+ * them as if they were made now, and the newest write to a row is the one that shows.
+ */
+function showUnderNewer() {
+  // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to them.
+  const older: Map<string, Transaction> = executor['restorationTransactions'];
+  const touched = new Set<PendingMutation['collection']['_state']>();
+  for (const restored of older.values()) {
+    const states = new Set(restored.mutations.map(({ collection }) => collection._state));
+    // Out and in again, since they are sorted as they go in. Among themselves they keep their order.
+    for (const state of states) state.transactions.delete(restored.id);
+    restored.createdAt = new Date(0);
+    for (const state of states) {
+      state.transactions.set(restored.id, restored);
+      touched.add(state);
+    }
+  }
+  for (const state of touched) state.recomputeOptimisticState(true);
 }
 
 function soleLeader() {
@@ -535,9 +559,12 @@ function nextQueueTime() {
   return new Date(lastQueued);
 }
 
-/** The outbox's transaction in the tab that keeps it; a direct one in the others. */
+/**
+ * The outbox's transaction in the tab that keeps it, or that can have it since no tab does now;
+ * a direct one in the others.
+ */
 function createWrite(metadata: WriteMetadata) {
-  if (!executor.isOfflineEnabled)
+  if (!executor.isOfflineEnabled && !leader?.isVacant())
     return executor.createOfflineTransaction({
       mutationFnName: 'push',
       autoCommit: false,
@@ -547,6 +574,14 @@ function createWrite(metadata: WriteMetadata) {
     { mutationFnName: 'push', autoCommit: false, metadata },
     pushWrites,
     async (queued) => {
+      // What the last tab left goes first. Sent after this write, it would undo it.
+      if (!executor.isOfflineEnabled) await leader?.takeOver();
+      if (!executor.isOfflineEnabled) {
+        // Another tab had the outbox first.
+        await pushWrites({ transaction: queued });
+        executor.resolveTransaction(queued.id, undefined);
+        return;
+      }
       if (reading) await olderWritesRead(reading);
       const timed = { ...queued, createdAt: nextQueueTime() };
       // At once, and once more by the executor, which only gets to it after the change is on
