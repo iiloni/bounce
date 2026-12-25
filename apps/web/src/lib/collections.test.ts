@@ -979,6 +979,65 @@ describe('changes to one row', () => {
       expect(collections.tagsCollection.get(id)?.position).toBe('a5');
     });
 
+    it('while a later one is being stored', async () => {
+      let refuseIt = (_: Error) => {};
+      mocks.send.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            refuseIt = reject;
+          }),
+      );
+      await open();
+      change({ name: 'Pantry' });
+      await vi.waitFor(() => expect(mocks.send).toHaveBeenCalled());
+      mocks.send.mockImplementation(never);
+      let store = () => {};
+      mocks.storing = new Promise<void>((resolve) => {
+        store = resolve;
+      });
+      change({ icon: 'tag' });
+      refuseIt(refusal());
+      await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(100);
+      store();
+      await vi.advanceTimersByTimeAsync(100);
+      await queued(1);
+      await open();
+      expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' });
+    });
+
+    it.each([false, true])('which made the row (reloaded: %s)', async (reloads) => {
+      mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+      ignore(create('1', 'Kitchen'));
+      change({ icon: 'tag' });
+      await queued(2);
+      if (reloads) await load();
+      expect(names()).toEqual(['Kitchen']);
+      await refuse();
+      await queued(1);
+      await vi.waitFor(() => expect(names()).toEqual([]));
+    });
+
+    it('nor one refused since the older ones could not be read', async () => {
+      await follow(() => change({ position: 'a5' }));
+      unreadable();
+      mocks.handOver();
+      await vi.advanceTimersByTimeAsync(RELOAD_MS);
+      await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+      let fail = (_: Error) => {};
+      mocks.reading = new Promise((_, reject) => {
+        fail = reject;
+      });
+      const lost = change({ name: 'Pantry' });
+      await vi.advanceTimersByTimeAsync(10);
+      // Waits for the same reading, and starts another once that fails.
+      change({ icon: 'tag' });
+      fail(new DOMException('Unreadable', 'UnknownError'));
+      mocks.reading = Promise.resolve();
+      await expect(lost.isPersisted.promise).rejects.toThrow('Unreadable');
+      expect(shown()?.name).toBe('Kitchen');
+    });
+
     it('but with what the server took of it', async () => {
       const other = sampleTag('2', 'Garden');
       mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
@@ -1001,6 +1060,56 @@ describe('changes to one row', () => {
       await vi.waitFor(() => expect(collections.tagsCollection.get(other.id)?.name).toBe('Garden'));
       expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
     });
+  });
+});
+
+describe('a write the server took only a part of', () => {
+  const [first, second] = [sampleTag('1', 'Kitchen'), sampleTag('2', 'Garden')];
+  const open = async () => {
+    mocks.rows = { tags: [first, second] };
+    await load();
+  };
+  /** Renames both in one write, whose second change fails so. */
+  async function renameBoth(error: () => Error) {
+    await open();
+    mocks.send.mockReset().mockResolvedValueOnce({ txid: 7 }).mockRejectedValueOnce(error());
+    mocks.send.mockImplementation(() => new Promise(() => {}));
+    ignore(
+      collections.write(() => {
+        for (const { id } of [first, second])
+          collections.tagsCollection.update(id, (tag) => {
+            tag.name = `${tag.name} 2`;
+          });
+      }),
+    );
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+  }
+
+  it.each([false, true])('sends only the rest again (reloaded: %s)', async (reloads) => {
+    await renameBoth(() => new TypeError('Failed to fetch'));
+    // Only what is left waits in the outbox.
+    await vi.waitFor(() =>
+      expect([...mocks.stored.values()].map((value) => JSON.parse(value).mutations.length)).toEqual(
+        [1],
+      ),
+    );
+    expect(names()).toEqual(['Kitchen 2', 'Garden 2']);
+    mocks.send.mockReset().mockResolvedValue({ txid: 8 });
+    if (reloads) await open();
+    else await vi.advanceTimersByTimeAsync(10_000);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(sent()).toEqual([`update ${second.id}`]);
+    expect(names()).toEqual(['Kitchen 2', 'Garden 2']);
+    expect(mocks.taken.size).toBe(2);
+  });
+
+  it('goes on showing that part when the rest is refused, also after a reload', async () => {
+    await renameBoth(() => new errors.ApiError(404, '{"error":"x"}', true));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    await vi.waitFor(() => expect(names()).toEqual(['Kitchen 2', 'Garden']));
+    await open();
+    expect(names()).toEqual(['Kitchen 2', 'Garden']);
+    expect(sent()).toHaveLength(2);
   });
 });
 

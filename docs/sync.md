@@ -106,6 +106,10 @@ one the server refuses does, the later ones to its rows get back what it had rep
 and in the outbox, before it leaves the outbox. They would otherwise go on showing what the server
 does not have. A change that has been taken is not stored again, or it would be sent again.
 
+A write whose first changes the server takes before a later one fails is split. What was taken
+leaves it and is kept as a taken change of its own, so a retry sends only the rest, and a refusal of
+the rest does not undo it.
+
 The older changes show in the order the server gets them: over what this tab sent without the outbox
 before it took over, and under what it queued behind them.
 
@@ -154,7 +158,10 @@ Known limits:
   other collections than the one written to, such as the assignments of a deleted tag.
 - Without IndexedDB or a database for the rows, nothing taken is kept over a reload.
 - A queued change hides what other devices, or tabs that sent theirs without the outbox, did to the
-  other fields of its row, until it is sent.
+  other fields of its row, until it is sent. An edit left alone in the outbox when the page opens
+  even shows a row that has been deleted since, until the server answers that it is gone.
+- Two tabs that each make the user's first settings change show only one of them until both have
+  synced: each is a whole new row on the device, though the server merges them.
 
 ## Add a collection
 
@@ -180,7 +187,8 @@ Known limits:
    besides the row's own columns is an optional field of the device's row (`restores`).
 6. **Operations.** Add `lib/<name>.ts` with functions that call `write()`, as `lib/tags.ts`
    does, with ids from `uuidv7()`. Make one change per `write()` where you can: changes in one
-   `write()` are sent as separate requests, and the device undoes them all when one is refused.
+   `write()` are sent as separate requests, and when one is refused the device undoes it and those
+   after it, not what the server has taken by then.
    A change the server makes by itself, such as another completion's new `dueOn`, belongs in the
    `write()` that causes it. It is shown at once, and its request is null, so nothing is sent.
 7. **Tests.** Add the collection to `sync.integration.test.ts` (isolation), its routes to a suite

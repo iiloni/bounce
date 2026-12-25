@@ -336,6 +336,8 @@ const lostWrites = new Set<string>();
 const sentDirectly = new Set<string>();
 /** Changes that failed for good. Their writes are rolled back only a little later. */
 const undone = new WeakSet<PendingMutation>();
+/** Writes whose rows were corrected while they were not in the outbox, or only on their way. */
+const correctedUnstored = new Set<string>();
 
 const notificationSnoozeMetadata = z.object({ ringAt: z.string() });
 
@@ -424,6 +426,7 @@ async function pushWrites({
   } catch (error) {
     const classified = classifyWriteError(error);
     const refused = classified instanceof NonRetriableError;
+    await splitTaken(transaction, withImplied(taken, implied));
     // Before it leaves the outbox: a page that closes in between finds both, and sends it again.
     if (refused || sentDirectly.has(transaction.id))
       await undo(transaction.mutations.filter((mutation) => !accepted.has(mutation)));
@@ -433,14 +436,10 @@ async function pushWrites({
   updateSyncStatus({ offline: false, signedOut: false });
   unstoredWrites.delete(transaction.id);
   settlePendingWrite(transaction.id);
-  for (const mutation of implied) {
-    const cause = taken.find((each) => each.mutation.collection.id === mutation.collection.id);
-    if (cause) taken.push({ ...cause, mutation });
-  }
   // Out of the outbox now rather than once it streams back: a page that closed in between would
   // send it again at its next start, over anything newer. That page shows it instead. What cannot
   // be kept leaves all the same, and the outbox removes it once more after this.
-  if (!(await keepTaken(transaction.id, taken)))
+  if (!(await keepTaken(transaction.id, withImplied(taken, implied))))
     await executor.removeFromOutbox(transaction.id).catch(() => {});
   await Promise.all(
     waits.map(({ collection, txid }) =>
@@ -449,6 +448,37 @@ async function pushWrites({
     ),
   );
   takenWrites.show(transaction.id);
+}
+
+/** With what the server did by itself as part of the changes it has taken. */
+function withImplied(taken: readonly TakenMutation[], implied: readonly PendingMutation[]) {
+  return [
+    ...taken,
+    ...implied.flatMap((mutation) => {
+      const cause = taken.find((each) => each.mutation.collection.id === mutation.collection.id);
+      return cause ? [{ ...cause, mutation }] : [];
+    }),
+  ];
+}
+
+/**
+ * Takes out of a write that failed what the server has of it, and keeps that as taken. A retry
+ * would send it once more, over anything newer, and a refusal of the rest would undo it here. The
+ * outbox stores the write as it is after this.
+ */
+async function splitTaken(
+  { id, mutations }: Pick<OfflineTransaction, 'id' | 'mutations'>,
+  taken: readonly TakenMutation[],
+) {
+  const [first] = taken;
+  if (!first || isSigningOut()) return;
+  const part = `${id}:${first.txid}`;
+  const kept = takenWrites.take(part, taken);
+  const rows = new Set(taken.map(({ mutation }) => mutation.globalKey));
+  // In place: the outbox and the collections hold the same list.
+  mutations.splice(0, Infinity, ...mutations.filter(({ globalKey }) => !rows.has(globalKey)));
+  takenWrites.show(part);
+  await kept;
 }
 
 /** False for a write that is not on the device now: one to a signed-out account must not be. */
@@ -637,6 +667,9 @@ function showThroughNewer() {
         if (failed) mutation.optimistic = false;
         if (type === 'insert') {
           if (!failed) older.set(globalKey, { fields: mutation.modified, deleted: false });
+          // There is no row to edit then.
+          else if (!before && !state.syncedData.has(mutation.key))
+            older.set(globalKey, { fields: {}, deleted: true });
         } else if (type === 'delete') {
           older.set(globalKey, { fields: before?.fields ?? {}, deleted: !failed });
         } else {
@@ -672,14 +705,15 @@ function showThroughNewer() {
 
 /**
  * Stores queued writes with the rows they have now. Not one that the server has taken, which is
- * about to leave the outbox and would be sent again. This page's own that wait for the older ones
- * are not in there yet, and are stored after this.
+ * about to leave the outbox and would be sent again. One of this page that is still on its way to
+ * the outbox is stored again once it is there.
  */
 async function storeAgain(ids: ReadonlySet<string>) {
   if (ids.size === 0 || isSigningOut()) return;
   const unsent = new Set(getPendingWriteIds());
   // biome-ignore lint/complexity/useLiteralKeys: private, as below.
   const queued: OfflineTransaction[] = executor['scheduler'].getAllPendingTransactions();
+  for (const id of ids) if (!queued.some((each) => each.id === id)) correctedUnstored.add(id);
   try {
     await Promise.all(
       queued
@@ -751,22 +785,24 @@ function createWrite(metadata: WriteMetadata) {
         executor.resolveTransaction(queued.id, undefined);
         return;
       }
-      if (reading) await olderWritesRead(reading);
-      const timed = { ...queued, createdAt: nextQueueTime() };
-      // At once, and once more by the executor, which only gets to it after the change is on
-      // screen: a page killed right then would lose what its user saw.
-      // biome-ignore lint/complexity/useLiteralKeys: private.
-      void executor['outbox']?.add(timed).catch(() => {});
       try {
+        if (reading) await olderWritesRead(reading);
+        const timed = { ...queued, createdAt: nextQueueTime() };
+        correctedUnstored.delete(queued.id);
+        // At once, and once more by the executor, which only gets to it after the change is on
+        // screen: a page killed right then would lose what its user saw.
+        // biome-ignore lint/complexity/useLiteralKeys: private.
+        void executor['outbox']?.add(timed).catch(() => {});
         // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to set the time.
         await executor['persistTransaction'](timed);
       } catch (error) {
-        await undo(timed.mutations);
+        await undo(queued.mutations);
         // It must not be sent by the next page.
-        await executor.removeFromOutbox(timed.id).catch(() => {});
+        await executor.removeFromOutbox(queued.id).catch(() => {});
         throw error;
       }
-      if (outbox.durable) unstoredWrites.delete(timed.id);
+      if (correctedUnstored.delete(queued.id)) await storeAgain(new Set([queued.id]));
+      if (outbox.durable) unstoredWrites.delete(queued.id);
     },
     executor,
   );
