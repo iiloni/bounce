@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { endExpiredSession } from '@/lib/auth';
@@ -112,16 +113,31 @@ function BlockedDetails({ change }: { change: BlockedChange }) {
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const actions = useRef<HTMLDivElement>(null);
   function toggle(next: boolean) {
     setOpen(next);
     setConfirming(false);
+    setFailed(false);
+  }
+  /** Swaps the buttons, and keeps the focus on them: the one that had it goes away. */
+  function confirm(next: boolean) {
+    flushSync(() => {
+      setConfirming(next);
+      setFailed(false);
+    });
+    actions.current?.querySelector('button')?.focus();
   }
   useBackHandler(open, () => toggle(false));
   async function discard() {
     setDiscarding(true);
+    setFailed(false);
     try {
       const { discardBlockedWrite } = await import('@/lib/collections');
       await discardBlockedWrite(change.id);
+    } catch (reason) {
+      console.warn('A blocked change could not be discarded', reason);
+      setFailed(true);
     } finally {
       setDiscarding(false);
     }
@@ -142,10 +158,15 @@ function BlockedDetails({ change }: { change: BlockedChange }) {
             ? 'Discard this change? It is undone here and cannot be brought back. The changes after it are then sent.'
             : 'A proxy or firewall between this device and your server refuses it. It is kept on this device and tried again, and the changes after it wait.'}
         </p>
-        <div className="mt-1 flex justify-end gap-2">
+        {failed && (
+          <p role="alert" className="text-destructive">
+            It could not be discarded. Try again in a moment.
+          </p>
+        )}
+        <div ref={actions} className="mt-1 flex justify-end gap-2">
           {confirming ? (
             <>
-              <Button variant="ghost" disabled={discarding} onClick={() => setConfirming(false)}>
+              <Button variant="ghost" disabled={discarding} onClick={() => confirm(false)}>
                 Keep it
               </Button>
               <Button variant="destructive" disabled={discarding} onClick={() => void discard()}>
@@ -153,7 +174,7 @@ function BlockedDetails({ change }: { change: BlockedChange }) {
               </Button>
             </>
           ) : (
-            <Button variant="outline" onClick={() => setConfirming(true)}>
+            <Button variant="outline" onClick={() => confirm(true)}>
               Discard change…
             </Button>
           )}

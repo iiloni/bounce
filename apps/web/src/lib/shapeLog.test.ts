@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { persistedCollectionOptions } from '@tanstack/db-sqlite-persistence-core';
 import { electricCollectionOptions } from '@tanstack/electric-db-collection';
-import { createCollection } from '@tanstack/react-db';
+import { createCollection, createTransaction } from '@tanstack/react-db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openLocalDatabase } from './localStore';
 import { ShapeLogs } from './shapeLog';
@@ -84,13 +84,13 @@ afterEach(async () => {
 });
 
 let cursor = 0;
-const answer = (offset: string, rows: Row[], operation: 'insert' | 'update') =>
+const answer = (offset: string, rows: Row[], operation: 'insert' | 'update', txid = 1) =>
   new Response(
     JSON.stringify([
       ...rows.map((value) => ({
         key: `"public"."tags"/"${value.id}"`,
         value,
-        headers: { operation, txids: [1] },
+        headers: { operation, txids: [txid] },
       })),
       { headers: { control: 'up-to-date' } },
     ]),
@@ -217,6 +217,39 @@ it('saves all that streamed while the device was read again, in a page that stay
   read();
   await vi.waitFor(() => expect(page.collection.get('a')?.text).toBe('new'));
   await vi.waitFor(() => expect(saved()).toEqual({ text: 'new', offset: '20_0' }));
+});
+
+it('streams a change that was made while the device was still read', async () => {
+  const first = await openPage([answer('0_0', [{ id: 'a', text: 'old' }], 'insert')]);
+  await vi.waitFor(() => expect(saved()).toEqual({ text: 'old', offset: '0_0' }));
+  await first.collection.cleanup();
+
+  let read = () => {};
+  reading = new Promise((resolve) => {
+    read = resolve;
+  });
+  const { collection, asked } = await openPage([
+    answer('10_0', [{ id: 'a', text: 'theirs' }], 'update'),
+    answer('20_0', [{ id: 'b', text: 'mine' }], 'insert', 2),
+  ]);
+  await vi.waitFor(() => expect(asked).toHaveLength(1));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // The outbox does the same: it is done with a change once the server's transaction has streamed.
+  const change = createTransaction({
+    mutationFn: async () => {
+      const { awaitTxId } = collection.utils as unknown as {
+        awaitTxId: (txid: number, timeout: number) => Promise<boolean>;
+      };
+      await awaitTxId(2, 900);
+    },
+  });
+  change.mutate(() => collection.insert({ id: 'b', text: 'mine' }));
+  read();
+  await change.isPersisted.promise;
+  await vi.waitFor(() =>
+    expect([...collection.values()].map(({ text }) => text)).toEqual(['theirs', 'mine']),
+  );
+  await vi.waitFor(() => expect(saved().offset).toBe('20_0'));
 });
 
 it('lets Electric call off a request that waits for the device’s rows', async () => {

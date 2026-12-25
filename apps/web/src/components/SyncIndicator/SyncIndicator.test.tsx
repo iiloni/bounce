@@ -98,6 +98,30 @@ describe('a change that something in front of the server refuses', () => {
     await waitFor(() => expect(mocks.discard).toHaveBeenCalledExactlyOnceWith('write-1'));
   });
 
+  it('keeps the focus on its buttons when they change', () => {
+    updateSyncStatus({ blocked, pending: 1 });
+    render(<SyncIndicator />);
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard change…' }));
+    expect(screen.getByRole('button', { name: 'Keep it' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(screen.getByRole('button', { name: 'Discard change…' })).toHaveFocus();
+  });
+
+  it('says so when it could not be discarded, and can be tried again', async () => {
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+    mocks.discard.mockRejectedValueOnce(new Error('The outbox is closed'));
+    updateSyncStatus({ blocked, pending: 1 });
+    render(<SyncIndicator />);
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard change…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be discarded');
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(mocks.discard).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
   it('gives way to being offline, which is why nothing is sent then', () => {
     updateSyncStatus({ blocked, offline: true, pending: 1 });
     render(<SyncIndicator />);
