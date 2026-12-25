@@ -125,7 +125,8 @@ all that follows for up to 20 seconds on a quiet server. So the two limits after
 longer waited for, `SYNC_WAIT_MS` and `GIVE_UP_MS`, stay well above that.
 
 Signing out deletes taken changes with the outbox, and does not count them as unsent. A tab that
-still waits for an answer then keeps nothing. A change that cannot be moved leaves the outbox all the
+still waits for an answer then keeps nothing, and one whose outbox was deleted does not open it
+again, which would make it anew. A change that cannot be moved leaves the outbox all the
 same. The tabs without the outbox keep the changes they send in the same place. An older build
 neither shows nor sends what is under `taken:`, though it counts it as unsent when signing out.
 

@@ -937,7 +937,8 @@ window.addEventListener('beforeunload', (event) => {
 
 async function clearOutbox() {
   unstoredWrites.clear();
-  await executor.clearOutbox();
+  // Another tab may have deleted it already.
+  await executor.clearOutbox().catch(() => {});
   executor.dispose();
   await outbox.destroy();
 }

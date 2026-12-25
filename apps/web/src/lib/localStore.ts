@@ -116,9 +116,8 @@ const keysOf = (prefix: string) =>
 class OutboxDatabase implements StorageAdapter, TakenStore {
   private database: IDBDatabase | null = null;
   private opening: Promise<IDBDatabase> | null = null;
+  /** It was deleted, here or by another tab, as the account signed out. Opened, it would be back. */
   private closed = false;
-  /** Another tab has deleted the database, as it signed the account out. */
-  private deleted = false;
 
   constructor(private readonly name: string) {}
 
@@ -133,8 +132,6 @@ class OutboxDatabase implements StorageAdapter, TakenStore {
   clear = () => this.change((store) => store.clear());
 
   take = async (id: string, value: string) => {
-    // Opening it again would leave a signed-out account's write on the device.
-    if (this.deleted) throw new Error('The outbox was deleted');
     await this.change((store) => {
       store.put(value, `${TAKEN}${id}`);
       return store.delete(`${QUEUED}${id}`);
@@ -150,8 +147,15 @@ class OutboxDatabase implements StorageAdapter, TakenStore {
       return typeof value === 'string' ? [{ id: key.slice(TAKEN.length), value }] : [];
     });
   };
-  forget = async (id: string) => {
-    if (!this.deleted) await this.delete(`${TAKEN}${id}`);
+  forget = async (id: string, value?: string) => {
+    const key = `${TAKEN}${id}`;
+    if (value === undefined) return this.delete(key);
+    await this.change((store) => {
+      const kept = store.get(key);
+      kept.onsuccess = () => {
+        if (kept.result === value) store.delete(key);
+      };
+    }, true);
   };
 
   close() {
@@ -175,7 +179,7 @@ class OutboxDatabase implements StorageAdapter, TakenStore {
         this.database = database;
         database.onclose = forget;
         database.onversionchange = () => {
-          this.deleted = true;
+          this.closed = true;
           forget();
           database.close();
         };
@@ -198,8 +202,11 @@ class OutboxDatabase implements StorageAdapter, TakenStore {
     });
   }
 
-  /** Asks the browser before it returns, so the change outlives a page that is killed then. */
-  private async change(apply: (store: IDBObjectStore) => IDBRequest) {
+  /**
+   * Asks the browser before it returns, so the change outlives a page that is killed then. One that
+   * asks on once it has an answer cannot be committed at once.
+   */
+  private async change(apply: (store: IDBObjectStore) => void, asksOn = false) {
     const database = this.database ?? (await this.open());
     // A write the user was told is queued must survive the device losing power.
     const transaction = database.transaction(OUTBOX_STORE, 'readwrite', { durability: 'strict' });
@@ -209,7 +216,7 @@ class OutboxDatabase implements StorageAdapter, TakenStore {
       transaction.onabort = () =>
         reject(transaction.error ?? new DOMException('The write was rolled back', 'AbortError'));
       apply(transaction.objectStore(OUTBOX_STORE));
-      transaction.commit();
+      if (!asksOn) transaction.commit();
     });
   }
 }

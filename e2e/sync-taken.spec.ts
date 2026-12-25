@@ -162,6 +162,23 @@ test('one left behind never covers a newer edit from another device', async ({ p
   await expect.poll(() => takenCount(reopened.page, account)).toBe(0);
 });
 
+test('one is forgotten only as it was found', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  await page.goto('/login');
+  const kept = await page.evaluate(async () => {
+    const { openOutbox } = await import(/* @vite-ignore */ '/src/lib/localStore.ts');
+    const { taken, destroy } = await openOutbox('forgets');
+    await taken.take('1', 'moved on');
+    await taken.forget('1', 'as found');
+    const before = await taken.all();
+    await taken.forget('1', 'moved on');
+    const after = await taken.all();
+    await destroy();
+    return { before, after };
+  });
+  expect(kept).toEqual({ before: [{ id: '1', value: 'moved on' }], after: [] });
+});
+
 test('signing out deletes one, and does not call it unsent', async ({ page }) => {
   const account = await withoutStream(page);
   await renameTag(page, 'Kitchen', 'Pantry');

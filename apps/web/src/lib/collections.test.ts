@@ -109,7 +109,9 @@ vi.mock('./localStore', async (importOriginal) => {
           await mocks.readingTaken;
           return [...mocks.taken].map(([id, value]) => ({ id, value }));
         },
-        forget: async (id: string) => void mocks.taken.delete(id),
+        forget: async (id: string, value?: string) => {
+          if (value === undefined || mocks.taken.get(id) === value) mocks.taken.delete(id);
+        },
       },
       storage: {
         get: async (key: string) => mocks.stored.get(key) ?? null,
