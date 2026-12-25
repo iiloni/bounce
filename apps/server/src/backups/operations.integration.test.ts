@@ -26,7 +26,7 @@ import { DATABASE, extractFile, openArchive, writeArchive } from './archive';
 import { backUpBeforeUpdate, finishUpdate } from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
 import { dropLeftScratch, lockWait, restoreDatabase } from './postgres';
-import { type BackupConfig, listBackups } from './store';
+import { type BackupConfig, listBackups, readUpdateState } from './store';
 
 vi.mock('../lib/reminders', async (actual) => {
   const reminders = await actual<typeof import('../lib/reminders')>();
@@ -619,7 +619,14 @@ describe.skipIf(!available)(
         await finishUpdate(fix, new Date(Date.now() - 60_000));
         // One that `backup.sh create --kind update` made on the way to the next.
         await createBackup(updating, { kind: 'update' });
-        expect(await backUpBeforeUpdate({ ...updating, appVersion: '0.3.0' }, 9)).toBeNull();
+        const last = { ...updating, appVersion: '0.3.0' };
+        expect(await backUpBeforeUpdate(last, 9)).toBeNull();
+        // It was that update's, also where the image does not say its release.
+        await finishUpdate({ ...last, appVersion: null }, new Date(Date.now() + 1000));
+        expect((await readUpdateState(updating.backupsDir)).finishedAt).not.toBeNull();
+        expect(
+          await backUpBeforeUpdate({ ...last, appVersion: '0.4.0' }, 9, Date.now() + 60_000),
+        ).not.toBeNull();
       });
 
       it('counts a waiting migration as an update, whatever the release says', async () => {

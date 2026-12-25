@@ -27,17 +27,17 @@ async function pendingUpdate(config: BackupConfig) {
   return `${latestMigration ?? 0} to ${known}, ${version ?? 'no release'} to ${config.appVersion ?? 'no release'}`;
 }
 
-/** Whether this data has its backup already, so that a server restarted over and over makes one. */
-async function hasBackup(config: BackupConfig, update: string, now: number) {
+/** The backup this data has already, so that a server restarted over and over makes one. */
+async function existingBackup(config: BackupConfig, update: string, now: number) {
   const { made, finishedAt } = await readUpdateState(config.backupsDir);
-  if (made?.update === update && existsSync(join(config.backupsDir, made.name))) return true;
+  if (made?.update === update && existsSync(join(config.backupsDir, made.name))) return made.name;
   const recent = (await listBackups(config)).find(
     ({ kind, problem }) => kind === 'update' && problem === null,
   );
   const madeAt = recent && parseBackupFileName(recent.name)?.createdAt.getTime();
   // One from before the last update was made for that, and this data has changed since.
-  if (!madeAt || (finishedAt && madeAt <= Date.parse(finishedAt))) return false;
-  return now - madeAt < FRESH_MS;
+  if (!madeAt || (finishedAt && madeAt <= Date.parse(finishedAt))) return null;
+  return now - madeAt < FRESH_MS ? recent.name : null;
 }
 
 /**
@@ -48,7 +48,13 @@ async function hasBackup(config: BackupConfig, update: string, now: number) {
  */
 export async function backUpBeforeUpdate(config: BackupConfig, keep: number, now = Date.now()) {
   const update = await pendingUpdate(config);
-  if (update === null || (await hasBackup(config, update, now))) return null;
+  if (update === null) return null;
+  const remember = async (name: string) => {
+    const state = await readUpdateState(config.backupsDir);
+    await writeUpdateState(config.backupsDir, { ...state, made: { name, update } }).catch(() => {});
+  };
+  const existing = await existingBackup(config, update, now);
+  if (existing) return remember(existing).then(() => null);
 
   if (!(await destinationStatus(config)).persistent) {
     console.warn(
@@ -57,8 +63,7 @@ export async function backUpBeforeUpdate(config: BackupConfig, keep: number, now
     );
   }
   const name = await createBackup(config, { kind: 'update' });
-  const state = await readUpdateState(config.backupsDir);
-  await writeUpdateState(config.backupsDir, { ...state, made: { name, update } }).catch(() => {});
+  await remember(name);
   await pruneBackups(config.backupsDir, 'update', keep);
   return name;
 }
