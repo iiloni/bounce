@@ -405,6 +405,40 @@ describe('opening browser SQLite', () => {
   });
 });
 
+it('does not hold up a sign-out when the database never closes', async () => {
+  vi.useFakeTimers();
+  useSqlite();
+  const inUse = new DOMException('In use', 'NoModificationAllowedError');
+  Object.defineProperty(navigator, 'storage', {
+    configurable: true,
+    value: {
+      getDirectory: async () => ({
+        async *keys() {
+          yield 'bounce-stuck-test.sqlite';
+        },
+        removeEntry: async () => {
+          throw inUse;
+        },
+      }),
+    },
+  });
+  mocks.open.mockResolvedValue({ execute: async () => [], close: () => new Promise(() => {}) });
+  try {
+    const local = await openLocalDatabase('stuck-test');
+    const gone = vi.fn();
+    const failed = vi.fn();
+    void local?.destroy().then(gone, failed);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(failed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    // The next page to load deletes it then.
+    expect(failed).toHaveBeenCalledExactlyOnceWith(inUse);
+    expect(gone).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 describe('starting several tabs at once', () => {
   function useLocks(
     request: (

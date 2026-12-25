@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -96,4 +96,38 @@ test('signing keys and local settings still block removing a worktree', () => {
     'apps/web/android/.idea/workspace.xml',
   ];
   assert.deepEqual(unexpectedIgnored(protectedFiles).sort(), protectedFiles.sort());
+});
+
+test('remove-all passes over a worktree it refuses and removes the others', () => {
+  const base = mkdtempSync(join(tmpdir(), 'bounce-worktrees-'));
+  const primary = join(base, 'primary');
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+      cwd,
+      encoding: 'utf8',
+      stdio: 'pipe',
+    });
+  try {
+    mkdirSync(join(primary, 'scripts'), { recursive: true });
+    for (const file of ['scripts/worktree.sh', 'scripts/worktree-processes.sh']) {
+      copyFileSync(join(root, file), join(primary, file));
+    }
+    git(primary, 'init', '-q', '-b', 'main');
+    git(primary, 'add', '-A');
+    git(primary, 'commit', '-q', '-m', 'test');
+    const [dirty, clean] = [join(base, 'a-dirty'), join(base, 'b-clean')];
+    for (const path of [dirty, clean]) git(primary, 'worktree', 'add', '-q', '--detach', path);
+    writeFileSync(join(dirty, 'unsaved.txt'), '');
+
+    const run = spawnSync('scripts/worktree.sh', ['remove-all', '-y'], {
+      cwd: primary,
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stderr, /Not removed:\n {2}.*a-dirty/);
+    assert.ok(existsSync(join(dirty, 'unsaved.txt')));
+    assert.ok(!existsSync(clean));
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });

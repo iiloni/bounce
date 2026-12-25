@@ -44,7 +44,10 @@ when one gets through, when the server answers the compatibility check after it 
 device has a connection. After a failure the check is made before the next request, because it is answered at once and
 a held shape request is not. A try brought forward comes no sooner than a second after the stream's last
 one. A 429 or an answer with a `Retry-After` is left to Electric's client, which waits at least as
-long as the server asks.
+long as the server asks. Any answer to the compatibility check but Bounce's own counts as a server
+that is away, a 404 too: a proxy gives one while the server restarts. When Electric refuses the
+server's own secret, the shape proxy answers 502, because a device takes a 401 for the end of its
+session.
 
 **Saved rows are those of the offset saved with them.** Electric sends a device only what comes
 after its offset, so a row that is missing from before it stays missing. `saveInOrder`
@@ -72,7 +75,7 @@ at a time, in the order they were made:
 | What happens | What the outbox does |
 | --- | --- |
 | No connection, a server error, a timeout | Retries, for as long as it takes. |
-| An answer of something in front of the server, such as a proxy's 403 | The same, and says that the change is blocked. |
+| An answer of something in front of the server, such as a proxy's 403 or 404 | The same, and says that the change is blocked. |
 | 401, or a protocol the server no longer speaks (426) | Waits for a sign-in, or an update. |
 | Bounce's own 4xx | Drops that change, undoes it, says so and sends the rest. |
 | The change was applied already | Takes `{ txid: null }` for an answer. |
@@ -188,8 +191,10 @@ the SQLite database one after another, because the file changes hands slowly (`s
 
 **Android.** The app is one page, so it needs no Web Locks and no tabs take turns. Native
 connections outlive the page that opened them: `nativeConnections` is the page's only
-`SQLiteConnection`, and its one consistency check closes what an earlier page left, rolling back a
-transaction that page was in the middle of. `NativeOnlineDetector` asks the OS for the connection.
+`SQLiteConnection`. It first rolls back a transaction that an earlier page left half done, then
+closes that page's connections with its one consistency check: a connection closed in the middle of
+a transaction keeps the database locked until the app's process ends. `NativeOnlineDetector` asks
+the OS for the connection.
 A bundled build serves the page from `https://localhost` and sends requests to the server's own
 origin. Live reload serves it from the stack's `http://` address, which has Web Locks only when
 it is `localhost`; the native driver does not use them.
@@ -198,7 +203,13 @@ it is `localhost`; the native driver does not use them.
 after the user id, and its requests carry that account's token and no cookie. Signing out marks
 the account as leaving, so nothing is written for it any more and no tab saves its session again
 from an answer that arrives meanwhile, then deletes its data (`lib/localData.ts`). A sign-out
-that was cut short is finished before the next page opens anything.
+that was cut short is finished before the next page opens anything. So is one whose database did not
+close within 5 seconds, or on Android was not deleted by then, which holds up no sign-out.
+
+**The service worker** (`src/sw.ts`) caches the app's files, never an answer of the API. Requests to
+`/api` and `/build.json` go past it (`addRoutes`). To let a new build take over, Chromium stops the
+old worker, and a request that reaches it in that moment starts it again. The new one then stays
+`installed`, and the page says "The app update took too long. Try again."
 
 Known limits:
 
@@ -216,6 +227,9 @@ Known limits:
 - A create or a delete that was sent again and that the server had already (`{ txid: null }`) names no
   transaction to wait for, so it is not kept as taken. The same goes for changes the server makes in
   other collections than the one written to, such as the assignments of a deleted tag.
+- An update can still fail to take over in Chromium when another tab loads one of the app's own files
+  in the few milliseconds in which the old service worker stops. Reloading the page helps, pressing
+  "Reload to update" again does not. Nothing is lost.
 - Without IndexedDB or a database for the rows, nothing taken is kept over a reload.
 - A queued change hides what other devices, or tabs that sent theirs without the outbox, did to the
   other fields of its row, until it is sent. An edit left alone in the outbox when the page opens
