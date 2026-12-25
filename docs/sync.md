@@ -44,7 +44,10 @@ when one gets through, when the server answers the compatibility check after it 
 device has a connection. After a failure the check is made before the next request, because it is answered at once and
 a held shape request is not. A try brought forward comes no sooner than a second after the stream's last
 one. A 429 or an answer with a `Retry-After` is left to Electric's client, which waits at least as
-long as the server asks.
+long as the server asks. Any answer to the compatibility check but Bounce's own counts as a server
+that is away, a 404 too: a proxy gives one while the server restarts. When Electric refuses the
+server's own secret, the shape proxy answers 502, because a device takes a 401 for the end of its
+session.
 
 **Up.** `write()` (`lib/collections.ts`) changes the collections at once and stores the change
 in the account's outbox, an IndexedDB database, before it is sent. The outbox sends changes one
@@ -52,7 +55,7 @@ at a time, in the order they were made:
 
 | What happens | What the outbox does |
 | --- | --- |
-| No connection, a server error, a proxy's answer, a timeout | Retries, for as long as it takes. |
+| No connection, a server error, a proxy's answer (its 404 too), a timeout | Retries, for as long as it takes. |
 | 401, or a protocol the server no longer speaks (426) | Waits for a sign-in, or an update. |
 | Bounce's own 4xx | Drops that change, undoes it, says so and sends the rest. |
 | The change was applied already | Takes `{ txid: null }` for an answer. |
