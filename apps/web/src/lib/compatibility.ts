@@ -24,6 +24,17 @@ class CheckError extends Error {
   }
 }
 
+/**
+ * Whether the server marks its answers, going by whether that of the last check arrived marked. A
+ * server from before the mark does not, and a proxy may take it off.
+ */
+let marksAnswers = false;
+
+/** Whether Bounce's server may have given this answer, rather than something in front of it. */
+export function mayBeOwnAnswer(response: Response) {
+  return !marksAnswers || response.headers.has(API_PROTOCOL_HEADER);
+}
+
 let checkedUntil = 0;
 let checking: Promise<void> | null = null;
 /** The last check got no answer it could use. */
@@ -45,6 +56,7 @@ export function checkCompatibility(force = false): Promise<void> {
       const range = protocolRangeSchema.safeParse(await response.json());
       // A malformed bootstrap response is retryable, never a Zod write-validation failure.
       if (!range.success) throw new Error('Could not verify API compatibility');
+      marksAnswers = response.headers.has(API_PROTOCOL_HEADER);
       updateSyncStatus({
         incompatibility: protocolCompatibility(API_PROTOCOL_VERSION, range.data),
       });

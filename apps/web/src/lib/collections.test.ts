@@ -296,12 +296,9 @@ describe('what the outbox keeps', () => {
       { offline: true },
     ],
     ['too many requests', () => new errors.ApiError(429, '{"error":"x"}', true), { offline: true }],
-    ['a proxy’s 403', () => new errors.ApiError(403, 'Forbidden'), { offline: true }],
-    ['a proxy’s 404', () => new errors.ApiError(404, 'Not Found'), { offline: true }],
-    ['a proxy’s 400', () => new errors.ApiError(400, 'Bad Request 400 422'), { offline: true }],
     [
-      'an answer that is not Bounce’s',
-      () => new Error('Unexpected answer to a write'),
+      'an answer cut off halfway',
+      () => new SyntaxError('Unexpected end of JSON input'),
       { offline: true },
     ],
     // `compatibleFetch` says so.
@@ -345,6 +342,104 @@ describe('what the outbox keeps', () => {
     expect(sent().length).toBeGreaterThan(20);
     expect(mocks.stored.size).toBe(1);
     expect(mocks.toast).not.toHaveBeenCalled();
+  });
+});
+
+describe('a change that something in front of the server refuses', () => {
+  const label = 'Tag “Kitchen”';
+  const answer = (code: number) => new errors.ApiError(code, 'Bad Request 400 422');
+  const blocked = () => status.getSyncStatus().blocked;
+
+  it.each([
+    400, 403, 404, 413, 422,
+    // What a gateway says went well, in words of its own.
+    200,
+  ])('is kept, and sent before the next (%i)', async (code) => {
+    mocks.send.mockRejectedValue(answer(code));
+    const kitchen = create('1', 'Kitchen');
+    const { id } = kitchen;
+    ignore(kitchen);
+    ignore(create('2', 'Garden'));
+    await vi.waitFor(() => expect(blocked()).toEqual({ id, label }));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(names()).toEqual(['Kitchen', 'Garden']);
+    expect(new Set(sent())).toEqual(new Set(['create Kitchen']));
+    expect(status.getSyncStatus()).toMatchObject({ pending: 2, offline: false });
+    expect(mocks.stored.size).toBe(2);
+
+    await load();
+    expect(names()).toEqual(['Kitchen', 'Garden']);
+    await vi.waitFor(() => expect(blocked()).toEqual({ id, label }));
+    mocks.send.mockReset().mockResolvedValue(done);
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen', 'create Garden']));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(status.getSyncStatus()).toMatchObject({ pending: 0, blocked: null, offline: false });
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('is offline rather than blocked once the connection is gone', async () => {
+    mocks.send.mockRejectedValueOnce(answer(403));
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    ignore(create('1', 'Kitchen'));
+    await vi.waitFor(() => expect(blocked()).not.toBeNull());
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.waitFor(() =>
+      expect(status.getSyncStatus()).toMatchObject({ blocked: null, offline: true }),
+    );
+  });
+
+  it.each(['waiting', 'being sent'])(
+    'can be discarded, which sends the next (while it is %s)',
+    async (when) => {
+      mocks.send.mockRejectedValue(answer(403));
+      const kitchen = create('1', 'Kitchen');
+      ignore(kitchen);
+      ignore(create('2', 'Garden'));
+      await vi.waitFor(() => expect(blocked()).not.toBeNull());
+      let refuse = () => {};
+      if (when === 'being sent') {
+        mocks.send.mockReturnValueOnce(
+          new Promise((_, reject) => {
+            refuse = () => reject(answer(403));
+          }),
+        );
+        const tries = sent().length;
+        window.dispatchEvent(new Event('online'));
+        await vi.waitFor(() => expect(sent()).toHaveLength(tries + 1));
+      }
+      mocks.send.mockClear().mockImplementation(async () => done);
+      const discarding = collections.discardBlockedWrite(kitchen.id);
+      refuse();
+      await discarding;
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      expect(sent()).toEqual(['create Garden']);
+      expect(names()).not.toContain('Kitchen');
+      expect(status.getSyncStatus()).toMatchObject({ pending: 0, blocked: null });
+      expect(mocks.toast).not.toHaveBeenCalled();
+    },
+  );
+
+  it('is not discarded once it got through', async () => {
+    mocks.send.mockRejectedValueOnce(answer(403));
+    const { id } = create('1', 'Kitchen');
+    await vi.waitFor(() => expect(blocked()).not.toBeNull());
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+    await collections.discardBlockedWrite(id);
+    expect(sent()).toEqual(['create Kitchen', 'create Kitchen']);
+  });
+
+  it('is undone and reported in a tab without the outbox, which does not try again', async () => {
+    mocks.follows = true;
+    await load();
+    mocks.send.mockRejectedValue(answer(403));
+    await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow();
+    expect(names()).toEqual([]);
+    expect(blocked()).toBeNull();
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+      description: 'Something between this device and your server refused it.',
+    });
   });
 });
 
@@ -1563,6 +1658,45 @@ describe('what is under a tracker', () => {
     for (const mutate of inOrder) ignore(collections.write(mutate));
     await vi.waitFor(() => expect(mocks.stored.size).toBe(inOrder.length));
   }
+
+  describe('is named when something in front of the server refuses it', () => {
+    const label = () => status.getSyncStatus().blocked?.label;
+    beforeEach(() => {
+      mocks.send.mockRejectedValue(new errors.ApiError(403, 'Forbidden'));
+    });
+
+    it('by what was refused, with how many more go with it', async () => {
+      ignore(
+        collections.write(() => {
+          collections.trackersCollection.insert(tracker);
+          collections.trackerTagsCollection.insert({ trackerId: sheets, tagId: quick });
+          collections.completionsCollection.insert(completion(tap, '2026-11-01'));
+        }),
+      );
+      await vi.waitFor(() => expect(label()).toBe('Tracker “Bed sheets” and 2 more'));
+      // What gets through is no longer part of it.
+      mocks.send.mockResolvedValueOnce({ txid: 1 });
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(label()).toBe('Tags of “Bed sheets” and 1 more'));
+    });
+
+    it.each([
+      ['complete', 'Bounce of “Bed sheets”'],
+      ['use', 'Use of “Bed sheets”'],
+    ] as const)('without what the server does by itself (%s)', async (kind, name) => {
+      mocks.rows = { trackers: [tracker], completions: [completion(tap, '2026-11-01')] };
+      await load();
+      ignore(
+        collections.write(() => {
+          collections.completionsCollection.insert({ ...completion(next, '2026-11-20'), kind });
+          collections.completionsCollection.update(tap, (draft) => {
+            draft.dueOn = '2026-11-15';
+          });
+        }),
+      );
+      await vi.waitFor(() => expect(label()).toBe(name));
+    });
+  });
 
   it('is sent to that tracker, in order, with only what the server takes', async () => {
     await queueAll();

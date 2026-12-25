@@ -346,3 +346,26 @@ describe('client compatibility transport', () => {
     },
   );
 });
+
+describe('which answers can be the server’s own', () => {
+  const marked = () => new Response('{}', { headers: { [API_PROTOCOL_HEADER]: '1' } });
+  const check = async (answer: Response) => {
+    fetcher.mockResolvedValueOnce(answer);
+    const { checkCompatibility, mayBeOwnAnswer } = await import('./compatibility');
+    await checkCompatibility(true);
+    return mayBeOwnAnswer;
+  };
+  const range = (headers = {}) => new Response(JSON.stringify(compatible), { headers });
+
+  it('are those it marks, once its check arrived marked', async () => {
+    const mayBeOwn = await check(range({ [API_PROTOCOL_HEADER]: '1' }));
+    expect(mayBeOwn(marked())).toBe(true);
+    expect(mayBeOwn(new Response('{}'))).toBe(false);
+  });
+
+  it('are all of them from a server that does not mark them, or no longer does', async () => {
+    expect((await check(range()))(new Response('{}'))).toBe(true);
+    await check(range({ [API_PROTOCOL_HEADER]: '1' }));
+    expect((await check(range()))(new Response('{}'))).toBe(true);
+  });
+});

@@ -12,6 +12,7 @@ import {
   trackerSchema,
   trackerTagSchema,
   type UserSettings,
+  updateCompletionSchema,
   userSettingsSchema,
 } from '@bounce/shared';
 import { BackoffDefaults, type Row, snakeCamelMapper } from '@electric-sql/client';
@@ -392,8 +393,11 @@ async function pushWrites({
   const implied: PendingMutation[] = [];
   /** What the server has, also when it refuses a later change of the same write. */
   const accepted = new Set<PendingMutation>();
+  /** The change being sent. */
+  let current: PendingMutation | undefined;
   if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
   try {
+    if (discarded.has(transaction.id)) throw new NonRetriableError('Discarded');
     const branch: unknown = transaction.metadata?.deleteTagBranch;
     const legacyColors = transaction.metadata?.legacyColorKeys;
     const notification = notificationSnoozeMetadata.safeParse(
@@ -401,6 +405,7 @@ async function pushWrites({
     );
     // In the order they were made, also when a retry follows one that got halfway.
     for (const mutation of transaction.mutations) {
+      current = mutation;
       const [name, collection] = writableOf(mutation);
       if (
         branch &&
@@ -436,6 +441,10 @@ async function pushWrites({
   } catch (error) {
     const classified = classifyWriteError(error);
     const refused = classified instanceof NonRetriableError;
+    // What was sent directly is undone rather than tried again, so it holds nothing up.
+    if (current && classified instanceof BlockedError && !sentDirectly.has(transaction.id))
+      noteBlocked(transaction, current);
+    else updateSyncStatus({ blocked: null });
     await splitTaken(transaction, withImplied(taken, implied));
     // Before it leaves the outbox: a page that closes in between finds both, and sends it again.
     if (refused || sentDirectly.has(transaction.id))
@@ -443,7 +452,7 @@ async function pushWrites({
     if (refused) settlePendingWrite(transaction.id);
     throw classified;
   }
-  updateSyncStatus({ offline: false, signedOut: false });
+  updateSyncStatus({ offline: false, signedOut: false, blocked: null });
   unstoredWrites.delete(transaction.id);
   settlePendingWrite(transaction.id);
   // Out of the outbox now rather than once it streams back: a page that closed in between would
@@ -551,9 +560,10 @@ function classifyWriteError(error: unknown): Error {
   if (error instanceof ApiError) {
     // `compatibleFetch` has said so, unless the token was replaced: the retry sends the new one.
     if (error.status === 401) return new Error('Waiting for sign-in');
-    // Only the server itself can say a write will never succeed.
-    if (error.refused && error.status < 500 && error.status !== 408 && error.status !== 429) {
+    if (error.status < 500 && error.status !== 408 && error.status !== 429) {
       updateSyncStatus({ offline: false });
+      // Only the server itself can say a write will never succeed.
+      if (!error.refused) return new BlockedError();
       // A 404 is an edit to something deleted on another device before it arrived.
       return reject(
         error.status === 404 ? 'It was deleted on another device.' : 'The server turned it down.',
@@ -565,6 +575,76 @@ function classifyWriteError(error: unknown): Error {
   // `fetch` rejects when the server cannot be reached.
   updateSyncStatus({ offline: true });
   return new Error('Server unreachable');
+}
+
+/** Something in front of the server refused a write, which says nothing about the write itself. */
+class BlockedError extends Error {
+  constructor() {
+    super('Refused on the way to the server');
+  }
+}
+
+/** Writes the user gave up on, which are dropped in place of their next try. */
+const discarded = new Set<string>();
+
+/** What a write changes, for the user to tell which one it is. */
+function changeLabel(mutation: PendingMutation) {
+  const [name] = writableOf(mutation);
+  const row = mutation.type === 'delete' ? mutation.original : mutation.modified;
+  const named = z.object({ name: z.string() }).safeParse(row).data?.name;
+  const under = underTracker.safeParse(row).data?.trackerId;
+  const title = named ?? (under && trackersCollection.get(under)?.name);
+  const of = (noun: string, link = '') => (title ? `${noun}${link} “${title}”` : noun);
+  switch (name) {
+    case 'homes':
+      return 'Time zone';
+    case 'userSettings':
+      return 'Settings';
+    case 'tags':
+      return of('Tag');
+    case 'trackers':
+      return of('Tracker');
+    case 'trackerTags':
+      return of('Tags', ' of');
+    case 'reminders':
+      return of('Reminder', ' for');
+    case 'completions':
+      return of('kind' in row && row.kind === 'use' ? 'Use' : 'Bounce', ' of');
+  }
+}
+
+/** Whether a change has a request of its own, rather than being what another did to a completion. */
+const isRequested = ({ collection, type, changes }: PendingMutation) =>
+  collection.id !== completionsCollection.id ||
+  type !== 'update' ||
+  Object.keys(changes).some((field) => field in updateCompletionSchema.shape);
+
+/** Notes the write that is held up, by the change that was refused and how many are left after it. */
+function noteBlocked(
+  { id, mutations, metadata }: Pick<OfflineTransaction, 'id' | 'mutations' | 'metadata'>,
+  refused: PendingMutation,
+) {
+  const others = metadata?.deleteTagBranch
+    ? 0
+    : mutations.slice(mutations.indexOf(refused) + 1).filter(isRequested).length;
+  const label = `${changeLabel(refused)}${others > 0 ? ` and ${others} more` : ''}`;
+  const { blocked } = getSyncStatus();
+  if (blocked?.id !== id || blocked.label !== label) updateSyncStatus({ blocked: { id, label } });
+}
+
+/**
+ * Drops a change that something in front of the server keeps refusing, and undoes it here, so that
+ * the ones after it are sent. One that gets through after all before then stays.
+ */
+export async function discardBlockedWrite(id: string) {
+  if (getSyncStatus().blocked?.id !== id) return;
+  discarded.add(id);
+  // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to send before the wait is over.
+  const sender = executor['executor'];
+  // It may be on its way now, which can end in another wait.
+  await sender?.executeAll();
+  sender?.resetRetryDelays();
+  await sender?.executeAll();
 }
 
 function reject(reason: string) {
@@ -889,6 +969,15 @@ function createWrite(metadata: WriteMetadata) {
   );
 }
 
+/** Why this device could not keep a write that the server did not refuse. */
+function unsentReason(id: string, error: unknown) {
+  // Not whether another tab has the outbox now: this one may have taken it over since.
+  if (!sentDirectly.has(id)) return 'It could not be stored on this device.';
+  return error instanceof BlockedError
+    ? 'Something between this device and your server refused it.'
+    : 'Bounce is open in another tab, and only that tab can save changes offline.';
+}
+
 interface WriteMetadata {
   deleteTagBranch?: string;
   /** An Android notification's Snooze, and the ring it put off (`sendNotificationSnooze`). */
@@ -919,14 +1008,7 @@ export function write(mutate: () => void, metadata: WriteMetadata = {}): Transac
     settle();
     // `pushWrites` reports the changes the server refused. Anything else failed on the
     // device: in a tab without the outbox, a write that could not be sent straight away.
-    if (!(error instanceof NonRetriableError)) {
-      reportUnsaved(
-        // Not whether another tab has the outbox now: this one may have taken it over since.
-        sentDirectly.has(transaction.id)
-          ? 'Bounce is open in another tab, and only that tab can save changes offline.'
-          : 'It could not be stored on this device.',
-      );
-    }
+    if (!(error instanceof NonRetriableError)) reportUnsaved(unsentReason(transaction.id, error));
   });
   return transaction;
 }

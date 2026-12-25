@@ -32,6 +32,9 @@ and edits travel, the steps to add or change a collection, the known limits and 
 
 - A write the server has taken leaves the outbox and is shown from `lib/takenWrites.ts` until its
   rows are saved on the device. It must never cover a newer row: the rule is in `docs/sync.md`.
+- A change is dropped only over an answer that is the server's own and gives a reason
+  (`isRefusal` in `lib/api.ts`). Anything else keeps it, first in the queue (`docs/sync.md`, "Whose
+  answer it is").
 - The outbox gives up on errors whose message names a 4xx. Retried errors keep their fixed
   messages (`classifyWriteError`).
 

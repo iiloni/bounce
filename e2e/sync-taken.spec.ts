@@ -9,6 +9,7 @@ import {
   expectTags,
   keptData,
   openTags,
+  queuedCount,
   renameTag,
   SYNC_TIMEOUT,
   serverRows,
@@ -48,12 +49,6 @@ const takenOnDevice = (page: Page, account: TestAccount, put?: Record<string, st
   );
 const takenCount = async (page: Page, account: TestAccount) =>
   Object.keys(await takenOnDevice(page, account)).length;
-
-const queuedCount = (page: Page) =>
-  page.evaluate(async () => {
-    const { getSyncStatus } = await import(/* @vite-ignore */ '/src/lib/syncStatus.ts');
-    return getSyncStatus().pending as number;
-  });
 
 const names = async (page: Page) =>
   (await shownRows(page, 'tags')).map(({ name }) => String(name)).sort();

@@ -5,7 +5,8 @@ const auth = vi.hoisted(() => ({ token: 'token' as string | null }));
 vi.mock('./auth', () => ({ getAuthToken: () => auth.token }));
 const compatibleFetch = vi.hoisted(() => vi.fn());
 const noteSessionRefused = vi.hoisted(() => vi.fn());
-vi.mock('./compatibility', () => ({ compatibleFetch, noteSessionRefused }));
+const mayBeOwnAnswer = vi.hoisted(() => vi.fn());
+vi.mock('./compatibility', () => ({ compatibleFetch, mayBeOwnAnswer, noteSessionRefused }));
 
 import { ApiError, api } from './api';
 
@@ -22,6 +23,7 @@ beforeEach(() => {
   auth.token = 'token';
   compatibleFetch.mockReset();
   noteSessionRefused.mockReset();
+  mayBeOwnAnswer.mockReset().mockReturnValue(true);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -66,6 +68,7 @@ it.each([
   ['a sign-in page in front of it', '<html>Sign in</html>', 403, false],
   ['something that answers JSON', { message: 'Forbidden' }, 403, false],
   ['something that answers a JSON list', [], 403, false],
+  ['something that only says there was an error', { error: true }, 400, false],
 ])('tells a refusal by %s apart', async (_, body, status, refused) => {
   const response = typeof body === 'string' ? new Response(body, { status }) : json(body, status);
   compatibleFetch.mockResolvedValueOnce(response);
@@ -74,15 +77,32 @@ it.each([
   expect(error).toMatchObject({ status, refused });
 });
 
+it('takes no refusal from an answer that lacks the server’s mark, whatever it says', async () => {
+  const answer = json({ error: 'Request blocked' }, 403);
+  mayBeOwnAnswer.mockReturnValue(false);
+  compatibleFetch.mockResolvedValueOnce(answer);
+  expect(await failure(api.deleteTag('id'))).toMatchObject({ status: 403, refused: false });
+  expect(mayBeOwnAnswer).toHaveBeenCalledExactlyOnceWith(answer);
+});
+
+it.each([{ ok: true }, [], null])(
+  'takes a 200 with words of its own for one from something in front of the server: %j',
+  async (answer) => {
+    compatibleFetch.mockResolvedValueOnce(json(answer));
+    const error = await failure(api.deleteTag('id'));
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 200, refused: false });
+  },
+);
+
 it.each([
   ['an HTML page', () => new Response('<html>Sign in</html>')],
-  ['another shape', () => json({ ok: true })],
   ['nothing', () => new Response(null)],
 ])('takes a 200 that is no word on the write for a failure to retry: %s', async (_, answer) => {
   compatibleFetch.mockResolvedValueOnce(answer());
   const error = await failure(api.deleteTag('id'));
   expect(error).not.toBeInstanceOf(ApiError);
-  expect(error).toHaveProperty('name', 'Error');
+  expect(error).not.toHaveProperty('name', 'ZodError');
 });
 
 it('gives up on a connection that hangs, so the writes behind it are not held up', async () => {

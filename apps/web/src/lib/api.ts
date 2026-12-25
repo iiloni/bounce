@@ -21,7 +21,7 @@ import {
 } from '@bounce/shared';
 import { z } from 'zod';
 import { getAuthToken } from './auth';
-import { compatibleFetch, noteSessionRefused } from './compatibility';
+import { compatibleFetch, mayBeOwnAnswer, noteSessionRefused } from './compatibility';
 import { getServerUrl } from './serverUrl';
 
 export class ApiError extends Error {
@@ -46,15 +46,11 @@ export class ApiError extends Error {
   }
 }
 
-const refusal = z.object({ error: z.unknown().refine((error) => error !== undefined) });
+/** Every refusal of Bounce's says why: as text, or as the validator's issues. */
+const refusal = z.object({ error: z.union([z.string(), z.looseObject({})]) });
 
-function isRefusal(body: string) {
-  try {
-    return refusal.safeParse(JSON.parse(body)).success;
-  } catch {
-    return false;
-  }
-}
+const isRefusal = (response: Response, body: string) =>
+  mayBeOwnAnswer(response) && refusal.safeParse(parseJson(body)).success;
 
 /** A connection that hangs would otherwise hold up every write queued behind it. */
 const WRITE_TIMEOUT_MS = 30_000;
@@ -75,12 +71,12 @@ async function write(method: string, path: string, body?: object): Promise<TxidR
   });
   if (!response.ok) {
     const text = await response.text();
-    throw new ApiError(response.status, text, isRefusal(text));
+    throw new ApiError(response.status, text, isRefusal(response, text));
   }
   // Something other than the server can answer, such as a proxy's sign-in page. That is no word
   // on the write, so it is an error to retry rather than a Zod one, which would drop it.
-  const answer = txidResponseSchema.safeParse(await response.json().catch(() => null));
-  if (!answer.success) throw new Error('Unexpected answer to a write');
+  const answer = txidResponseSchema.safeParse(await response.json());
+  if (!answer.success) throw new ApiError(response.status, 'Unexpected answer to a write');
   return answer.data;
 }
 
@@ -129,7 +125,7 @@ async function request<T extends z.ZodType>(
     throw new ApiError(
       response.status,
       reason.success ? reason.data.error : `The server answered ${response.status}.`,
-      isRefusal(text),
+      isRefusal(response, text),
     );
   }
   return schema.parse(await response.json());

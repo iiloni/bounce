@@ -71,10 +71,26 @@ at a time, in the order they were made:
 
 | What happens | What the outbox does |
 | --- | --- |
-| No connection, a server error, a proxy's answer, a timeout | Retries, for as long as it takes. |
+| No connection, a server error, a timeout | Retries, for as long as it takes. |
+| An answer of something in front of the server, such as a proxy's 403 | The same, and says that the change is blocked. |
 | 401, or a protocol the server no longer speaks (426) | Waits for a sign-in, or an update. |
 | Bounce's own 4xx | Drops that change, undoes it, says so and sends the rest. |
 | The change was applied already | Takes `{ txid: null }` for an answer. |
+
+**Whose answer it is.** A proxy, a firewall or a tunnel in front of the server can refuse a request
+too, which says nothing about the change in it. So the server marks each answer under `/api` with
+`X-Bounce-Protocol`, and every refusal of a change says why in the `error` of a JSON body
+(`writeRefusals.integration.test.ts`). A device drops a change only over an answer with both
+(`isRefusal` in `lib/api.ts`). It learns from the compatibility check whether the server marks its
+answers. One that does not, or whose mark a proxy takes off, is believed by the reason alone. A 2xx whose
+JSON names no transaction is not the server's either. A 404 without a reason is a route the server
+does not have yet, and the change waits for its update.
+
+A refused change stays first in the queue and holds up the ones after it, and it may never get
+through: a firewall can take its text for an attack. The sync indicator then says "Blocked", names
+the change and lets the user discard it (`discardBlockedWrite`), which undoes it as a refusal does
+and sends the rest. A tab without the outbox does not try again, so it undoes the change at once and
+says that something refused it on the way.
 
 A change leaves the outbox when the server has it. Its optimistic row stays until Electric
 streams the transaction the server named, and the changes after it wait meanwhile, for up to 30
@@ -222,7 +238,9 @@ Known limits:
 2. **Table.** Add it to `apps/server/src/db/schema.ts` with the primary key `(homeId, id)`, so an
    id another home uses is neither blocked nor given away, and an `updatedAt` with `$onUpdate`.
    Run `./scripts/dev.sh generate` and commit what it writes. One branch at a time may do this.
-3. **Writes.** Add `routes/<name>.ts` behind `requireHome`, and mount it in `app.ts`, or under its
+3. **Writes.** Every 4xx to a write has an `error` in a JSON body, or the device takes it for a
+   proxy's and never drops the change: add the route to `writeRefusals.integration.test.ts`. Add
+   `routes/<name>.ts` behind `requireHome`, and mount it in `app.ts`, or under its
    parent as completions are under `/trackers/:trackerId`. Every query
    filters on `c.get('homeId')`. Return `currentTxid(tx)` from inside the transaction. A create
    that finds its id, and a delete that finds nothing, answer `{ txid: null }`; an edit that finds
@@ -268,6 +286,8 @@ Import `lib/collections` only from components the router loads lazily, never fro
   with the real persistence package on one SQLite database.
 - `takenWrites.test.ts` and `e2e/sync-taken.spec.ts` cover what the server has and the device does
   not, and that it never covers anything newer.
+- `e2e/blocked-changes.spec.ts` covers answers that are not the server's. A test that fakes one of the
+  server's own refusals sends `OWN_ANSWER` (`e2e/helpers.ts`) with it.
 - `e2e/sync*.spec.ts` and `trackers.spec.ts` drive the development stack. It has no service worker,
   so they cut off `/api` and leave the app's files reachable. `disconnect` keeps its route once
   it reconnects: removing a route turns Chromium's request interception off, which strands the

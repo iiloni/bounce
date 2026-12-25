@@ -98,6 +98,17 @@ describe('protocol gate', () => {
     }
   });
 
+  it.each([
+    ['the check a device learns it from', '/api/compatibility', 200],
+    ['a refused protocol', '/api/shapes/homes', 426],
+    ['a route it does not have', '/api/nothing', 426],
+  ])('marks %s as its own answer, readable from another origin', async (_name, path, status) => {
+    const res = await app.request(path, { headers: { Origin: 'https://localhost' } });
+    expect(res.status).toBe(status);
+    expect(res.headers.get(API_PROTOCOL_HEADER)).toBe(String(SUPPORTED_API_PROTOCOLS.max));
+    expect(res.headers.get('Access-Control-Expose-Headers')).toContain(API_PROTOCOL_HEADER);
+  });
+
   it('lets an app of any protocol find the version to update to', async () => {
     for (const path of ['/api/updates', '/api/updates/releases']) {
       // Past the gate, the routes still want a session.
