@@ -372,6 +372,9 @@ function orderedAdapters(persistence: PersistedCollectionPersistence, inTurn: Sa
   return { resolve, rows };
 }
 
+/** How long a sign-out waits for the database to close, or on Android to be deleted. */
+const CLOSE_MS = 5000;
+
 /** How long a tab that starts waits for others. */
 const TURN_MS = 3000;
 
@@ -518,7 +521,12 @@ function browserStore(
     rows,
     destroy: async () => {
       coordinator.dispose();
-      await database.close?.();
+      // One that does not answer would keep the account from ever leaving. Its files cannot be
+      // deleted then, which the next page does (`finishSignOuts`).
+      await Promise.race([
+        database.close?.(),
+        new Promise((resolve) => setTimeout(resolve, CLOSE_MS)),
+      ]);
       await removeBrowserDatabase(name);
     },
   };
@@ -534,8 +542,15 @@ function nativeConnections() {
   connections ??= (async () => {
     const { CapacitorSQLite, SQLiteConnection } = await import('@capacitor-community/sqlite');
     const sqlite = new SQLiteConnection(CapacitorSQLite);
-    // Native connections outlive a page load. This closes the earlier page's, and with them any
-    // transaction it left half done.
+    // Native connections outlive a page load, and so does a transaction that the earlier page left
+    // half done. Closing its connection would keep that open, and the database locked until the
+    // app's process ends. Rejects for a database without a connection, and where there is none.
+    const { values = [] } = await CapacitorSQLite.getDatabaseList().catch(() => ({ values: [] }));
+    await Promise.allSettled(
+      values.map((file) =>
+        CapacitorSQLite.rollbackTransaction({ database: String(file).replace(/SQLite\.db$/, '') }),
+      ),
+    );
     await sqlite.checkConnectionsConsistency();
     return sqlite;
   })();
@@ -558,8 +573,20 @@ async function openNativeConnection(name: string) {
   return connection;
 }
 
-/** Deletes a database, open or not. */
-async function removeNativeDatabase(name: string) {
+/**
+ * Deletes a database, open or not. Gives up on one that does not answer, which would keep the
+ * account from ever leaving: the next page tries again (`finishSignOuts`).
+ */
+function removeNativeDatabase(name: string) {
+  return Promise.race([
+    deleteNativeDatabase(name),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('The database did not answer.')), CLOSE_MS),
+    ),
+  ]);
+}
+
+async function deleteNativeDatabase(name: string) {
   const sqlite = await nativeConnections();
   // Opening one that is gone would make it. Every start asks about signed-out accounts.
   const connected = (await sqlite.isConnection(name, false)).result;

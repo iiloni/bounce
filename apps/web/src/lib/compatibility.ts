@@ -37,18 +37,15 @@ export function checkCompatibility(force = false): Promise<void> {
       cache: 'no-store',
       signal: AbortSignal.timeout(10_000),
     });
-    // Not a Bounce server, or one behind a proxy that hides the route. Never send it writes.
-    if (response.status === 404) {
-      updateSyncStatus({ incompatibility: 'server-too-old' });
-    } else {
-      if (!response.ok) throw new CheckError(response);
-      const range = protocolRangeSchema.safeParse(await response.json());
-      // A malformed bootstrap response is retryable, never a Zod write-validation failure.
-      if (!range.success) throw new Error('Could not verify API compatibility');
-      updateSyncStatus({
-        incompatibility: protocolCompatibility(API_PROTOCOL_VERSION, range.data),
-      });
-    }
+    // Every Bounce server has this route. Without it, this is a proxy whose server is restarting,
+    // or something else. Nothing is sent, and it is asked again.
+    if (!response.ok) throw new CheckError(response);
+    const range = protocolRangeSchema.safeParse(await response.json());
+    // A malformed bootstrap response is retryable, never a Zod write-validation failure.
+    if (!range.success) throw new Error('Could not verify API compatibility');
+    updateSyncStatus({
+      incompatibility: protocolCompatibility(API_PROTOCOL_VERSION, range.data),
+    });
     checkedUntil = Date.now() + 60_000;
     if (unreachable) tryAgainSoon();
     unreachable = false;

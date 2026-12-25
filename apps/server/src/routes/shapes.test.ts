@@ -108,6 +108,18 @@ describe('a client that goes away', () => {
   });
 });
 
+// A server set up wrong must not look like the end of the user's session.
+it.each([401, 403])('does not pass on that Electric refused the server with %i', async (status) => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('Unauthorized', { status })));
+  const answer = await shapeRoutes.request('/tags?offset=5_0&handle=h');
+  expect(answer.status).toBe(502);
+  expect(answer.headers.get('cache-control')).toBe('no-store');
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('ELECTRIC_SECRET'));
+  vi.unstubAllGlobals();
+  log.mockRestore();
+});
+
 describe('fetchShape', () => {
   afterEach(() => {
     vi.unstubAllGlobals();

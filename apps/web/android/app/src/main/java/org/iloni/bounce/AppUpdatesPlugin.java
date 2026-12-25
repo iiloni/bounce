@@ -122,6 +122,8 @@ public class AppUpdatesPlugin extends Plugin {
                 if (!directory.isDirectory() && !directory.mkdirs()) throw new Exception("Could not prepare the update directory");
                 PackageManager manager = getContext().getPackageManager();
                 int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+                // Android 9 and 10 read a file's certificates only when asked in the old way too.
+                int archiveFlags = flags | PackageManager.GET_SIGNATURES;
                 PackageInfo installed = manager.getPackageInfo(getContext().getPackageName(), flags);
                 if (!newer(version, installed.versionName)) throw new Exception("This release is not newer than the installed app");
                 String base = apkUrl(version);
@@ -140,10 +142,10 @@ public class AppUpdatesPlugin extends Plugin {
                     }
                 } finally { connection.disconnect(); }
                 if (!checksum.equals(hex(digest.digest()))) throw new Exception("The update checksum did not match. Try again.");
-                PackageInfo downloaded = manager.getPackageArchiveInfo(apk.getAbsolutePath(), flags);
+                PackageInfo downloaded = manager.getPackageArchiveInfo(apk.getAbsolutePath(), archiveFlags);
                 if (downloaded == null || !installed.packageName.equals(downloaded.packageName) ||
                     !version.equals(downloaded.versionName) || versionCode(downloaded) <= versionCode(installed) ||
-                    !Arrays.equals(signatures(installed), signatures(downloaded))) {
+                    !sameSigner(signatures(installed), signatures(downloaded))) {
                     throw new Exception("This APK cannot update the installed app");
                 }
                 pendingApk = apk;
@@ -257,8 +259,14 @@ public class AppUpdatesPlugin extends Plugin {
         return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
     }
 
+    /** Who signed it, or null when Android could not say. */
     private static Signature[] signatures(PackageInfo info) {
-        return Build.VERSION.SDK_INT >= 28 ? info.signingInfo.getApkContentsSigners() : info.signatures;
+        if (Build.VERSION.SDK_INT >= 28 && info.signingInfo != null) return info.signingInfo.getApkContentsSigners();
+        return info.signatures;
+    }
+
+    static boolean sameSigner(Signature[] installed, Signature[] downloaded) {
+        return installed != null && installed.length > 0 && Arrays.equals(installed, downloaded);
     }
 
     static String hex(byte[] bytes) {

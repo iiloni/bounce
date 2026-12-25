@@ -53,18 +53,31 @@ describe('client compatibility transport', () => {
     expect(headers.get('Authorization')).toBe('Bearer token');
   });
 
-  it.each([
-    ['client-too-old', newer, 200],
-    ['server-too-old', null, 404],
-  ] as const)('blocks %s before sending data', async (issue, range, status) => {
-    fetcher.mockResolvedValueOnce(json(range, status));
+  it('blocks a server that needs a newer app before sending data', async () => {
+    fetcher.mockResolvedValueOnce(json(newer));
     const { compatibleFetch, CompatibilityError } = await import('./compatibility');
     await expect(compatibleFetch(home, { method: 'POST' })).rejects.toBeInstanceOf(
       CompatibilityError,
     );
     expect(fetcher).toHaveBeenCalledTimes(1);
     const { getSyncStatus } = await import('./syncStatus');
-    expect(getSyncStatus().incompatibility).toBe(issue);
+    expect(getSyncStatus().incompatibility).toBe('client-too-old');
+  });
+
+  it('takes a 404 for a proxy whose server is away: sends nothing, and asks again', async () => {
+    fetcher
+      .mockResolvedValueOnce(new Response('Not found', { status: 404 }))
+      .mockImplementation(async (url: string) =>
+        url.endsWith('/compatibility') ? json(compatible) : rows(),
+      );
+    const { compatibleFetch, CompatibilityError } = await import('./compatibility');
+    const { getSyncStatus } = await import('./syncStatus');
+    const refused = await compatibleFetch(home, { method: 'POST' }).catch((error) => error);
+    expect(refused).toBeInstanceOf(Error);
+    expect(refused).not.toBeInstanceOf(CompatibilityError);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(getSyncStatus().incompatibility).toBeNull();
+    expect((await compatibleFetch(home, { method: 'POST' })).ok).toBe(true);
   });
 
   it('detects an upgrade that races a successful bootstrap check', async () => {

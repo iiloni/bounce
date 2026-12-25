@@ -156,6 +156,49 @@ test('an invite link opens sign-up and makes the account', async ({ page }) => {
   expect(again.status()).toBe(403);
 });
 
+test('an invite link opened over the sign-in page opens sign-up too', async ({ page }) => {
+  const { token } = await createInvite(page.request, 'Opened later');
+  await page.goto('/login');
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  // The page is open already, so following the link changes only its fragment.
+  await page.goto(`/login#invite=${token}`);
+  await expect(page.getByText('You have been invited to this Bounce server.')).toBeVisible();
+  await expect(page.getByLabel('Invite link', { exact: true })).toHaveCount(0);
+  // Not the seeded admin's details, which the sign-in form had.
+  await expect(page.getByLabel('Email')).toHaveValue('');
+  await page.getByLabel('Name').fill('Invited Later');
+  await page.getByLabel('Email').fill(freshEmail());
+  await page.getByLabel('Password').fill('password123');
+  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Account: Invited Later' })).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  expect(new URL(page.url()).hash).toBe('');
+});
+
+test('an invite link opened while a sign-in is on its way stays out of the next address', async ({
+  page,
+}) => {
+  const account = await createAccount(page.request);
+  const { token } = await createInvite(page.request, 'Opened meanwhile');
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route('**/api/auth/sign-in/email', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/login?redirect=%2Finsights');
+  await page.getByLabel('Email').fill(account.email);
+  await page.getByLabel('Password').fill('password123');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.goto(`/login?redirect=%2Finsights#invite=${token}`);
+  await expect(page.getByText('You have been invited to this Bounce server.')).toBeVisible();
+  answer();
+  await expect(page).toHaveURL(/\/insights$/, { timeout: APP_LOAD_TIMEOUT });
+});
+
 test('a pasted invite link signs up, and a broken or revoked one is refused', async ({ page }) => {
   const { token } = await createInvite(page.request, 'Pasted');
   await page.goto('/login');

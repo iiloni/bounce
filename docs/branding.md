@@ -58,9 +58,12 @@ card's tint) and against the track on each, the lowest of each is:
 The due line uses `--foreground`, and the dashed track `--muted-foreground`. The track's
 own tint is only a guide. `e2e/pulse.spec.ts` measures every part as painted, in both schemes.
 
-The neutrals, glass, typography and motion stay
-Catch's and Throw's. The install manifest's theme color is the light `--brand`; the browser's
-light and dark bars stay warm (`index.html`).
+The neutrals, glass, typography and motion stay Catch's and Throw's, except that the light
+`--muted-foreground` and `--destructive` are Dial's, a step darker: at Catch's values the muted ink
+had 4.49:1 on `--secondary` and `--accent`, and the red 4.19:1 there and 4.23:1 on a settings card.
+Now the lowest are 4.69:1 and 4.94:1. `src/styles.test.ts` holds both, in both schemes, to 4.5:1 on
+every surface. The install manifest's theme color is the light `--brand`; the browser's light and
+dark bars stay warm (`index.html`).
 
 ## Generation
 

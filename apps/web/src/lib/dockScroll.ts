@@ -101,8 +101,10 @@ export function useDockScroll(
 
   useLayoutEffect(() => {
     if (reducedMotion) {
-      dockScrollProgress.jump(hidden ? 1 : 0);
-      return;
+      // Not at once: the dock renders for `hidden` too, and listens again only after this effect. It
+      // missed the one change there is, and stayed one step behind.
+      const frame = requestAnimationFrame(() => dockScrollProgress.jump(hidden ? 1 : 0));
+      return () => cancelAnimationFrame(frame);
     }
     const animation = animate(dockScrollProgress, hidden ? 1 : 0, {
       ...springs.smooth,

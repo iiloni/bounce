@@ -492,3 +492,29 @@ test("the top blur spans the screen beside the dock, the filter panel and a trac
   await page.mouse.wheel(0, -2000);
   await expect.poll(async () => (await topEdges(page)).opacity).toBe(0);
 });
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const)
+  test(`the dock leaves and returns with the scroll, motion: ${reducedMotion}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion });
+    await signUp(page);
+    await page.setViewportSize({ width: 412, height: 915 });
+    await page.goto('/insights');
+    await expect(heading(page, 'Insights')).toBeVisible();
+    await page.evaluate(() => {
+      document.body.style.minHeight = '3000px';
+    });
+    const dock = page.locator('[data-dock]');
+    const scrollTo = (top: number) =>
+      page.evaluate((top) => window.scrollTo({ top, behavior: 'instant' }), top);
+    await expect(dock).toBeInViewport();
+    await scrollTo(400);
+    await expect(dock).not.toBeInViewport();
+    await scrollTo(200);
+    await expect(dock).toBeInViewport();
+    await scrollTo(600);
+    await expect(dock).not.toBeInViewport();
+    await scrollTo(0);
+    await expect(dock).toBeInViewport();
+  });

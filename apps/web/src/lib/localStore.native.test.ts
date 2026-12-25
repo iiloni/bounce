@@ -8,7 +8,11 @@ type NetworkListener = (status: { connected: boolean }) => void;
 const device = vi.hoisted(() => ({
   files: new Map<string, DatabaseSync>(),
   open: new Set<string>(),
+  /** Closed with a transaction open, which keeps the file locked until the app's process ends. */
+  locked: new Set<string>(),
   opened: 0,
+  /** Whether a deletion gets no answer. */
+  silent: false,
   network: { connected: true, listener: null as NetworkListener | null, removed: 0 },
 }));
 
@@ -39,6 +43,7 @@ vi.mock('@capacitor-community/sqlite', () => {
     }
     isDBOpen = async () => ({ result: device.open.has(this.name) });
     open = async () => {
+      if (device.locked.has(this.name)) throw new Error('Open: database is locked (code 5)');
       device.opened += 1;
       if (!device.files.has(this.name)) device.files.set(this.name, new DatabaseSync(':memory:'));
       device.open.add(this.name);
@@ -53,6 +58,7 @@ vi.mock('@capacitor-community/sqlite', () => {
       values: this.use((database) => database.prepare(sql).all(...params)),
     });
     delete = async () => {
+      if (device.silent) await new Promise(() => {});
       this.use((database) => database.close());
       device.files.delete(this.name);
       device.open.delete(this.name);
@@ -65,8 +71,7 @@ vi.mock('@capacitor-community/sqlite', () => {
       const consistent = this.known.size > 0 && [...device.open].every((n) => this.known.has(n));
       if (!consistent) {
         for (const name of device.open) {
-          const file = device.files.get(name);
-          if (file?.isTransaction) file.exec('ROLLBACK');
+          if (device.files.get(name)?.isTransaction) device.locked.add(name);
         }
         device.open.clear();
         this.known.clear();
@@ -86,7 +91,18 @@ vi.mock('@capacitor-community/sqlite', () => {
       this.known.delete(name);
     };
   }
-  return { CapacitorSQLite: {}, SQLiteConnection };
+  const CapacitorSQLite = {
+    getDatabaseList: async () => {
+      if (device.files.size === 0) throw new Error('No databases available');
+      return { values: [...device.files.keys()].map((name) => `${name}SQLite.db`) };
+    },
+    rollbackTransaction: async ({ database }: { database: string }) => {
+      if (!device.open.has(database)) throw new Error('No available connection for database');
+      const file = device.files.get(database);
+      if (file?.isTransaction) file.exec('ROLLBACK');
+    },
+  };
+  return { CapacitorSQLite, SQLiteConnection };
 });
 
 let store: typeof import('./localStore');
@@ -99,6 +115,7 @@ async function load() {
 beforeEach(async () => {
   device.files.clear();
   device.open.clear();
+  device.locked.clear();
   device.network.connected = true;
   // Live reload serves the app over HTTP, which has no Web Locks.
   Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
@@ -258,6 +275,23 @@ describe('the Android app’s database', () => {
     expect([...device.files.keys()]).toEqual(['bounce-ada']);
     await page.save('5_0', { a: 'A1' });
     expect(await page.rows()).toEqual({ a: 'A1' });
+  });
+
+  it('does not hold up a sign-out when the database never answers', async () => {
+    const page = await openTags('ada');
+    vi.useFakeTimers();
+    try {
+      device.silent = true;
+      const failed = vi.fn();
+      void page.local.destroy().catch(failed);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(failed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(failed).toHaveBeenCalledOnce();
+    } finally {
+      device.silent = false;
+      vi.useRealTimers();
+    }
   });
 
   it('is deleted when its account signs out, and is new after signing in again', async () => {

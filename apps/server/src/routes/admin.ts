@@ -1,13 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { adminUserSchema, listUsersSchema, updateUserRoleSchema } from '@bounce/shared';
 import { zValidator } from '@hono/zod-validator';
-import { and, asc, count, eq, ilike, inArray, notExists, or } from 'drizzle-orm';
+import { and, asc, count, eq, ilike, inArray, isNull, notExists, or } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { auth } from '../auth';
 import type { AppEnv } from '../context';
 import { db } from '../db/client';
-import { account, homeMembers, homes, session, trackers, user } from '../db/schema';
+import { account, homeMembers, homes, invites, session, trackers, user } from '../db/schema';
 import { lockAdminMutation, requireAdmin } from '../lib/requireAdmin';
 import { backupRoutes } from './backups';
 import { inviteRoutes } from './invites';
@@ -67,6 +67,9 @@ export const adminRoutes = new Hono<AppEnv>()
         .set({ role })
         .where(eq(user.id, id))
         .returning(userColumns);
+      // Their unused links would go on making accounts after they may no longer invite anyone.
+      if (updated && role !== 'admin')
+        await tx.delete(invites).where(and(eq(invites.createdBy, id), isNull(invites.usedAt)));
       return updated ?? null;
     });
     if (result === 'forbidden') return c.json({ error: 'Admin access required' }, 403);
