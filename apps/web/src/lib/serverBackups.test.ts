@@ -43,6 +43,26 @@ it('follows a restore to its end, also when the connection drops on the way', as
   expect(result.current.state).toEqual({ status: 'ready', overview });
 });
 
+it.each([
+  [
+    'answers with an error of its own',
+    1,
+    () => Response.json({ error: 'Broken' }, { status: 500 }),
+  ],
+  ['stays away for a minute', 41, () => new Response('Bad Gateway', { status: 502 })],
+])('stops waiting for a restore when the server %s', async (_, polls, answer) => {
+  const onAccessDenied = vi.fn();
+  vi.mocked(compatibleFetch)
+    .mockResolvedValueOnce(restoring())
+    .mockImplementation(async () => answer());
+  const { result } = renderHook(() => useServerBackups(onAccessDenied));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  for (let poll = 1; poll < polls; poll += 1) await next();
+  expect(result.current.state.status).toBe('restoring');
+  await next();
+  expect(result.current.state.status).toBe('unavailable');
+});
+
 it('says that a server is unreachable when it was not restoring', async () => {
   vi.mocked(compatibleFetch).mockRejectedValueOnce(new TypeError('Failed to fetch'));
   const onAccessDenied = vi.fn();
