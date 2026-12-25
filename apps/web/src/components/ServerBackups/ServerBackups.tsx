@@ -466,7 +466,8 @@ function TimeField({ value, onCommit }: { value: string; onCommit: (value: strin
       defaultValue={value}
       key={value}
       onBlur={(event) => {
-        if (/^([01]\d|2[0-3]):[0-5]\d$/.test(event.target.value)) onCommit(event.target.value);
+        const time = event.target.value;
+        if (time !== value && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)) onCommit(time);
       }}
     />
   );

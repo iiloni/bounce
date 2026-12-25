@@ -185,6 +185,14 @@ describe('server backups', () => {
     );
   });
 
+  it('keeps the time and its zone when the field is only passed through', async () => {
+    const schedule = { enabled: true, time: '03:00', timeZone: 'Pacific/Chatham', keep: 7 };
+    show({ status: 'ready', overview: overview({ schedule }) });
+    fireEvent.focus(screen.getByLabelText('Backup time'));
+    fireEvent.blur(screen.getByLabelText('Backup time'));
+    expect(serverBackups.saveSchedule).not.toHaveBeenCalled();
+  });
+
   it('warns when a restore could not schedule the reminders again', () => {
     const warned = vi.spyOn(toast, 'warning');
     const { rerender } = render(<Page overview={overview()} />);
