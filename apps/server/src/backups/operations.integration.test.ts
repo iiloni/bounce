@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { addDays, dateInZone } from '@bounce/shared';
 import postgres from 'postgres';
 import { uuidv7 } from 'uuidv7';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { migrationsFolder } from '../db/migrations';
 import { rescheduleEverything } from '../lib/reminders';
 import { browser } from '../testing/push';
@@ -23,7 +23,7 @@ import {
   testPostgres,
 } from '../testing/server';
 import { DATABASE, extractFile, openArchive, writeArchive } from './archive';
-import { backUpBeforeUpdate } from './beforeUpdate';
+import { backUpBeforeUpdate, finishUpdate } from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
 import { dropLeftScratch, lockWait, restoreDatabase } from './postgres';
 import { type BackupConfig, listBackups } from './store';
@@ -556,35 +556,96 @@ describe.skipIf(!available)(
       }
     });
 
-    it('backs up before an update, once', async () => {
-      const backupsDir = join(dir, 'update-backups');
-      await mkdir(backupsDir);
-      const updating = { ...config, backupsDir };
-      // Up to date, and the first start of this release: nothing to protect.
-      expect(await backUpBeforeUpdate(updating, 2)).toBeNull();
-      expect(await backUpBeforeUpdate(updating, 2)).toBeNull();
+    describe('before an update', () => {
+      const DAY = 24 * 60 * 60 * 1000;
+      let updating: BackupConfig;
+      let folder = 0;
+      beforeEach(async () => {
+        const backupsDir = join(dir, `update-${folder++}`);
+        await mkdir(backupsDir);
+        updating = { ...config, backupsDir };
+      });
+      const updateBackups = async () => (await listBackups(updating)).map(({ name }) => name);
 
-      const next = { ...updating, appVersion: '0.2.0' };
-      const name = await backUpBeforeUpdate(next, 2);
-      expect(name).toMatch(/-update\.zip$/);
-      expect((await stat(join(backupsDir, name!))).size).toBeGreaterThan(0);
-      // Started again at once, as after a crash: the backup just made stands.
-      expect(await backUpBeforeUpdate({ ...next, appVersion: '0.2.1' }, 2)).toBeNull();
+      it('backs up once for a new release, however often the server restarts', async () => {
+        // The first start of this release: nothing has run here before.
+        expect(await backUpBeforeUpdate(updating, 2)).toBeNull();
+        await finishUpdate(updating);
+        expect(await backUpBeforeUpdate(updating, 2)).toBeNull();
 
-      // A migration this database has not had counts as an update whatever the version says.
-      const [latest] = await sql`
-      DELETE FROM drizzle.__drizzle_migrations
-      WHERE created_at = (SELECT max(created_at) FROM drizzle.__drizzle_migrations)
-      RETURNING hash, created_at`;
-      try {
-        const later = Date.now() + 60 * 60 * 1000;
-        expect(await backUpBeforeUpdate({ ...next, appVersion: null }, 2, later)).toMatch(
-          /-update(-1)?\.zip$/,
+        const next = { ...updating, appVersion: '0.2.0' };
+        const name = await backUpBeforeUpdate(next, 2);
+        expect(name).toMatch(/-update\.zip$/);
+        expect((await stat(join(updating.backupsDir, name!))).size).toBeGreaterThan(0);
+        // It never got to start, all day long: the data is the same and has its backup.
+        const tomorrow = Date.now() + DAY;
+        expect(await backUpBeforeUpdate(next, 2, tomorrow)).toBeNull();
+        expect(await updateBackups()).toEqual([name]);
+
+        // Started in the end, and later updated again.
+        await finishUpdate(next);
+        expect(await backUpBeforeUpdate(next, 2, tomorrow)).toBeNull();
+        const later = { ...next, appVersion: '0.3.0' };
+        expect(await backUpBeforeUpdate(later, 2, tomorrow)).not.toBeNull();
+        await finishUpdate(later);
+        const last = await backUpBeforeUpdate({ ...later, appVersion: '0.4.0' }, 2, tomorrow);
+        // Only so many are kept.
+        expect(await updateBackups()).toHaveLength(2);
+        expect(await updateBackups()).toContain(last);
+        expect(await updateBackups()).not.toContain(name);
+      });
+
+      it('takes a backup made just before the update, but not one from before the last', async () => {
+        await finishUpdate(updating);
+        const next = { ...updating, appVersion: '0.2.0' };
+        expect(await backUpBeforeUpdate(next, 9)).not.toBeNull();
+        await finishUpdate(next, new Date(Date.now() + 1000));
+        // Minutes later a fix for it comes, and the data has changed.
+        const fix = { ...updating, appVersion: '0.2.1' };
+        expect(await backUpBeforeUpdate(fix, 9, Date.now() + 60_000)).not.toBeNull();
+        await finishUpdate(fix, new Date(Date.now() - 60_000));
+        // One that `backup.sh create --kind update` made on the way to the next.
+        await createBackup(updating, { kind: 'update' });
+        expect(await backUpBeforeUpdate({ ...updating, appVersion: '0.3.0' }, 9)).toBeNull();
+      });
+
+      it('counts a waiting migration as an update, whatever the release says', async () => {
+        const [latest] = await sql`
+          DELETE FROM drizzle.__drizzle_migrations
+          WHERE created_at = (SELECT max(created_at) FROM drizzle.__drizzle_migrations)
+          RETURNING hash, created_at`;
+        try {
+          expect(await backUpBeforeUpdate({ ...updating, appVersion: null }, 2)).toMatch(
+            /-update\.zip$/,
+          );
+        } finally {
+          await sql`INSERT INTO drizzle.__drizzle_migrations (hash, created_at)
+            VALUES (${latest!.hash}, ${latest!.created_at})`;
+        }
+      });
+
+      it('knows the release that ran before it kept more than that', async () => {
+        await writeFile(join(updating.backupsDir, '.last-version'), '0.1.0\n');
+        expect(await backUpBeforeUpdate(updating, 2)).toBeNull();
+        expect(await backUpBeforeUpdate({ ...updating, appVersion: '0.2.0' }, 2)).toMatch(
+          /-update\.zip$/,
         );
-      } finally {
-        await sql`INSERT INTO drizzle.__drizzle_migrations (hash, created_at)
-        VALUES (${latest!.hash}, ${latest!.created_at})`;
-      }
+      });
+
+      it('stops the update when its backup cannot be made, each time', async () => {
+        await finishUpdate(updating);
+        const next = { ...updating, appVersion: '0.2.0' };
+        const path = process.env.PATH;
+        try {
+          process.env.PATH = '/nowhere';
+          for (let start = 0; start < 2; start += 1) {
+            await expect(backUpBeforeUpdate(next, 2)).rejects.toThrow(/pg_dump is not installed/);
+          }
+        } finally {
+          process.env.PATH = path;
+        }
+        expect(await backUpBeforeUpdate(next, 2)).toMatch(/-update\.zip$/);
+      });
     });
   },
 );

@@ -41,6 +41,9 @@ export type BackupConfig = {
 
 const WORK = '.tmp';
 const SCHEDULE = 'schedule.json';
+const UPDATE_STATE = 'update.json';
+/** Where earlier versions kept the release that last ran, and nothing else. */
+const LAST_VERSION = '.last-version';
 /** What backups, uploads and restores leave free: the disk is often the database's too. */
 const SPACE_MARGIN = 64 * 1024 * 1024;
 const STALE_WORK_MS = 6 * 60 * 60 * 1000;
@@ -274,9 +277,37 @@ export async function readSchedule(backupsDir: string): Promise<ScheduleState> {
   }
 }
 
-export async function writeSchedule(backupsDir: string, state: ScheduleState) {
+export const writeSchedule = (backupsDir: string, state: ScheduleState) =>
+  writeState(backupsDir, SCHEDULE, state);
+
+async function writeState(backupsDir: string, file: string, state: unknown) {
   await mkdir(backupsDir, { recursive: true, mode: 0o700 });
-  const temporary = join(backupsDir, `.${SCHEDULE}.${randomUUID()}.tmp`);
+  const temporary = join(backupsDir, `.${file}.${randomUUID()}.tmp`);
   await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  await rename(temporary, join(backupsDir, SCHEDULE));
+  await rename(temporary, join(backupsDir, file));
 }
+
+const updateStateSchema = z.object({
+  /** The release that last started, or null when that was not a released image. */
+  version: z.string().nullable(),
+  /** The backup made before the update under way, and what that update is. */
+  made: z.object({ name: z.string(), update: z.string() }).nullable(),
+  /** When the last update was done. A backup from before then was of the data before it. */
+  finishedAt: z.iso.datetime().nullable(),
+});
+export type UpdateState = z.infer<typeof updateStateSchema>;
+
+/** What startup has to remember about updates and the backups before them (`beforeUpdate.ts`). */
+export async function readUpdateState(backupsDir: string): Promise<UpdateState> {
+  try {
+    return updateStateSchema.parse(
+      JSON.parse(await readFile(join(backupsDir, UPDATE_STATE), 'utf8')),
+    );
+  } catch {
+    const version = await readFile(join(backupsDir, LAST_VERSION), 'utf8').catch(() => '');
+    return { version: version.trim() || null, made: null, finishedAt: null };
+  }
+}
+
+export const writeUpdateState = (backupsDir: string, state: UpdateState) =>
+  writeState(backupsDir, UPDATE_STATE, state);

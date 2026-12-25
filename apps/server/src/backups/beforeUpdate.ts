@@ -1,44 +1,54 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseBackupFileName } from '@bounce/shared';
 import { createBackup } from './operations';
 import { databaseInfo, hasBounceData, latestKnownMigration } from './postgres';
-import { type BackupConfig, destinationStatus, listBackups, pruneBackups } from './store';
+import {
+  type BackupConfig,
+  destinationStatus,
+  listBackups,
+  pruneBackups,
+  readUpdateState,
+  writeUpdateState,
+} from './store';
 
-const LAST_VERSION = '.last-version';
-// `scripts/update.sh` backs up just before it replaces the server, and a server that cannot
-// start is restarted over and over. Neither should add a second backup of the same data.
+// A host script may back up (`create --kind update`) just before it replaces the server, which
+// should not add a second backup of the same data.
 const FRESH_MS = 15 * 60 * 1000;
 
+/** The update this start would make, or null when it makes none or there is nothing to lose. */
+async function pendingUpdate(config: BackupConfig) {
+  if (!(await hasBounceData(config.databaseUrl))) return null;
+  const { latestMigration } = await databaseInfo(config.databaseUrl);
+  const known = await latestKnownMigration(config.migrationsFolder);
+  const { version } = await readUpdateState(config.backupsDir);
+  const isNewRelease = Boolean(config.appVersion && version && version !== config.appVersion);
+  if ((latestMigration ?? 0) >= known && !isNewRelease) return null;
+  return `${latestMigration ?? 0} to ${known}, ${version ?? 'no release'} to ${config.appVersion ?? 'no release'}`;
+}
+
+/** Whether this data has its backup already, so that a server restarted over and over makes one. */
+async function hasBackup(config: BackupConfig, update: string, now: number) {
+  const { made, finishedAt } = await readUpdateState(config.backupsDir);
+  if (made?.update === update && existsSync(join(config.backupsDir, made.name))) return true;
+  const recent = (await listBackups(config)).find(
+    ({ kind, problem }) => kind === 'update' && problem === null,
+  );
+  const madeAt = recent && parseBackupFileName(recent.name)?.createdAt.getTime();
+  // One from before the last update was made for that, and this data has changed since.
+  if (!madeAt || (finishedAt && madeAt <= Date.parse(finishedAt))) return false;
+  return now - madeAt < FRESH_MS;
+}
+
 /**
- * Backs up the database before a new version first touches it: when migrations are waiting,
- * or when this release is not the one that ran last. It runs at startup, ahead of the
- * migrations, so it covers every way of updating (`docker compose pull`, an auto-updater,
- * `scripts/update.sh`) without anyone remembering to. Returns the
- * backup's name, or null when there was nothing to protect.
+ * Backs up the database before a new version first touches it: when migrations are waiting, or
+ * when this release is not the one that ran last. It runs at startup, ahead of the migrations, so
+ * it covers every way of updating without anyone remembering to. Returns the backup's name, or
+ * null when it made none. A backup that fails throws, which keeps the server from starting.
  */
 export async function backUpBeforeUpdate(config: BackupConfig, keep: number, now = Date.now()) {
-  const versionFile = join(config.backupsDir, LAST_VERSION);
-  const previous = await readFile(versionFile, 'utf8').then(
-    (value) => value.trim(),
-    () => null,
-  );
-  const remember = async () => {
-    if (config.appVersion && config.appVersion !== previous) {
-      await writeFile(versionFile, `${config.appVersion}\n`).catch(() => {});
-    }
-  };
-
-  // A new server has nothing to lose yet.
-  if (!(await hasBounceData(config.databaseUrl))) return remember().then(() => null);
-  const { latestMigration } = await databaseInfo(config.databaseUrl);
-  const pending = (latestMigration ?? 0) < (await latestKnownMigration(config.migrationsFolder));
-  const newVersion = Boolean(config.appVersion && previous && previous !== config.appVersion);
-  if (!pending && !newVersion) return remember().then(() => null);
-
-  const recent = (await listBackups(config)).find((backup) => backup.kind === 'update');
-  const madeAt = recent && parseBackupFileName(recent.name)?.createdAt.getTime();
-  if (madeAt && now - madeAt < FRESH_MS) return remember().then(() => null);
+  const update = await pendingUpdate(config);
+  if (update === null || (await hasBackup(config, update, now))) return null;
 
   if (!(await destinationStatus(config)).persistent) {
     console.warn(
@@ -47,7 +57,17 @@ export async function backUpBeforeUpdate(config: BackupConfig, keep: number, now
     );
   }
   const name = await createBackup(config, { kind: 'update' });
+  const state = await readUpdateState(config.backupsDir);
+  await writeUpdateState(config.backupsDir, { ...state, made: { name, update } }).catch(() => {});
   await pruneBackups(config.backupsDir, 'update', keep);
-  await remember();
   return name;
+}
+
+/** Notes that the server has started on this version: from here on its data changes. */
+export async function finishUpdate(config: BackupConfig, now = new Date()) {
+  const state = await readUpdateState(config.backupsDir);
+  const version = config.appVersion ?? state.version;
+  if (version === state.version && state.made === null) return;
+  const finished = { version, made: null, finishedAt: now.toISOString() };
+  await writeUpdateState(config.backupsDir, finished).catch(() => {});
 }
