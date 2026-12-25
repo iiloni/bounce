@@ -334,6 +334,8 @@ const unstoredWrites = new Set<string>();
 const lostWrites = new Set<string>();
 /** Writes this tab sent without the outbox, which nothing sends again. */
 const sentDirectly = new Set<string>();
+/** Changes that failed for good. Their writes are rolled back only a little later. */
+const undone = new WeakSet<PendingMutation>();
 
 const notificationSnoozeMetadata = z.object({ ringAt: z.string() });
 
@@ -376,6 +378,8 @@ async function pushWrites({
   const taken: TakenMutation[] = [];
   /** Changes the server makes by itself, as part of another one of their collection. */
   const implied: PendingMutation[] = [];
+  /** What the server has, also when it refuses a later change of the same write. */
+  const accepted = new Set<PendingMutation>();
   if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
   try {
     const branch: unknown = transaction.metadata?.deleteTagBranch;
@@ -403,8 +407,12 @@ async function pushWrites({
         name === 'tags' && Array.isArray(legacyColors) && legacyColors.includes(mutation.globalKey)
           ? await sendLegacyColor(send, mutation)
           : { sent: mutation, answer: await send(mutation) };
-      if (answer === null) implied.push(mutation);
-      else if (answer.txid !== null) {
+      if (answer === null) {
+        implied.push(mutation);
+        continue;
+      }
+      accepted.add(mutation);
+      if (answer.txid !== null) {
         waits.push({ collection, txid: answer.txid });
         taken.push({
           mutation: { ...sent, changes: appliedChanges(sent) },
@@ -415,7 +423,11 @@ async function pushWrites({
     }
   } catch (error) {
     const classified = classifyWriteError(error);
-    if (classified instanceof NonRetriableError) settlePendingWrite(transaction.id);
+    const refused = classified instanceof NonRetriableError;
+    // Before it leaves the outbox: a page that closes in between finds both, and sends it again.
+    if (refused || sentDirectly.has(transaction.id))
+      await undo(transaction.mutations.filter((mutation) => !accepted.has(mutation)));
+    if (refused) settlePendingWrite(transaction.id);
     throw classified;
   }
   updateSyncStatus({ offline: false, signedOut: false });
@@ -591,6 +603,9 @@ function showUnderNewer() {
       state.transactions.set(restored.id, restored);
       touched.add(state);
     }
+    // A write that fails takes all that are pending on its rows with it. This one is still queued.
+    const rollback = restored.rollback.bind(restored);
+    restored.rollback = (config) => (config?.isSecondaryRollback ? restored : rollback(config));
   }
   for (const state of touched) state.recomputeOptimisticState(true);
 }
@@ -600,8 +615,8 @@ const isSame = (a: object, b: object) => JSON.stringify(a) === JSON.stringify(b)
 /**
  * Has a write to one field of a row leave what the older writes did to it showing. A write shows,
  * and is stored with, the whole row as it was when it was made, which may be before this page had
- * read those. `changes`, and the fields that are sent with them, stay as they are, so nothing of an
- * older write is sent with a newer one.
+ * read those, or have the values of one that has failed since. `changes`, and the fields that are
+ * sent with them, stay as they are, so nothing of an older write is sent with a newer one.
  */
 function showThroughNewer() {
   const corrected = new Set<string>();
@@ -617,13 +632,15 @@ function showThroughNewer() {
         if (mutation.collection._state !== state) continue;
         const { globalKey, type } = mutation;
         const before = older.get(globalKey);
+        const failed = undone.has(mutation);
         const wasShown = mutation.optimistic;
+        if (failed) mutation.optimistic = false;
         if (type === 'insert') {
-          older.set(globalKey, { fields: mutation.modified, deleted: false });
+          if (!failed) older.set(globalKey, { fields: mutation.modified, deleted: false });
         } else if (type === 'delete') {
-          older.set(globalKey, { fields: before?.fields ?? {}, deleted: true });
+          older.set(globalKey, { fields: before?.fields ?? {}, deleted: !failed });
         } else {
-          const set = appliedChanges(mutation);
+          let set: object = appliedChanges(mutation);
           if (before) {
             const original = { ...mutation.original, ...before.fields };
             const modified = { ...mutation.modified, ...before.fields, ...set };
@@ -633,7 +650,12 @@ function showThroughNewer() {
               changed = true;
             }
             // An edit does not bring a deleted row back.
-            mutation.optimistic = !before.deleted;
+            if (!failed) mutation.optimistic = !before.deleted;
+          }
+          // The writes after one that failed get back what it replaced.
+          if (failed) {
+            const row = new Map(Object.entries(mutation.original));
+            set = Object.fromEntries(Object.keys(set).map((field) => [field, row.get(field)]));
           }
           older.set(globalKey, {
             fields: { ...before?.fields, ...set },
@@ -668,6 +690,12 @@ async function storeAgain(ids: ReadonlySet<string>) {
   } catch (error) {
     console.warn('What older changes did could not be stored with newer ones.', error);
   }
+}
+
+/** Takes changes that failed for good off the screen and out of the writes made after them. */
+function undo(mutations: readonly PendingMutation[]) {
+  for (const mutation of mutations) undone.add(mutation);
+  return showThroughNewer();
 }
 
 function soleLeader() {
@@ -733,7 +761,8 @@ function createWrite(metadata: WriteMetadata) {
         // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to set the time.
         await executor['persistTransaction'](timed);
       } catch (error) {
-        // It is undone, so it must not be sent by the next page.
+        await undo(timed.mutations);
+        // It must not be sent by the next page.
         await executor.removeFromOutbox(timed.id).catch(() => {});
         throw error;
       }

@@ -738,6 +738,7 @@ describe('a newer change to another field of a row', () => {
 describe('changes to one row', () => {
   const id = sampleTag('1', '').id;
   const never = () => new Promise<TxidResponse>(() => {});
+  const refusal = () => new errors.ApiError(400, '{"error":"x"}', true);
   type Changes = { name?: string; icon?: 'tag'; position?: string };
   const change = (changes: Changes) => {
     const transaction = collections.write(() =>
@@ -859,6 +860,148 @@ describe('changes to one row', () => {
     expect(shown()).toBeUndefined();
   });
 
+  it('show again once the server refuses to delete it', async () => {
+    await follow(remove);
+    await close();
+    change({ icon: 'tag' });
+    await queued(2);
+    mocks.send.mockReset().mockRejectedValueOnce(refusal()).mockImplementation(never);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await queued(1);
+    await vi.waitFor(() => expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' }));
+  });
+
+  describe('without one the server refused', () => {
+    /** It is refused, and the page closes or stays offline before the next is sent. */
+    const refuse = async (count = 1) => {
+      mocks.send.mockReset();
+      for (let refused = 0; refused < count; refused++) mocks.send.mockRejectedValueOnce(refusal());
+      mocks.send.mockImplementation(never);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(count));
+    };
+
+    it.each([false, true])('in a later one of the same tab (reloaded: %s)', async (reloads) => {
+      mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+      await open();
+      change({ name: 'Pantry' });
+      change({ icon: 'tag' });
+      await queued(2);
+      if (reloads) await open();
+      expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+      await refuse();
+      await queued(1);
+      await vi.waitFor(() => expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' }));
+      await open();
+      expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' });
+    });
+
+    it('in one of another tab, which has the older fields', async () => {
+      await follow(() => change({ name: 'Pantry' }));
+      await close();
+      change({ icon: 'tag' });
+      await queued(2);
+      expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+      await refuse();
+      await queued(1);
+      await vi.waitFor(() => expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' }));
+      await open();
+      expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' });
+    });
+
+    it('nor a second one', async () => {
+      mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+      await open();
+      change({ name: 'Pantry' });
+      change({ name: 'Larder', position: 'a5' });
+      change({ icon: 'tag' });
+      await queued(3);
+      await refuse(2);
+      await queued(1);
+      await vi.waitFor(() => expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' }));
+      expect(collections.tagsCollection.get(id)?.position).toBe('a1');
+    });
+
+    it('which leaves a later value of the same field', async () => {
+      mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+      await open();
+      change({ name: 'Pantry' });
+      change({ name: 'Larder', icon: 'tag' });
+      await queued(2);
+      await refuse();
+      await queued(1);
+      await vi.waitFor(() => expect(shown()).toEqual({ name: 'Larder', icon: 'tag' }));
+    });
+
+    it('for good, if the page closes as it leaves the outbox', async () => {
+      mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+      await open();
+      change({ name: 'Pantry' });
+      change({ icon: 'tag' });
+      await queued(2);
+      const left: string[][] = [];
+      const drop = mocks.stored.delete.bind(mocks.stored);
+      vi.spyOn(mocks.stored, 'delete').mockImplementation((key) => {
+        const removed = drop(key);
+        left.push([...mocks.stored.values()]);
+        return removed;
+      });
+      await refuse();
+      await queued(1);
+      const [first] = left;
+      expect(first).toHaveLength(1);
+      expect(JSON.parse(first?.[0] ?? '').mutations[0].modified).toMatchObject({
+        name: 'Kitchen',
+        icon: 'tag',
+      });
+    });
+
+    it('nor one sent straight away that did not arrive', async () => {
+      await follow(() => change({ position: 'a5' }));
+      let fail = (_: Error) => {};
+      mocks.send.mockReset().mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            fail = reject;
+          }),
+      );
+      mocks.send.mockImplementation(never);
+      const direct = change({ name: 'Larder' });
+      await close();
+      change({ icon: 'tag' });
+      await queued(2);
+      expect(shown()).toEqual({ name: 'Larder', icon: 'tag' });
+      fail(new TypeError('Failed to fetch'));
+      await expect(direct.isPersisted.promise).rejects.toThrow('unreachable');
+      expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' });
+      await open();
+      expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' });
+      expect(collections.tagsCollection.get(id)?.position).toBe('a5');
+    });
+
+    it('but with what the server took of it', async () => {
+      const other = sampleTag('2', 'Garden');
+      mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+      mocks.rows = { tags: [sampleTag('1', 'Kitchen'), other] };
+      await load();
+      ignore(
+        collections.write(() => {
+          for (const each of [id, other.id])
+            collections.tagsCollection.update(each, (tag) => {
+              tag.name = 'Pantry';
+            });
+        }),
+      );
+      change({ icon: 'tag' });
+      await queued(2);
+      mocks.send.mockReset().mockResolvedValueOnce({ txid: 7 }).mockRejectedValueOnce(refusal());
+      mocks.send.mockImplementation(never);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await queued(1);
+      await vi.waitFor(() => expect(collections.tagsCollection.get(other.id)?.name).toBe('Garden'));
+      expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+    });
+  });
 });
 
 describe('what is under a tracker', () => {

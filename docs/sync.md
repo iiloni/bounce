@@ -101,7 +101,10 @@ newer one set itself or that are sent with them, and stores the newer ones again
 still shows when it has synced and a page opens with only the newer one in the outbox. A row that an
 older change deletes stays off the screen: a later edit does not bring it back.
 
-What a change sends stays the same: a copied field is never sent. A change that has been taken is not stored again, or it would be sent again.
+What a change sends stays the same: a copied field is never sent. When a change fails for good, as
+one the server refuses does, the later ones to its rows get back what it had replaced, on the screen
+and in the outbox, before it leaves the outbox. They would otherwise go on showing what the server
+does not have. A change that has been taken is not stored again, or it would be sent again.
 
 The older changes show in the order the server gets them: over what this tab sent without the outbox
 before it took over, and under what it queued behind them.
