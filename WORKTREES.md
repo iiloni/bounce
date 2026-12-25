@@ -120,6 +120,9 @@ Optional settings shared by every worktree go in the
 primary checkout's ignored `.env`. Each worktree's stack reads it first, then applies its own
 generated values, so worktree settings always win.
 
+`.env.worktree` is written once per checkout. A value added to `scripts/worktree.sh` later does not
+reach worktrees that already exist.
+
 ## Remove a worktree
 
 From another checkout:

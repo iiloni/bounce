@@ -123,6 +123,10 @@ the exports and the targets first.
 
 ## Development
 
+`apps/server/src/backups` makes, checks, schedules and restores the archives, `/api/admin/backups`
+has the routes, and the settings page is `ServerBackups` in `apps/web/src/components`. The image
+ships the CLI as `dist/backups/cli.mjs`.
+
 `./scripts/dev.sh backup <command>` runs the same CLI against the worktree's database, keeping
 backups in the checkout's ignored `.backups/`. Development stacks make no update backups. The
 Postgres tests (`./scripts/dev.sh test`) back up and restore real databases, and
