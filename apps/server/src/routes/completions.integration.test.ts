@@ -515,22 +515,18 @@ describe.skipIf(!testPostgres)('completions against Postgres', { timeout: 60_000
       expect(await row(bodies[3]!.id)).toMatchObject({ xmin: String(txid) });
     });
 
-    it('that changes nothing answers that there is nothing to wait for', async () => {
+    it('that changes nothing names the transaction that wrote the row all the same', async () => {
       const body = newCompletion('2026-10-01', { note: 'Both sides' });
       await expectTxid(log(body), 201);
-      const before = await everything();
-      expect(await expectTxid(edit(body.id, { note: 'Both sides' }))).toBeNull();
-      expect(await expectTxid(edit(body.id, dates(body)))).toBeNull();
-      expect(await expectTxid(edit(body.id, { ...dates(body), note: ' Both sides ' }))).toBeNull();
-      expect(await everything()).toEqual(before);
-      // Any one of them is a change.
-      for (const changes of [
-        { ...dates(body), zone: 'Asia/Kathmandu' },
-        { ...dates(body), timeKnown: false },
-        { ...dates(body), completedAt: '2026-10-01T08:00:00.000Z' },
-        { note: null },
+      const { xmin: _, ...before } = (await row(body.id)) ?? {};
+      // As a device sends one again whose answer was lost. It shows the edit until this streams.
+      for (const same of [
+        { note: 'Both sides' },
+        dates(body),
+        { ...dates(body), note: ' Both sides ' },
       ]) {
-        expect(await expectTxid(edit(body.id, changes))).not.toBeNull();
+        const txid = await expectTxid(edit(body.id, same));
+        expect(await row(body.id)).toEqual({ ...before, xmin: String(txid) });
       }
     });
 

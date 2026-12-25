@@ -41,8 +41,10 @@ and edits travel, the steps to add or change a collection, the known limits and 
   syncs eagerly and fetches through `shapeLogs.fetchFor`, which `shapeOptions` does.
 - Electric names the rows of a shape by its key columns, so `home_id` is synced with every
   collection but `homes`; devices drop it.
-- An edit that changes nothing must still touch `updated_at`, or answer a null txid, or the device
-  waits for a transaction that never streams.
+- An edit that changes nothing must still write its row and answer that `txid`, or a device that sent
+  it twice does not keep it (`docs/sync.md`, "Taken"). Electric must stream it: in a shape whose filter
+  has a subquery it streams every `UPDATE`, in any other only one that changes a synced column, such
+  as `updated_at`. After an Electric upgrade or a change to a filter, run `e2e/sync-taken.spec.ts`.
 - `patches/` carries a fix to the SQLite persistence: a collection reset by a `schemaVersion` bump
   must also forget where it was in its shape.
 - `lib/localStore.ts` makes one `SQLiteConnection` per page on Android. A second one's consistency

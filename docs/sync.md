@@ -196,7 +196,7 @@ Known limits:
   no history keeps it.
 - A page that closes after the server took a change, but before it could move it out of the outbox,
   leaves it to be sent again.
-- A change that was sent again and that the server had already (`{ txid: null }`) names no
+- A create or a delete that was sent again and that the server had already (`{ txid: null }`) names no
   transaction to wait for, so it is not kept as taken. The same goes for changes the server makes in
   other collections than the one written to, such as the assignments of a deleted tag.
 - Without IndexedDB or a database for the rows, nothing taken is kept over a reload.
@@ -227,8 +227,9 @@ Known limits:
    filters on `c.get('homeId')`. Return `currentTxid(tx)` from inside the transaction. A create
    that finds its id, and a delete that finds nothing, answer `{ txid: null }`; an edit that finds
    nothing answers 404. An edit writes only the fields it was sent, and touches the row even when
-   they are what it had, or the device waits for a transaction that never streams. Without an
-   `updatedAt` to touch, as completions are, it answers `{ txid: null }` to such an edit instead.
+   they are what it had: a device sends an edit again when its answer was lost, and keeps it only by
+   a transaction that it can wait for. Without an `updatedAt`, as completions are, it sets a field to
+   the value it has. Electric streams that where the shape's filter has a subquery.
 4. **Shape.** Add it to `SHAPES` with an explicit column list and the membership filter. Include
    every key column, which Electric names rows by, and `updated_at`, so that such an edit streams.
 5. **Collection.** In `lib/collections.ts`, add it with `schemaVersion` 1, its key in
