@@ -85,7 +85,8 @@ the updater's checks.
   Android's installer through a FileProvider limited to `cache/updates/`. It asks for
   `REQUEST_INSTALL_PACKAGES`; Android still asks the owner to allow it and to confirm. Settings ›
   Update installs it, and a prompt offers it, or opens Update when the server requires it. Dev
-  builds get none.
+  builds get none. Android 9 and 10 name a downloaded file's signer only when also asked for the
+  older `GET_SIGNATURES` (`archiveFlags`).
 - **Notifications.** No Web Push: the app rings its own alarms, below.
 
 ## Reminders

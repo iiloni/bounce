@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
+import android.content.pm.Signature;
 import android.net.Uri;
 import androidx.core.content.FileProvider;
 import java.io.File;
@@ -162,5 +163,15 @@ public class AppUpdatesTest {
         assertThrows(IllegalArgumentException.class, () -> FileProvider.getUriForFile(context, authority, elsewhere));
         File database = new File(context.getCacheDir(), "other.apk");
         assertThrows(IllegalArgumentException.class, () -> FileProvider.getUriForFile(context, authority, database));
+    }
+
+    @Test
+    public void takesNoAnswerAboutTheSignerForARefusal() {
+        Signature[] ours = {new Signature("30")};
+        assertTrue(AppUpdatesPlugin.sameSigner(ours, new Signature[] {new Signature("30")}));
+        assertFalse(AppUpdatesPlugin.sameSigner(ours, new Signature[] {new Signature("31")}));
+        assertFalse(AppUpdatesPlugin.sameSigner(ours, null));
+        assertFalse(AppUpdatesPlugin.sameSigner(null, null));
+        assertFalse(AppUpdatesPlugin.sameSigner(new Signature[0], new Signature[0]));
     }
 }
