@@ -56,7 +56,7 @@ import {
   settlePendingWrite,
   updateSyncStatus,
 } from './syncStatus';
-import { type TakenMutation, TakenWrites } from './takenWrites';
+import { streamedRow, type TakenMutation, TakenWrites } from './takenWrites';
 import {
   appliedChanges,
   completionCreateRequest,
@@ -737,7 +737,7 @@ function showThroughNewer() {
         if (type === 'insert') {
           if (!failed) older.set(globalKey, { fields: mutation.modified, deleted: false });
           // There is no row to edit then.
-          else if (!before && !state.syncedData.has(mutation.key))
+          else if (!before && !streamedRow(mutation.collection, mutation.key))
             older.set(globalKey, { fields: {}, deleted: true });
         } else if (type === 'delete') {
           older.set(globalKey, { fields: before?.fields ?? {}, deleted: !failed });
@@ -754,9 +754,16 @@ function showThroughNewer() {
             // An edit does not bring a deleted row back.
             if (!failed) mutation.optimistic = !before.deleted;
           }
-          // The writes after one that failed get back what it replaced.
+          // The writes after one that failed get back what it replaced: what an older one set, or
+          // what the server has now, which another device may have changed since.
           if (failed) {
-            const row = new Map(Object.entries(mutation.original));
+            const row = new Map(
+              Object.entries({
+                ...mutation.original,
+                ...streamedRow(mutation.collection, mutation.key),
+                ...before?.fields,
+              }),
+            );
             set = Object.fromEntries(Object.keys(set).map((field) => [field, row.get(field)]));
           }
           older.set(globalKey, {

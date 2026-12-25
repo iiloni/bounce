@@ -1173,6 +1173,26 @@ describe('changes to one row', () => {
       await vi.waitFor(() => expect(shown()).toEqual({ name: 'Larder', icon: 'tag' }));
     });
 
+    it.each([false, true])(
+      'but with what another device set meanwhile (reloaded: %s)',
+      async (reloads) => {
+        mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+        await open();
+        change({ name: 'Pantry' });
+        change({ icon: 'tag' });
+        await queued(2);
+        if (reloads) await open();
+        await streams('tags', '20_0', renamed(id, 'Larder', 20));
+        expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+        await refuse();
+        await queued(1);
+        await vi.waitFor(() => expect(shown()).toEqual({ name: 'Larder', icon: 'tag' }));
+        expect(JSON.parse([...mocks.stored.values()][0] ?? '').mutations[0].modified.name).toBe(
+          'Larder',
+        );
+      },
+    );
+
     it('for good, if the page closes as it leaves the outbox', async () => {
       mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
       await open();
