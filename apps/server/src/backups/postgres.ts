@@ -13,8 +13,11 @@ import { BackupError } from './errors';
 // no server, and a restore points one at a scratch database. A session that holds a table for
 // good must fail a step, not hang it: one runs as the server starts. Tests wait less.
 export const lockWait = { ms: 60_000 };
-export const connect = (url: string, name = 'bounce-backup') =>
-  postgres(url, {
+export function connect(url: string, name = 'bounce-backup') {
+  const target = new URL(url);
+  // One in the URL would win over the name given here.
+  target.searchParams.delete('application_name');
+  return postgres(target.href, {
     max: 1,
     // Left alone, one that idles through a long restore is closed after half an hour, and its name
     // is what tells `dropLeftScratch` that the restore is still under way.
@@ -22,6 +25,7 @@ export const connect = (url: string, name = 'bounce-backup') =>
     onnotice: () => {},
     connection: { application_name: name, lock_timeout: lockWait.ms },
   });
+}
 
 /** The connection as libpq's environment, which keeps the password out of process arguments. */
 function connectionEnv(url: string): NodeJS.ProcessEnv {

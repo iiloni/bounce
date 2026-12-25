@@ -25,7 +25,7 @@ import {
 import { DATABASE, extractFile, openArchive, writeArchive } from './archive';
 import { backUpBeforeUpdate, finishUpdate } from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
-import { dropLeftScratch, lockWait, restoreDatabase } from './postgres';
+import { connect as connectAs, dropLeftScratch, lockWait, restoreDatabase } from './postgres';
 import { type BackupConfig, listBackups, readUpdateState } from './store';
 
 vi.mock('../lib/reminders', async (actual) => {
@@ -466,6 +466,19 @@ describe.skipIf(!available)(
       await restoreBackup(config, join(config.backupsDir, name));
       const left = await scratch();
       expect(killed.filter((name) => left.includes(name))).toEqual([]);
+    });
+
+    it('marks a restore as under way whatever the database URL calls the server', async () => {
+      const url = new URL(config.databaseUrl);
+      url.searchParams.set('application_name', 'bounce-at-home');
+      const restoring = connectAs(url.href, 'bounce_restore_0123456789ab');
+      try {
+        expect(await restoring`SELECT current_setting('application_name') AS name`).toEqual([
+          { name: 'bounce_restore_0123456789ab' },
+        ]);
+      } finally {
+        await restoring.end();
+      }
     });
 
     it('clears away no copy that a restore elsewhere is using', async () => {
