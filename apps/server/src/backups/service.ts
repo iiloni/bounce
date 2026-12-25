@@ -1,5 +1,5 @@
 import type { BackupOverview, BackupSchedule } from '@bounce/shared';
-import { backupDay, backupDueDate } from '@bounce/shared';
+import { backupDay, backupDueDate, latestBackupDay } from '@bounce/shared';
 import { eq } from 'drizzle-orm';
 import type { AuthSession } from '../auth';
 import { db } from '../db/client';
@@ -142,10 +142,12 @@ export async function saveSchedule(schedule: BackupSchedule, now = new Date()) {
     (schedule.enabled && !before.enabled) ||
     schedule.time !== before.time ||
     schedule.timeZone !== before.timeZone;
-  const today = backupDay(schedule, now);
-  // Turning the schedule on, or moving its time, after today's time has passed starts it
-  // tomorrow rather than at once. Any other change leaves a backup still due today due.
-  const lastRunDate = moved && today.reached ? today.date : previous.lastRunDate;
+  // Turning the schedule on, or moving its time, starts it the next time that time comes rather
+  // than at once. Any other change leaves a backup that is still due due.
+  const latest = latestBackupDay(schedule, now);
+  // Today's has run already when its time moves to later today.
+  const ranToday = previous.lastRunDate === backupDay(schedule, now).date;
+  const lastRunDate = moved && !ranToday ? latest : previous.lastRunDate;
   await writeSchedule(backupConfig.backupsDir, { schedule, lastRunDate });
 }
 
