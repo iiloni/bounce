@@ -189,6 +189,24 @@ export async function requireRoom(backupsDir: string, bytes: number, message = N
   if (bytes > (await room(backupsDir))) throw new BackupError(message);
 }
 
+/** Does work that writes a file of unknown size, and stops it before it fills the disk. */
+export async function whileRoom<T>(backupsDir: string, work: (signal: AbortSignal) => Promise<T>) {
+  await requireRoom(backupsDir, 0);
+  const full = new AbortController();
+  const watch = setInterval(() => {
+    requireRoom(backupsDir, 0).catch((error: unknown) => {
+      if (error instanceof BackupError) full.abort(error);
+    });
+  }, 100);
+  try {
+    return await work(full.signal);
+  } catch (error) {
+    throw full.signal.aborted ? full.signal.reason : error;
+  } finally {
+    clearInterval(watch);
+  }
+}
+
 /** Stops a file that says nothing of its size, or lies, before it fills the disk. */
 function atMost(bytes: number) {
   let seen = 0;

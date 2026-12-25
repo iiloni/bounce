@@ -492,10 +492,23 @@ describe.skipIf(!available)(
         vi.mocked(statfs).mockResolvedValueOnce({ bavail: megabytes, bsize: 1024 * 1024 } as never);
       space(80);
       await expect(restoreBackup(config, path)).rejects.toThrow(/MB of free space/);
-      space(66);
+      space(60);
+      await expect(createBackup(config, { kind: 'manual' })).rejects.toThrow(/not enough free/);
+      // The disk fills up while the dump is made.
+      space(70);
+      space(60);
       await expect(createBackup(config, { kind: 'manual' })).rejects.toThrow(/not enough free/);
       expect(await everything()).toEqual(before);
       expect(await listBackups(config)).toEqual(backups);
+
+      // Less than the database takes, but a dump is far smaller: this one must not be refused, or
+      // a server would not start after an update.
+      vi.mocked(statfs).mockResolvedValue({ bavail: 66, bsize: 1024 * 1024 } as never);
+      try {
+        expect(await createBackup(config, { kind: 'manual' })).toMatch(/-manual(-\d+)?\.zip$/);
+      } finally {
+        vi.mocked(statfs).mockReset();
+      }
     });
 
     it('restores a backup from before they noted the size of the database', async () => {

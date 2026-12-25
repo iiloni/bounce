@@ -1,4 +1,4 @@
-import { access, constants, mkdir, rename, rm } from 'node:fs/promises';
+import { access, constants, mkdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BackupKind } from '@bounce/shared';
 import { drizzle } from 'drizzle-orm/postgres-js';
@@ -21,6 +21,7 @@ import {
   freeBackupName,
   pruneBackups,
   requireRoom,
+  whileRoom,
   workDir,
 } from './store';
 
@@ -51,11 +52,12 @@ export async function createBackup(config: BackupConfig, options: CreateOptions)
   const work = await workDir(config.backupsDir);
   try {
     const database = await databaseInfo(config.databaseUrl);
-    // The dump and the archive made from it, both compressed, fit in the database's own size.
-    await requireRoom(config.backupsDir, database.size ?? 0);
-
+    // How far the dump compresses is not known before it is made.
     const dumpFile = join(work, DATABASE);
-    await dumpDatabase(config.databaseUrl, dumpFile);
+    await whileRoom(config.backupsDir, (signal) =>
+      dumpDatabase(config.databaseUrl, dumpFile, signal),
+    );
+    await requireRoom(config.backupsDir, (await stat(dumpFile)).size);
     const createdAt = new Date();
     const archive = join(work, 'archive.zip');
     await writeArchive(archive, {

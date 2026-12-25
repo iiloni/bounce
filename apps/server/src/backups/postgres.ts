@@ -61,11 +61,12 @@ const WITHOUT_CREDENTIALS = CREDENTIAL_TABLES.map(
 const UNSAFE_ROLE =
   'The database user can make roles or reach the database host’s files or programs, which a backup could misuse. Restore with a superuser, or with a user that has none of those powers.';
 
-function run(command: string, args: string[], url: string) {
+function run(command: string, args: string[], url: string, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, {
       env: connectionEnv(url),
       stdio: ['ignore', 'ignore', 'pipe'],
+      signal,
     });
     let stderr = '';
     child.stderr.on('data', (chunk: Buffer) => {
@@ -146,7 +147,7 @@ export async function latestKnownMigration(migrationsFolder: string) {
 }
 
 /** Dumps the whole database in pg_dump's custom format, which is compressed. */
-export async function dumpDatabase(url: string, file: string) {
+export async function dumpDatabase(url: string, file: string, signal?: AbortSignal) {
   await run(
     'pg_dump',
     [
@@ -162,6 +163,7 @@ export async function dumpDatabase(url: string, file: string) {
       file,
     ],
     url,
+    signal,
   );
   // Reading the dump's table of contents catches one that pg_dump left unfinished.
   await run('pg_restore', ['--list', '--file', '/dev/null', file], url);
