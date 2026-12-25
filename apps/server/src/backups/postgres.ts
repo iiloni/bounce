@@ -198,11 +198,14 @@ export async function restoreDatabase(
     workDir,
     migrationsFolder,
     prepare,
+    beforeReplace,
   }: {
     workDir: string;
     migrationsFolder: string;
     /** Changes the loaded rows in the scratch database, before they replace the live ones. */
     prepare?: (scratch: ReturnType<typeof connect>) => Promise<unknown>;
+    /** Runs once the dump has proved good, just before the live rows are replaced. */
+    beforeReplace?: () => Promise<unknown>;
   },
 ) {
   const live = connect(url);
@@ -210,9 +213,6 @@ export async function restoreDatabase(
   let scratchUrl = withDatabase(url, scratchName);
   let sandboxed = false;
   try {
-    // The server's database is migrated already. A new server's (the CLI on a fresh host)
-    // has no tables to restore into yet.
-    await migrate(drizzle(live), { migrationsFolder });
     try {
       const [role] = await live<{ superuser: boolean; powerful: boolean }[]>`
         SELECT rolsuper AS superuser,
@@ -260,14 +260,10 @@ export async function restoreDatabase(
     );
 
     const scratch = connect(scratchUrl);
-    let tables: string[];
+    let restored: string[];
     try {
       await migrate(drizzle(scratch), { migrationsFolder });
-      tables = await publicTables(live);
-      const restored = await publicTables(scratch);
-      if (tables.join() !== restored.join()) {
-        throw new BackupError('The backup’s tables do not match this version of Bounce.');
-      }
+      restored = await publicTables(scratch);
       await prepare?.(scratch);
     } finally {
       await scratch.end();
@@ -287,6 +283,15 @@ export async function restoreDatabase(
       ],
       scratchUrl,
     );
+
+    await beforeReplace?.();
+    // A running server's database is migrated already. A new server's (the CLI on a fresh host)
+    // has no tables to restore into yet.
+    await migrate(drizzle(live), { migrationsFolder });
+    const tables = await publicTables(live);
+    if (tables.join() !== restored.join()) {
+      throw new BackupError('The backup’s tables do not match this version of Bounce.');
+    }
     const clearFile = join(workDir, 'clear.sql');
     await writeFile(
       clearFile,

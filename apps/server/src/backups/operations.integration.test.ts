@@ -376,6 +376,28 @@ describe.skipIf(!available)(
       }
     });
 
+    it('keeps the copies from before earlier restores when a backup turns out to be no good', async () => {
+      const name = await createBackup(config, { kind: 'manual' });
+      await restoreBackup(config, join(config.backupsDir, name));
+      const copies = async () =>
+        (await listBackups(config))
+          .filter((backup) => backup.kind === 'pre-restore')
+          .map((backup) => backup.name);
+      const kept = await copies();
+      expect(kept.length).toBeGreaterThan(0);
+
+      // The right checksums around a dump that is no dump.
+      const dumpFile = join(dir, 'nonsense.dump');
+      await writeFile(dumpFile, 'nonsense');
+      const path = join(dir, 'nonsense.zip');
+      const { manifest } = await openArchive(join(config.backupsDir, name));
+      await writeArchive(path, { ...manifest, createdAt: new Date(), secret: 'any', dumpFile });
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await expect(restoreBackup(config, path)).rejects.toThrow(/pg_restore failed/);
+      }
+      expect(await copies()).toEqual(kept);
+    });
+
     it('does not start without the room it needs: a Postgres on the same disk would stop', async () => {
       const name = await createBackup(config, { kind: 'manual' });
       const path = join(config.backupsDir, name);

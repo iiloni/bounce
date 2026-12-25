@@ -128,24 +128,30 @@ export async function restoreBackup(config: BackupConfig, path: string): Promise
   );
 
   let safetyBackup: string | null = null;
-  if (hasData) safetyBackup = await createBackup(config, { kind: 'pre-restore' });
 
   const work = await workDir(config.backupsDir);
   try {
     const dumpFile = join(work, DATABASE);
     await extractFile(archive, DATABASE, dumpFile);
-    // Only once the dump is out: the backup being restored may be the oldest safety backup.
-    if (safetyBackup) await pruneBackups(config.backupsDir, 'pre-restore', SAFETY_BACKUPS_KEPT);
     await restoreDatabase(config.databaseUrl, dumpFile, {
       workDir: work,
       migrationsFolder: config.migrationsFolder,
       // Every ring is as of the backup, and may have rung since. Cleared on the way in, none
       // can ring again if working them out below fails.
       prepare: (scratch) => scratch`UPDATE reminders SET fire_at = NULL`,
+      // Only once the backup has proved good: one that fails must not push out the copies from
+      // before the restores that worked.
+      beforeReplace: async () => {
+        if (hasData) safetyBackup = await createBackup(config, { kind: 'pre-restore' });
+      },
     });
   } finally {
     await rm(work, { recursive: true, force: true });
   }
+  // The data is in. An old copy that cannot be removed does not make that a failure.
+  await pruneBackups(config.backupsDir, 'pre-restore', SAFETY_BACKUPS_KEPT).catch(
+    (error: unknown) => console.error('Could not remove older backups', error),
+  );
   const warning = (await rescheduleRestored(config.databaseUrl))
     ? null
     : 'Reminders could not be scheduled again, so each stays quiet until its tracker next changes.';
