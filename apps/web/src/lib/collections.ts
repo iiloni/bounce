@@ -534,7 +534,7 @@ const readQueue = executor['loadAndReplayTransactions'].bind(executor);
 function readOutbox() {
   const read = readQueue().then(() => {
     showUnderNewer();
-    showThroughNewer();
+    void showThroughNewer();
     return takenWrites.restore(showThroughNewer);
   });
   reading = read;
@@ -561,6 +561,8 @@ function olderWritesRead(read: Promise<void>) {
   return read.catch(() => (reading === read ? readOutbox() : reading));
 }
 
+const isActive = ({ state }: Transaction) => state === 'pending' || state === 'persisting';
+
 /**
  * Has the older writes show under those this page made before it read them. The package restores
  * them as if they were made now, and the newest write to a row is the one that shows.
@@ -582,36 +584,69 @@ function showUnderNewer() {
   for (const state of touched) state.recomputeOptimisticState(true);
 }
 
+const isSame = (a: object, b: object) => JSON.stringify(a) === JSON.stringify(b);
+
 /**
- * Has a write to one field of a row leave the older writes to its other fields showing. A write
- * shows the whole row as it was when it was made, which may be before this page had read those.
- * Only what is shown changes: `changes`, and the fields that are sent with them, stay as they are,
- * so an older write that the server refuses is not sent again with a newer one.
+ * Has a write to one field of a row leave what the older writes did to it showing. A write shows,
+ * and is stored with, the whole row as it was when it was made, which may be before this page had
+ * read those. `changes`, and the fields that are sent with them, stay as they are, so nothing of an
+ * older write is sent with a newer one.
  */
 function showThroughNewer() {
+  const corrected = new Set<string>();
   for (const { _state: state } of Object.values(writableCollections)) {
     /** By row, what the writes so far have set. */
     const older = new Map<string, object>();
     let changed = false;
     // Oldest first, and what the server has taken before all the others.
     for (const transaction of state.transactions.values()) {
-      if (transaction.state !== 'pending' && transaction.state !== 'persisting') continue;
+      if (!isActive(transaction)) continue;
       for (const mutation of transaction.mutations) {
-        if (mutation.type !== 'update') {
-          older.set(mutation.globalKey, mutation.type === 'insert' ? mutation.modified : {});
+        // The others are not all here.
+        if (mutation.collection._state !== state) continue;
+        const { globalKey, type } = mutation;
+        const before = older.get(globalKey);
+        if (type !== 'update') {
+          older.set(globalKey, type === 'insert' ? mutation.modified : {});
           continue;
         }
-        const own = appliedChanges(mutation);
-        const before = older.get(mutation.globalKey);
+        const set = appliedChanges(mutation);
         if (before) {
-          mutation.original = { ...mutation.original, ...before };
-          mutation.modified = { ...mutation.modified, ...before, ...own };
-          changed = true;
+          const original = { ...mutation.original, ...before };
+          const modified = { ...mutation.modified, ...before, ...set };
+          if (!isSame(original, mutation.original) || !isSame(modified, mutation.modified)) {
+            Object.assign(mutation, { original, modified });
+            corrected.add(transaction.id);
+            changed = true;
+          }
         }
-        older.set(mutation.globalKey, { ...before, ...own });
+        older.set(globalKey, { ...before, ...set });
       }
     }
     if (changed) state.recomputeOptimisticState(true);
+  }
+  return storeAgain(corrected);
+}
+
+/**
+ * Stores queued writes with the rows they have now. Not one that the server has taken, which is
+ * about to leave the outbox and would be sent again. This page's own that wait for the older ones
+ * are not in there yet, and are stored after this.
+ */
+async function storeAgain(ids: ReadonlySet<string>) {
+  if (ids.size === 0 || isSigningOut()) return;
+  const unsent = new Set(getPendingWriteIds());
+  // biome-ignore lint/complexity/useLiteralKeys: private, as below.
+  const queued: OfflineTransaction[] = executor['scheduler'].getAllPendingTransactions();
+  try {
+    await Promise.all(
+      queued
+        .filter(({ id }) => ids.has(id) && unsent.has(id))
+        // biome-ignore lint/complexity/useLiteralKeys: private.
+        .map((transaction) => executor['outbox']?.add(transaction)),
+    );
+  } catch (error) {
+    console.warn('What older changes did could not be stored with newer ones.', error);
   }
 }
 

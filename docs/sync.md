@@ -93,12 +93,14 @@ same. The tabs without the outbox keep the changes they send in the same place. 
 neither shows nor sends what is under `taken:`, though it counts it as unsent when signing out.
 
 **Older changes under newer ones.** TanStack DB shows a queued change as the whole row it was made
-on, so one made before the page had read an older change to another field of the row would hide that
-one: a tab that takes the outbox over and is edited at once has not seen what the closed tab left.
-Once the older changes and the taken ones are read, `showThroughNewer` (`lib/collections.ts`) copies
-the fields they set into the rows of the newer changes, except those a newer one set itself or that
-are sent with them. What a change sends stays the same, so an older one that the server refuses does
-not come back with a newer one.
+on, and the outbox stores it so. One made before the page had read an older change to another field
+of the row would hide that one: a tab that takes the outbox over and is edited at once has not seen
+what the closed tab left. Once the older changes and the taken ones are read, `showThroughNewer`
+(`lib/collections.ts`) copies the fields they set into the rows of the newer changes, except those a
+newer one set itself or that are sent with them, and stores the newer ones again. So the older change
+still shows when it has synced and a page opens with only the newer one in the outbox.
+
+What a change sends stays the same: a copied field is never sent. A change that has been taken is not stored again, or it would be sent again.
 
 **Tabs.** One tab per account keeps the outbox (`lib/outboxLeader.ts`), and the next in line takes
 it over when that one closes, and reads what was left in it before it sends anything new. It waits
@@ -144,7 +146,7 @@ Known limits:
   transaction to wait for, so it is not kept as taken. The same goes for changes the server makes in
   other collections than the one written to, such as the assignments of a deleted tag.
 - Without IndexedDB or a database for the rows, nothing taken is kept over a reload.
-- A queued change hides what other devices, or an older change that has since synced, did to the
+- A queued change hides what other devices, or tabs that sent theirs without the outbox, did to the
   other fields of its row, until it is sent.
 
 ## Add a collection

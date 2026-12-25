@@ -735,6 +735,92 @@ describe('a newer change to another field of a row', () => {
   });
 });
 
+describe('changes to one row', () => {
+  const id = sampleTag('1', '').id;
+  const never = () => new Promise<TxidResponse>(() => {});
+  type Changes = { name?: string; icon?: 'tag'; position?: string };
+  const change = (changes: Changes) => {
+    const transaction = collections.write(() =>
+      collections.tagsCollection.update(id, (tag) => void Object.assign(tag, changes)),
+    );
+    ignore(transaction);
+    return transaction;
+  };
+  const shown = () => {
+    const tag = collections.tagsCollection.get(id);
+    return tag && { name: tag.name, icon: tag.icon };
+  };
+  const open = async (name = 'Kitchen') => {
+    mocks.rows = { tags: [sampleTag('1', name)] };
+    await load();
+  };
+  const queued = async (count: number) => vi.waitFor(() => expect(mocks.stored.size).toBe(count));
+
+  /** A change of one tab that the server has taken, and of one that had not seen it, queued. */
+  async function takenAndQueued() {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await open();
+    change({ icon: 'tag' });
+    await queued(1);
+    const waiting = [...mocks.stored];
+    mocks.stored.clear();
+    mocks.send.mockReset().mockResolvedValue({ txid: 7 });
+    await open();
+    change({ name: 'Pantry' });
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+    for (const [key, value] of waiting) mocks.stored.set(key, value);
+    mocks.send.mockReset();
+  }
+
+  it('stay with a newer one once an older one is off the device', async () => {
+    await takenAndQueued();
+    mocks.send.mockImplementation(never);
+    await open();
+    expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+    // It streams and is saved, and the page closes before the newer one is sent.
+    mocks.taken.clear();
+    await open('Pantry');
+    expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+  });
+
+  it('are not queued again once the server has them', async () => {
+    await takenAndQueued();
+    mocks.send.mockResolvedValue({ txid: 8 });
+    await open();
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(2));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+    expect(mocks.stored.size).toBe(0);
+  });
+
+  it('show the newest value, though some writes change other collections too', async () => {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    const openBoth = async () => {
+      mocks.rows = { tags: [sampleTag('1', 'Kitchen')], trackers: [tracker] };
+      await load();
+    };
+    await openBoth();
+    const both = (changes: Changes, name: string) =>
+      ignore(
+        collections.write(() => {
+          collections.tagsCollection.update(id, (tag) => void Object.assign(tag, changes));
+          collections.trackersCollection.update(sheets, (draft) => {
+            draft.name = name;
+          });
+        }),
+      );
+    both({ name: 'Pantry' }, 'Linen');
+    change({ name: 'Larder' });
+    both({ icon: 'tag' }, 'Towels');
+    await queued(3);
+    await openBoth();
+    // Which draws the tags again.
+    ignore(create('2', 'Garden'));
+    expect(shown()).toEqual({ name: 'Larder', icon: 'tag' });
+  });
+
+});
+
 describe('what is under a tracker', () => {
   const id = (last: string) => `019bd4c0-0000-7000-8000-0000000000${last}`;
   const [quick, tap, next] = [id('b1'), id('c1'), id('c2')];
