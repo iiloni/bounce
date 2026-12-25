@@ -1,12 +1,17 @@
 ---
 paths:
   - "foundation.json"
+  - "apps/server/src/db/walNudge.integration.test.ts"
+  - "apps/server/src/db/walNudge.test.ts"
+  - "apps/server/src/db/walNudge.ts"
   - "apps/web/android/app/src/main/java/org/iloni/bounce/HapticFeedbackPlugin.java"
   - "apps/web/android/app/src/main/java/org/iloni/bounce/ResumeRepaint.java"
   - "apps/web/android/app/src/test/java/org/iloni/bounce/ResumeRepaintTest.java"
   - "apps/web/src/base.css"
   - "apps/web/src/lib/motion.test.ts"
   - "apps/web/src/lib/motion.ts"
+  - "apps/web/src/lib/shapeRetry.test.ts"
+  - "apps/web/src/lib/shapeRetry.ts"
   - "e2e/fixtures.ts"
   - "scripts/change-scope.ts"
   - "scripts/changelog.ts"
