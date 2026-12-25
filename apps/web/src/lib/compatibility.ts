@@ -8,6 +8,7 @@ import {
 } from '@bounce/shared';
 import { getAuthToken } from './auth';
 import { getServerUrl } from './serverUrl';
+import { tryAgainSoon } from './shapeRetry';
 import { getSyncStatus, subscribeToSyncStatus, updateSyncStatus } from './syncStatus';
 
 export class CompatibilityError extends Error {
@@ -16,8 +17,17 @@ export class CompatibilityError extends Error {
   }
 }
 
+/** The server, or something in front of it, answered the check with an error. */
+class CheckError extends Error {
+  constructor(readonly response: Response) {
+    super('Could not check API compatibility');
+  }
+}
+
 let checkedUntil = 0;
 let checking: Promise<void> | null = null;
+/** The last check got no answer it could use. */
+let unreachable = false;
 
 /** The bootstrap endpoint is stable and public, including when data requests are blocked. */
 export function checkCompatibility(force = false): Promise<void> {
@@ -31,7 +41,7 @@ export function checkCompatibility(force = false): Promise<void> {
     if (response.status === 404) {
       updateSyncStatus({ incompatibility: 'server-too-old' });
     } else {
-      if (!response.ok) throw new Error('Could not check API compatibility');
+      if (!response.ok) throw new CheckError(response);
       const range = protocolRangeSchema.safeParse(await response.json());
       // A malformed bootstrap response is retryable, never a Zod write-validation failure.
       if (!range.success) throw new Error('Could not verify API compatibility');
@@ -40,9 +50,16 @@ export function checkCompatibility(force = false): Promise<void> {
       });
     }
     checkedUntil = Date.now() + 60_000;
-  })().finally(() => {
-    checking = null;
-  });
+    if (unreachable) tryAgainSoon();
+    unreachable = false;
+  })()
+    .catch((error: unknown) => {
+      unreachable = true;
+      throw error;
+    })
+    .finally(() => {
+      checking = null;
+    });
   return checking;
 }
 
@@ -162,6 +179,10 @@ function waitForSync(ready: () => boolean, signal?: AbortSignal | null) {
   });
 }
 
+/** An error that says when to come back, as the server's own does while it restores a backup. */
+const saysWhen = ({ status, headers }: Response) =>
+  (status === 429 || status >= 500) && headers.has('retry-after');
+
 /** What Electric's client handles without giving up: a new log (409), and what it tries again. */
 const recoverable = (status: number) => status === 409 || status === 429 || status >= 500;
 
@@ -184,7 +205,13 @@ async function shapeAnswer(response: Response) {
   return new Response(body || null, response);
 }
 
-/** Keep Electric's stream alive but idle; its default handling terminates on a 426. */
+/**
+ * Keep Electric's stream alive but idle; its default handling terminates on a 426.
+ *
+ * After a failure compatibility is checked again before the next request (`checkedUntil`). The
+ * server answers that at once, which tells the other streams that it is back. A shape request is
+ * answered only when there are rows, or after 20 seconds.
+ */
 export const compatibleShapeFetch: typeof fetch = async (input, init) => {
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
   for (;;) {
@@ -204,12 +231,19 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         await pause(1000, signal);
         continue;
       }
+      if (response.status >= 500 && !saysWhen(response)) checkedUntil = 0;
       return await shapeAnswer(response);
     } catch (error) {
+      if (error instanceof CheckError && saysWhen(error.response))
+        // Electric's client waits that long. Its body is not needed, and other streams share it.
+        return new Response(null, error.response);
       if (!(error instanceof CompatibilityError)) {
         // The server could not be reached, or something else answered for it. Writes cannot say
         // so while the one ahead of them waits for this stream to bring it back (`pushWrites`).
-        if (!signal?.aborted) updateSyncStatus({ offline: true });
+        if (!signal?.aborted) {
+          updateSyncStatus({ offline: true });
+          checkedUntil = 0;
+        }
         throw error;
       }
       await waitForSync(() => !getSyncStatus().incompatibility, signal);

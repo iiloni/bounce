@@ -1,6 +1,6 @@
-import { ShapeStream } from '@electric-sql/client';
+import { BackoffDefaults, ShapeStream } from '@electric-sql/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { retryingShape } from './shapeRetry';
+import { MAX_WAIT_MS, retryingShape, tryAgainSoon } from './shapeRetry';
 
 const shape = 'https://bounce.example/api/shapes/tags';
 const refused = () => Promise.reject(new TypeError('Failed to fetch'));
@@ -56,13 +56,13 @@ describe('shape retries', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('tries at once when the browser has a connection again', async () => {
+  it('tries at once when told that the server may be back', async () => {
     const server = { reachable: false };
     const { fetchShape } = stream(server);
     const pending = fetchShape(shape);
     await vi.advanceTimersByTimeAsync(8000);
     server.reachable = true;
-    window.dispatchEvent(new Event('online'));
+    tryAgainSoon();
     await vi.advanceTimersByTimeAsync(10);
     expect((await pending).status).toBe(200);
   });
@@ -82,12 +82,28 @@ describe('shape retries', () => {
       .mockResolvedValueOnce(answer());
     const pending = retryingShape(fetcher)(shape);
     await vi.advanceTimersByTimeAsync(3000);
-    window.dispatchEvent(new Event('online'));
+    tryAgainSoon();
     await vi.advanceTimersByTimeAsync(500);
     fail();
     // A second after that request, not the four seconds it would wait.
     await vi.advanceTimersByTimeAsync(500);
     expect((await pending).status).toBe(200);
+  });
+
+  it('starts over with short waits when a return was announced before it worked', async () => {
+    const { fetcher, fetchShape } = stream({ reachable: false });
+    const controller = new AbortController();
+    const stopped = expect(fetchShape(shape, { signal: controller.signal })).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+    fetcher.mockClear();
+    tryAgainSoon();
+    // At once, then after one second, two and four, and not another ten.
+    await vi.advanceTimersByTimeAsync(7500);
+    expect(fetcher.mock.calls.length).toBeGreaterThanOrEqual(3);
+    controller.abort();
+    await stopped;
   });
 
   it('asks no more than once a second, however often others return', async () => {
@@ -97,7 +113,7 @@ describe('shape retries', () => {
       name: 'AbortError',
     });
     for (let tick = 0; tick < 100; tick++) {
-      window.dispatchEvent(new Event('online'));
+      tryAgainSoon();
       await vi.advanceTimersByTimeAsync(100);
     }
     expect(fetcher.mock.calls.length).toBeLessThanOrEqual(11);
@@ -120,6 +136,36 @@ describe('shape retries', () => {
     await stopped;
   });
 
+  it.each([
+    [429, {}],
+    [503, { 'retry-after': '3' }],
+  ])('does not take a %s for the server being back', async (status, headers) => {
+    const tags = stream({ reachable: false });
+    const controller = new AbortController();
+    const stopped = expect(
+      tags.fetchShape(shape, { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.advanceTimersByTimeAsync(8000);
+    tags.fetcher.mockClear();
+    const homes = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(refused)
+      .mockResolvedValueOnce(answer(status, headers))
+      .mockResolvedValueOnce(answer());
+    const fetchHomes = retryingShape(homes);
+    const busy = fetchHomes(shape);
+    await vi.advanceTimersByTimeAsync(1010);
+    expect((await busy).status).toBe(status);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(tags.fetcher).not.toHaveBeenCalled();
+    // But the answer that follows is.
+    await fetchHomes(shape);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(tags.fetcher).toHaveBeenCalledTimes(1);
+    controller.abort();
+    await stopped;
+  });
+
   it('stops waiting, and leaves nothing behind, once Electric calls the request off', async () => {
     const { fetcher, fetchShape } = stream({ reachable: false });
     const controller = new AbortController();
@@ -129,7 +175,7 @@ describe('shape retries', () => {
     controller.abort();
     await stopped;
     expect(vi.getTimerCount()).toBe(0);
-    window.dispatchEvent(new Event('online'));
+    tryAgainSoon();
     await vi.advanceTimersByTimeAsync(20_000);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
@@ -169,6 +215,7 @@ describe('shape retries', () => {
         url: shape,
         subscribe: false,
         fetchClient: retryingShape(fetcher),
+        backoffOptions: { ...BackoffDefaults, maxDelay: MAX_WAIT_MS },
       });
       return new Promise((resolve) => electric.subscribe(resolve));
     };
@@ -180,7 +227,7 @@ describe('shape retries', () => {
       await vi.advanceTimersByTimeAsync(8000);
       const calls = fetcher.mock.calls.length;
       reachable = true;
-      window.dispatchEvent(new Event('online'));
+      tryAgainSoon();
       await vi.advanceTimersByTimeAsync(10);
       expect(fetcher).toHaveBeenCalledTimes(calls + 1);
       await synced;
@@ -194,7 +241,7 @@ describe('shape retries', () => {
       const synced = follow(fetcher);
       for (let second = 0; second < 19; second++) {
         await vi.advanceTimersByTimeAsync(1000);
-        window.dispatchEvent(new Event('online'));
+        tryAgainSoon();
       }
       expect(fetcher).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1000);
