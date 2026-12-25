@@ -22,10 +22,10 @@
   --secondary: light-dark(oklch(0.93 0.009 85), oklch(0.3 0.012 70));
   --secondary-foreground: var(--foreground);
   --muted: var(--secondary);
-  --muted-foreground: light-dark(oklch(0.52 0.014 70), oklch(0.72 0.01 85));
+  --muted-foreground: light-dark(oklch(0.51 0.014 70), oklch(0.72 0.01 85));
   --accent: light-dark(oklch(0.93 0.012 85), oklch(0.32 0.015 70));
   --accent-foreground: var(--foreground);
-  --destructive: light-dark(oklch(0.56 0.2 27), oklch(0.72 0.16 22));
+  --destructive: light-dark(oklch(0.52 0.19 27), oklch(0.72 0.16 22));
   --border: light-dark(oklch(0.885 0.01 85), oklch(0.34 0.012 70));
   --input: var(--border);
   --ring: var(--brand);
