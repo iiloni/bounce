@@ -263,7 +263,8 @@ jobs:
   # because `validation` never reported. GitHub goes by the latest `validation` on a commit,
   # whichever run or PR it came from, so a pass that is already there must be answered by a
   # failing one instead. Only this job's `confirmed` allows the other name: if it is skipped,
-  # cancelled or cannot read the checks, the gate is `validation` and fails.
+  # cancelled or cannot read the checks, the gate is `validation` and fails. It names the run
+  # attempt, because rerunning the gate alone keeps this job's answer from an earlier one.
   # It runs last, since a pass can land while the tests run, and never runs the PR's code.
   waiting:
     name: waiting for approval
@@ -292,7 +293,7 @@ jobs:
             // GitHub accepts success, neutral and skipped. A pending one may still pass.
             const standing = runs.filter(run => !['failure', 'cancelled', 'timed_out'].includes(run.conclusion));
             for (const run of standing) core.info(`${run.conclusion ?? run.status}: ${run.html_url}`);
-            core.setOutput('confirmed', standing.length === 0);
+            core.setOutput('confirmed', standing.length === 0 ? process.env.GITHUB_RUN_ATTEMPT : '');
 
   # A red `checks before approval` from a draft run would stay on the commit after approval,
   # since `validation` has another name and does not replace it. This does, once nothing
@@ -311,10 +312,10 @@ jobs:
   # so requiring the E2E jobs alone would let a PR merge without testing or approval.
   gate:
     # A skipped job named validation would count as a passing required check.
-    name: ${{ needs.reuse.result == 'skipped' && 'Unrelated label' || needs.waiting.outputs.confirmed == 'true' && 'checks before approval' || 'validation' }}
+    name: ${{ needs.reuse.result == 'skipped' && 'Unrelated label' || needs.waiting.outputs.confirmed == github.run_attempt && 'checks before approval' || 'validation' }}
     needs: [reuse, check, android-build, e2e-desktop-passed, e2e-android-passed, e2e-selected, waiting]
     # A draft run that a newer one replaced has nothing to report. `validation` always does.
-    if: always() && needs.reuse.result != 'skipped' && !(cancelled() && needs.waiting.outputs.confirmed == 'true')
+    if: always() && needs.reuse.result != 'skipped' && !(cancelled() && needs.waiting.outputs.confirmed == github.run_attempt)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -340,7 +341,7 @@ jobs:
               pr.head.sha === eventPR.head.sha && pr.labels.some(label => label.name === 'merge on pass'));
       - name: Require completed validation
         env:
-          BEFORE_APPROVAL: ${{ needs.waiting.outputs.confirmed == 'true' }}
+          BEFORE_APPROVAL: ${{ needs.waiting.outputs.confirmed == github.run_attempt }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_ACTION: ${{ github.event.action }}
           E2E_REQUESTED: ${{ needs.reuse.outputs.run_e2e }}

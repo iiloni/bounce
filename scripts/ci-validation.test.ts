@@ -283,19 +283,21 @@ test('only a confirmed wait renames the gate; every other path reports validatio
   const guard = expression(/ {2}waiting:\n(?: {4}.*\n)*? {4}if: (.+)\n/);
   assert.match(
     workflow,
-    /BEFORE_APPROVAL: \$\{\{ needs\.waiting\.outputs\.confirmed == 'true' \}\}/,
+    /BEFORE_APPROVAL: \$\{\{ needs\.waiting\.outputs\.confirmed == github\.run_attempt \}\}/,
   );
   const contains = (values: string[], value: string) => values.includes(value);
   const name = (reuse: string, confirmed?: string) =>
     runInNewContext(gateName, {
+      github: { run_attempt: '2' },
       needs: { reuse: { result: reuse }, waiting: { outputs: { confirmed } } },
     });
   for (const reuse of ['success', 'failure', 'cancelled']) {
-    // A skipped, failed or cancelled `waiting` job has no output.
-    for (const confirmed of [undefined, '', 'false']) {
+    // A skipped, failed or cancelled `waiting` job has no output. A rerun of the gate alone
+    // has the output of an earlier attempt.
+    for (const confirmed of [undefined, '', '1']) {
       assert.equal(name(reuse, confirmed), 'validation');
     }
-    assert.equal(name(reuse, 'true'), 'checks before approval');
+    assert.equal(name(reuse, '2'), 'checks before approval');
     for (const [event_name, action, label, labels, waits] of [
       ['pull_request', 'opened', undefined, [], true],
       ['pull_request', 'synchronize', undefined, ['run e2e'], true],
@@ -328,14 +330,15 @@ test('a replaced draft run stays silent, and validation never does', () => {
   const guard = expression(/ {2}gate:\n(?: {4}.*\n)*? {4}if: (.+)\n/);
   for (const isCancelled of [true, false]) {
     for (const reuse of ['success', 'failure', 'cancelled', 'skipped']) {
-      for (const confirmed of [undefined, '', 'false', 'true']) {
+      for (const confirmed of [undefined, '', '1', '2']) {
         const context = {
+          github: { run_attempt: '2' },
           always: () => true,
           cancelled: () => isCancelled,
           needs: { reuse: { result: reuse }, waiting: { outputs: { confirmed } } },
         };
         const reports = runInNewContext(guard, context);
-        const silent = reuse === 'skipped' || (isCancelled && confirmed === 'true');
+        const silent = reuse === 'skipped' || (isCancelled && confirmed === '2');
         assert.equal(reports, !silent);
         if (silent) assert.notEqual(runInNewContext(gateName, context), 'validation');
       }
@@ -378,6 +381,7 @@ test('any validation that could still allow a merge keeps the strict name', asyn
     const outputs: Record<string, unknown> = {};
     const listForRef = () => {};
     await runInNewContext(`(async () => {${script}})()`, {
+      process: { env: { GITHUB_RUN_ATTEMPT: '2' } },
       context: {
         repo: { owner: 'example', repo: 'bounce' },
         payload: { pull_request: { head: { sha: 'abc' } } },
@@ -402,12 +406,12 @@ test('any validation that could still allow a merge keeps the strict name', asyn
     });
     return outputs.confirmed;
   };
-  assert.equal(await confirmed([]), true);
-  assert.equal(await confirmed(['failure', 'cancelled', 'timed_out']), true);
+  assert.equal(await confirmed([]), '2');
+  assert.equal(await confirmed(['failure', 'cancelled', 'timed_out']), '2');
   for (const conclusion of ['success', 'neutral', 'skipped', 'action_required', 'stale', null]) {
-    assert.equal(await confirmed([conclusion]), false);
+    assert.equal(await confirmed([conclusion]), '');
     // A later failure may not be the one GitHub reads.
-    assert.equal(await confirmed(['failure', conclusion, 'failure']), false);
+    assert.equal(await confirmed(['failure', conclusion, 'failure']), '');
   }
 });
 
@@ -436,6 +440,7 @@ test('unrelated labels cannot cancel tests or issue a passing validation check',
         event_name: 'pull_request',
         event: { label: label ? { name: label } : undefined, pull_request: { number: 7 } },
         run_id: 100,
+        run_attempt: '1',
       },
       format: (_pattern: string, n: number) => `pr-${n}`,
       needs: { reuse: { result: relevant ? 'success' : 'skipped' }, waiting: { outputs: {} } },
