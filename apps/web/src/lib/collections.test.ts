@@ -1353,6 +1353,63 @@ describe('a write the server took only a part of', () => {
   });
 });
 
+describe('what streams after the server took a part of a write', () => {
+  const [first, second] = [sampleTag('1', 'Kitchen'), sampleTag('2', 'Garden')];
+
+  it('replaces that part while the rest still waits, also in a page that found the write', async () => {
+    mocks.rows = { tags: [first, second] };
+    await load();
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    ignore(
+      collections.write(() => {
+        for (const { id } of [first, second])
+          collections.tagsCollection.update(id, (tag) => {
+            tag.name = `${tag.name} 2`;
+          });
+      }),
+    );
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+    mocks.send.mockReset().mockResolvedValueOnce({ txid: 7 });
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await load();
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+    expect(names()).toEqual(['Kitchen 2', 'Garden 2']);
+    await streams(
+      'tags',
+      '20_0',
+      renamed(first.id, 'Kitchen 2', 7),
+      renamed(first.id, 'Theirs', 20),
+    );
+    expect(names()).toEqual(['Theirs', 'Garden 2']);
+  });
+
+  it('shows in a collection that none of the rest is in', async () => {
+    mocks.rows = { tags: [first], trackers: [tracker] };
+    await load();
+    mocks.send.mockReset().mockResolvedValueOnce({ txid: 7 });
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    ignore(
+      collections.write(() => {
+        collections.tagsCollection.update(first.id, (tag) => {
+          tag.name = 'Kitchen 2';
+        });
+        collections.trackersCollection.update(sheets, (draft) => {
+          draft.name = 'Linen';
+        });
+      }),
+    );
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+    await streams(
+      'tags',
+      '20_0',
+      renamed(first.id, 'Kitchen 2', 7),
+      renamed(first.id, 'Theirs', 20),
+    );
+    expect(names()).toEqual(['Theirs']);
+    expect(collections.trackersCollection.get(sheets)?.name).toBe('Linen');
+  });
+});
+
 describe('what the server has taken and has not streamed back', () => {
   const id = sampleTag('1', '').id;
   const rename = (name: string) =>

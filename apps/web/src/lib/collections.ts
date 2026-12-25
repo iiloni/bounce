@@ -497,11 +497,28 @@ async function splitTaken(
   if (!first || isSigningOut()) return;
   const part = `${id}:${first.txid}`;
   const kept = takenWrites.take(part, taken);
-  const rows = new Set(taken.map(({ mutation }) => mutation.globalKey));
-  // In place: the outbox and the collections hold the same list.
-  mutations.splice(0, Infinity, ...mutations.filter(({ globalKey }) => !rows.has(globalKey)));
+  // Shown under the write before it is taken out of it, so that it never leaves the screen.
   takenWrites.show(part);
+  takeOut(id, mutations, new Set(taken.map(({ mutation }) => mutation.globalKey)));
   await kept;
+}
+
+/** Takes these rows out of a write, where it is shown and in the outbox's own list of it. */
+function takeOut(id: string, mutations: PendingMutation[], rows: ReadonlySet<string>) {
+  const states = new Set(mutations.map(({ collection }) => collection._state));
+  const lists = new Set([mutations]);
+  // One found in the outbox shows a list of its own.
+  for (const state of states) lists.add(state.transactions.get(id)?.mutations ?? mutations);
+  for (const list of lists)
+    list.splice(0, list.length, ...list.filter(({ globalKey }) => !rows.has(globalKey)));
+  const left = new Set(mutations.map(({ collection }) => collection._state));
+  for (const state of states) {
+    // Nothing would tell a collection with none of the write's rows left that it is done, and the
+    // rows that stream would wait for it.
+    if (!left.has(state)) state.transactions.delete(id);
+    state.recomputeOptimisticState(true);
+    if (state.pendingSyncedTransactions.length > 0) state.commitPendingTransactions();
+  }
 }
 
 /** False for a write that is not on the device now: one to a signed-out account must not be. */
