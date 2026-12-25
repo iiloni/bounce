@@ -127,6 +127,19 @@ describe('the backups directory', () => {
     ]);
   });
 
+  it('knows which of the backups made in one second came last', async () => {
+    const made = ['', '-1', '-2', '-10'].map(
+      (copy) => `bounce-backup-2026-10-01_03-00-00-pre-restore${copy}.zip`,
+    );
+    for (const name of made) await writeFile(join(config.backupsDir, name), 'x');
+    expect(await pruneBackups(config.backupsDir, 'pre-restore', 1)).toEqual([
+      made[2],
+      made[1],
+      made[0],
+    ]);
+    expect(await names()).toEqual([made[3]]);
+  });
+
   it('never names a new backup after an existing one', async () => {
     const at = new Date('2026-10-01T03:00:00Z');
     const first = await freeBackupName(config.backupsDir, 'manual', at);

@@ -154,6 +154,9 @@ export async function deleteBackup(backupsDir: string, name: string) {
   await rm(path);
 }
 
+/** Without its ending, a second backup made in one second (`…-1`) sorts after the first. */
+const sortName = (name: string) => name.replace(/\.zip$/, '');
+
 /**
  * Keeps the newest `keep` backups of one kind and removes the older ones. Other kinds are
  * never touched, so a scheduled backup's retention cannot delete one made by hand.
@@ -161,8 +164,7 @@ export async function deleteBackup(backupsDir: string, name: string) {
 export async function pruneBackups(backupsDir: string, kind: BackupKind, keep: number) {
   const names = (await backupNames(backupsDir))
     .filter((name) => parseBackupFileName(name)?.kind === kind)
-    .sort()
-    .reverse();
+    .sort((a, b) => sortName(b).localeCompare(sortName(a), 'en', { numeric: true }));
   const removed = names.slice(Math.max(0, keep));
   for (const name of removed) await rm(join(backupsDir, name), { force: true });
   return removed;
