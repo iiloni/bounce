@@ -62,13 +62,27 @@ red one that a draft run left on the same commit. A draft run that a newer one r
 reports nothing.
 
 After approval is withdrawn, `validation` stays red on that commit until the next push or a new
-approval. Pushes, merge groups and manual runs always report `validation`. The gate is never
+approval. Pushes to `main` and merge groups always report `validation`. The gate is never
 skipped under that name, since GitHub counts a skipped check as a pass.
 
 Two limits remain. Open PRs with the same head commit share its checks, so one's approved pass
 counts for the other. And GitHub runs no PR workflows while a PR conflicts with `main`, so
 removing `merge on pass` then leaves an earlier pass standing: keep the PR a draft until the
 conflict is resolved and pushed.
+
+### Manual runs
+
+CI started by hand (`gh workflow run ci.yml --ref <branch or tag>`) requires the full plan. It
+reuses a full pass from an earlier manual or `main` run of the same commit, and after a failed
+one it stops and asks for an explicit rerun of that run. It reports `validation` only when
+`main` already contains the commit, as it does for a release tag. On any other commit it reports
+**`manual checks`**, which passes or fails by what ran and never lets a PR merge. The commit
+decides, not the name of the branch or tag. If GitHub can't say whether `main` contains it, the
+run reports `manual checks` too, and a release that waits for that run is not affected.
+
+A manual run uses the `ci.yml` of the branch or tag it runs on. A branch from before this rule
+therefore keeps the old behavior, where a manual run can pass `validation` without approval,
+until it takes in `main`.
 
 ## GitHub repository setup
 

@@ -279,7 +279,7 @@ test('before approval the checks that ran decide, and nothing else opts in', () 
   }
 });
 
-test('only a confirmed wait renames the gate; every other path reports validation', () => {
+test('on a PR only a confirmed wait renames the gate; every other path reports validation', () => {
   const guard = expression(/ {2}waiting:\n(?: {4}.*\n)*? {4}if: (.+)\n/);
   assert.match(
     workflow,
@@ -288,8 +288,8 @@ test('only a confirmed wait renames the gate; every other path reports validatio
   const contains = (values: string[], value: string) => values.includes(value);
   const name = (reuse: string, confirmed?: string) =>
     runInNewContext(gateName, {
-      github: { run_attempt: '2' },
-      needs: { reuse: { result: reuse }, waiting: { outputs: { confirmed } } },
+      github: { event_name: 'pull_request', run_attempt: '2' },
+      needs: { reuse: { result: reuse, outputs: {} }, waiting: { outputs: { confirmed } } },
     });
   for (const reuse of ['success', 'failure', 'cancelled']) {
     // A skipped, failed or cancelled `waiting` job has no output. A rerun of the gate alone
@@ -326,16 +326,46 @@ test('only a confirmed wait renames the gate; every other path reports validatio
   }
 });
 
+test('rerunning only the gate fails and says to rerun all jobs', (t) => {
+  const guard = expression(/- name: Explain a rerun of the gate alone\n +if: (.+)\n/);
+  for (const [confirmed, explains] of [
+    [undefined, false],
+    ['', false],
+    ['1', true],
+    ['2', false],
+  ] as const) {
+    const context = {
+      github: { run_attempt: '2' },
+      needs: { waiting: { outputs: { confirmed } } },
+    };
+    assert.equal(Boolean(runInNewContext(guard, context)), explains);
+  }
+  const script = workflow
+    .match(/- name: Explain a rerun of the gate alone\n[\s\S]*? run: \|\n((?: {10}.*\n)+)/)?.[1]
+    ?.replace(/^ {10}/gm, '');
+  assert.ok(script);
+  const directory = mkdtempSync(join(tmpdir(), 'gate-rerun-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const summary = join(directory, 'summary');
+  const result = spawnSync('bash', ['-e', '-c', script], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: summary },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /^::error::.*Use "Re-run all jobs"/);
+  assert.match(readFileSync(summary, 'utf8'), /Use "Re-run all jobs"/);
+});
+
 test('a replaced draft run stays silent, and validation never does', () => {
   const guard = expression(/ {2}gate:\n(?: {4}.*\n)*? {4}if: (.+)\n/);
   for (const isCancelled of [true, false]) {
     for (const reuse of ['success', 'failure', 'cancelled', 'skipped']) {
       for (const confirmed of [undefined, '', '1', '2']) {
         const context = {
-          github: { run_attempt: '2' },
+          github: { event_name: 'pull_request', run_attempt: '2' },
           always: () => true,
           cancelled: () => isCancelled,
-          needs: { reuse: { result: reuse }, waiting: { outputs: { confirmed } } },
+          needs: { reuse: { result: reuse, outputs: {} }, waiting: { outputs: { confirmed } } },
         };
         const reports = runInNewContext(guard, context);
         const silent = reuse === 'skipped' || (isCancelled && confirmed === '2');
@@ -415,6 +445,78 @@ test('any validation that could still allow a merge keeps the strict name', asyn
   }
 });
 
+test('a manual run is validation only for a commit known to be on main', () => {
+  assert.match(workflow, /on_main: \$\{\{ steps\.main\.outputs\.contains \}\}/);
+  const guard = expression(/ {2}gate:\n(?: {4}.*\n)*? {4}if: (.+)\n/);
+  const gate = (event_name: string, result: string, on_main?: string, isCancelled = false) => {
+    const context = {
+      github: { event_name, run_attempt: '2' },
+      always: () => true,
+      cancelled: () => isCancelled,
+      needs: { reuse: { result, outputs: { on_main } }, waiting: { outputs: {} } },
+    };
+    return [runInNewContext(guard, context), runInNewContext(gateName, context)];
+  };
+  for (const result of ['success', 'failure', 'cancelled']) {
+    for (const isCancelled of [false, true]) {
+      assert.deepEqual(gate('workflow_dispatch', result, 'true', isCancelled), [
+        true,
+        'validation',
+      ]);
+      // A skipped, failed or cancelled lookup has no output.
+      for (const onMain of [undefined, '', 'false']) {
+        assert.deepEqual(gate('workflow_dispatch', result, onMain, isCancelled), [
+          true,
+          'manual checks',
+        ]);
+      }
+      // No other event looks, and each still reports the required check.
+      for (const event of ['push', 'merge_group', 'pull_request']) {
+        assert.deepEqual(gate(event, result, undefined, isCancelled), [true, 'validation']);
+      }
+    }
+  }
+});
+
+test('the lookup goes by the commit, and a failed one neither says yes nor fails CI', async () => {
+  const step = workflow.match(/ {6}- name: Look for a manually.*\n(?: {8}.*\n)+/)?.[0];
+  const script = step?.match(/script: \|\n((?: {12}.*\n)+)/)?.[1];
+  assert.ok(step && script);
+  assert.match(step, /^ {8}id: main$/m);
+  assert.match(step, /^ {8}if: github\.event_name == 'workflow_dispatch'$/m);
+  // A release waits for this run and rejects one that failed.
+  assert.match(step, /^ {8}continue-on-error: true$/m);
+  const contains = async (ref: string, status: string | Error) => {
+    const outputs: Record<string, unknown> = {};
+    const compareCommitsWithBasehead = async (options: Record<string, unknown>) => {
+      assert.equal(options.basehead, 'refs/heads/main...abc');
+      if (status instanceof Error) throw status;
+      return { data: { status } };
+    };
+    const run = runInNewContext(`(async () => {${script}})()`, {
+      context: { repo: { owner: 'example', repo: 'bounce' }, sha: 'abc', ref },
+      core: {
+        info: () => {},
+        setOutput: (key: string, value: unknown) => {
+          outputs[key] = value;
+        },
+      },
+      github: { rest: { repos: { compareCommitsWithBasehead } } },
+    });
+    if (status instanceof Error) await assert.rejects(run);
+    else await run;
+    return outputs.contains;
+  };
+  // A tag gets the same answer as a branch: yes for a release, no on a PR's commit.
+  for (const ref of ['refs/heads/main', 'refs/heads/feature', 'refs/tags/v1.2.3']) {
+    assert.equal(await contains(ref, 'identical'), true);
+    assert.equal(await contains(ref, 'behind'), true);
+    assert.equal(await contains(ref, 'ahead'), false);
+    assert.equal(await contains(ref, 'diverged'), false);
+    assert.equal(await contains(ref, new Error('Not Found')), undefined);
+  }
+});
+
 test('only an approved PR records the evidence main and releases accept', () => {
   const guard = expression(/- name: Validated PR .+\n +if: (.+)\n/);
   for (const labels of [[], ['run e2e'], ['merge on pass']]) {
@@ -443,7 +545,10 @@ test('unrelated labels cannot cancel tests or issue a passing validation check',
         run_attempt: '1',
       },
       format: (_pattern: string, n: number) => `pr-${n}`,
-      needs: { reuse: { result: relevant ? 'success' : 'skipped' }, waiting: { outputs: {} } },
+      needs: {
+        reuse: { result: relevant ? 'success' : 'skipped', outputs: {} },
+        waiting: { outputs: {} },
+      },
     };
     assert.equal(runInNewContext(group, context), relevant ? 'pr-7' : 100);
     assert.equal(runInNewContext(guard, context), relevant);
