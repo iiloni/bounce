@@ -1,0 +1,21 @@
+---
+paths:
+  - "packages/shared/src/**"
+  - "apps/server/src/**"
+  - "apps/web/src/lib/**"
+---
+
+# API contracts
+
+- Request and response shapes come from `packages/shared`. Do not redeclare them in an app.
+- Review old client → new server **and** new client → old server when changing requests,
+  responses, synced shapes or write/replay behavior; shared TypeScript types only check one build.
+  A request or an answer that older clients cannot use needs a higher protocol version
+  (`packages/shared/src/protocol.ts`); `docs/sync.md`, "Change a collection", has the rest.
+- Every route under `/api` except `/api/auth`, `/api/compatibility`, `/api/health` and the reads
+  of `/api/updates` answers 426 without `X-Bounce-Protocol`, unknown routes included. Clients go
+  through `compatibleFetch`, except version discovery (`bootstrap` in `lib/api.ts`). A backup's
+  download is the one other exception: a plain link, it carries a signed ticket instead.
+- Clients sign in with Better Auth bearer tokens, not cookies.
+- Requests never carry a home id; do not add one to a schema. The server reads it from the
+  signed-in user's membership (`server.md` here).

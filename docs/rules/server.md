@@ -1,0 +1,42 @@
+---
+paths:
+  - "apps/server/**"
+---
+
+# The server
+
+- A route gets a home only from `requireHome` (`lib/requireHome.ts`), which reads it from the
+  signed-in user's membership. Requests never carry a home id; do not add one to a schema.
+- Completions change only through `lib/completions.ts`, which holds the tracker's row
+  (`lockTracker`) for the whole write. A write that takes more locks takes the tree lock for
+  structural writes, then tags by id, trackers by id, then the rest, or it deadlocks.
+- Signup hooks run inside Better Auth's transaction (`currentTransaction` in `auth.ts`). A write
+  that uses `db` there is not rolled back with the account.
+- Development stacks run with `REGISTRATION: open`, because seeding and the E2E tests make
+  accounts. Production is `closed`, which `production-smoke` covers.
+- The production server sends a content security policy (`lib/securityHeaders.ts`) that
+  Vite's dev server does not. A script, frame or request to another origin works in
+  development and is blocked in production until the policy allows it. Its WebAssembly and
+  data URL allowances are for the device database.
+- `./scripts/dev.sh generate` makes the migration for an edit to `src/db/schema.ts`. Commit the
+  generated SQL, snapshot and journal. Only one agent changes the schema at a time (Drizzle
+  migrations are numbered; see `WORKTREES.md`).
+
+## Backups
+
+Read `docs/backups.md` before changing them.
+
+- While a backup restores, every `/api` route but `/api/health` answers 503 with `Retry-After`.
+  Server work that writes on its own, as the reminder scheduler does, must pause meanwhile.
+- A backup holds every table but `session`. A new table needs no change there, but one that holds
+  a credential belongs in `CREDENTIAL_TABLES` (`backups/postgres.ts`), and server state kept in
+  memory must be dropped after a restore, as `forgetVapidKeys` drops the push keys.
+
+## Tests
+
+- Integration tests that need Postgres read `BOUNCE_TEST_POSTGRES`, which is set only inside a
+  stack. Name these files `*.integration.test.ts`. CI runs just those server tests in Docker
+  on the first Android shard for server and full plans. The local `./scripts/dev.sh check`
+  still runs all tests against the stack.
+
+Maps of the code: `docs/code/accounts.md`, `reminders.md` and `engine.md`.
