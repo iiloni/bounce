@@ -120,9 +120,12 @@ it closed goes out that much later, unless a page opened meanwhile takes the out
 a waiting tab with a change of its own, which is queued behind what was left: sent straight away it
 would be undone by the older changes that follow. The other tabs in line hold the lock for an
 instant each, so it tries a few times before it takes one of them for the tab that has the outbox. A
-tab that was only reloading then comes back without the outbox. While what was left cannot be read,
-a new write tries the reading again, and is refused rather than sent ahead of it if that fails too.
-The other tabs send straight away and need a connection. In the browser, tabs that start at once use
+tab that was only reloading then comes back without the outbox. When what was left cannot be read, the
+reading is tried again once the connection returns, the app comes back or there is a new write,
+which is refused rather than sent ahead of it if that fails too. A page that opens over an outbox it
+cannot read does the same. The other tabs send straight away and need a connection. A write that
+one of them could not send is reported as such, also when that tab has taken the outbox over by the
+time it fails. In the browser, tabs that start at once use
 the SQLite database one after another, because the file changes hands slowly (`startInTurn` in
 `lib/localStore.ts`).
 

@@ -15,10 +15,14 @@ const mocks = vi.hoisted(() => ({
   asked: vi.fn(),
   storing: Promise.resolve(),
   reading: Promise.resolve(),
+  /** The reading of what the server has taken. */
+  readingTaken: Promise.resolve(),
   read: vi.fn(),
   /** Whether another tab keeps the outbox, and how it hands it over. */
   follows: false,
   handOver: () => {},
+  /** Ends what the open page hears of its connection. */
+  leave: () => {},
   toast: vi.fn(),
   send: vi.fn(),
 }));
@@ -33,56 +37,67 @@ vi.mock('./auth', () => ({
 }));
 vi.mock('./shapeFetch', () => ({ shapeFetch: () => new Promise(() => {}) }));
 vi.mock('./localData', () => ({ registerLocalData: vi.fn() }));
-vi.mock('./localStore', async (original) => ({
-  ...(await original<typeof import('./localStore')>()),
-  openLocalDatabase: async () => {
-    const { rows } = mocks;
-    if (!rows) return null;
-    const position = { handle: 'log', offset: '10_0' };
-    return {
-      persistence: {
-        adapter: {
-          loadSubset: async (collection: string) =>
-            (rows[collection] ?? []).map((value) => ({ key: value.id, value })),
-          loadCollectionMetadata: async () => [
-            { key: 'electric:resume', value: { kind: 'resume', ...position } },
-          ],
-          applyCommittedTx: async () => {},
-          ensureIndex: async () => {},
+vi.mock('./localStore', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./localStore')>();
+  return {
+    ...original,
+    createOnlineDetector: () => {
+      const detector = original.createOnlineDetector();
+      mocks.leave = detector.dispose;
+      return detector;
+    },
+    openLocalDatabase: async () => {
+      const { rows } = mocks;
+      if (!rows) return null;
+      const position = { handle: 'log', offset: '10_0' };
+      return {
+        persistence: {
+          adapter: {
+            loadSubset: async (collection: string) =>
+              (rows[collection] ?? []).map((value) => ({ key: value.id, value })),
+            loadCollectionMetadata: async () => [
+              { key: 'electric:resume', value: { kind: 'resume', ...position } },
+            ],
+            applyCommittedTx: async () => {},
+            ensureIndex: async () => {},
+          },
         },
+        rows: { savedPosition: async () => position, isBehind: () => false },
+        destroy: async () => {},
+      };
+    },
+    openOutbox: async () => ({
+      durable: mocks.durable,
+      taken: {
+        take: async (id: string, value: string) => {
+          mocks.taken.set(id, value);
+          mocks.stored.delete(`tx:${id}`);
+        },
+        all: async () => {
+          await mocks.readingTaken;
+          return [...mocks.taken].map(([id, value]) => ({ id, value }));
+        },
+        forget: async (id: string) => void mocks.taken.delete(id),
       },
-      rows: { savedPosition: async () => position, isBehind: () => false },
+      storage: {
+        get: async (key: string) => mocks.stored.get(key) ?? null,
+        set: async (key: string, value: string) => {
+          mocks.asked(key);
+          await mocks.storing;
+          mocks.stored.set(key, value);
+        },
+        delete: async (key: string) => void mocks.stored.delete(key),
+        keys: async () => {
+          mocks.read();
+          await mocks.reading;
+          return [...mocks.stored.keys()];
+        },
+        clear: async () => mocks.stored.clear(),
+      },
       destroy: async () => {},
-    };
-  },
-  openOutbox: async () => ({
-    durable: mocks.durable,
-    taken: {
-      take: async (id: string, value: string) => {
-        mocks.taken.set(id, value);
-        mocks.stored.delete(`tx:${id}`);
-      },
-      all: async () => [...mocks.taken].map(([id, value]) => ({ id, value })),
-      forget: async (id: string) => void mocks.taken.delete(id),
-    },
-    storage: {
-      get: async (key: string) => mocks.stored.get(key) ?? null,
-      set: async (key: string, value: string) => {
-        mocks.asked(key);
-        await mocks.storing;
-        mocks.stored.set(key, value);
-      },
-      delete: async (key: string) => void mocks.stored.delete(key),
-      keys: async () => {
-        mocks.read();
-        await mocks.reading;
-        return [...mocks.stored.keys()];
-      },
-      clear: async () => mocks.stored.clear(),
-    },
-    destroy: async () => {},
-  }),
-}));
+    }),
+  };
+});
 vi.mock('./api', async (original) => ({
   ...(await original<typeof import('./api')>()),
   api: {
@@ -138,6 +153,7 @@ let compatibility: typeof import('./compatibility');
 async function load() {
   // The last page's retries end with it.
   vi.clearAllTimers();
+  mocks.leave();
   vi.resetModules();
   status = await import('./syncStatus');
   errors = await import('./api');
@@ -180,6 +196,7 @@ beforeEach(async () => {
   mocks.asked.mockReset();
   mocks.storing = Promise.resolve();
   mocks.reading = Promise.resolve();
+  mocks.readingTaken = Promise.resolve();
   mocks.read.mockReset();
   mocks.follows = false;
   mocks.durable = true;
@@ -503,6 +520,51 @@ describe('taking the outbox over from a tab that closed', () => {
     });
   });
 
+  describe('while a write is sent without it', () => {
+    const otherTab = 'Bounce is open in another tab, and only that tab can save changes offline.';
+
+    /** Makes a write whose answer never comes, until the returned function loses the connection. */
+    async function sendDirectly() {
+      let lose = () => {};
+      mocks.send.mockReturnValueOnce(
+        new Promise((_, reject) => {
+          lose = () => reject(new TypeError('Failed to fetch'));
+        }),
+      );
+      const { promise } = create('2', 'Garden').isPersisted;
+      promise.catch(() => {});
+      await vi.waitFor(() => expect(sent()).toEqual(['create Garden']));
+      return async () => {
+        lose();
+        await expect(promise).rejects.toThrow('Server unreachable');
+      };
+    }
+
+    it('says why that one could not be saved', async () => {
+      await follow();
+      const lose = await sendDirectly();
+      await takeOver();
+      await lose();
+      expect(names()).not.toContain('Garden');
+      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+        description: otherTab,
+      });
+    });
+
+    it('says so too of one made before that tab was back', async () => {
+      await follow();
+      await close();
+      mocks.follows = true;
+      const lose = await sendDirectly();
+      await takeOver();
+      await lose();
+      expect(names()).not.toContain('Garden');
+      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+        description: otherTab,
+      });
+    });
+  });
+
   it('sends nothing ahead of what it could not read', async () => {
     await follow();
     unreadable();
@@ -548,6 +610,98 @@ it('opens although it cannot read the outbox, and reads it again for the next wr
   ignore(create('3', 'Attic'));
   await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen', 'create Attic']));
   await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+});
+
+describe('an outbox that could not be read', () => {
+  const connect = () => window.dispatchEvent(new Event('online'));
+  const comeBack = () => document.dispatchEvent(new Event('visibilitychange'));
+
+  /** Opens the page over a write that an earlier one could not send, and cannot read it. */
+  async function open() {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    ignore(create('1', 'Kitchen'));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+    unreadable();
+    await load();
+    mocks.send.mockReset().mockResolvedValue(done);
+    mocks.read.mockClear();
+    expect(names()).toEqual([]);
+  }
+
+  it.each([
+    ['the connection returns', connect],
+    ['the app comes back', comeBack],
+  ])('is read again when %s, and what it holds is sent', async (_, happen) => {
+    await open();
+    mocks.reading = Promise.resolve();
+    happen();
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen']));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+    expect(mocks.read).toHaveBeenCalledOnce();
+    // Only one that failed.
+    comeBack();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.read).toHaveBeenCalledOnce();
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('is read again each time until that works', async () => {
+    await open();
+    comeBack();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(mocks.read).toHaveBeenCalledOnce();
+    expect(sent()).toEqual([]);
+    mocks.reading = Promise.resolve();
+    comeBack();
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen']));
+  });
+
+  it('is not read again for the taken changes alone, since it is being sent by then', async () => {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    ignore(create('1', 'Kitchen'));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+    // Nothing is kept as taken without a database for the rows.
+    mocks.rows = {};
+    mocks.readingTaken = Promise.reject(new DOMException('Unreadable', 'UnknownError'));
+    mocks.readingTaken.catch(() => {});
+    let answer = (_: TxidResponse) => {};
+    mocks.send.mockReset().mockImplementation(
+      () =>
+        new Promise<TxidResponse>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await load();
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen']));
+    mocks.read.mockClear();
+    mocks.readingTaken = Promise.resolve();
+    comeBack();
+    answer(done);
+    // Goes after what was read, so the reading is done.
+    mocks.send.mockResolvedValue(done);
+    await create('2', 'Garden').isPersisted.promise;
+    expect(sent()).toEqual(['create Kitchen', 'create Garden']);
+    expect(mocks.read).not.toHaveBeenCalled();
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('is read once for a return and a write at the same time, which goes after it', async () => {
+    await open();
+    let finish = () => {};
+    mocks.reading = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    connect();
+    comeBack();
+    ignore(create('2', 'Garden'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sent()).toEqual([]);
+    finish();
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen', 'create Garden']));
+    expect(mocks.read).toHaveBeenCalledOnce();
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
 });
 
 it('is not offline when the server itself turns a write down', async () => {

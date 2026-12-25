@@ -574,11 +574,22 @@ const executor = startOfflineExecutor({
 
 /** The reading of what the outbox already held: until it is done, or tried again if it failed. */
 let reading: Promise<void> | null = null;
+/** Whether the last reading failed, so that what the outbox holds still waits to be sent. */
+let unread = false;
+/** Whether the queue itself has been read, also when reading the taken changes then failed. */
+let queueRead = false;
 // biome-ignore lint/complexity/useLiteralKeys: private, as below.
 const readQueue = executor['loadAndReplayTransactions'].bind(executor);
 function readOutbox() {
-  const read = readQueue().then(() => {
-    showUnderNewer();
+  unread = false;
+  // Not twice: it is being sent by then, and what the server takes meanwhile would go again.
+  const queue = queueRead
+    ? Promise.resolve()
+    : readQueue().then(() => {
+        queueRead = true;
+        showUnderNewer();
+      });
+  const read = queue.then(() => {
     void showThroughNewer();
     return takenWrites.restore(showThroughNewer);
   });
@@ -587,7 +598,10 @@ function readOutbox() {
     () => {
       if (reading === read) reading = null;
     },
-    (error: unknown) => console.error('The outbox could not be read.', error),
+    (error: unknown) => {
+      if (reading === read) unread = true;
+      console.error('The outbox could not be read.', error);
+    },
   );
   return read;
 }
@@ -595,7 +609,10 @@ function readOutbox() {
 // still reads the older ones then, and after it has failed to. The page opens all the same when
 // it cannot be read: the rows still show, and `olderWritesRead` holds the writes back.
 // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of both.
-executor['loadAndReplayTransactions'] = () => readOutbox().catch(() => {});
+executor['loadAndReplayTransactions'] = () => {
+  queueRead = false;
+  return readOutbox().catch(() => {});
+};
 
 /**
  * Settles once the older writes are read, so that a new one goes after them. A reading that
@@ -744,7 +761,11 @@ function soleLeader() {
 const updateConnection = () => updateSyncStatus({ offline: !onlineDetector.isConnected() });
 updateConnection();
 window.addEventListener('offline', updateConnection);
-onlineDetector.subscribe(updateConnection);
+// When the connection returns, and when the app comes back.
+onlineDetector.subscribe(() => {
+  updateConnection();
+  if (unread) readOutbox().catch(() => {});
+});
 
 await executor.waitForInit();
 // A tab without the outbox shows them too, before anyone can edit the rows from before them.
@@ -840,7 +861,8 @@ export function write(mutate: () => void, metadata: WriteMetadata = {}): Transac
     // device: in a tab without the outbox, a write that could not be sent straight away.
     if (!(error instanceof NonRetriableError)) {
       reportUnsaved(
-        getSyncStatus().sharedTab
+        // Not whether another tab has the outbox now: this one may have taken it over since.
+        sentDirectly.has(transaction.id)
           ? 'Bounce is open in another tab, and only that tab can save changes offline.'
           : 'It could not be stored on this device.',
       );
