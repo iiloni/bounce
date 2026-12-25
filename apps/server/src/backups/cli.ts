@@ -1,4 +1,5 @@
 import { createReadStream } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
@@ -124,7 +125,9 @@ async function main() {
       return;
     }
     case 'import': {
-      const source = target && target !== '-' ? createReadStream(target) : process.stdin;
+      // Opened first: a stream of a file that is not there fails before anything listens to it.
+      const source =
+        target && target !== '-' ? (await open(target)).createReadStream() : process.stdin;
       console.log(describe(await describeBackup(config, await importBackup(config, source))));
       return;
     }

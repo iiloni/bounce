@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -534,6 +534,18 @@ describe.skipIf(!available)(
       await expect(restoreBackup(config, path)).rejects.toThrow(/MB of free space/);
       await restoreBackup(config, path);
       expect(await everything()).toEqual(before);
+    });
+
+    it('says that a file to import is not there', async () => {
+      const { status, stderr } = spawnSync(
+        join(import.meta.dirname, '../../node_modules/.bin/tsx'),
+        [join(import.meta.dirname, 'cli.ts'), 'import', join(dir, 'missing.zip')],
+        { encoding: 'utf8', env: { ...process.env, BOUNCE_BACKUPS_DIR: config.backupsDir } },
+      );
+      expect(status).toBe(1);
+      expect(stderr).toMatch(/ENOENT/);
+      expect(stderr).not.toMatch(/Unhandled/);
+      expect(await readdir(join(config.backupsDir, '.tmp'))).toEqual([]);
     });
 
     it('gives up on a table that another session holds, rather than waiting for good', async () => {
