@@ -40,6 +40,8 @@ export type BackupConfig = {
 
 const WORK = '.tmp';
 const SCHEDULE = 'schedule.json';
+/** What backups and restores leave free: the disk is often the database's too. */
+const SPACE_MARGIN = 64 * 1024 * 1024;
 const STALE_WORK_MS = 6 * 60 * 60 * 1000;
 
 /**
@@ -168,6 +170,14 @@ export async function pruneBackups(backupsDir: string, kind: BackupKind, keep: n
   const removed = names.slice(Math.max(0, keep));
   for (const name of removed) await rm(join(backupsDir, name), { force: true });
   return removed;
+}
+
+const NO_ROOM = 'There is not enough free space for this backup.';
+
+/** Refuses what would fill the disk, before it starts. */
+export async function requireRoom(backupsDir: string, bytes: number, message = NO_ROOM) {
+  const space = await statfs(backupsDir);
+  if (bytes > space.bavail * space.bsize - SPACE_MARGIN) throw new BackupError(message);
 }
 
 /**

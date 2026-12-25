@@ -110,6 +110,8 @@ export async function databaseInfo(url: string): Promise<DatabaseInfo> {
     const [migrations] = await sql<{ count: number; latest: string | null }[]>`
       SELECT count(*)::int AS count, max(created_at)::text AS latest
       FROM drizzle.__drizzle_migrations`;
+    const [size] = await sql<{ bytes: string }[]>`
+      SELECT pg_database_size(current_database())::text AS bytes`;
     // Counted for the admin's benefit only, and before this build's migrations have run: a
     // table an older version did not have counts as empty rather than failing the backup.
     const count = async (table: string, where = sql`TRUE`) => {
@@ -126,6 +128,7 @@ export async function databaseInfo(url: string): Promise<DatabaseInfo> {
       latestMigration: migrations?.latest ? Number(migrations.latest) : null,
       users: await count('user'),
       trackers: await count('trackers'),
+      size: Number(size?.bytes ?? 0),
     };
   } finally {
     await sql.end();

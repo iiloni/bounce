@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -21,6 +21,7 @@ import {
   type TestServer,
   testPostgres,
 } from '../testing/server';
+import { DATABASE, extractFile, openArchive, writeArchive } from './archive';
 import { backUpBeforeUpdate } from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
 import { lockWait, restoreDatabase } from './postgres';
@@ -29,6 +30,11 @@ import { type BackupConfig, listBackups } from './store';
 vi.mock('../lib/reminders', async (actual) => {
   const reminders = await actual<typeof import('../lib/reminders')>();
   return { ...reminders, rescheduleEverything: vi.fn(reminders.rescheduleEverything) };
+});
+
+vi.mock('node:fs/promises', async (actual) => {
+  const fs = await actual<typeof import('node:fs/promises')>();
+  return { ...fs, statfs: vi.fn(fs.statfs) };
 });
 
 const available = Boolean(testPostgres) && spawnSync('pg_dump', ['--version']).status === 0;
@@ -368,6 +374,46 @@ describe.skipIf(!available)(
         await admin.unsafe(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
         await admin.unsafe(`DROP ROLE IF EXISTS "${role}"`);
       }
+    });
+
+    it('does not start without the room it needs: a Postgres on the same disk would stop', async () => {
+      const name = await createBackup(config, { kind: 'manual' });
+      const path = join(config.backupsDir, name);
+      const before = await everything();
+      const backups = await listBackups(config);
+      const space = (megabytes: number) =>
+        vi.mocked(statfs).mockResolvedValueOnce({ bavail: megabytes, bsize: 1024 * 1024 } as never);
+      space(80);
+      await expect(restoreBackup(config, path)).rejects.toThrow(/MB of free space/);
+      space(66);
+      await expect(createBackup(config, { kind: 'manual' })).rejects.toThrow(/not enough free/);
+      expect(await everything()).toEqual(before);
+      expect(await listBackups(config)).toEqual(backups);
+    });
+
+    it('restores a backup from before they noted the size of the database', async () => {
+      const name = await createBackup(config, { kind: 'manual' });
+      const before = await everything();
+      const archive = await openArchive(join(config.backupsDir, name));
+      const dumpFile = join(dir, 'earlier.dump');
+      await extractFile(archive, DATABASE, dumpFile);
+      const { kind, appVersion, database } = archive.manifest;
+      const { size: _, ...earlier } = database;
+      const path = join(dir, 'earlier.zip');
+      await writeArchive(path, {
+        kind,
+        appVersion,
+        database: earlier,
+        createdAt: new Date(),
+        secret: config.secret,
+        dumpFile,
+      });
+      await change();
+      // Its size is worked out from the dump's.
+      vi.mocked(statfs).mockResolvedValueOnce({ bavail: 80, bsize: 1024 * 1024 } as never);
+      await expect(restoreBackup(config, path)).rejects.toThrow(/MB of free space/);
+      await restoreBackup(config, path);
+      expect(await everything()).toEqual(before);
     });
 
     it('gives up on a table that another session holds, rather than waiting for good', async () => {

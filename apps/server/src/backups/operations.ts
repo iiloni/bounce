@@ -1,4 +1,4 @@
-import { access, constants, mkdir, rename, rm, statfs } from 'node:fs/promises';
+import { access, constants, mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BackupKind } from '@bounce/shared';
 import { drizzle } from 'drizzle-orm/postgres-js';
@@ -14,11 +14,21 @@ import {
   latestKnownMigration,
   restoreDatabase,
 } from './postgres';
-import { type BackupConfig, clearStaleWork, freeBackupName, pruneBackups, workDir } from './store';
+import {
+  type BackupConfig,
+  clearStaleWork,
+  freeBackupName,
+  pruneBackups,
+  requireRoom,
+  workDir,
+} from './store';
 
 // The database of a moment ago is kept before each restore; these are for undoing one.
 const SAFETY_BACKUPS_KEPT = 3;
-const SPACE_MARGIN = 32 * 1024 * 1024;
+// A new database's own tables take about this much, and a dump is compressed to a fraction of the
+// rows and indexes it is loaded into: for backups that do not say how large their database was.
+const EMPTY_DATABASE = 10 * 1024 * 1024;
+const DUMP_RATIO = 8;
 
 type CreateOptions = {
   kind: Exclude<BackupKind, 'upload'>;
@@ -40,11 +50,8 @@ export async function createBackup(config: BackupConfig, options: CreateOptions)
   const work = await workDir(config.backupsDir);
   try {
     const database = await databaseInfo(config.databaseUrl);
-    const needed = SPACE_MARGIN;
-    const space = await statfs(config.backupsDir);
-    if (space.bavail * space.bsize < needed) {
-      throw new BackupError('There is not enough free space for this backup.');
-    }
+    // The dump and the archive made from it, both compressed, fit in the database's own size.
+    await requireRoom(config.backupsDir, database.size ?? 0);
 
     const dumpFile = join(work, DATABASE);
     await dumpDatabase(config.databaseUrl, dumpFile);
@@ -89,12 +96,13 @@ export async function restoreBackup(config: BackupConfig, path: string): Promise
     );
   }
 
-  let safetyBackup: string | null = null;
+  let hasData = false;
+  let liveSize = 0;
   if (await hasBounceData(config.databaseUrl)) {
     // A restore fills the tables that are there. Under a database a newer Bounce has
     // migrated, that would leave this version's rows in that version's schema, with its
     // data migrations never applied to them.
-    const { latestMigration } = await databaseInfo(config.databaseUrl);
+    const { latestMigration, size } = await databaseInfo(config.databaseUrl);
     if ((latestMigration ?? 0) > known) {
       throw new BackupError(
         'This server’s database was migrated by a newer version of Bounce than the one ' +
@@ -102,8 +110,25 @@ export async function restoreBackup(config: BackupConfig, path: string): Promise
           '(see “Going back after a bad update” in docs/backups.md).',
       );
     }
-    safetyBackup = await createBackup(config, { kind: 'pre-restore' });
+    hasData = true;
+    liveSize = size ?? 0;
   }
+
+  // The disk is often the database's too, and a Postgres without room stops. The backup's data is
+  // there three times at most: in the scratch database, as text, and in the tables, whose old rows
+  // stay until the end. The safety backup comes on top.
+  const dumpSize = manifest.files[DATABASE]!.size;
+  const size = manifest.database.size ?? EMPTY_DATABASE + DUMP_RATIO * dumpSize;
+  const needed = dumpSize + 3 * size + liveSize;
+  await mkdir(config.backupsDir, { recursive: true, mode: 0o700 });
+  await requireRoom(
+    config.backupsDir,
+    needed,
+    `Restoring needs about ${Math.ceil(needed / 1024 / 1024)} MB of free space for a while, and the server has less.`,
+  );
+
+  let safetyBackup: string | null = null;
+  if (hasData) safetyBackup = await createBackup(config, { kind: 'pre-restore' });
 
   const work = await workDir(config.backupsDir);
   try {
