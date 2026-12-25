@@ -1,5 +1,6 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,7 +25,7 @@ import {
 import { DATABASE, extractFile, openArchive, writeArchive } from './archive';
 import { backUpBeforeUpdate } from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
-import { lockWait, restoreDatabase } from './postgres';
+import { dropLeftScratch, lockWait, restoreDatabase } from './postgres';
 import { type BackupConfig, listBackups } from './store';
 
 vi.mock('../lib/reminders', async (actual) => {
@@ -396,6 +397,90 @@ describe.skipIf(!available)(
         await expect(restoreBackup(config, path)).rejects.toThrow(/pg_restore failed/);
       }
       expect(await copies()).toEqual(kept);
+    });
+
+    it('leaves the data alone when it is killed, and the next one clears up after it', async () => {
+      const name = await createBackup(config, { kind: 'manual' });
+      await change();
+      const changed = await everything();
+      const others = await scratch();
+      const holder = connect(config.databaseUrl);
+      let killed: string[] = [];
+      try {
+        // Held here, the restore gets as far as emptying the tables and waits.
+        await holder.begin(async (tx) => {
+          await tx`LOCK TABLE trackers IN ACCESS SHARE MODE`;
+          const restore = spawn(
+            join(import.meta.dirname, '../../node_modules/.bin/tsx'),
+            [
+              join(import.meta.dirname, 'cli.ts'),
+              'restore',
+              join(config.backupsDir, name),
+              '--yes',
+            ],
+            {
+              detached: true,
+              stdio: 'ignore',
+              env: {
+                ...process.env,
+                DATABASE_URL: config.databaseUrl,
+                BOUNCE_BACKUPS_DIR: config.backupsDir,
+              },
+            },
+          );
+          const exited = once(restore, 'exit');
+          await expect
+            .poll(
+              async () =>
+                (
+                  await admin`SELECT 1 FROM pg_stat_activity
+                  WHERE query LIKE 'TRUNCATE TABLE%' AND wait_event_type = 'Lock'
+                    AND datname = ${new URL(config.databaseUrl).pathname.slice(1)}`
+                ).length,
+              { timeout: 60_000 },
+            )
+            .toBeGreaterThan(0);
+          killed = (await scratch()).filter((left) => !others.includes(left));
+          // It and the psql it started, as when a container is stopped for good.
+          process.kill(-restore.pid!, 'SIGKILL');
+          await exited;
+        });
+      } finally {
+        await holder.end();
+      }
+      // The database and the role that loaded it.
+      expect(killed.length).toBeGreaterThanOrEqual(2);
+      expect(await everything()).toEqual(changed);
+
+      await restoreBackup(config, join(config.backupsDir, name));
+      const left = await scratch();
+      expect(killed.filter((name) => left.includes(name))).toEqual([]);
+    });
+
+    it('clears away no copy that a restore elsewhere is using', async () => {
+      const [left, used] = ['a', 'b'].map((id) => `bounce_restore_${id}${suffix.slice(1)}`) as [
+        string,
+        string,
+      ];
+      const ours = async () => (await scratch()).filter((name) => [left, used].includes(name));
+      for (const name of [left, used]) {
+        await admin.unsafe(`CREATE ROLE "${name}"`);
+        await admin.unsafe(`CREATE DATABASE "${name}" OWNER "${name}"`);
+      }
+      const restoring = postgres(testPostgres!, { max: 1, connection: { application_name: used } });
+      try {
+        await restoring`SELECT 1`;
+        await dropLeftScratch(config.databaseUrl);
+        expect(await ours()).toEqual([used, used]);
+      } finally {
+        await restoring.end();
+      }
+      await expect
+        .poll(async () => {
+          await dropLeftScratch(config.databaseUrl);
+          return ours();
+        })
+        .toEqual([]);
     });
 
     it('does not start without the room it needs: a Postgres on the same disk would stop', async () => {

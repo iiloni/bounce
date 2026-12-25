@@ -13,11 +13,11 @@ import { BackupError } from './errors';
 // no server, and a restore points one at a scratch database. A session that holds a table for
 // good must fail a step, not hang it: one runs as the server starts. Tests wait less.
 export const lockWait = { ms: 60_000 };
-export const connect = (url: string) =>
+export const connect = (url: string, name = 'bounce-backup') =>
   postgres(url, {
     max: 1,
     onnotice: () => {},
-    connection: { lock_timeout: lockWait.ms },
+    connection: { application_name: name, lock_timeout: lockWait.ms },
   });
 
 /** The connection as libpq's environment, which keeps the password out of process arguments. */
@@ -175,6 +175,40 @@ async function publicTables(sql: postgres.Sql) {
   return rows.map((row) => row.name);
 }
 
+const SCRATCH = /^bounce_restore_[0-9a-f]{12}$/;
+
+/**
+ * Drops the scratch databases, and their roles, of restores that were killed before they could:
+ * each is a whole copy of somebody's data. A restore under way holds a connection by the name of
+ * its own, which other servers on the same Postgres are seen by too.
+ */
+export async function dropLeftScratch(url: string) {
+  const sql = connect(url);
+  try {
+    const left = await sql<{ name: string; database: boolean }[]>`
+      SELECT name, database FROM (
+        SELECT datname AS name, true AS database FROM pg_database
+        WHERE pg_has_role(current_user, datdba, 'MEMBER')
+        UNION ALL
+        SELECT rolname, false FROM pg_roles
+        WHERE (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+      ) AS found
+      WHERE name LIKE 'bounce_restore_%'
+        AND name NOT IN (SELECT application_name FROM pg_stat_activity WHERE application_name IS NOT NULL)
+      ORDER BY database DESC`;
+    for (const { name, database } of left) {
+      if (!SCRATCH.test(name)) continue;
+      await sql.unsafe(
+        database
+          ? `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`
+          : `DROP ROLE IF EXISTS "${name}"`,
+      );
+    }
+  } finally {
+    await sql.end();
+  }
+}
+
 /**
  * Replaces the database's rows with a dump's, in three steps:
  *
@@ -208,8 +242,8 @@ export async function restoreDatabase(
     beforeReplace?: () => Promise<unknown>;
   },
 ) {
-  const live = connect(url);
   const scratchName = `bounce_restore_${randomBytes(6).toString('hex')}`;
+  const live = connect(url, scratchName);
   let scratchUrl = withDatabase(url, scratchName);
   let sandboxed = false;
   try {

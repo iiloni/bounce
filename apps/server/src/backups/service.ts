@@ -9,6 +9,7 @@ import { pauseReminders } from '../reminders/scheduler';
 import { backupConfig } from './config';
 import { BackupError } from './errors';
 import { createBackup, restoreBackup } from './operations';
+import { dropLeftScratch } from './postgres';
 import {
   backupPath,
   clearStaleWork,
@@ -175,6 +176,9 @@ export function startBackupSchedule() {
   const tick = () =>
     runDueBackup().catch((error: unknown) => console.error('Scheduled backup failed', error));
   clearStaleWork(backupConfig.backupsDir).catch(() => {});
+  dropLeftScratch(backupConfig.databaseUrl).catch((error: unknown) =>
+    console.error('Could not remove what an interrupted restore left', error),
+  );
   setInterval(tick, 60_000).unref();
   void tick();
 }

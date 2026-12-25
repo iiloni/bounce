@@ -9,6 +9,7 @@ import { BackupError } from './errors';
 import {
   connect,
   databaseInfo,
+  dropLeftScratch,
   dumpDatabase,
   hasBounceData,
   latestKnownMigration,
@@ -114,6 +115,10 @@ export async function restoreBackup(config: BackupConfig, path: string): Promise
     liveSize = size ?? 0;
   }
 
+  // A copy of the database that a killed restore left would take the room this one needs.
+  await dropLeftScratch(config.databaseUrl).catch((error: unknown) =>
+    console.error('Could not remove what an interrupted restore left', error),
+  );
   // The disk is often the database's too, and a Postgres without room stops. The backup's data is
   // there three times at most: in the scratch database, as text, and in the tables, whose old rows
   // stay until the end. The safety backup comes on top.
