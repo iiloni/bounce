@@ -202,7 +202,7 @@ test('the checkout reports its tree and only a single squash is eligible for PR 
   assert.ok(workflow.includes(`BASE: \${{ needs.reuse.outputs.parent }}`));
   assert.ok(
     workflow.includes(
-      "if: github.event_name == 'pull_request' && needs.reuse.outputs.parent != ''",
+      "contains(github.event.pull_request.labels.*.name, 'merge on pass') && needs.reuse.outputs.parent != ''",
     ),
   );
   assert.doesNotMatch(workflow, /github\.event\.pull_request\.base\.sha/);
