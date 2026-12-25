@@ -103,6 +103,25 @@ it('gives the outbox to one tab, and to the next in line when that one closes', 
   expect(third.isLeader()).toBe(true);
 });
 
+it('gives the outbox to a tab with a change, though another in line has the lock just then', async () => {
+  const [first, second] = [1, 2].map(() => new OutboxLeader('outbox'));
+  if (!first || !second) throw new Error('Missing leaders');
+  await first.requestLeadership();
+  await second.requestLeadership();
+  first.releaseLeadership();
+  await vi.advanceTimersByTimeAsync(RELOAD_MS / 10);
+  expect(second.isVacant()).toBe(true);
+  // As a third tab has it when its turn in line comes.
+  void navigator.locks.request(
+    'outbox',
+    {},
+    () => new Promise<void>((resolve) => setTimeout(resolve, 20)),
+  );
+  void second.takeOver();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(second.isLeader()).toBe(true);
+});
+
 it('never takes over after it was released while in line', async () => {
   const [first, second, third] = [1, 2, 3].map(() => new OutboxLeader('outbox'));
   if (!first || !second || !third) throw new Error('Missing leaders');

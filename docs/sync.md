@@ -93,23 +93,37 @@ same. The tabs without the outbox keep the changes they send in the same place. 
 neither shows nor sends what is under `taken:`, though it counts it as unsent when signing out.
 
 **Older changes under newer ones.** TanStack DB shows a queued change as the whole row it was made
-on, so one made before the page had read an older change to another field of the row would hide that
-one: a tab that takes the outbox over and is edited at once has not seen what the closed tab left.
-Once the older changes and the taken ones are read, `showThroughNewer` (`lib/collections.ts`) copies
-the fields they set into the rows of the newer changes, except those a newer one set itself or that
-are sent with them. What a change sends stays the same, so an older one that the server refuses does
-not come back with a newer one.
+on, and the outbox stores it so. One made before the page had read an older change to another field
+of the row would hide that one: a tab that takes the outbox over and is edited at once has not seen
+what the closed tab left. Once the older changes and the taken ones are read, `showThroughNewer`
+(`lib/collections.ts`) copies the fields they set into the rows of the newer changes, except those a
+newer one set itself or that are sent with them, and stores the newer ones again. So the older change
+still shows when it has synced and a page opens with only the newer one in the outbox. A row that an
+older change deletes stays off the screen: a later edit does not bring it back.
 
-**Tabs.** One tab per account keeps the outbox (`lib/outboxLeader.ts`), and the next in line
-takes it over when that one closes, and reads what was left in it before it sends anything new.
-It waits 10 seconds first, so that a tab which only reloads has its outbox back: what a tab left
-unsent when it closed goes out that much later, unless a page opened meanwhile takes the outbox at
-once. So does a waiting tab with a change of its own, which is queued behind what was left: sent
-straight away it would be undone by the older changes that follow. A tab that was only reloading
-then comes back without the outbox. While what was left cannot be read, a new write tries the
-reading again, and is refused rather than sent ahead of it if that fails too. The other tabs send
-straight away and need a connection. In the browser, tabs that start at once use the SQLite
-database one after another, because the file changes hands slowly (`startInTurn` in
+What a change sends stays the same: a copied field is never sent. When a change fails for good, as
+one the server refuses does, the later ones to its rows get back what it had replaced, on the screen
+and in the outbox, before it leaves the outbox. They would otherwise go on showing what the server
+does not have. A change that has been taken is not stored again, or it would be sent again.
+
+A write whose first changes the server takes before a later one fails is split. What was taken
+leaves it and is kept as a taken change of its own, so a retry sends only the rest, and a refusal of
+the rest does not undo it.
+
+The older changes show in the order the server gets them: over what this tab sent without the outbox
+before it took over, and under what it queued behind them.
+
+**Tabs.** One tab per account keeps the outbox (`lib/outboxLeader.ts`), and the next in line takes
+it over when that one closes, and reads what was left in it before it sends anything new. It waits
+10 seconds first, so that a tab which only reloads has its outbox back: what a tab left unsent when
+it closed goes out that much later, unless a page opened meanwhile takes the outbox at once. So does
+a waiting tab with a change of its own, which is queued behind what was left: sent straight away it
+would be undone by the older changes that follow. The other tabs in line hold the lock for an
+instant each, so it tries a few times before it takes one of them for the tab that has the outbox. A
+tab that was only reloading then comes back without the outbox. While what was left cannot be read,
+a new write tries the reading again, and is refused rather than sent ahead of it if that fails too.
+The other tabs send straight away and need a connection. In the browser, tabs that start at once use
+the SQLite database one after another, because the file changes hands slowly (`startInTurn` in
 `lib/localStore.ts`).
 
 **Android.** The app is one page, so it needs no Web Locks and no tabs take turns. Native
@@ -143,8 +157,11 @@ Known limits:
   transaction to wait for, so it is not kept as taken. The same goes for changes the server makes in
   other collections than the one written to, such as the assignments of a deleted tag.
 - Without IndexedDB or a database for the rows, nothing taken is kept over a reload.
-- A queued change hides what other devices, or an older change that has since synced, did to the
-  other fields of its row, until it is sent.
+- A queued change hides what other devices, or tabs that sent theirs without the outbox, did to the
+  other fields of its row, until it is sent. An edit left alone in the outbox when the page opens
+  even shows a row that has been deleted since, until the server answers that it is gone.
+- Two tabs that each make the user's first settings change show only one of them until both have
+  synced: each is a whole new row on the device, though the server merges them.
 
 ## Add a collection
 
@@ -170,7 +187,8 @@ Known limits:
    besides the row's own columns is an optional field of the device's row (`restores`).
 6. **Operations.** Add `lib/<name>.ts` with functions that call `write()`, as `lib/tags.ts`
    does, with ids from `uuidv7()`. Make one change per `write()` where you can: changes in one
-   `write()` are sent as separate requests, and the device undoes them all when one is refused.
+   `write()` are sent as separate requests, and when one is refused the device undoes it and those
+   after it, not what the server has taken by then.
    A change the server makes by itself, such as another completion's new `dueOn`, belongs in the
    `write()` that causes it. It is shown at once, and its request is null, so nothing is sent.
 7. **Tests.** Add the collection to `sync.integration.test.ts` (isolation), its routes to a suite

@@ -20,6 +20,7 @@ import {
   signUp,
   syncStatus,
   tag,
+  tagSheet,
   watchWrites,
 } from './helpers';
 
@@ -174,6 +175,46 @@ test('a write the server refuses is reported and undone, without holding up the 
   await expect(syncStatus(page)).toHaveCount(0);
   for (const name of ['Pantry', 'Kitchen']) await expect(tag(page, name)).toHaveCount(0);
   for (const name of ['Garden', 'Attic']) await expect(tag(page, name)).toBeVisible();
+});
+
+test('what the server refused does not come back with a later change to the same tag', async ({
+  page,
+  context,
+}) => {
+  const account = await signUp(page);
+  await addTag(page, 'Kitchen');
+  await expectTags(page, account, ['Kitchen']);
+  await expectStored(page, 'tags', 1);
+  const reconnect = await disconnect(context, '**/api/tags/**');
+  await renameTag(page, 'Kitchen', 'Pantry');
+  await page.getByRole('button', { name: 'Edit Pantry', exact: true }).click();
+  await tagSheet(page, 'Edit tag').getByRole('button', { name: 'Green', exact: true }).click();
+  await tagSheet(page, 'Edit tag').getByRole('button', { name: 'Save tag' }).click();
+  await expect(syncStatus(page)).toHaveText('Offline · 2 unsaved');
+
+  // The name gets its answer, and the color waits for a connection.
+  await context.route('**/api/tags/**', (route) =>
+    route.request().postData()?.includes('"name"')
+      ? route.fulfill({ status: 400, json: { error: 'Refused' } })
+      : route.fallback(),
+  );
+  await expect(page.getByText('The server turned it down.')).toBeVisible({
+    timeout: SYNC_TIMEOUT,
+  });
+  const isUndone = async () => {
+    await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
+    await expect(tag(page, 'Kitchen')).toBeVisible();
+    await expect(tag(page, 'Pantry')).toHaveCount(0);
+  };
+  await isUndone();
+  await page.reload();
+  await openHomeOf(page, account);
+  await isUndone();
+
+  await reconnect();
+  await expect(syncStatus(page)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
+  const [row] = await shapeRows(page.request, 'tags', account);
+  expect(row).toMatchObject({ name: 'Kitchen', color: 'green' });
 });
 
 test('a connection that drops under an open page resumes without a reload', async ({

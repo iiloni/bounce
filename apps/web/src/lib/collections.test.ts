@@ -735,6 +735,384 @@ describe('a newer change to another field of a row', () => {
   });
 });
 
+describe('changes to one row', () => {
+  const id = sampleTag('1', '').id;
+  const never = () => new Promise<TxidResponse>(() => {});
+  const refusal = () => new errors.ApiError(400, '{"error":"x"}', true);
+  type Changes = { name?: string; icon?: 'tag'; position?: string };
+  const change = (changes: Changes) => {
+    const transaction = collections.write(() =>
+      collections.tagsCollection.update(id, (tag) => void Object.assign(tag, changes)),
+    );
+    ignore(transaction);
+    return transaction;
+  };
+  const shown = () => {
+    const tag = collections.tagsCollection.get(id);
+    return tag && { name: tag.name, icon: tag.icon };
+  };
+  const open = async (name = 'Kitchen') => {
+    mocks.rows = { tags: [sampleTag('1', name)] };
+    await load();
+  };
+  const queued = async (count: number) => vi.waitFor(() => expect(mocks.stored.size).toBe(count));
+
+  /** Another tab leaves what it could not send, and closes as this one is open. */
+  async function follow(leave: () => void) {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await open();
+    leave();
+    await queued(1);
+    mocks.follows = true;
+    await open();
+    expect(shown()).toEqual({ name: 'Kitchen', icon: null });
+  }
+  const close = async () => {
+    mocks.handOver();
+    await vi.advanceTimersByTimeAsync(RELOAD_MS / 10);
+  };
+  const remove = () => ignore(collections.write(() => collections.tagsCollection.delete(id)));
+
+  /** A change of one tab that the server has taken, and of one that had not seen it, queued. */
+  async function takenAndQueued() {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await open();
+    change({ icon: 'tag' });
+    await queued(1);
+    const waiting = [...mocks.stored];
+    mocks.stored.clear();
+    mocks.send.mockReset().mockResolvedValue({ txid: 7 });
+    await open();
+    change({ name: 'Pantry' });
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+    for (const [key, value] of waiting) mocks.stored.set(key, value);
+    mocks.send.mockReset();
+  }
+
+  it('stay with a newer one once an older one is off the device', async () => {
+    await takenAndQueued();
+    mocks.send.mockImplementation(never);
+    await open();
+    expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+    // It streams and is saved, and the page closes before the newer one is sent.
+    mocks.taken.clear();
+    await open('Pantry');
+    expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+  });
+
+  it('are not queued again once the server has them', async () => {
+    await takenAndQueued();
+    mocks.send.mockResolvedValue({ txid: 8 });
+    await open();
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(2));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+    expect(mocks.stored.size).toBe(0);
+  });
+
+  it('show the newest value, though some writes change other collections too', async () => {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    const openBoth = async () => {
+      mocks.rows = { tags: [sampleTag('1', 'Kitchen')], trackers: [tracker] };
+      await load();
+    };
+    await openBoth();
+    const both = (changes: Changes, name: string) =>
+      ignore(
+        collections.write(() => {
+          collections.tagsCollection.update(id, (tag) => void Object.assign(tag, changes));
+          collections.trackersCollection.update(sheets, (draft) => {
+            draft.name = name;
+          });
+        }),
+      );
+    both({ name: 'Pantry' }, 'Linen');
+    change({ name: 'Larder' });
+    both({ icon: 'tag' }, 'Towels');
+    await queued(3);
+    await openBoth();
+    // Which draws the tags again.
+    ignore(create('2', 'Garden'));
+    expect(shown()).toEqual({ name: 'Larder', icon: 'tag' });
+  });
+
+  it('show in the order the server gets them, after one sent straight away', async () => {
+    await follow(() => change({ name: 'Pantry' }));
+    // The server has it, and it has not streamed back.
+    mocks.send.mockReset().mockResolvedValueOnce({ txid: 7 });
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    change({ name: 'Larder' });
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+    await close();
+    change({ icon: 'tag' });
+    await queued(2);
+    // What the other tab left is sent now, over it.
+    expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+  });
+
+  it('leave it deleted where the closed tab deleted it, also after a reload', async () => {
+    await follow(remove);
+    await close();
+    change({ icon: 'tag' });
+    await queued(2);
+    expect(shown()).toBeUndefined();
+    await open();
+    expect(shown()).toBeUndefined();
+  });
+
+  it('show again once the server refuses to delete it', async () => {
+    await follow(remove);
+    await close();
+    change({ icon: 'tag' });
+    await queued(2);
+    mocks.send.mockReset().mockRejectedValueOnce(refusal()).mockImplementation(never);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await queued(1);
+    await vi.waitFor(() => expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' }));
+  });
+
+  describe('without one the server refused', () => {
+    /** It is refused, and the page closes or stays offline before the next is sent. */
+    const refuse = async (count = 1) => {
+      mocks.send.mockReset();
+      for (let refused = 0; refused < count; refused++) mocks.send.mockRejectedValueOnce(refusal());
+      mocks.send.mockImplementation(never);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(count));
+    };
+
+    it.each([false, true])('in a later one of the same tab (reloaded: %s)', async (reloads) => {
+      mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+      await open();
+      change({ name: 'Pantry' });
+      change({ icon: 'tag' });
+      await queued(2);
+      if (reloads) await open();
+      expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+      await refuse();
+      await queued(1);
+      await vi.waitFor(() => expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' }));
+      await open();
+      expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' });
+    });
+
+    it('in one of another tab, which has the older fields', async () => {
+      await follow(() => change({ name: 'Pantry' }));
+      await close();
+      change({ icon: 'tag' });
+      await queued(2);
+      expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+      await refuse();
+      await queued(1);
+      await vi.waitFor(() => expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' }));
+      await open();
+      expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' });
+    });
+
+    it('nor a second one', async () => {
+      mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+      await open();
+      change({ name: 'Pantry' });
+      change({ name: 'Larder', position: 'a5' });
+      change({ icon: 'tag' });
+      await queued(3);
+      await refuse(2);
+      await queued(1);
+      await vi.waitFor(() => expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' }));
+      expect(collections.tagsCollection.get(id)?.position).toBe('a1');
+    });
+
+    it('which leaves a later value of the same field', async () => {
+      mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+      await open();
+      change({ name: 'Pantry' });
+      change({ name: 'Larder', icon: 'tag' });
+      await queued(2);
+      await refuse();
+      await queued(1);
+      await vi.waitFor(() => expect(shown()).toEqual({ name: 'Larder', icon: 'tag' }));
+    });
+
+    it('for good, if the page closes as it leaves the outbox', async () => {
+      mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+      await open();
+      change({ name: 'Pantry' });
+      change({ icon: 'tag' });
+      await queued(2);
+      const left: string[][] = [];
+      const drop = mocks.stored.delete.bind(mocks.stored);
+      vi.spyOn(mocks.stored, 'delete').mockImplementation((key) => {
+        const removed = drop(key);
+        left.push([...mocks.stored.values()]);
+        return removed;
+      });
+      await refuse();
+      await queued(1);
+      const [first] = left;
+      expect(first).toHaveLength(1);
+      expect(JSON.parse(first?.[0] ?? '').mutations[0].modified).toMatchObject({
+        name: 'Kitchen',
+        icon: 'tag',
+      });
+    });
+
+    it('nor one sent straight away that did not arrive', async () => {
+      await follow(() => change({ position: 'a5' }));
+      let fail = (_: Error) => {};
+      mocks.send.mockReset().mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            fail = reject;
+          }),
+      );
+      mocks.send.mockImplementation(never);
+      const direct = change({ name: 'Larder' });
+      await close();
+      change({ icon: 'tag' });
+      await queued(2);
+      expect(shown()).toEqual({ name: 'Larder', icon: 'tag' });
+      fail(new TypeError('Failed to fetch'));
+      await expect(direct.isPersisted.promise).rejects.toThrow('unreachable');
+      expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' });
+      await open();
+      expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' });
+      expect(collections.tagsCollection.get(id)?.position).toBe('a5');
+    });
+
+    it('while a later one is being stored', async () => {
+      let refuseIt = (_: Error) => {};
+      mocks.send.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            refuseIt = reject;
+          }),
+      );
+      await open();
+      change({ name: 'Pantry' });
+      await vi.waitFor(() => expect(mocks.send).toHaveBeenCalled());
+      mocks.send.mockImplementation(never);
+      let store = () => {};
+      mocks.storing = new Promise<void>((resolve) => {
+        store = resolve;
+      });
+      change({ icon: 'tag' });
+      refuseIt(refusal());
+      await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(100);
+      store();
+      await vi.advanceTimersByTimeAsync(100);
+      await queued(1);
+      await open();
+      expect(shown()).toEqual({ name: 'Kitchen', icon: 'tag' });
+    });
+
+    it.each([false, true])('which made the row (reloaded: %s)', async (reloads) => {
+      mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+      ignore(create('1', 'Kitchen'));
+      change({ icon: 'tag' });
+      await queued(2);
+      if (reloads) await load();
+      expect(names()).toEqual(['Kitchen']);
+      await refuse();
+      await queued(1);
+      await vi.waitFor(() => expect(names()).toEqual([]));
+    });
+
+    it('nor one refused since the older ones could not be read', async () => {
+      await follow(() => change({ position: 'a5' }));
+      unreadable();
+      mocks.handOver();
+      await vi.advanceTimersByTimeAsync(RELOAD_MS);
+      await vi.waitFor(() => expect(status.getSyncStatus().sharedTab).toBe(false));
+      let fail = (_: Error) => {};
+      mocks.reading = new Promise((_, reject) => {
+        fail = reject;
+      });
+      const lost = change({ name: 'Pantry' });
+      await vi.advanceTimersByTimeAsync(10);
+      // Waits for the same reading, and starts another once that fails.
+      change({ icon: 'tag' });
+      fail(new DOMException('Unreadable', 'UnknownError'));
+      mocks.reading = Promise.resolve();
+      await expect(lost.isPersisted.promise).rejects.toThrow('Unreadable');
+      expect(shown()?.name).toBe('Kitchen');
+    });
+
+    it('but with what the server took of it', async () => {
+      const other = sampleTag('2', 'Garden');
+      mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+      mocks.rows = { tags: [sampleTag('1', 'Kitchen'), other] };
+      await load();
+      ignore(
+        collections.write(() => {
+          for (const each of [id, other.id])
+            collections.tagsCollection.update(each, (tag) => {
+              tag.name = 'Pantry';
+            });
+        }),
+      );
+      change({ icon: 'tag' });
+      await queued(2);
+      mocks.send.mockReset().mockResolvedValueOnce({ txid: 7 }).mockRejectedValueOnce(refusal());
+      mocks.send.mockImplementation(never);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await queued(1);
+      await vi.waitFor(() => expect(collections.tagsCollection.get(other.id)?.name).toBe('Garden'));
+      expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+    });
+  });
+});
+
+describe('a write the server took only a part of', () => {
+  const [first, second] = [sampleTag('1', 'Kitchen'), sampleTag('2', 'Garden')];
+  const open = async () => {
+    mocks.rows = { tags: [first, second] };
+    await load();
+  };
+  /** Renames both in one write, whose second change fails so. */
+  async function renameBoth(error: () => Error) {
+    await open();
+    mocks.send.mockReset().mockResolvedValueOnce({ txid: 7 }).mockRejectedValueOnce(error());
+    mocks.send.mockImplementation(() => new Promise(() => {}));
+    ignore(
+      collections.write(() => {
+        for (const { id } of [first, second])
+          collections.tagsCollection.update(id, (tag) => {
+            tag.name = `${tag.name} 2`;
+          });
+      }),
+    );
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+  }
+
+  it.each([false, true])('sends only the rest again (reloaded: %s)', async (reloads) => {
+    await renameBoth(() => new TypeError('Failed to fetch'));
+    // Only what is left waits in the outbox.
+    await vi.waitFor(() =>
+      expect([...mocks.stored.values()].map((value) => JSON.parse(value).mutations.length)).toEqual(
+        [1],
+      ),
+    );
+    expect(names()).toEqual(['Kitchen 2', 'Garden 2']);
+    mocks.send.mockReset().mockResolvedValue({ txid: 8 });
+    if (reloads) await open();
+    else await vi.advanceTimersByTimeAsync(10_000);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(sent()).toEqual([`update ${second.id}`]);
+    expect(names()).toEqual(['Kitchen 2', 'Garden 2']);
+    expect(mocks.taken.size).toBe(2);
+  });
+
+  it('goes on showing that part when the rest is refused, also after a reload', async () => {
+    await renameBoth(() => new errors.ApiError(404, '{"error":"x"}', true));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    await vi.waitFor(() => expect(names()).toEqual(['Kitchen 2', 'Garden']));
+    await open();
+    expect(names()).toEqual(['Kitchen 2', 'Garden']);
+    expect(sent()).toHaveLength(2);
+  });
+});
+
 describe('what is under a tracker', () => {
   const id = (last: string) => `019bd4c0-0000-7000-8000-0000000000${last}`;
   const [quick, tap, next] = [id('b1'), id('c1'), id('c2')];
