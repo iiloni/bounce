@@ -151,14 +151,21 @@ export async function saveSchedule(schedule: BackupSchedule, now = new Date()) {
   await writeSchedule(backupConfig.backupsDir, { schedule, lastRunDate });
 }
 
-async function runDueBackup() {
+/** The run last tried, for when a folder that cannot be written to cannot keep it either. */
+let attempted = '';
+
+export async function runDueBackup(now = new Date()) {
   const state = await readSchedule(backupConfig.backupsDir);
-  const due = backupDueDate(state.schedule, state.lastRunDate, new Date());
-  if (!due || isBusy()) return;
+  const due = backupDueDate(state.schedule, state.lastRunDate, now);
+  const { time, timeZone, keep } = state.schedule;
+  const run = `${due} ${time} ${timeZone}`;
+  if (!due || run === attempted || isBusy()) return;
+  attempted = run;
   // Recorded first, so a backup that fails is reported once rather than retried each minute,
   // and only once the server is claimed, so a manual backup cannot take the day's turn.
-  const name = await runBackup('scheduled', state.schedule.keep, () =>
-    writeSchedule(backupConfig.backupsDir, { ...state, lastRunDate: due }),
+  const name = await runBackup('scheduled', keep, () =>
+    // What is wrong with the folder is for the backup itself to say.
+    writeSchedule(backupConfig.backupsDir, { ...state, lastRunDate: due }).catch(() => {}),
   );
   console.log(`Scheduled backup saved as ${name}`);
 }

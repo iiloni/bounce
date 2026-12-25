@@ -1,8 +1,16 @@
 import type { BackupItem } from '@bounce/shared';
 import { DEFAULT_BACKUP_SCHEDULE } from '@bounce/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { BackupError } from './errors';
 import { createBackup, type RestoreOutcome, restoreBackup } from './operations';
-import { backupOverview, isBusy, runBackup, runRestore, saveSchedule } from './service';
+import {
+  backupOverview,
+  isBusy,
+  runBackup,
+  runDueBackup,
+  runRestore,
+  saveSchedule,
+} from './service';
 import { destinationStatus, listBackups, readSchedule, writeSchedule } from './store';
 
 vi.mock('./operations', () => ({ createBackup: vi.fn(), restoreBackup: vi.fn() }));
@@ -122,5 +130,19 @@ describe('the daily schedule', () => {
     expect(await saved({ time: '03:00' }, '2026-10-05', '2026-10-05T08:00:00Z')).toBe('2026-10-05');
     // Another change leaves last night's, which was missed, due.
     expect(await saved({ keep: 3 }, '2026-10-03', '2026-10-05T08:00:00Z')).toBe('2026-10-03');
+  });
+
+  it('tries a day once, also when it cannot note that', async () => {
+    vi.mocked(readSchedule).mockResolvedValue({ schedule, lastRunDate: '2026-10-03' });
+    vi.mocked(writeSchedule).mockRejectedValue(new Error('EROFS'));
+    vi.mocked(createBackup).mockReset();
+    vi.mocked(createBackup).mockRejectedValue(new BackupError('The server cannot write there.'));
+    await expect(runDueBackup(new Date('2026-10-05T07:00:00Z'))).rejects.toThrow(/cannot write/);
+    await runDueBackup(new Date('2026-10-05T07:01:00Z'));
+    expect(createBackup).toHaveBeenCalledTimes(1);
+    vi.mocked(listBackups).mockResolvedValueOnce([]);
+    expect((await backupOverview()).lastBackup?.error).toBe('The server cannot write there.');
+    // The next day has its own turn.
+    await expect(runDueBackup(new Date('2026-10-05T23:30:00Z'))).rejects.toThrow(/cannot write/);
   });
 });
