@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MotionGlobalConfig } from 'motion/react';
 import { useRef, useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -11,8 +12,12 @@ vi.mock('@/lib/backButton', () => ({
   },
 }));
 
+// The sheet leaves the page once its exit animation ends. In real time that is most of the second
+// `waitFor` allows, and more than it on a slow runner.
+MotionGlobalConfig.skipAnimations = true;
+
 beforeEach(() => {
-  // jsdom has no media queries: every device is a phone with motion.
+  // jsdom has no media queries: every device is a phone without reduced motion.
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener: () => {},
