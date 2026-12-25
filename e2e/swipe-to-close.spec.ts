@@ -61,6 +61,18 @@ test('a tracker over the screen pulls away, but not while its dock has a panel o
   await openTrackerDetail(page, 'Smoke alarm');
   const detail = trackerDetail(page, 'Smoke alarm');
   await expect(detail).toBeVisible();
+  // The view grows out of its card. Until it covers the point, a pull there lands on the dimmed
+  // page behind it and moves nothing, so the short pull below would pass without being one.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          !!document
+            .elementFromPoint(window.innerWidth * 0.5, window.innerHeight * 0.6)
+            ?.closest('[data-tracker-scroll]'),
+      ),
+    )
+    .toBe(true);
 
   // A short pull springs back.
   await pull(page, 60, { x: 0.5, y: 0.6 });

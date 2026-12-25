@@ -9,6 +9,8 @@ const DISMISS_DISTANCE = 110;
 export const MAX_DRAG = 180;
 /** How far a finger moves before the gesture decides what it is. */
 const SLOP = 8;
+/** A finger held still this long (ms) before it lifts has stopped: its last speed is no fling. */
+const FLING_MS = 100;
 
 /**
  * Pull down at the top or up at the bottom; let scrolling work between the edges. Catch's and
@@ -106,7 +108,10 @@ export function useSwipeToDismiss({
     }
 
     function onEnd(event: TouchEvent) {
-      const flung = Math.abs(dragY.get()) >= 24 && velocity * direction > 0.6;
+      const flung =
+        event.timeStamp - lastTime < FLING_MS &&
+        Math.abs(dragY.get()) >= 24 &&
+        velocity * direction > 0.6;
       if (
         dragging &&
         event.type !== 'touchcancel' &&

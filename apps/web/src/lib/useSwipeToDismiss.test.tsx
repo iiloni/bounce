@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { motionValue } from 'motion/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { haptics } from '@/lib/haptics';
@@ -41,6 +41,18 @@ function end(area: HTMLElement) {
   fireEvent.touchEnd(area, { touches: [] });
 }
 
+/** A pull whose events carry their own times: `steps` are [ms since the touch, travel in px]. */
+function pullTimed(area: HTMLElement, steps: [number, number][], liftedAt: number) {
+  const send = (event: Event, at: number) => {
+    Object.defineProperty(event, 'timeStamp', { value: 1000 + at });
+    fireEvent(area, event);
+  };
+  const touches = (delta: number) => ({ touches: [{ clientX: 100, clientY: 200 + delta }] });
+  send(createEvent.touchStart(area, touches(0)), 0);
+  for (const [at, delta] of steps) send(createEvent.touchMove(area, touches(delta)), at);
+  send(createEvent.touchEnd(area, { touches: [] }), liftedAt);
+}
+
 describe('swipe to dismiss', () => {
   it('attaches when a surface mounts after the first effect', () => {
     const dragY = motionValue(0);
@@ -81,6 +93,25 @@ describe('swipe to dismiss', () => {
     move(area, 40);
     end(area);
     expect(onDismiss).not.toHaveBeenCalled();
+  });
+
+  // The last move of each is as fast as a flick: only the time before letting go differs.
+  it.each([
+    ['springs back from a short pull that pauses', 60, 110, 0],
+    ['closes on a short flick', 60, 16, 1],
+    ['closes on a long pull that pauses', 150, 110, 1],
+  ])('%s', (_, distance, pause, closed) => {
+    const { area, onDismiss } = setup(0);
+    pullTimed(
+      area,
+      [
+        [16, distance - 24],
+        [32, distance - 12],
+        [48, distance],
+      ],
+      48 + pause,
+    );
+    expect(onDismiss).toHaveBeenCalledTimes(closed);
   });
 
   it.each([
