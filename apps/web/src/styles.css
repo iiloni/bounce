@@ -2,6 +2,9 @@
 @import "tw-animate-css";
 @import "./base.css";
 
+/* The Android project holds no classes, and a save there would reload every development page. */
+@source not "../android";
+
 /*
  * Theme tokens use light-dark(), so switching theme only means changing
  * `color-scheme` on <html>. Prefer these tokens over `dark:` variants.
