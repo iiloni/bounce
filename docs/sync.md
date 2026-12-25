@@ -46,6 +46,25 @@ a held shape request is not. A try brought forward comes no sooner than a second
 one. A 429 or an answer with a `Retry-After` is left to Electric's client, which waits at least as
 long as the server asks.
 
+**Saved rows are those of the offset saved with them.** Electric sends a device only what comes
+after its offset, so a row that is missing from before it stays missing. `saveInOrder`
+(`lib/localStore.ts`) runs a collection's saves one at a time across tabs, and takes only one whose
+offset is past the saved one in the same log. A save that fails, or that does not follow the saved
+rows, is not made, and that tab saves no more of the collection until it starts again, takes a
+snapshot or finds that another tab saved as much. Its screen stays right, and the next start streams
+the rest from the older offset.
+
+Electric's collection holds back what streams until the device's rows are loaded, and then stamps all
+of it with the last offset it read. Saved in two parts, the first would claim the rows of the second.
+So a stream that has caught up asks for nothing more until those rows are there
+(`ShapeLogs.fetchFor` in `lib/shapeLog.ts`). It holds the request outside `retryingShape`, where
+Electric can still call it off.
+
+If the device's rows cannot be read, or its database has answered nothing for ten seconds while the
+server answers, the collection starts over without the device: that page takes all its rows from the
+server and saves none, and the next page tries the device again. Without a connection it waits on,
+and so it does while sync waits for an update or a sign-in: the device's rows are all there is then.
+
 **Up.** `write()` (`lib/collections.ts`) changes the collections at once and stores the change
 in the account's outbox, an IndexedDB database, before it is sent. The outbox sends changes one
 at a time, in the order they were made:
@@ -218,10 +237,13 @@ Import `lib/collections` only from components the router loads lazily, never fro
   version queued: a change they cannot read is dropped, with a notice.
 - A request or an answer that older clients cannot use needs a higher protocol version
   (`packages/shared/src/protocol.ts`).
-- Collections sync eagerly. `saveInOrder` in `lib/localStore.ts` counts on it.
+- Collections sync eagerly, and fetch through `shapeLogs.fetchFor` (`shapeOptions`). `saveInOrder` in
+  `lib/localStore.ts` counts on both.
 
 ## Test it
 
+- `shapeLog.test.ts` and `sharedDatabase.test.ts` cover that no offset is saved ahead of its rows,
+  with the real persistence package on one SQLite database.
 - `takenWrites.test.ts` and `e2e/sync-taken.spec.ts` cover what the server has and the device does
   not, and that it never covers anything newer.
 - `e2e/sync*.spec.ts` and `trackers.spec.ts` drive the development stack. It has no service worker,

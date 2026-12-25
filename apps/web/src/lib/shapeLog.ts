@@ -1,3 +1,4 @@
+import type { SyncConfig, SyncConfigRes } from '@tanstack/react-db';
 import { z } from 'zod';
 
 /** How far along Electric's log of a shape some rows are. The log is in the order of commits. */
@@ -40,6 +41,8 @@ type Metadata = {
   collection: { get: (key: string) => unknown; set: (key: string, value: unknown) => void };
 };
 type SyncParams = { commit: (...args: never[]) => true | Promise<void>; metadata?: Metadata };
+/** A persisted collection's sync, which returns how to stop it and to read more rows. */
+type Start = (params: Parameters<SyncConfig<object, string | number>['sync']>[0]) => SyncConfigRes;
 type Synced = { id?: string; sync: { sync: (params: SyncParams) => unknown } };
 
 /** How long a write waits for the device's database, which needs no connection. */
@@ -49,8 +52,10 @@ const START_MS = 5000;
 class Stream {
   /** The furthest it has read, or where the device's rows were when it began. */
   position: LogPosition | null = null;
-  /** Settles when the device's rows are in the collection. */
-  readonly hydrated: Promise<void>;
+  /** Settles when the device's rows are in the collection, since it last started. */
+  hydrated: Promise<void>;
+  /** Has the collection start again, for when the device's rows cannot be read. */
+  startOver = () => {};
   private readonly started: Promise<void>;
   private setStarted = () => {};
   private waiting: Promise<void> | null = null;
@@ -70,8 +75,8 @@ class Stream {
 
   /**
    * The position, once the device has said where its rows are. The outbox can be faster, and what
-   * it sends then would not know its place. Null when that takes too
-   * long, which only the first to ask waits for.
+   * it sends then would not know its place. Null when that takes too long, which only the first to
+   * ask waits for.
    */
   async positionNow() {
     this.waiting ??= Promise.race([
@@ -97,7 +102,10 @@ class Stream {
     const { metadata, commit } = params;
     this.position = logPosition(metadata?.collection.get(RESUME_KEY));
     this.setStarted();
-    this.setHydrated(metadata?.row.whenHydrated?.());
+    const hydrated = Promise.resolve(metadata?.row.whenHydrated?.());
+    this.setHydrated(hydrated);
+    this.hydrated = hydrated;
+    hydrated.catch(() => {});
     let advanced = false;
     return {
       ...params,
@@ -145,6 +153,51 @@ export class ShapeLogs {
     return stream;
   }
 
+  /**
+   * The fetch of a collection's stream. Electric's collection holds back what streams until the
+   * device's rows are in it, and then saves all of it under the last offset it has read. So once a
+   * stream has caught up it asks for no more until those rows are there: otherwise the first of
+   * two saves would claim the rows of the second.
+   */
+  fetchFor(collectionId: string, fetch: typeof globalThis.fetch): typeof globalThis.fetch {
+    let caughtUp = false;
+    return async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString(), location.href);
+      caughtUp ||= url.searchParams.get('live') === 'true';
+      if (caughtUp) {
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        await settledOrAborted(this.of(collectionId).hydrated, signal);
+      }
+      const response = await fetch(input, init);
+      caughtUp ||= response.headers.has('electric-up-to-date');
+      return response;
+    };
+  }
+
+  /**
+   * Lets a collection that persists start over (`Stream.startOver`). Where the device's rows cannot
+   * be read its adapter then gives it none, so that it takes all of them from the server.
+   */
+  startingOver(collectionId: string, start: Start): Start {
+    return (params) => {
+      const stream = this.of(collectionId);
+      let running = start(params);
+      stream.startOver = () => {
+        running.cleanup?.();
+        running = start(params);
+      };
+      return {
+        ...running,
+        loadSubset: (options) => running.loadSubset?.(options) ?? true,
+        unloadSubset: (options) => running.unloadSubset?.(options),
+        cleanup: () => {
+          stream.startOver = () => {};
+          running.cleanup?.();
+        },
+      };
+    };
+  }
+
   /** Adds this to an Electric collection's options, before they are made to persist. */
   follow<T extends object>(options: T): T {
     const { id, sync } = options as Synced;
@@ -155,4 +208,18 @@ export class ShapeLogs {
       sync: { ...sync, sync: (params: SyncParams) => sync.sync(stream.watch(params)) },
     };
   }
+}
+
+/** Waits for the promise, whichever way it ends, but no longer than the signal lets it. */
+function settledOrAborted(promise: Promise<void>, signal?: AbortSignal | null) {
+  return new Promise<void>((resolve, reject) => {
+    const abort = () => reject(signal?.reason);
+    if (signal?.aborted) return abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    const settle = () => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    };
+    promise.then(settle, settle);
+  });
 }

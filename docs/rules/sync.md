@@ -37,6 +37,8 @@ and edits travel, the steps to add or change a collection, the known limits and 
 
 ## Shapes and storage
 
+- An offset is never saved ahead of its rows, or Electric does not send them again. Every collection
+  syncs eagerly and fetches through `shapeLogs.fetchFor`, which `shapeOptions` does.
 - Electric names the rows of a shape by its key columns, so `home_id` is synced with every
   collection but `homes`; devices drop it.
 - An edit that changes nothing must still touch `updated_at`, or answer a null txid, or the device

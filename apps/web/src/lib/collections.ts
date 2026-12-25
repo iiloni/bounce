@@ -76,8 +76,9 @@ import {
 // Collections read from and write to the signed-in user's store on this device, so the app
 // shows and edits its data without a connection (Throw's ADR 0002).
 const user = await resolveSignedInUser();
+const shapeLogs = new ShapeLogs();
 const [database, outbox] = await Promise.all([
-  user ? openLocalDatabase(user.id) : null,
+  user ? openLocalDatabase(user.id, (id) => shapeLogs.of(id).startOver()) : null,
   openOutbox(user?.id ?? null),
 ]);
 
@@ -90,7 +91,6 @@ const memoryOnly: PersistedCollectionPersistence = {
   },
 };
 const persistence = database?.persistence ?? memoryOnly;
-const shapeLogs = new ShapeLogs();
 
 /**
  * Adds the database to a synced collection's options. The wrapper swaps in a `sync` that
@@ -108,12 +108,19 @@ function persisted<TOptions extends object>(options: TOptions, schemaVersion: nu
     persistence,
     schemaVersion,
   });
-  return (database ? trackLocalRows(wrapped) : wrapped) as unknown as TOptions;
+  const { id, sync, ...rest } = database ? trackLocalRows(wrapped) : wrapped;
+  if (!id) throw new Error('A synced collection needs an id.');
+  const start = shapeLogs.startingOver(id, (params) => {
+    const running = sync.sync(params);
+    return typeof running === 'object' ? running : { cleanup: running ?? undefined };
+  });
+  return { ...rest, id, sync: { ...sync, sync: start } } as unknown as TOptions;
 }
 
 const shapeOptions = (shape: string) => ({
   url: `${getServerUrl()}/api/shapes/${shape}`,
-  fetchClient: retryingShape(shapeFetch),
+  // Around the retries: one that waits to be sent is no failure, and Electric can still call it off.
+  fetchClient: shapeLogs.fetchFor(shape, retryingShape(shapeFetch)),
   // For the answers it still retries by itself, which say when to come back.
   backoffOptions: { ...BackoffDefaults, maxDelay: MAX_WAIT_MS },
   headers: { Authorization: () => `Bearer ${getAuthToken() ?? ''}` },

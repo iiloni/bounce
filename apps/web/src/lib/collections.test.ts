@@ -63,6 +63,7 @@ vi.mock('./localStore', async (importOriginal) => {
           },
         },
         rows: { savedPosition: async () => position, isBehind: () => false },
+        whileAnswering: (work: Promise<void>) => work,
         destroy: async () => {},
       };
     },
