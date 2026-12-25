@@ -137,7 +137,8 @@ answered nothing for 10 seconds ends the wait. The page then opens without those
 changes if the database answers after all.
 
 Electric sends its changes late now and then: Postgres can miss the wakeup for a commit and hold back
-all that follows for up to 20 seconds on a quiet server. So the two limits after which a change is no
+all that follows for up to 20 seconds on a quiet server. The server watches for that and wakes it
+(`db/walNudge.ts`), but one from before that does not. So the two limits after which a change is no
 longer waited for, `SYNC_WAIT_MS` and `GIVE_UP_MS`, stay well above that.
 
 Signing out deletes taken changes with the outbox, and does not count them as unsent. A tab that
