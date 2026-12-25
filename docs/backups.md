@@ -42,8 +42,8 @@ test restores. The `.env`, TLS and proxy configuration and `schedule.json` are n
 
 Retention is per kind, so the daily schedule never removes a manual backup. The schedule lives
 beside the backups and survives a restore. A failed scheduled backup is reported and tried again the
-next day, not every minute. A backup is not started, and an upload is stopped, when less than 64 MB
-would stay free: the disk is often the database's too. Only one app process may manage a backups
+next day, not every minute. A backup or an upload is stopped when less than 64 MB would stay free:
+the disk is often the database's too. Only one app process may manage a backups
 directory, and host CLI operations must not overlap the app's own backups and restores.
 
 Compose mounts the `backup_data` volume at `/data/backups`. To survive losing the database's
