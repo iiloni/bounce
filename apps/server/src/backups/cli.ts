@@ -1,6 +1,5 @@
-import { createReadStream, createWriteStream } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { createReadStream } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
 import { type BackupItem, backupKindSchema } from '@bounce/shared';
@@ -16,7 +15,6 @@ import {
   importBackup,
   listBackups,
   pruneBackups,
-  workDir,
 } from './store';
 
 /**
@@ -126,15 +124,8 @@ async function main() {
       return;
     }
     case 'import': {
-      const work = await workDir(config.backupsDir);
-      try {
-        const file = join(work, 'import.zip');
-        const source = target && target !== '-' ? createReadStream(target) : process.stdin;
-        await pipeline(source, createWriteStream(file, { mode: 0o600 }));
-        console.log(describe(await describeBackup(config, await importBackup(config, file))));
-      } finally {
-        await rm(work, { recursive: true, force: true });
-      }
+      const source = target && target !== '-' ? createReadStream(target) : process.stdin;
+      console.log(describe(await describeBackup(config, await importBackup(config, source))));
       return;
     }
     case 'prune': {

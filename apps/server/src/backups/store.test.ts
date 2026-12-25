@@ -1,3 +1,4 @@
+import { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -156,12 +157,12 @@ describe('the backups directory', () => {
   it('takes in a verified archive as an upload, and refuses anything else', async () => {
     const work = await workDir(config.backupsDir);
     await archive(join(work, 'upload.zip'));
-    const name = await importBackup(config, join(work, 'upload.zip'));
+    const name = await importBackup(config, createReadStream(join(work, 'upload.zip')));
     expect(name).toBe('bounce-backup-2026-09-30_10-00-00-upload.zip');
     expect(await describeBackup(config, name)).toMatchObject({ kind: 'upload', trackers: 3 });
 
     await writeFile(join(work, 'junk.zip'), 'junk');
-    await expect(importBackup(config, join(work, 'junk.zip'))).rejects.toThrow(
+    await expect(importBackup(config, createReadStream(join(work, 'junk.zip')))).rejects.toThrow(
       'It is not a zip archive.',
     );
     expect(await listBackups(config)).toHaveLength(1);

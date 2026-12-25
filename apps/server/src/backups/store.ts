@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { createWriteStream, existsSync } from 'node:fs';
 import {
   access,
-  chmod,
   constants,
   mkdir,
   readdir,
@@ -15,6 +14,8 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
+import { type Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import {
   type BackupItem,
   type BackupKind,
@@ -40,7 +41,7 @@ export type BackupConfig = {
 
 const WORK = '.tmp';
 const SCHEDULE = 'schedule.json';
-/** What backups and restores leave free: the disk is often the database's too. */
+/** What backups, uploads and restores leave free: the disk is often the database's too. */
 const SPACE_MARGIN = 64 * 1024 * 1024;
 const STALE_WORK_MS = 6 * 60 * 60 * 1000;
 
@@ -174,22 +175,50 @@ export async function pruneBackups(backupsDir: string, kind: BackupKind, keep: n
 
 const NO_ROOM = 'There is not enough free space for this backup.';
 
+/** What fits beside the backups with the margin left free, in bytes. */
+async function room(backupsDir: string) {
+  const space = await statfs(backupsDir);
+  return space.bavail * space.bsize - SPACE_MARGIN;
+}
+
 /** Refuses what would fill the disk, before it starts. */
 export async function requireRoom(backupsDir: string, bytes: number, message = NO_ROOM) {
-  const space = await statfs(backupsDir);
-  if (bytes > space.bavail * space.bsize - SPACE_MARGIN) throw new BackupError(message);
+  if (bytes > (await room(backupsDir))) throw new BackupError(message);
+}
+
+/** Stops a file that says nothing of its size, or lies, before it fills the disk. */
+function atMost(bytes: number) {
+  let seen = 0;
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      seen += chunk.byteLength;
+      if (seen > bytes) callback(new BackupError(NO_ROOM));
+      else callback(null, chunk);
+    },
+  });
 }
 
 /**
  * Takes in an archive from elsewhere (an upload, or a file given to the CLI) once every file
- * in it matches its checksum. `source` must be on the backups directory's file system.
+ * in it matches its checksum. `length` is its size, as far as it is known.
  */
-export async function importBackup(config: BackupConfig, source: string) {
-  const { manifest } = await verifyArchive(source);
-  const name = await freeBackupName(config.backupsDir, 'upload', new Date(manifest.createdAt));
-  await chmod(source, 0o600);
-  await rename(source, join(config.backupsDir, name));
-  return name;
+export async function importBackup(config: BackupConfig, source: Readable, length = 0) {
+  const work = await workDir(config.backupsDir);
+  try {
+    await requireRoom(config.backupsDir, length);
+    const file = join(work, 'import.zip');
+    await pipeline(
+      source,
+      atMost(await room(config.backupsDir)),
+      createWriteStream(file, { mode: 0o600 }),
+    );
+    const { manifest } = await verifyArchive(file);
+    const name = await freeBackupName(config.backupsDir, 'upload', new Date(manifest.createdAt));
+    await rename(file, join(config.backupsDir, name));
+    return name;
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
 }
 
 /** Whether a directory is a mount of its own: in a container, a volume rather than its layer. */
