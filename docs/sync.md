@@ -37,7 +37,14 @@ and saves what it streamed to the account's SQLite database on OPFS (`lib/localS
 Without one, rows are kept in memory. The Android app keeps them in a native SQLite database
 instead, through the same adapter and the same saves in order. Electric's client ends a stream for good over an answer that
 is not Electric's, such as a proxy's, or one cut off halfway. `compatibleShapeFetch` makes those
-errors it tries again.
+errors, and `retryingShape` (`lib/shapeRetry.ts`) tries again after them. Electric's client would
+make each stream wait by itself, for up to 32 seconds, so one collection could stay behind while the
+others were syncing again. Here a stream waits 10 seconds at most, and all that wait try again
+when one gets through, when the server answers the compatibility check after it had not, or when the
+device has a connection. After a failure the check is made before the next request, because it is answered at once and
+a held shape request is not. A try brought forward comes no sooner than a second after the stream's last
+one. A 429 or an answer with a `Retry-After` is left to Electric's client, which waits at least as
+long as the server asks.
 
 **Up.** `write()` (`lib/collections.ts`) changes the collections at once and stores the change
 in the account's outbox, an IndexedDB database, before it is sent. The outbox sends changes one

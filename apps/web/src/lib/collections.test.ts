@@ -612,6 +612,23 @@ it('opens although it cannot read the outbox, and reads it again for the next wr
   await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
 });
 
+it('has waiting streams try again when the device has a connection, however it hears of it', async () => {
+  const { retryingShape } = await import('./shapeRetry');
+  vi.spyOn(Math, 'random').mockReturnValue(1);
+  const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'));
+  const controller = new AbortController();
+  const stopped = expect(
+    retryingShape(fetcher)('https://bounce.example/api/shapes/tags', { signal: controller.signal }),
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  await vi.advanceTimersByTimeAsync(8000);
+  fetcher.mockClear();
+  window.dispatchEvent(new Event('online'));
+  await vi.advanceTimersByTimeAsync(10);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  controller.abort();
+  await stopped;
+});
+
 describe('an outbox that could not be read', () => {
   const connect = () => window.dispatchEvent(new Event('online'));
   const comeBack = () => document.dispatchEvent(new Event('visibilitychange'));

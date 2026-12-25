@@ -14,7 +14,7 @@ import {
   type UserSettings,
   userSettingsSchema,
 } from '@bounce/shared';
-import { type Row, snakeCamelMapper } from '@electric-sql/client';
+import { BackoffDefaults, type Row, snakeCamelMapper } from '@electric-sql/client';
 import {
   type PersistedCollectionPersistence,
   type PersistedSyncWrappedOptions,
@@ -48,6 +48,7 @@ import { OutboxLeader } from './outboxLeader';
 import { getServerUrl } from './serverUrl';
 import { shapeFetch } from './shapeFetch';
 import { ShapeLogs } from './shapeLog';
+import { MAX_WAIT_MS, retryingShape, tryAgainSoon } from './shapeRetry';
 import {
   addPendingWrite,
   getPendingWriteIds,
@@ -112,7 +113,9 @@ function persisted<TOptions extends object>(options: TOptions, schemaVersion: nu
 
 const shapeOptions = (shape: string) => ({
   url: `${getServerUrl()}/api/shapes/${shape}`,
-  fetchClient: shapeFetch,
+  fetchClient: retryingShape(shapeFetch),
+  // For the answers it still retries by itself, which say when to come back.
+  backoffOptions: { ...BackoffDefaults, maxDelay: MAX_WAIT_MS },
   headers: { Authorization: () => `Bearer ${getAuthToken() ?? ''}` },
   columnMapper: snakeCamelMapper(),
   // Synced only because it is part of the key. Devices have one home and never name it.
@@ -764,6 +767,7 @@ window.addEventListener('offline', updateConnection);
 // When the connection returns, and when the app comes back.
 onlineDetector.subscribe(() => {
   updateConnection();
+  if (onlineDetector.isConnected()) tryAgainSoon();
   if (unread) readOutbox().catch(() => {});
 });
 
