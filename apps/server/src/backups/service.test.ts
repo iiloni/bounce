@@ -128,6 +128,15 @@ describe('the daily schedule', () => {
     );
     // Moved to tonight after today's has run.
     expect(await saved({ time: '03:00' }, '2026-10-05', '2026-10-05T08:00:00Z')).toBe('2026-10-05');
+    // Turned on after today's time, and then moved to tonight: nothing has run today.
+    vi.mocked(readSchedule).mockResolvedValueOnce({
+      schedule: { ...schedule, time: '03:00', enabled: false },
+      lastRunDate: null,
+    });
+    await saveSchedule({ ...schedule, time: '03:00' }, new Date('2026-10-05T08:00:00Z'));
+    vi.mocked(readSchedule).mockResolvedValueOnce(vi.mocked(writeSchedule).mock.lastCall![1]);
+    await saveSchedule(schedule, new Date('2026-10-05T08:01:00Z'));
+    expect(vi.mocked(writeSchedule).mock.lastCall![1].lastRunDate).toBe('2026-10-04');
     // Another change leaves last night's, which was missed, due.
     expect(await saved({ keep: 3 }, '2026-10-03', '2026-10-05T08:00:00Z')).toBe('2026-10-03');
   });

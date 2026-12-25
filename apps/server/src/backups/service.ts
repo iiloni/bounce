@@ -147,9 +147,12 @@ export async function saveSchedule(schedule: BackupSchedule, now = new Date()) {
   // than at once. Any other change leaves a backup that is still due due.
   const latest = latestBackupDay(schedule, now);
   // Today's has run already when its time moves to later today.
-  const ranToday = previous.lastRunDate === backupDay(schedule, now).date;
-  const lastRunDate = moved && !ranToday ? latest : previous.lastRunDate;
-  await writeSchedule(backupConfig.backupsDir, { schedule, lastRunDate });
+  const ranToday = previous.ran !== false && previous.lastRunDate === backupDay(schedule, now).date;
+  const lastRun =
+    moved && !ranToday
+      ? { lastRunDate: latest, ran: false }
+      : { lastRunDate: previous.lastRunDate, ran: previous.ran };
+  await writeSchedule(backupConfig.backupsDir, { schedule, ...lastRun });
 }
 
 /** The run last tried, for when a folder that cannot be written to cannot keep it either. */
@@ -166,7 +169,9 @@ export async function runDueBackup(now = new Date()) {
   // and only once the server is claimed, so a manual backup cannot take the day's turn.
   const name = await runBackup('scheduled', keep, () =>
     // What is wrong with the folder is for the backup itself to say.
-    writeSchedule(backupConfig.backupsDir, { ...state, lastRunDate: due }).catch(() => {}),
+    writeSchedule(backupConfig.backupsDir, { ...state, lastRunDate: due, ran: true }).catch(
+      () => {},
+    ),
   );
   console.log(`Scheduled backup saved as ${name}`);
 }

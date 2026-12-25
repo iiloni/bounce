@@ -278,6 +278,8 @@ const scheduleStateSchema = z.object({
   schedule: backupScheduleSchema,
   /** The local date of the last scheduled run, so each day's backup runs once. */
   lastRunDate: z.string().nullable(),
+  /** False when nothing ran on that date: the schedule was set after its time had passed. */
+  ran: z.boolean().optional(),
 });
 export type ScheduleState = z.infer<typeof scheduleStateSchema>;
 
