@@ -195,6 +195,7 @@ test('notes the server took before the app closed are kept by an edit made offli
   test.slow();
   const account = await signUp(page);
   await addTracker(page, 'Smoke alarm', 365);
+  await expectAgreement(page, account, ['trackers']);
   const [row] = await serverRows(page.request, account, 'trackers');
   const id = String(row?.id);
   const seeded = await page.request.patch(`/api/trackers/${id}`, {
@@ -320,6 +321,7 @@ test.describe('with a touch screen', () => {
   }) => {
     const account = await signUp(page);
     await addTracker(page, 'Smoke alarm', 365);
+    await expectAgreement(page, account, ['trackers']);
     const [row] = await serverRows(page.request, account, 'trackers');
     const paragraph = (text: string) => ({
       type: 'paragraph',
