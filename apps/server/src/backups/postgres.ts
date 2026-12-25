@@ -10,8 +10,15 @@ import type { DatabaseInfo } from './archive';
 import { BackupError } from './errors';
 
 // Each step opens its own connection instead of the server's pool: the CLI runs these with
-// no server, and a restore points one at a scratch database.
-const connect = (url: string) => postgres(url, { max: 1, onnotice: () => {} });
+// no server, and a restore points one at a scratch database. A session that holds a table for
+// good must fail a step, not hang it: one runs as the server starts. Tests wait less.
+export const lockWait = { ms: 60_000 };
+export const connect = (url: string) =>
+  postgres(url, {
+    max: 1,
+    onnotice: () => {},
+    connection: { lock_timeout: lockWait.ms },
+  });
 
 /** The connection as libpq's environment, which keeps the password out of process arguments. */
 function connectionEnv(url: string): NodeJS.ProcessEnv {
@@ -146,6 +153,7 @@ export async function dumpDatabase(url: string, file: string) {
       // Electric's publication belongs to the running server, not to the data.
       '--no-publications',
       '--no-subscriptions',
+      `--lock-wait-timeout=${lockWait.ms}`,
       ...WITHOUT_CREDENTIALS,
       '--file',
       file,
@@ -279,7 +287,7 @@ export async function restoreDatabase(
     const clearFile = join(workDir, 'clear.sql');
     await writeFile(
       clearFile,
-      tables.length > 0 ? `TRUNCATE TABLE ${tables.join(', ')} CASCADE;\n` : '',
+      `SET LOCAL lock_timeout = ${lockWait.ms};\nTRUNCATE TABLE ${tables.join(', ')} CASCADE;\n`,
     );
     await run(
       'psql',

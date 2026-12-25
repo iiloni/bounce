@@ -2,12 +2,12 @@ import { access, constants, mkdir, rename, rm, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BackupKind } from '@bounce/shared';
 import { drizzle } from 'drizzle-orm/postgres-js';
-import postgres from 'postgres';
 import * as schema from '../db/schema';
 import { rescheduleEverything } from '../lib/reminders';
 import { DATABASE, extractFile, type Manifest, verifyArchive, writeArchive } from './archive';
 import { BackupError } from './errors';
 import {
+  connect,
   databaseInfo,
   dumpDatabase,
   hasBounceData,
@@ -133,7 +133,7 @@ export async function restoreBackup(config: BackupConfig, path: string): Promise
  * backup is dropped rather than repeated. Says whether it could; the data is restored either way.
  */
 async function rescheduleRestored(url: string) {
-  const sql = postgres(url, { max: 1, onnotice: () => {} });
+  const sql = connect(url);
   try {
     await rescheduleEverything(drizzle(sql, { schema, casing: 'snake_case' }), new Date());
     return true;

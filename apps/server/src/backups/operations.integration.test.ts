@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { addDays, dateInZone } from '@bounce/shared';
 import postgres from 'postgres';
 import { uuidv7 } from 'uuidv7';
@@ -22,7 +23,7 @@ import {
 } from '../testing/server';
 import { backUpBeforeUpdate } from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
-import { restoreDatabase } from './postgres';
+import { lockWait, restoreDatabase } from './postgres';
 import { type BackupConfig, listBackups } from './store';
 
 vi.mock('../lib/reminders', async (actual) => {
@@ -366,6 +367,39 @@ describe.skipIf(!available)(
       } finally {
         await admin.unsafe(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
         await admin.unsafe(`DROP ROLE IF EXISTS "${role}"`);
+      }
+    });
+
+    it('gives up on a table that another session holds, rather than waiting for good', async () => {
+      const name = await createBackup(config, { kind: 'manual' });
+      const before = await everything();
+      const usual = lockWait.ms;
+      lockWait.ms = 500;
+      const holder = connect(config.databaseUrl);
+      const outcomeWhile = async (table: string, mode: string, work: () => Promise<unknown>) => {
+        let settled: Promise<string>;
+        const outcome = await holder.begin(async (tx) => {
+          await tx.unsafe(`LOCK TABLE ${table} IN ${mode} MODE`);
+          settled = work().then(
+            () => 'done',
+            () => 'failed',
+          );
+          return Promise.race([settled, sleep(20_000, 'still waiting')]);
+        });
+        await settled!;
+        return outcome;
+      };
+      try {
+        const backUp = () => createBackup(config, { kind: 'manual' });
+        // One that is counted for the manifest, and one that only pg_dump reads.
+        expect(await outcomeWhile('trackers', 'ACCESS EXCLUSIVE', backUp)).toBe('failed');
+        expect(await outcomeWhile('completions', 'ACCESS EXCLUSIVE', backUp)).toBe('failed');
+        const restore = () => restoreBackup(config, join(config.backupsDir, name));
+        expect(await outcomeWhile('trackers', 'ACCESS SHARE', restore)).toBe('failed');
+        expect(await everything()).toEqual(before);
+      } finally {
+        lockWait.ms = usual;
+        await holder.end();
       }
     });
 
