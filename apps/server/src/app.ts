@@ -82,7 +82,7 @@ export function createApp() {
   // A restore replaces every table. Requests wait it out with a retryable error instead of
   // reading or writing rows on their way out.
   app.use('/api/*', async (c, next) => {
-    if (isRestoring() && c.req.path !== '/api/health') {
+    if (isRestoring() && !['/api/health', '/api/compatibility'].includes(c.req.path)) {
       c.header('Retry-After', '3');
       return c.json({ error: 'Bounce is restoring a backup. Try again in a moment.' }, 503);
     }
