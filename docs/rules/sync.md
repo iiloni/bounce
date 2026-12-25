@@ -48,6 +48,11 @@ and edits travel, the steps to add or change a collection, the known limits and 
   it twice does not keep it (`docs/sync.md`, "Taken"). Electric must stream it: in a shape whose filter
   has a subquery it streams every `UPDATE`, in any other only one that changes a synced column, such
   as `updated_at`. After an Electric upgrade or a change to a filter, run `e2e/sync-taken.spec.ts`.
+- Write synced tables in `db.transaction`, single statements too. Postgres 16 and later can leave
+  Electric waiting up to 20 seconds for a commit on a quiet server, until the release after 17.12
+  and 18.7. `db/walNudge.ts` checks 250 ms after a transaction whether Postgres is behind, and
+  wakes it with an empty commit if so. A role that may not see that goes by whether anything was
+  written. A bare `db.update` is not covered.
 - `patches/` carries a fix to the SQLite persistence: a collection reset by a `schemaVersion` bump
   must also forget where it was in its shape.
 - `lib/localStore.ts` makes one `SQLiteConnection` per page on Android. A second one's consistency
