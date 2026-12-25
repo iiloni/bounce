@@ -153,7 +153,8 @@ it is `localhost`; the native driver does not use them.
 after the user id, and its requests carry that account's token and no cookie. Signing out marks
 the account as leaving, so nothing is written for it any more and no tab saves its session again
 from an answer that arrives meanwhile, then deletes its data (`lib/localData.ts`). A sign-out
-that was cut short is finished before the next page opens anything.
+that was cut short is finished before the next page opens anything. So is one whose database did not
+close within 5 seconds, or on Android was not deleted by then, which holds up no sign-out.
 
 Known limits:
 

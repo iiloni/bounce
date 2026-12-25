@@ -372,6 +372,9 @@ function orderedAdapters(persistence: PersistedCollectionPersistence, inTurn: Sa
   return { resolve, rows };
 }
 
+/** How long a sign-out waits for the database to close, or on Android to be deleted. */
+const CLOSE_MS = 5000;
+
 /** How long a tab that starts waits for others. */
 const TURN_MS = 3000;
 
@@ -518,7 +521,12 @@ function browserStore(
     rows,
     destroy: async () => {
       coordinator.dispose();
-      await database.close?.();
+      // One that does not answer would keep the account from ever leaving. Its files cannot be
+      // deleted then, which the next page does (`finishSignOuts`).
+      await Promise.race([
+        database.close?.(),
+        new Promise((resolve) => setTimeout(resolve, CLOSE_MS)),
+      ]);
       await removeBrowserDatabase(name);
     },
   };
@@ -565,8 +573,20 @@ async function openNativeConnection(name: string) {
   return connection;
 }
 
-/** Deletes a database, open or not. */
-async function removeNativeDatabase(name: string) {
+/**
+ * Deletes a database, open or not. Gives up on one that does not answer, which would keep the
+ * account from ever leaving: the next page tries again (`finishSignOuts`).
+ */
+function removeNativeDatabase(name: string) {
+  return Promise.race([
+    deleteNativeDatabase(name),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('The database did not answer.')), CLOSE_MS),
+    ),
+  ]);
+}
+
+async function deleteNativeDatabase(name: string) {
   const sqlite = await nativeConnections();
   // Opening one that is gone would make it. Every start asks about signed-out accounts.
   const connected = (await sqlite.isConnection(name, false)).result;

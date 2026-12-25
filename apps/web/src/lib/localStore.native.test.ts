@@ -11,6 +11,8 @@ const device = vi.hoisted(() => ({
   /** Closed with a transaction open, which keeps the file locked until the app's process ends. */
   locked: new Set<string>(),
   opened: 0,
+  /** Whether a deletion gets no answer. */
+  silent: false,
   network: { connected: true, listener: null as NetworkListener | null, removed: 0 },
 }));
 
@@ -56,6 +58,7 @@ vi.mock('@capacitor-community/sqlite', () => {
       values: this.use((database) => database.prepare(sql).all(...params)),
     });
     delete = async () => {
+      if (device.silent) await new Promise(() => {});
       this.use((database) => database.close());
       device.files.delete(this.name);
       device.open.delete(this.name);
@@ -272,6 +275,23 @@ describe('the Android app’s database', () => {
     expect([...device.files.keys()]).toEqual(['bounce-ada']);
     await page.save('5_0', { a: 'A1' });
     expect(await page.rows()).toEqual({ a: 'A1' });
+  });
+
+  it('does not hold up a sign-out when the database never answers', async () => {
+    const page = await openTags('ada');
+    vi.useFakeTimers();
+    try {
+      device.silent = true;
+      const failed = vi.fn();
+      void page.local.destroy().catch(failed);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(failed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(failed).toHaveBeenCalledOnce();
+    } finally {
+      device.silent = false;
+      vi.useRealTimers();
+    }
   });
 
   it('is deleted when its account signs out, and is new after signing in again', async () => {
