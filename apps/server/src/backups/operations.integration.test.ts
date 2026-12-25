@@ -691,9 +691,11 @@ describe.skipIf(!available)(
       it('knows the release that ran before it kept more than that', async () => {
         await writeFile(join(updating.backupsDir, '.last-version'), '0.1.0\n');
         expect(await backUpBeforeUpdate(updating, 2)).toBeNull();
-        expect(await backUpBeforeUpdate({ ...updating, appVersion: '0.2.0' }, 2)).toMatch(
-          /-update\.zip$/,
-        );
+        const next = { ...updating, appVersion: '0.2.0' };
+        expect(await backUpBeforeUpdate(next, 2)).toMatch(/-update\.zip$/);
+        // It fails, and that release, which would not note it, may have run since.
+        const later = Date.now() + 5 * 60 * 60 * 1000;
+        expect(await backUpBeforeUpdate(next, 2, later)).toMatch(/-update(-1)?\.zip$/);
       });
 
       it('stops the update when its backup cannot be made, each time', async () => {

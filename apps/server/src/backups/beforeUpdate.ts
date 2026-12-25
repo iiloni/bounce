@@ -30,7 +30,10 @@ async function pendingUpdate(config: BackupConfig) {
 /** The backup this data has already, so that a server restarted over and over makes one. */
 async function existingBackup(config: BackupConfig, update: string, now: number) {
   const { made, finishedAt } = await readUpdateState(config.backupsDir);
-  if (made?.update === update && existsSync(join(config.backupsDir, made.name))) return made.name;
+  // Before the first noted start, a release that notes none may have run since without a trace.
+  if (finishedAt && made?.update === update && existsSync(join(config.backupsDir, made.name))) {
+    return made.name;
+  }
   const recent = (await listBackups(config)).find(
     ({ kind, problem }) => kind === 'update' && problem === null,
   );
@@ -72,7 +75,7 @@ export async function backUpBeforeUpdate(config: BackupConfig, keep: number, now
 export async function finishUpdate(config: BackupConfig, now = new Date()) {
   const state = await readUpdateState(config.backupsDir);
   const version = config.appVersion ?? state.version;
-  if (version === state.version && state.made === null) return;
+  if (version === state.version && state.made === null && state.finishedAt) return;
   const finished = { version, made: null, finishedAt: now.toISOString() };
   await writeUpdateState(config.backupsDir, finished).catch(() => {});
 }
