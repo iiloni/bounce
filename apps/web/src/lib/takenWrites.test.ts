@@ -1,9 +1,9 @@
 import { createCollection, type PendingMutation } from '@tanstack/react-db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type LogPosition, RESUME_KEY, ShapeLogs } from './shapeLog';
-import { GIVE_UP_MS, type TakenStore, TakenWrites } from './takenWrites';
+import { GIVE_UP_MS, LOOK_MS, type TakenStore, TakenWrites } from './takenWrites';
 
-type Row = { id: string; text: string };
+type Row = { id: string; text: string; color?: string };
 type Params = {
   begin: () => void;
   write: (message: { type: 'insert' | 'update' | 'delete'; value: Row }) => void;
@@ -27,6 +27,7 @@ function device() {
     position: null as LogPosition | null,
   };
   let behind = false;
+  let looking: Promise<unknown> = Promise.resolve();
 
   /** Opens a page, whose collection starts with the device's saved rows. */
   function open() {
@@ -75,7 +76,10 @@ function device() {
       { notes: collection as never },
       {
         store,
-        rows: { savedPosition: async () => saved.position, isBehind: () => behind },
+        rows: {
+          savedPosition: () => looking.then(() => saved.position),
+          isBehind: () => behind,
+        },
       },
     );
     const mutation = (text: string, type = 'update') => {
@@ -102,6 +106,7 @@ function device() {
           { mutation: mutation(text, type), txid, sentAt: logs.of('notes').position },
         ]),
       text: () => collection.get('a')?.text,
+      row: () => collection.get('a'),
     };
   }
   return {
@@ -109,6 +114,10 @@ function device() {
     saved,
     taken,
     store,
+    /** The database answers only once this has. */
+    lookAfter: (until: Promise<unknown>) => {
+      looking = until;
+    },
     failSaves: () => {
       behind = true;
     },
@@ -251,6 +260,87 @@ describe('a page that opens after a write was taken', () => {
     expect(page.text()).toBe('mine');
     expect([...kept.taken.keys()]).toEqual(['w']);
   });
+});
+
+it('is still newer than what was saved while it was on its way', async () => {
+  const kept = device();
+  kept.saved.position = at('10_0');
+  const page = kept.open();
+  await page.take('w', 'mine', 7);
+  // Another row's change, or the snapshot a page starts with, streams and is saved first.
+  page.stream(at('15_0'), { id: 'a', text: 'old' }, 6);
+  await settle();
+  const next = kept.open();
+  await next.writes.restore();
+  expect(next.text()).toBe('mine');
+});
+
+it('covers no other field that another device changed in the meantime', async () => {
+  const kept = await closedInBetween();
+  Object.assign(kept.saved, { row: { id: 'a', text: 'old', color: 'blue' } });
+  const page = kept.open();
+  await page.writes.restore();
+  expect(page.row()).toMatchObject({ text: 'mine', color: 'blue' });
+  page.stream(at('11_0'), { id: 'a', text: 'old', color: 'red' }, 6);
+  await settle();
+  expect(page.row()).toMatchObject({ text: 'mine', color: 'red' });
+});
+
+it('shows a change to a row that is on its way back too', async () => {
+  const kept = device();
+  Object.assign(kept.saved, { row: null, position: at('10_0') });
+  const first = kept.open();
+  await first.take('made', 'one', 7, 'insert');
+  await first.take('edited', 'two', 8);
+  const page = kept.open();
+  await page.writes.restore();
+  expect(page.text()).toBe('two');
+  page.stream(at('11_0'), { id: 'a', text: 'one' }, 7);
+  await settle();
+  expect(page.text()).toBe('two');
+  page.stream(at('12_0'), null, 8, 9);
+  await settle();
+  expect(page.text()).toBeUndefined();
+  expect(kept.taken.size).toBe(0);
+});
+
+it('waits for a slow database, and leaves it to the next page if that fails', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const kept = await closedInBetween();
+  let answer = () => {};
+  kept.lookAfter(
+    new Promise<void>((resolve) => {
+      answer = resolve;
+    }),
+  );
+  const slow = kept.open();
+  const restored = slow.writes.restore();
+  await vi.advanceTimersByTimeAsync(LOOK_MS);
+  await restored;
+  expect(slow.text()).toBe('old');
+  expect(kept.taken.size).toBe(1);
+  answer();
+  await settle();
+  expect(slow.text()).toBe('mine');
+
+  const broken = Promise.reject(new Error('SQLite'));
+  broken.catch(() => {});
+  kept.lookAfter(broken);
+  const failing = kept.open();
+  await failing.writes.restore();
+  expect(failing.text()).toBe('old');
+  expect(kept.taken.size).toBe(1);
+});
+
+it('keeps one that another log took over from until that log is saved', async () => {
+  const kept = await closedInBetween();
+  kept.failSaves();
+  const page = kept.open();
+  await page.writes.restore();
+  page.stream(at('0_inf', 'other'), { id: 'a', text: 'theirs' });
+  await settle();
+  expect(page.text()).toBe('theirs');
+  expect(kept.taken.size).toBe(1);
 });
 
 it('keeps one whose rows streamed but could not be saved, for the next page', async () => {

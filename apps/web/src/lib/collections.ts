@@ -57,6 +57,7 @@ import {
 } from './syncStatus';
 import { type TakenMutation, TakenWrites } from './takenWrites';
 import {
+  appliedChanges,
   completionCreateRequest,
   completionUpdateRequest,
   homeUpdateRequest,
@@ -346,15 +347,16 @@ function sendNotificationSnooze(mutation: PendingMutation, ringAt: string) {
 
 async function sendLegacyColor(send: NonNullable<Writer['insert']>, mutation: PendingMutation) {
   try {
-    return await send(mutation);
+    return { sent: mutation, answer: await send(mutation) };
   } catch (error) {
     if (!(error instanceof ApiError && error.isRefusal(409, TAG_COLOR_CONFLICT))) throw error;
     // Protocol 1 allowed repeated colors. The server knows about claims from other devices.
-    return send({
+    const sent = {
       ...mutation,
       modified: { ...mutation.modified, color: null },
       changes: { ...mutation.changes, color: null },
-    });
+    };
+    return { sent, answer: await send(sent) };
   }
 }
 
@@ -394,14 +396,18 @@ async function pushWrites({
           : writers[name][mutation.type];
       if (!send) throw reject('Nothing sends this change.');
       const sentAt = await shapeLogs.of(collection.id).positionNow();
-      const answer =
+      const { sent, answer } =
         name === 'tags' && Array.isArray(legacyColors) && legacyColors.includes(mutation.globalKey)
           ? await sendLegacyColor(send, mutation)
-          : await send(mutation);
+          : { sent: mutation, answer: await send(mutation) };
       if (answer === null) implied.push(mutation);
       else if (answer.txid !== null) {
         waits.push({ collection, txid: answer.txid });
-        taken.push({ mutation, txid: answer.txid, sentAt });
+        taken.push({
+          mutation: { ...sent, changes: appliedChanges(sent) },
+          txid: answer.txid,
+          sentAt,
+        });
       }
     }
   } catch (error) {

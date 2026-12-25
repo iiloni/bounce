@@ -76,12 +76,16 @@ with no clock:
 - A page that opens shows a change only if the place saved with the rows, read after the rows
   themselves, is in the same log and no further than the change's. If it is further, the rows may
   have the change or a newer one, also when an older build saved them, and the change is dropped.
-- From then on, all that streams before the change's own transaction is older too. The change goes
-  as soon as that transaction streams, or a snapshot that includes it, and leaves the device once
-  the rows are saved.
+- All that streams before the change's own transaction is older too, so the change's place moves
+  along with the stream until then. The change goes as soon as that transaction streams, or a
+  snapshot that includes it, and leaves the device once the rows are saved.
+- Only the fields the change set are shown, over the row as it is then. Another device may have
+  changed the others.
 - When it cannot be told, the server's rows stand and the change is dropped: in another log, with
   no saved place, or after the stream has gone on for 30 seconds from when it caught up without
   bringing the transaction.
+- While the device's database does not say how far its rows are, they stand too, and the change waits
+  for it, or for the next page.
 
 Signing out deletes taken changes with the outbox, and does not count them as unsent. A tab that
 still waits for an answer then keeps nothing. A change that cannot be moved leaves the outbox all the

@@ -53,6 +53,7 @@ class Stream {
   readonly hydrated: Promise<void>;
   private readonly started: Promise<void>;
   private setStarted = () => {};
+  private waiting: Promise<void> | null = null;
   private setHydrated: (hydrated: Promise<void> | undefined) => void = () => {};
   private last: true | Promise<void> = true;
   private readonly listeners = new Set<() => void>();
@@ -69,10 +70,15 @@ class Stream {
 
   /**
    * The position, once the device has said where its rows are. The outbox can be faster, and what
-   * it sends then would not know its place. Null when that takes too long.
+   * it sends then would not know its place. Null when that takes too
+   * long, which only the first to ask waits for.
    */
   async positionNow() {
-    await Promise.race([this.started, new Promise((resolve) => setTimeout(resolve, START_MS))]);
+    this.waiting ??= Promise.race([
+      this.started,
+      new Promise<void>((resolve) => setTimeout(resolve, START_MS)),
+    ]);
+    await this.waiting;
     return this.position;
   }
 
