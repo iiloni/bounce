@@ -64,6 +64,9 @@ the updater's checks.
   their server's address, so `/setup` is closed while there are any.
 - **Pages.** The app serves itself from `https://localhost`, with no service worker. Live reload
   serves it from the stack's URL, which has no Web Locks unless it is `localhost`.
+- **The first native call.** Android can send the answer to a page's first native call to the page
+  before it, after a reload or an account switch. `index.html` makes one that nothing waits for, so
+  that it isn't the database's.
 - **Launch.** The launch screen stays until the page shows this device's rows, or for three seconds
   (`MainActivity`). A route that reads rows sets `holdsLaunchScreen` in its `staticData`, and its
   page calls `useLaunchScreenReady(useLocalRowsReady(...))` (`lib/launchScreen.ts`,
