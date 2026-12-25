@@ -492,6 +492,11 @@ describe.skipIf(!available)(
         vi.mocked(statfs).mockResolvedValueOnce({ bavail: megabytes, bsize: 1024 * 1024 } as never);
       space(80);
       await expect(restoreBackup(config, path)).rejects.toThrow(/MB of free space/);
+      // Whoever knows that the database is on another disk may go ahead.
+      vi.mocked(statfs).mockResolvedValue({ bavail: 80, bsize: 1024 * 1024 } as never);
+      await restoreBackup(config, path, { checkSpace: false });
+      vi.mocked(statfs).mockReset();
+      backups.splice(0, backups.length, ...(await listBackups(config)));
       space(60);
       await expect(createBackup(config, { kind: 'manual' })).rejects.toThrow(/not enough free/);
       // The disk fills up while the dump is made.

@@ -105,7 +105,8 @@ backup.
 A restore needs free space for a while, about four times the size of the database, and does not
 start without it: a Postgres whose disk is full stops. The size of a backup from before manifests
 had it is worked out from its dump, on the safe side. The space is measured where the backups are,
-so with `BOUNCE_BACKUPS_MOUNT` or a remote Postgres, check the database's own disk yourself.
+so with `BOUNCE_BACKUPS_MOUNT` or a remote Postgres, check the database's own disk yourself. If that
+one has the room and the backups' disk does not, `backup.sh restore` takes `--skip-space-check`.
 
 A backup or restore gives up after a minute on a table that another session keeps locked. A restore
 that was killed leaves its scratch database, a full copy of the data, and the role that loaded it.

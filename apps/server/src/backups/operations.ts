@@ -89,7 +89,11 @@ export type RestoreOutcome = {
  * write to the database meanwhile, nor ring a reminder: the server refuses requests and pauses
  * its reminders during a restore, and the CLI runs with it stopped.
  */
-export async function restoreBackup(config: BackupConfig, path: string): Promise<RestoreOutcome> {
+export async function restoreBackup(
+  config: BackupConfig,
+  path: string,
+  { checkSpace = true } = {},
+): Promise<RestoreOutcome> {
   const archive = await verifyArchive(path);
   const { manifest } = archive;
   const known = await latestKnownMigration(config.migrationsFolder);
@@ -128,11 +132,13 @@ export async function restoreBackup(config: BackupConfig, path: string): Promise
   const size = manifest.database.size ?? EMPTY_DATABASE + DUMP_RATIO * dumpSize;
   const needed = dumpSize + 3 * size + liveSize;
   await mkdir(config.backupsDir, { recursive: true, mode: 0o700 });
-  await requireRoom(
-    config.backupsDir,
-    needed,
-    `Restoring needs about ${Math.ceil(needed / 1024 / 1024)} MB of free space for a while, and the server has less.`,
-  );
+  if (checkSpace) {
+    await requireRoom(
+      config.backupsDir,
+      needed,
+      `Restoring needs about ${Math.ceil(needed / 1024 / 1024)} MB of free space for a while, and the server has less.`,
+    );
+  }
 
   let safetyBackup: string | null = null;
 
