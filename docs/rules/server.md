@@ -26,11 +26,17 @@ paths:
 
 Read `docs/backups.md` before changing them.
 
-- While a backup restores, every `/api` route but `/api/health` answers 503 with `Retry-After`.
-  Server work that writes on its own, as the reminder scheduler does, must pause meanwhile.
+- While a backup restores, every `/api` route but `/api/health` and `/api/compatibility` answers 503
+  with `Retry-After`. Clients ask the second before each request, and must hear the 503 from the
+  request. Server work that writes on its own, as the reminder scheduler does, must pause meanwhile.
 - A backup holds every table but `session`. A new table needs no change there, but one that holds
   a credential belongs in `CREDENTIAL_TABLES` (`backups/postgres.ts`), and server state kept in
   memory must be dropped after a restore, as `forgetVapidKeys` drops the push keys.
+- Backups made by earlier versions must still restore: read a new manifest field as optional.
+- A restore changes nothing live before its one transaction, and makes its safety copy only once the
+  backup has proved good. Add a new way to fail to `operations.integration.test.ts`.
+- Connect with `connect` (`backups/postgres.ts`), which gives up on a locked table. The server's
+  start waits for a backup.
 
 ## Tests
 
