@@ -2,6 +2,7 @@ import { expect, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   addTracker,
+  choose,
   disconnect,
   expectAgreement,
   expectStored,
@@ -250,6 +251,64 @@ test('notes the server took before the app closed are kept by an edit made offli
   await reconnect();
   await expect.poll(serverNotes, { timeout: SYNC_TIMEOUT }).toContain('CCC');
   expect(await serverNotes()).toContain('AAA BBB CCC');
+});
+
+test('notes a closed tab could not send are kept by an edit in the tab that takes over', async ({
+  page,
+  context,
+}) => {
+  const account = await signUp(page);
+  await addTracker(page, 'Smoke alarm', 365);
+  await expectAgreement(page, account, ['trackers']);
+  await openDetail(page, 'Smoke alarm');
+  const second = await context.newPage();
+  await second.goto(page.url());
+  const shown = detail(second, 'Smoke alarm');
+  // Ready before the first tab closes: this one reads what that left as it saves its own edit.
+  await shown
+    .getByRole('button', { name: 'Edit duration and energy' })
+    .click({ timeout: APP_LOAD_TIMEOUT });
+  const effort = shown.getByRole('form', { name: 'Edit duration and energy' });
+  await choose(effort, 'High');
+
+  const reconnect = await disconnect(context);
+  const write = async (tab: Page, button: string, text: string) => {
+    const notes = detail(tab, 'Smoke alarm').getByRole('region', { name: 'Notes' });
+    const start = detail(tab, 'Smoke alarm').getByRole('button', { name: button });
+    await start.click({ timeout: APP_LOAD_TIMEOUT });
+    await expect(notes.locator('[contenteditable="true"]')).toBeFocused({
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    await tab.keyboard.press('ControlOrMeta+End');
+    await tab.keyboard.type(text);
+    await notes.getByRole('button', { name: 'Done' }).click();
+  };
+  await write(page, 'Add notes', 'AAA');
+  await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
+  await page.close();
+  // The second tab's turn has come once it no longer waits for the outbox's lock.
+  await expect
+    .poll(() =>
+      second.evaluate(async (name) => {
+        const { held = [], pending = [] } = await navigator.locks.query();
+        return [...held, ...pending].filter((lock) => lock.name === name).length;
+      }, `bounce-outbox-${account.user.id}`),
+    )
+    .toBe(0);
+  await effort.getByRole('button', { name: 'Save' }).click();
+  await expect(syncStatus(second)).toHaveText('Offline · 2 unsaved');
+
+  await write(second, 'Edit notes', ' BBB');
+  await reconnect();
+  await expect
+    .poll(
+      async () => {
+        const [row] = await serverRows(second.request, account, 'trackers');
+        return { energy: row?.energy, notes: JSON.stringify(row?.notes) };
+      },
+      { timeout: SYNC_TIMEOUT },
+    )
+    .toEqual({ energy: 'high', notes: expect.stringContaining('AAA BBB') });
 });
 
 test.describe('with a touch screen', () => {

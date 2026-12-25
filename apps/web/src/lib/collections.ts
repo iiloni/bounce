@@ -532,10 +532,11 @@ let reading: Promise<void> | null = null;
 // biome-ignore lint/complexity/useLiteralKeys: private, as below.
 const readQueue = executor['loadAndReplayTransactions'].bind(executor);
 function readOutbox() {
-  // Those the server has go first and show under the rest, which were made after them.
-  const read = readQueue()
-    .then(() => takenWrites.restore())
-    .then(showUnderNewer);
+  const read = readQueue().then(() => {
+    showUnderNewer();
+    showThroughNewer();
+    return takenWrites.restore(showThroughNewer);
+  });
   reading = read;
   read.then(
     () => {
@@ -579,6 +580,39 @@ function showUnderNewer() {
     }
   }
   for (const state of touched) state.recomputeOptimisticState(true);
+}
+
+/**
+ * Has a write to one field of a row leave the older writes to its other fields showing. A write
+ * shows the whole row as it was when it was made, which may be before this page had read those.
+ * Only what is shown changes: `changes`, and the fields that are sent with them, stay as they are,
+ * so an older write that the server refuses is not sent again with a newer one.
+ */
+function showThroughNewer() {
+  for (const { _state: state } of Object.values(writableCollections)) {
+    /** By row, what the writes so far have set. */
+    const older = new Map<string, object>();
+    let changed = false;
+    // Oldest first, and what the server has taken before all the others.
+    for (const transaction of state.transactions.values()) {
+      if (transaction.state !== 'pending' && transaction.state !== 'persisting') continue;
+      for (const mutation of transaction.mutations) {
+        if (mutation.type !== 'update') {
+          older.set(mutation.globalKey, mutation.type === 'insert' ? mutation.modified : {});
+          continue;
+        }
+        const own = appliedChanges(mutation);
+        const before = older.get(mutation.globalKey);
+        if (before) {
+          mutation.original = { ...mutation.original, ...before };
+          mutation.modified = { ...mutation.modified, ...before, ...own };
+          changed = true;
+        }
+        older.set(mutation.globalKey, { ...before, ...own });
+      }
+    }
+    if (changed) state.recomputeOptimisticState(true);
+  }
 }
 
 function soleLeader() {

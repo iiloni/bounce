@@ -109,9 +109,10 @@ export class TakenWrites {
   /**
    * Shows the writes that earlier pages or other tabs left, and forgets those that the saved rows
    * may already have. Rejects when they cannot be read. Where the device is slow to say how far
-   * its rows are, a write is decided on later, and if it cannot say, by the next page.
+   * its rows are, a write is decided on later, and if it cannot say, by the next page. `onShown` is
+   * called each time one may have come to show under writes that are not sent yet.
    */
-  async restore() {
+  async restore(onShown = () => {}) {
     const { device } = this;
     if (!device) return;
     const left = (await device.store.all()).filter(({ id }) => !this.entries.has(id));
@@ -143,6 +144,7 @@ export class TakenWrites {
       // What this page has streamed already is over by then.
       await nextTask();
       this.show(id);
+      onShown();
     });
     const decided = Promise.allSettled(deciding).then((results) => {
       for (const result of results)
@@ -280,7 +282,9 @@ export class TakenWrites {
       if (old.from.every((each, index) => each === from[index])) return;
 
     let result: object | undefined = row;
+    let changes = {};
     for (const { mutation } of from) {
+      if (mutation.type === 'update') changes = { ...changes, ...mutation.changes };
       if (mutation.type === 'delete') result = undefined;
       // A row that is there already may hold more than the one this device made.
       else if (mutation.type === 'insert') result ??= mutation.modified;
@@ -303,6 +307,7 @@ export class TakenWrites {
           ...last.mutation,
           type: result ? (row ? 'update' : 'insert') : 'delete',
           modified: (result ?? row) as Record<string, unknown>,
+          changes,
         },
       ]);
     if (old) {

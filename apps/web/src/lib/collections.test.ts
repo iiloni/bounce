@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   durable: true,
   // Outlives a page load, as IndexedDB does.
   stored: new Map<string, string>(),
+  taken: new Map<string, string>(),
+  /** The device's saved rows by collection, or null where it has no database. */
+  rows: null as Record<string, { id: string }[]> | null,
   asked: vi.fn(),
   storing: Promise.resolve(),
   reading: Promise.resolve(),
@@ -32,9 +35,36 @@ vi.mock('./shapeFetch', () => ({ shapeFetch: () => new Promise(() => {}) }));
 vi.mock('./localData', () => ({ registerLocalData: vi.fn() }));
 vi.mock('./localStore', async (original) => ({
   ...(await original<typeof import('./localStore')>()),
-  openLocalDatabase: async () => null,
+  openLocalDatabase: async () => {
+    const { rows } = mocks;
+    if (!rows) return null;
+    const position = { handle: 'log', offset: '10_0' };
+    return {
+      persistence: {
+        adapter: {
+          loadSubset: async (collection: string) =>
+            (rows[collection] ?? []).map((value) => ({ key: value.id, value })),
+          loadCollectionMetadata: async () => [
+            { key: 'electric:resume', value: { kind: 'resume', ...position } },
+          ],
+          applyCommittedTx: async () => {},
+          ensureIndex: async () => {},
+        },
+      },
+      rows: { savedPosition: async () => position, isBehind: () => false },
+      destroy: async () => {},
+    };
+  },
   openOutbox: async () => ({
     durable: mocks.durable,
+    taken: {
+      take: async (id: string, value: string) => {
+        mocks.taken.set(id, value);
+        mocks.stored.delete(`tx:${id}`);
+      },
+      all: async () => [...mocks.taken].map(([id, value]) => ({ id, value })),
+      forget: async (id: string) => void mocks.taken.delete(id),
+    },
     storage: {
       get: async (key: string) => mocks.stored.get(key) ?? null,
       set: async (key: string, value: string) => {
@@ -145,6 +175,8 @@ beforeEach(async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   localStorage.clear();
   mocks.stored.clear();
+  mocks.taken.clear();
+  mocks.rows = null;
   mocks.asked.mockReset();
   mocks.storing = Promise.resolve();
   mocks.reading = Promise.resolve();
@@ -572,25 +604,140 @@ it('goes on showing what the server has for as long as nothing streams it back',
   await vi.waitFor(() => expect(names()).toEqual(['Kitchen']));
 });
 
+const sheets = '019bd4c0-0000-7000-8000-0000000000a1';
+const tracker = {
+  id: sheets,
+  name: 'Bed sheets',
+  notes: null,
+  primaryTagId: null,
+  scheduleType: 'relative' as const,
+  schedule: { every: 14, unit: 'day' as const },
+  leadDays: null,
+  escalation: 'standard' as const,
+  priority: 'normal' as const,
+  durationMinutes: null,
+  energy: null,
+  deletedAt: null,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+};
+
+describe('a newer change to another field of a row', () => {
+  const id = sampleTag('1', '').id;
+  const change = (changes: { name?: string; icon?: 'tag' }) =>
+    ignore(
+      collections.write(() =>
+        collections.tagsCollection.update(id, (tag) => void Object.assign(tag, changes)),
+      ),
+    );
+  const shown = () => {
+    const tag = collections.tagsCollection.get(id);
+    return { name: tag?.name, icon: tag?.icon };
+  };
+  const loadWithRow = async () => {
+    mocks.rows = { tags: [sampleTag('1', 'Kitchen')] };
+    await load();
+    await vi.waitFor(() => expect(shown().name).toBeDefined());
+  };
+
+  /** Another tab renamed it and could not send that; this one takes over as it changes the icon. */
+  async function takeOverWith(changes: Parameters<typeof change>[0]) {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await loadWithRow();
+    change({ name: 'Pantry' });
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+    mocks.follows = true;
+    await loadWithRow();
+    expect(shown().name).toBe('Kitchen');
+    mocks.handOver();
+    await vi.advanceTimersByTimeAsync(RELOAD_MS / 10);
+    change(changes);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+  }
+
+  it('does not hide an older one that waits, also after a reload', async () => {
+    await takeOverWith({ icon: 'tag' });
+    expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+    await loadWithRow();
+    expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+  });
+
+  it('stands where both changed the same field', async () => {
+    await takeOverWith({ name: 'Larder', icon: 'tag' });
+    expect(shown()).toEqual({ name: 'Larder', icon: 'tag' });
+  });
+
+  it('does not send an older one again that the server refuses', async () => {
+    await takeOverWith({ icon: 'tag' });
+    mocks.send.mockReset().mockImplementation(async (_what: string, body: object) => {
+      if ('name' in body) throw new errors.ApiError(400, '{"error":"x"}', true);
+      return done;
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(mocks.send.mock.calls.map(([, body]) => body)).toEqual([
+      { name: 'Pantry' },
+      { icon: 'tag' },
+    ]);
+  });
+
+  it('is sent with its own values of the fields that travel with it', async () => {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    const loadTracker = async () => {
+      mocks.rows = { trackers: [tracker] };
+      await load();
+      await vi.waitFor(() => expect(collections.trackersCollection.get(sheets)).toBeDefined());
+    };
+    const edit = (changes: object) =>
+      ignore(
+        collections.write(() =>
+          collections.trackersCollection.update(
+            sheets,
+            (draft) => void Object.assign(draft, changes),
+          ),
+        ),
+      );
+    await loadTracker();
+    edit({ name: 'Linen', scheduleType: 'usage', schedule: { every: 5 } });
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+    mocks.follows = true;
+    await loadTracker();
+    mocks.handOver();
+    await vi.advanceTimersByTimeAsync(RELOAD_MS / 10);
+    const schedule = { every: 7, unit: 'day' };
+    edit({ schedule });
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    const shownNow = { name: 'Linen', scheduleType: 'relative', schedule };
+    expect(collections.trackersCollection.get(sheets)).toMatchObject(shownNow);
+
+    mocks.send.mockReset().mockResolvedValue(done);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(mocks.send.mock.calls.at(-1)?.at(-1)).toEqual({ scheduleType: 'relative', schedule });
+  });
+
+  it('does not hide one that the server has taken', async () => {
+    // Made in a tab that had not seen the other's.
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await loadWithRow();
+    change({ icon: 'tag' });
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+    const waiting = [...mocks.stored];
+    mocks.stored.clear();
+    mocks.send.mockReset().mockResolvedValue({ txid: 7 });
+    await loadWithRow();
+    change({ name: 'Pantry' });
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+    for (const [key, value] of waiting) mocks.stored.set(key, value);
+    mocks.send.mockReset().mockRejectedValue(new TypeError('Failed to fetch'));
+    await loadWithRow();
+    expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+  });
+});
+
 describe('what is under a tracker', () => {
   const id = (last: string) => `019bd4c0-0000-7000-8000-0000000000${last}`;
-  const [sheets, quick, tap, next] = [id('a1'), id('b1'), id('c1'), id('c2')];
-  const tracker = {
-    id: sheets,
-    name: 'Bed sheets',
-    notes: null,
-    primaryTagId: null,
-    scheduleType: 'relative' as const,
-    schedule: { every: 14, unit: 'day' as const },
-    leadDays: null,
-    escalation: 'standard' as const,
-    priority: 'normal' as const,
-    durationMinutes: null,
-    energy: null,
-    deletedAt: null,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  };
+  const [quick, tap, next] = [id('b1'), id('c1'), id('c2')];
   const tag = {
     id: quick,
     name: 'Quick',
