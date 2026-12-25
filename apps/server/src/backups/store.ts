@@ -199,7 +199,9 @@ export async function whileRoom<T>(backupsDir: string, work: (signal: AbortSigna
     });
   }, 100);
   try {
-    return await work(full.signal);
+    const done = await work(full.signal);
+    full.signal.throwIfAborted();
+    return done;
   } catch (error) {
     throw full.signal.aborted ? full.signal.reason : error;
   } finally {

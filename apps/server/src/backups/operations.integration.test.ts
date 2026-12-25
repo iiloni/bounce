@@ -524,9 +524,10 @@ describe.skipIf(!available)(
       space(60);
       await expect(createBackup(config, { kind: 'manual' })).rejects.toThrow(/not enough free/);
       // The disk fills up while the dump is made.
+      vi.mocked(statfs).mockResolvedValue({ bavail: 60, bsize: 1024 * 1024 } as never);
       space(70);
-      space(60);
       await expect(createBackup(config, { kind: 'manual' })).rejects.toThrow(/not enough free/);
+      vi.mocked(statfs).mockReset();
       expect(await everything()).toEqual(before);
       expect(await listBackups(config)).toEqual(backups);
 
