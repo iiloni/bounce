@@ -104,6 +104,7 @@ export async function restoreBackup(
   }
 
   let hasData = false;
+  let migrated = false;
   let liveSize = 0;
   if (await hasBounceData(config.databaseUrl)) {
     // A restore fills the tables that are there. Under a database a newer Bounce has
@@ -118,6 +119,7 @@ export async function restoreBackup(
       );
     }
     hasData = true;
+    migrated = latestMigration === known;
     liveSize = size ?? 0;
   }
 
@@ -149,6 +151,7 @@ export async function restoreBackup(
     await restoreDatabase(config.databaseUrl, dumpFile, {
       workDir: work,
       migrationsFolder: config.migrationsFolder,
+      migrated,
       // Every ring is as of the backup, and may have rung since. Cleared on the way in, none
       // can ring again if working them out below fails.
       prepare: (scratch) => scratch`UPDATE reminders SET fire_at = NULL`,

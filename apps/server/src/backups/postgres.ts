@@ -236,11 +236,14 @@ export async function restoreDatabase(
   {
     workDir,
     migrationsFolder,
+    migrated,
     prepare,
     beforeReplace,
   }: {
     workDir: string;
     migrationsFolder: string;
+    /** Whether the live database has this build's schema already. */
+    migrated?: boolean;
     /** Changes the loaded rows in the scratch database, before they replace the live ones. */
     prepare?: (scratch: ReturnType<typeof connect>) => Promise<unknown>;
     /** Runs once the dump has proved good, just before the live rows are replaced. */
@@ -323,14 +326,19 @@ export async function restoreDatabase(
       scratchUrl,
     );
 
+    const matchingTables = async () => {
+      const tables = await publicTables(live);
+      if (tables.join() !== restored.join()) {
+        throw new BackupError('The backup’s tables do not match this version of Bounce.');
+      }
+      return tables;
+    };
+    if (migrated) await matchingTables();
     await beforeReplace?.();
     // A running server's database is migrated already. A new server's (the CLI on a fresh host)
-    // has no tables to restore into yet.
+    // has no tables to restore into yet, and one that is behind is backed up as it is first.
     await migrate(drizzle(live), { migrationsFolder });
-    const tables = await publicTables(live);
-    if (tables.join() !== restored.join()) {
-      throw new BackupError('The backup’s tables do not match this version of Bounce.');
-    }
+    const tables = await matchingTables();
     const clearFile = join(workDir, 'clear.sql');
     await writeFile(
       clearFile,

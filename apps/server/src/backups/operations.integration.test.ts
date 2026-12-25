@@ -397,6 +397,17 @@ describe.skipIf(!available)(
         await expect(restoreBackup(config, path)).rejects.toThrow(/pg_restore failed/);
       }
       expect(await copies()).toEqual(kept);
+
+      // Nor one for a restore onto tables that are not this version's.
+      await sql`CREATE TABLE operators_own (a int)`;
+      try {
+        await expect(restoreBackup(config, join(config.backupsDir, name))).rejects.toThrow(
+          /tables do not match/,
+        );
+      } finally {
+        await sql`DROP TABLE operators_own`;
+      }
+      expect(await copies()).toEqual(kept);
     });
 
     it('leaves the data alone when it is killed, and the next one clears up after it', async () => {
