@@ -16,6 +16,9 @@ export const lockWait = { ms: 60_000 };
 export const connect = (url: string, name = 'bounce-backup') =>
   postgres(url, {
     max: 1,
+    // Left alone, one that idles through a long restore is closed after half an hour, and its name
+    // is what tells `dropLeftScratch` that the restore is still under way.
+    max_lifetime: null,
     onnotice: () => {},
     connection: { application_name: name, lock_timeout: lockWait.ms },
   });
