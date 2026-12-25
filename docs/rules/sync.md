@@ -53,8 +53,9 @@ and edits travel, the steps to add or change a collection, the known limits and 
   and 18.7. `db/walNudge.ts` checks 250 ms after a transaction whether Postgres is behind, and
   wakes it with an empty commit if so. A role that may not see that goes by whether anything was
   written. A bare `db.update` is not covered.
-- `patches/` carries a fix to the SQLite persistence: a collection reset by a `schemaVersion` bump
-  must also forget where it was in its shape.
+- `patches/` carries fixes to the SQLite persistence. A collection reset by a `schemaVersion` bump
+  must also forget where it was in its shape. A tab that closes or reloads halfway through a save
+  must leave the other tabs a whole database (`e2e/shared-database.spec.ts`).
 - `lib/localStore.ts` makes one `SQLiteConnection` per page on Android. A second one's consistency
   check would close the first's databases.
 - Browsers give OPFS, Web Locks and service workers only to HTTPS and localhost. On a stack's
