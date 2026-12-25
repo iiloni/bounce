@@ -63,6 +63,41 @@ test('a second tab sends straight away, and says so when it cannot', async ({ pa
   for (const tab of [page, second]) await expect(syncStatus(tab)).toHaveCount(0);
 });
 
+test('a table that has waited long for the server syncs as soon as another gets through', async ({
+  page,
+}) => {
+  // Waits between tries are random. At their longest, the one after the fifth failure is 16 seconds
+  // in Electric's client and 10 in the app's own.
+  await page.addInitScript(() => {
+    Math.random = () => 0.999;
+  });
+  const account = await signUp(page);
+  await openTags(page);
+  await expectStored(page, 'homes', 1);
+  const refused = { tags: false, homes: false };
+  let failures = 0;
+  await page.route(/\/api\/shapes\/(tags|homes)\b/, async (route) => {
+    const shape = route.request().url().includes('/shapes/tags') ? 'tags' : 'homes';
+    if (!refused[shape]) return route.fallback();
+    if (shape === 'tags') failures += 1;
+    // One failed try is enough for the homes, which are away only for a moment.
+    else refused.homes = false;
+    await route.abort('connectionrefused');
+  });
+  refused.tags = true;
+  await expect.poll(() => failures, { timeout: SYNC_TIMEOUT }).toBe(5);
+  refused.tags = false;
+  const added = await page.request.post('/api/tags', {
+    headers: account.headers,
+    data: { id: crypto.randomUUID(), name: 'Garden', icon: null, color: null, position: 'a0' },
+  });
+  expect(added.ok()).toBeTruthy();
+  refused.homes = true;
+  await expect.poll(() => refused.homes).toBe(false);
+  await page.waitForResponse((response) => response.url().includes('/api/shapes/homes'));
+  await expect(tag(page, 'Garden')).toBeVisible();
+});
+
 test('the tab with the queue keeps it over a reload, though another is in line', async ({
   page,
   context,

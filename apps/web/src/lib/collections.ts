@@ -48,6 +48,7 @@ import { OutboxLeader } from './outboxLeader';
 import { getServerUrl } from './serverUrl';
 import { shapeFetch } from './shapeFetch';
 import { ShapeLogs } from './shapeLog';
+import { retryingShape } from './shapeRetry';
 import {
   addPendingWrite,
   getPendingWriteIds,
@@ -112,7 +113,7 @@ function persisted<TOptions extends object>(options: TOptions, schemaVersion: nu
 
 const shapeOptions = (shape: string) => ({
   url: `${getServerUrl()}/api/shapes/${shape}`,
-  fetchClient: shapeFetch,
+  fetchClient: retryingShape(shapeFetch),
   headers: { Authorization: () => `Bearer ${getAuthToken() ?? ''}` },
   columnMapper: snakeCamelMapper(),
   // Synced only because it is part of the key. Devices have one home and never name it.
