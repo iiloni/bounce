@@ -96,22 +96,33 @@ A taken change must never cover a newer row. Electric's log of a shape is in the
 and the device saves its place in the log (`handle` and `offset`) with the rows. This decides it,
 with no clock:
 
-- Before a change is sent, it is given the place its collection's stream has reached
-  (`lib/shapeLog.ts`). The server's transaction comes after it in the log, so all that the device
-  had read by then is older than the change.
+- Before a change is sent, it is given a place in its collection's log: the further of what this tab
+  has streamed (`lib/shapeLog.ts`) and what any tab has saved. The server's transaction comes after
+  it, so all that the device had read by then is older than the change.
 - A page that opens shows a change only if the place saved with the rows, read after the rows
   themselves, is in the same log and no further than the change's. If it is further, the rows may
   have the change or a newer one, also when an older build saved them, and the change is dropped.
 - All that streams before the change's own transaction is older too, so the change's place moves
   along with the stream until then. The change goes as soon as that transaction streams, or a
-  snapshot that includes it, and leaves the device once the rows are saved.
+  snapshot that includes it, and leaves the device once the rows are saved. A later change of this
+  device to the same row ends it too when that one streams.
+- A page that finds a change in the store drops it only as it found it: another tab may have moved
+  its place along with the rows since.
 - Only the fields the change set are shown, over the row as it is then. Another device may have
-  changed the others.
+  changed the others. A first settings change shows so too over a row that another device made, as
+  the server merges it.
 - When it cannot be told, the server's rows stand and the change is dropped: in another log, with
   no saved place, or after the stream has gone on for 30 seconds from when it caught up without
   bringing the transaction.
-- While the device's database does not say how far its rows are, they stand too, and the change waits
-  for it, or for the next page.
+
+Nothing can be edited before that: a page that finds taken changes opens only once the device has
+given their rows, however slow it is, or the server has answered instead. Only a database that has
+answered nothing for 10 seconds ends the wait. The page then opens without those rows, and shows the
+changes if the database answers after all.
+
+Electric sends its changes late now and then: Postgres can miss the wakeup for a commit and hold back
+all that follows for up to 20 seconds on a quiet server. So the two limits after which a change is no
+longer waited for, `SYNC_WAIT_MS` and `GIVE_UP_MS`, stay well above that.
 
 Signing out deletes taken changes with the outbox, and does not count them as unsent. A tab that
 still waits for an answer then keeps nothing. A change that cannot be moved leaves the outbox all the
@@ -129,12 +140,14 @@ older change deletes stays off the screen: a later edit does not bring it back.
 
 What a change sends stays the same: a copied field is never sent. When a change fails for good, as
 one the server refuses does, the later ones to its rows get back what it had replaced, on the screen
-and in the outbox, before it leaves the outbox. They would otherwise go on showing what the server
+and in the outbox, before it leaves the outbox: what an older change set, or else what the server has
+now. They would otherwise go on showing what the server
 does not have. A change that has been taken is not stored again, or it would be sent again.
 
 A write whose first changes the server takes before a later one fails is split. What was taken
 leaves it and is kept as a taken change of its own, so a retry sends only the rest, and a refusal of
-the rest does not undo it.
+the rest does not undo it. It also leaves the lists the collections show, or what streams later to
+those rows would stay hidden until the rest is through.
 
 The older changes show in the order the server gets them: over what this tab sent without the outbox
 before it took over, and under what it queued behind them.
@@ -189,8 +202,15 @@ Known limits:
 - A queued change hides what other devices, or tabs that sent theirs without the outbox, did to the
   other fields of its row, until it is sent. An edit left alone in the outbox when the page opens
   even shows a row that has been deleted since, until the server answers that it is gone.
-- Two tabs that each make the user's first settings change show only one of them until both have
-  synced: each is a whole new row on the device, though the server merges them.
+- Two tabs that each make the user's first settings change show only one of them while they are
+  queued: each is a whole new row on the device, though the server merges them.
+- A taken change whose own transaction never streams shows over what other devices change, for up to
+  half a minute. No request answers with one: Electric (measured on 1.8.1) streams every `UPDATE` in a
+  shape whose filter has a subquery, also one that changes nothing, and `user_settings`, which has
+  none, always changes `updated_at`. An Electric upgrade, or a change to a shape's filter, must pass
+  `e2e/sync-taken.spec.ts`.
+- If a database that was silent for 10 seconds answers after all, its rows show a moment before the
+  taken changes do. An edit begun in that moment starts from the older text.
 
 ## Add a collection
 

@@ -11,7 +11,14 @@ const mocks = vi.hoisted(() => ({
   stored: new Map<string, string>(),
   taken: new Map<string, string>(),
   /** The device's saved rows by collection, or null where it has no database. */
-  rows: null as Record<string, { id: string }[]> | null,
+  rows: null as Record<string, ({ id: string } | { userId: string })[]> | null,
+  /** How far along the log they are, which other tabs move too, and what the database waits for. */
+  offset: '10_0',
+  looking: Promise.resolve(),
+  /** Settles once the database has answered nothing for too long. */
+  silence: new Promise<void>(() => {}),
+  /** By shape, how to answer the request its stream is waiting on. */
+  streams: new Map<string, (response: Response) => void>(),
   asked: vi.fn(),
   storing: Promise.resolve(),
   reading: Promise.resolve(),
@@ -35,7 +42,12 @@ vi.mock('./auth', () => ({
   resolveSignedInUser: async () => mocks.user,
   removedKey: (userId: string) => `bounce-account-removed:${userId}`,
 }));
-vi.mock('./shapeFetch', () => ({ shapeFetch: () => new Promise(() => {}) }));
+vi.mock('./shapeFetch', () => ({
+  shapeFetch: (input: string) =>
+    new Promise((resolve) => {
+      mocks.streams.set(new URL(input).pathname.split('/').at(-1) ?? '', resolve);
+    }),
+}));
 vi.mock('./localData', () => ({ registerLocalData: vi.fn() }));
 vi.mock('./localStore', async (importOriginal) => {
   const original = await importOriginal<typeof import('./localStore')>();
@@ -49,21 +61,40 @@ vi.mock('./localStore', async (importOriginal) => {
     openLocalDatabase: async () => {
       const { rows } = mocks;
       if (!rows) return null;
-      const position = { handle: 'log', offset: '10_0' };
+      const position = { handle: 'log', offset: mocks.offset };
       return {
         persistence: {
           adapter: {
             loadSubset: async (collection: string) =>
-              (rows[collection] ?? []).map((value) => ({ key: value.id, value })),
-            loadCollectionMetadata: async () => [
-              { key: 'electric:resume', value: { kind: 'resume', ...position } },
+              (rows[collection] ?? []).map((value) => ({
+                key: 'id' in value ? value.id : value.userId,
+                value,
+              })),
+            loadCollectionMetadata: async (collection: string) => [
+              {
+                key: 'electric:resume',
+                value: {
+                  kind: 'resume',
+                  ...position,
+                  // Without these Electric's collection starts over from a snapshot.
+                  shapeId: `{"params":null,"url":"https://bounce.example/api/shapes/${collection}"}`,
+                  updatedAt: 1,
+                  requiresTagState: false,
+                },
+              },
             ],
             applyCommittedTx: async () => {},
             ensureIndex: async () => {},
           },
         },
-        rows: { savedPosition: async () => position, isBehind: () => false },
-        whileAnswering: (work: Promise<void>) => work,
+        rows: {
+          savedPosition: async () => {
+            await mocks.looking;
+            return { handle: 'log', offset: mocks.offset };
+          },
+          isBehind: () => false,
+        },
+        whileAnswering: (work: Promise<void>) => Promise.race([work, mocks.silence]),
         destroy: async () => {},
       };
     },
@@ -155,6 +186,7 @@ async function load() {
   // The last page's retries end with it.
   vi.clearAllTimers();
   mocks.leave();
+  mocks.streams.clear();
   vi.resetModules();
   status = await import('./syncStatus');
   errors = await import('./api');
@@ -180,6 +212,39 @@ const ignore = (transaction: { isPersisted: { promise: Promise<unknown> } }) =>
   transaction.isPersisted.promise.catch(() => {});
 const sent = () => mocks.send.mock.calls.map(([what]) => what);
 const names = () => [...collections.tagsCollection.values()].map(({ name }) => name);
+type Streamed = { table: string; id: string; value: object; txids: number[] };
+let cursor = 0;
+/** Has the server's log of a shape go on with these updates. */
+async function streams(shape: string, offset: string, ...updates: Streamed[]) {
+  await vi.waitFor(() => expect(mocks.streams.has(shape)).toBe(true));
+  const answer = mocks.streams.get(shape);
+  mocks.streams.delete(shape);
+  const messages = updates.map(({ table, id, value, txids }) => ({
+    key: `"public"."${table}"/"${id}"`,
+    value,
+    headers: { operation: 'update', txids },
+  }));
+  answer?.(
+    new Response(JSON.stringify([...messages, { headers: { control: 'up-to-date' } }]), {
+      headers: {
+        'content-type': 'application/json',
+        'electric-handle': 'log',
+        'electric-offset': offset,
+        'electric-schema': '{"id":{"type":"text"},"name":{"type":"text"}}',
+        // Never the same twice: Electric's client takes one it has seen for a cached answer.
+        'electric-cursor': String(cursor++),
+        'electric-up-to-date': '',
+      },
+    }),
+  );
+  await vi.advanceTimersByTimeAsync(100);
+}
+const renamed = (id: string, name: string, ...txids: number[]): Streamed => ({
+  table: 'tags',
+  id,
+  value: { id, name },
+  txids,
+});
 /** Every reading of what the outbox holds fails from now on. */
 function unreadable() {
   mocks.reading = Promise.reject(new DOMException('Unreadable', 'UnknownError'));
@@ -194,6 +259,9 @@ beforeEach(async () => {
   mocks.stored.clear();
   mocks.taken.clear();
   mocks.rows = null;
+  mocks.offset = '10_0';
+  mocks.looking = Promise.resolve();
+  mocks.silence = new Promise(() => {});
   mocks.asked.mockReset();
   mocks.storing = Promise.resolve();
   mocks.reading = Promise.resolve();
@@ -1285,6 +1353,73 @@ describe('a write the server took only a part of', () => {
   });
 });
 
+describe('what the server has taken and has not streamed back', () => {
+  const id = sampleTag('1', '').id;
+  const rename = (name: string) =>
+    ignore(
+      collections.write(() =>
+        collections.tagsCollection.update(id, (tag) => {
+          tag.name = name;
+        }),
+      ),
+    );
+  /** The page has closed after the server took a name, and nothing streams. */
+  async function taken() {
+    mocks.rows = { tags: [sampleTag('1', 'Kitchen')] };
+    await load();
+    mocks.send.mockReset().mockResolvedValue({ txid: 7 });
+    rename('Pantry');
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+  }
+
+  it.each([
+    ['', false],
+    [' in a tab without the outbox', true],
+  ])(
+    'is shown before anyone can edit the row, however slow the device is%s',
+    async (_, follows) => {
+      await taken();
+      let answer = () => {};
+      mocks.looking = new Promise((resolve) => {
+        answer = resolve;
+      });
+      mocks.follows = follows;
+      const opened = vi.fn();
+      const opening = load().then(opened);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(opened).not.toHaveBeenCalled();
+      answer();
+      await opening;
+      expect(names()).toEqual(['Pantry']);
+    },
+  );
+
+  it('lets the page open when the device answers nothing, and shows if it does after all', async () => {
+    await taken();
+    let answer = () => {};
+    mocks.looking = new Promise((resolve) => {
+      answer = resolve;
+    });
+    mocks.silence = Promise.resolve();
+    await load();
+    expect(names()).toEqual(['Kitchen']);
+    answer();
+    await vi.waitFor(() => expect(names()).toEqual(['Pantry']));
+  });
+
+  it('is newer than what another tab had saved before it was sent', async () => {
+    mocks.rows = { tags: [sampleTag('1', 'Kitchen')] };
+    await load();
+    // This tab has not streamed that far.
+    mocks.offset = '20_0';
+    mocks.send.mockReset().mockResolvedValue({ txid: 30 });
+    rename('Pantry');
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+    await load();
+    expect(names()).toEqual(['Pantry']);
+  });
+});
+
 describe('what is under a tracker', () => {
   const id = (last: string) => `019bd4c0-0000-7000-8000-0000000000${last}`;
   const [quick, tap, next] = [id('b1'), id('c1'), id('c2')];
@@ -1504,6 +1639,34 @@ describe('the user’s settings', () => {
       ['update settings', { showHomeFreshness: true }],
     ]);
     expect(mocks.toast).not.toHaveBeenCalled();
+  });
+});
+
+it('shows a first settings change over the row another device had made', async () => {
+  const theirs = {
+    userId: 'user-1',
+    showHomeFreshness: true,
+    sound: false,
+    snoozeMinutes: 30,
+    reminderTimes: null,
+    createdAt: '2026-12-01T08:00:00.000Z',
+    updatedAt: '2026-12-01T08:00:00.000Z',
+  };
+  mocks.rows = {};
+  await load();
+  mocks.send.mockReset().mockResolvedValue({ txid: 7 });
+  // With the defaults, for want of a row.
+  ignore(
+    collections.write(() =>
+      collections.userSettingsCollection.insert({ ...theirs, sound: true, snoozeMinutes: 60 }),
+    ),
+  );
+  await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+  mocks.rows = { userSettings: [theirs] };
+  await load();
+  expect(collections.userSettingsCollection.get('user-1')).toMatchObject({
+    sound: false,
+    snoozeMinutes: 60,
   });
 });
 

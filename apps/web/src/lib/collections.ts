@@ -414,7 +414,7 @@ async function pushWrites({
           ? (snoozed: PendingMutation) => sendNotificationSnooze(snoozed, notification.data.ringAt)
           : writers[name][mutation.type];
       if (!send) throw reject('Nothing sends this change.');
-      const sentAt = await shapeLogs.of(collection.id).positionNow();
+      const sentAt = await takenWrites.placeOf(collection.id);
       const { sent, answer } =
         name === 'tags' && Array.isArray(legacyColors) && legacyColors.includes(mutation.globalKey)
           ? await sendLegacyColor(send, mutation)
@@ -427,7 +427,7 @@ async function pushWrites({
       if (answer.txid !== null) {
         waits.push({ collection, txid: answer.txid });
         taken.push({
-          mutation: { ...sent, changes: appliedChanges(sent) },
+          mutation: { ...sent, changes: sentFields(sent) },
           txid: answer.txid,
           sentAt,
         });
@@ -469,6 +469,19 @@ function withImplied(taken: readonly TakenMutation[], implied: readonly PendingM
       return cause ? [{ ...cause, mutation }] : [];
     }),
   ];
+}
+
+/**
+ * The fields a change set on the server's row. Of an insert, those that replace the ones of a row
+ * the server has already: it merges a first settings change into another device's, and leaves any
+ * other row as it is.
+ */
+function sentFields(mutation: PendingMutation): Record<string, unknown> {
+  const { collection, type, modified } = mutation;
+  if (type === 'update') return appliedChanges(mutation);
+  if (type === 'insert' && collection.id === userSettingsCollection.id)
+    return userSettingsCreateRequest(modified) ?? {};
+  return {};
 }
 
 /**
@@ -601,7 +614,7 @@ function readOutbox() {
       });
   const read = queue.then(() => {
     void showThroughNewer();
-    return takenWrites.restore(showThroughNewer);
+    return restoreTaken();
   });
   reading = read;
   read.then(
@@ -615,6 +628,18 @@ function readOutbox() {
   );
   return read;
 }
+
+/**
+ * Shows what the server has taken, before anyone can edit the rows from before that. So it waits
+ * for the device however long that takes to give its rows. If the server answers and the device
+ * does not, the page has them from there. With neither, the page opens without rows to edit, and
+ * shows these if the device answers after all.
+ */
+function restoreTaken() {
+  const restoring = takenWrites.restore(showThroughNewer);
+  return database ? database.whileAnswering(restoring) : restoring;
+}
+
 // Also when this tab takes the outbox over from another. The package sends new writes while it
 // still reads the older ones then, and after it has failed to. The page opens all the same when
 // it cannot be read: the rows still show, and `olderWritesRead` holds the writes back.
@@ -781,9 +806,9 @@ onlineDetector.subscribe(() => {
 await executor.waitForInit();
 // A tab without the outbox shows them too, before anyone can edit the rows from before them.
 if (!executor.isOfflineEnabled)
-  await takenWrites
-    .restore()
-    .catch((error: unknown) => console.error('The outbox could not be read.', error));
+  await restoreTaken().catch((error: unknown) =>
+    console.error('The outbox could not be read.', error),
+  );
 
 /**
  * Queue times order the outbox, so they only go up: two writes in one millisecond, or a clock
