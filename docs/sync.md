@@ -138,8 +138,10 @@ the SQLite database one after another, because the file changes hands slowly (`s
 
 **Android.** The app is one page, so it needs no Web Locks and no tabs take turns. Native
 connections outlive the page that opened them: `nativeConnections` is the page's only
-`SQLiteConnection`, and its one consistency check closes what an earlier page left, rolling back a
-transaction that page was in the middle of. `NativeOnlineDetector` asks the OS for the connection.
+`SQLiteConnection`. It first rolls back a transaction that an earlier page left half done, then
+closes that page's connections with its one consistency check: a connection closed in the middle of
+a transaction keeps the database locked until the app's process ends. `NativeOnlineDetector` asks
+the OS for the connection.
 A bundled build serves the page from `https://localhost` and sends requests to the server's own
 origin. Live reload serves it from the stack's `http://` address, which has Web Locks only when
 it is `localhost`; the native driver does not use them.

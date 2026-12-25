@@ -534,8 +534,15 @@ function nativeConnections() {
   connections ??= (async () => {
     const { CapacitorSQLite, SQLiteConnection } = await import('@capacitor-community/sqlite');
     const sqlite = new SQLiteConnection(CapacitorSQLite);
-    // Native connections outlive a page load. This closes the earlier page's, and with them any
-    // transaction it left half done.
+    // Native connections outlive a page load, and so does a transaction that the earlier page left
+    // half done. Closing its connection would keep that open, and the database locked until the
+    // app's process ends. Rejects for a database without a connection, and where there is none.
+    const { values = [] } = await CapacitorSQLite.getDatabaseList().catch(() => ({ values: [] }));
+    await Promise.allSettled(
+      values.map((file) =>
+        CapacitorSQLite.rollbackTransaction({ database: String(file).replace(/SQLite\.db$/, '') }),
+      ),
+    );
     await sqlite.checkConnectionsConsistency();
     return sqlite;
   })();
