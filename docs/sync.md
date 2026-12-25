@@ -156,6 +156,11 @@ from an answer that arrives meanwhile, then deletes its data (`lib/localData.ts`
 that was cut short is finished before the next page opens anything. So is one whose database did not
 close within 5 seconds, or on Android was not deleted by then, which holds up no sign-out.
 
+**The service worker** (`src/sw.ts`) caches the app's files, never an answer of the API. Requests to
+`/api` and `/build.json` go past it (`addRoutes`). To let a new build take over, Chromium stops the
+old worker, and a request that reaches it in that moment starts it again. The new one then stays
+`installed`, and the page says "The app update took too long. Try again."
+
 Known limits:
 
 - An edit whose answer was lost is sent again, and counts as arriving then: it wins over one that
@@ -172,6 +177,9 @@ Known limits:
 - A change that was sent again and that the server had already (`{ txid: null }`) names no
   transaction to wait for, so it is not kept as taken. The same goes for changes the server makes in
   other collections than the one written to, such as the assignments of a deleted tag.
+- An update can still fail to take over in Chromium when another tab loads one of the app's own files
+  in the few milliseconds in which the old service worker stops. Reloading the page helps, pressing
+  "Reload to update" again does not. Nothing is lost.
 - Without IndexedDB or a database for the rows, nothing taken is kept over a reload.
 - A queued change hides what other devices, or tabs that sent theirs without the outbox, did to the
   other fields of its row, until it is sent. An edit left alone in the outbox when the page opens
