@@ -141,6 +141,9 @@ export const compatibleFetch: typeof fetch = async (input, init) => {
   headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
   const response = await fetch(input, { ...init, headers });
   if (response.status === 401) noteRefusal(headers);
+  // Something else answered, as a proxy does while the server restarts. The next request asks first
+  // whether the server is there: if not, it is offline, and nothing blocks its changes.
+  if (!response.ok && !mayBeOwnAnswer(response)) checkedUntil = 0;
   await observeProtocolResponse(response);
   return response;
 };

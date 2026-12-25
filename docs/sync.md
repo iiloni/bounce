@@ -92,7 +92,8 @@ does not have yet, and the change waits for its update.
 A refused change stays first in the queue and holds up the ones after it, and it may never get
 through: a firewall can take its text for an attack. The sync indicator then says "Blocked", names
 the change and lets the user discard it (`discardBlockedWrite`), which undoes it as a refusal does
-and sends the rest. A tab without the outbox does not try again, so it undoes the change at once and
+and sends the rest. A proxy whose server is away can refuse a change too, so the compatibility check
+is made again before the next try: when that fails as well, the device is offline. A tab without the outbox does not try again, so it undoes the change at once and
 says that something refused it on the way.
 
 A change leaves the outbox when the server has it. Its optimistic row stays until Electric
