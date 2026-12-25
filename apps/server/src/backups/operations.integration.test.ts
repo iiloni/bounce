@@ -542,6 +542,9 @@ describe.skipIf(!available)(
     });
 
     it('says that a file to import is not there', async () => {
+      // The restore that was killed above left its own.
+      const work = () => readdir(join(config.backupsDir, '.tmp'));
+      const before = await work();
       const { status, stderr } = spawnSync(
         join(import.meta.dirname, '../../node_modules/.bin/tsx'),
         [join(import.meta.dirname, 'cli.ts'), 'import', join(dir, 'missing.zip')],
@@ -550,7 +553,7 @@ describe.skipIf(!available)(
       expect(status).toBe(1);
       expect(stderr).toMatch(/ENOENT/);
       expect(stderr).not.toMatch(/Unhandled/);
-      expect(await readdir(join(config.backupsDir, '.tmp'))).toEqual([]);
+      expect(await work()).toEqual(before);
     });
 
     it('gives up on a table that another session holds, rather than waiting for good', async () => {
