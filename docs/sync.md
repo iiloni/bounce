@@ -98,7 +98,8 @@ of the row would hide that one: a tab that takes the outbox over and is edited a
 what the closed tab left. Once the older changes and the taken ones are read, `showThroughNewer`
 (`lib/collections.ts`) copies the fields they set into the rows of the newer changes, except those a
 newer one set itself or that are sent with them, and stores the newer ones again. So the older change
-still shows when it has synced and a page opens with only the newer one in the outbox.
+still shows when it has synced and a page opens with only the newer one in the outbox. A row that an
+older change deletes stays off the screen: a later edit does not bring it back.
 
 What a change sends stays the same: a copied field is never sent. A change that has been taken is not stored again, or it would be sent again.
 

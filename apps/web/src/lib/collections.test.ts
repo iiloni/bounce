@@ -770,6 +770,7 @@ describe('changes to one row', () => {
     mocks.handOver();
     await vi.advanceTimersByTimeAsync(RELOAD_MS / 10);
   };
+  const remove = () => ignore(collections.write(() => collections.tagsCollection.delete(id)));
 
   /** A change of one tab that the server has taken, and of one that had not seen it, queued. */
   async function takenAndQueued() {
@@ -846,6 +847,16 @@ describe('changes to one row', () => {
     await queued(2);
     // What the other tab left is sent now, over it.
     expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+  });
+
+  it('leave it deleted where the closed tab deleted it, also after a reload', async () => {
+    await follow(remove);
+    await close();
+    change({ icon: 'tag' });
+    await queued(2);
+    expect(shown()).toBeUndefined();
+    await open();
+    expect(shown()).toBeUndefined();
   });
 
 });

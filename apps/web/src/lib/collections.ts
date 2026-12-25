@@ -606,8 +606,8 @@ const isSame = (a: object, b: object) => JSON.stringify(a) === JSON.stringify(b)
 function showThroughNewer() {
   const corrected = new Set<string>();
   for (const { _state: state } of Object.values(writableCollections)) {
-    /** By row, what the writes so far have set. */
-    const older = new Map<string, object>();
+    /** By row, the fields that the writes so far have set, and whether they leave it deleted. */
+    const older = new Map<string, { fields: object; deleted: boolean }>();
     let changed = false;
     // In the order the server gets them, and what it has taken before all the others.
     for (const transaction of state.transactions.values()) {
@@ -617,21 +617,30 @@ function showThroughNewer() {
         if (mutation.collection._state !== state) continue;
         const { globalKey, type } = mutation;
         const before = older.get(globalKey);
-        if (type !== 'update') {
-          older.set(globalKey, type === 'insert' ? mutation.modified : {});
-          continue;
-        }
-        const set = appliedChanges(mutation);
-        if (before) {
-          const original = { ...mutation.original, ...before };
-          const modified = { ...mutation.modified, ...before, ...set };
-          if (!isSame(original, mutation.original) || !isSame(modified, mutation.modified)) {
-            Object.assign(mutation, { original, modified });
-            corrected.add(transaction.id);
-            changed = true;
+        const wasShown = mutation.optimistic;
+        if (type === 'insert') {
+          older.set(globalKey, { fields: mutation.modified, deleted: false });
+        } else if (type === 'delete') {
+          older.set(globalKey, { fields: before?.fields ?? {}, deleted: true });
+        } else {
+          const set = appliedChanges(mutation);
+          if (before) {
+            const original = { ...mutation.original, ...before.fields };
+            const modified = { ...mutation.modified, ...before.fields, ...set };
+            if (!isSame(original, mutation.original) || !isSame(modified, mutation.modified)) {
+              Object.assign(mutation, { original, modified });
+              corrected.add(transaction.id);
+              changed = true;
+            }
+            // An edit does not bring a deleted row back.
+            mutation.optimistic = !before.deleted;
           }
+          older.set(globalKey, {
+            fields: { ...before?.fields, ...set },
+            deleted: before?.deleted ?? false,
+          });
         }
-        older.set(globalKey, { ...before, ...set });
+        if (mutation.optimistic !== wasShown) changed = true;
       }
     }
     if (changed) state.recomputeOptimisticState(true);

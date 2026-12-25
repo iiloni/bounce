@@ -2,6 +2,7 @@ import { expect, type Page, type Route, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   addTag,
+  deleteTag,
   disconnect,
   endSession,
   expectStored,
@@ -116,6 +117,40 @@ for (const others of [0, 1])
     expect(writes.map(({ what }) => what).slice(-2)).toEqual(['PATCH Pantry', 'PATCH Larder']);
     await expectTags(second, account, ['Larder']);
   });
+
+test('a tag the closed tab deleted stays off the screen of the next, which had changed it', async ({
+  page,
+  context,
+}) => {
+  const account = await signUp(page);
+  await addTag(page, 'Kitchen');
+  await expectTags(page, account, ['Kitchen']);
+  const second = await openTab(page);
+  await openHomeOf(second, account);
+  await expect(tag(second, 'Kitchen')).toBeVisible();
+  const reconnect = await disconnect(context, WRITES);
+  await deleteTag(page, 'Kitchen');
+  await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
+  await page.close();
+
+  await second.getByRole('button', { name: 'Edit Kitchen', exact: true }).click();
+  await saveTagForm(second, 'Edit tag', 'Larder');
+  const isGone = async () => {
+    await expect(syncStatus(second)).toHaveText('Offline · 2 unsaved');
+    for (const name of ['Kitchen', 'Larder']) await expect(tag(second, name)).toHaveCount(0);
+  };
+  await isGone();
+  await second.reload();
+  await openHomeOf(second, account);
+  await isGone();
+
+  await reconnect();
+  await expect(second.getByText('It was deleted on another device.')).toBeVisible({
+    timeout: SYNC_TIMEOUT,
+  });
+  await expectTags(second, account, []);
+  await expect(syncStatus(second)).toHaveCount(0);
+});
 
 for (const [what, reached] of [
   ['before its write reached the server', false],
