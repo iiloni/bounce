@@ -123,7 +123,9 @@ instant each, so it tries a few times before it takes one of them for the tab th
 tab that was only reloading then comes back without the outbox. When what was left cannot be read, the
 reading is tried again once the connection returns, the app comes back or there is a new write,
 which is refused rather than sent ahead of it if that fails too. A page that opens over an outbox it
-cannot read does the same. The other tabs send straight away and need a connection. In the browser, tabs that start at once use
+cannot read does the same. The other tabs send straight away and need a connection. A write that
+one of them could not send is reported as such, also when that tab has taken the outbox over by the
+time it fails. In the browser, tabs that start at once use
 the SQLite database one after another, because the file changes hands slowly (`startInTurn` in
 `lib/localStore.ts`).
 

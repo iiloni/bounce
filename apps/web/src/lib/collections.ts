@@ -861,7 +861,8 @@ export function write(mutate: () => void, metadata: WriteMetadata = {}): Transac
     // device: in a tab without the outbox, a write that could not be sent straight away.
     if (!(error instanceof NonRetriableError)) {
       reportUnsaved(
-        getSyncStatus().sharedTab
+        // Not whether another tab has the outbox now: this one may have taken it over since.
+        sentDirectly.has(transaction.id)
           ? 'Bounce is open in another tab, and only that tab can save changes offline.'
           : 'It could not be stored on this device.',
       );

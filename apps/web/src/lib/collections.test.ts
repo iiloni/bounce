@@ -520,6 +520,51 @@ describe('taking the outbox over from a tab that closed', () => {
     });
   });
 
+  describe('while a write is sent without it', () => {
+    const otherTab = 'Bounce is open in another tab, and only that tab can save changes offline.';
+
+    /** Makes a write whose answer never comes, until the returned function loses the connection. */
+    async function sendDirectly() {
+      let lose = () => {};
+      mocks.send.mockReturnValueOnce(
+        new Promise((_, reject) => {
+          lose = () => reject(new TypeError('Failed to fetch'));
+        }),
+      );
+      const { promise } = create('2', 'Garden').isPersisted;
+      promise.catch(() => {});
+      await vi.waitFor(() => expect(sent()).toEqual(['create Garden']));
+      return async () => {
+        lose();
+        await expect(promise).rejects.toThrow('Server unreachable');
+      };
+    }
+
+    it('says why that one could not be saved', async () => {
+      await follow();
+      const lose = await sendDirectly();
+      await takeOver();
+      await lose();
+      expect(names()).not.toContain('Garden');
+      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+        description: otherTab,
+      });
+    });
+
+    it('says so too of one made before that tab was back', async () => {
+      await follow();
+      await close();
+      mocks.follows = true;
+      const lose = await sendDirectly();
+      await takeOver();
+      await lose();
+      expect(names()).not.toContain('Garden');
+      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+        description: otherTab,
+      });
+    });
+  });
+
   it('sends nothing ahead of what it could not read', async () => {
     await follow();
     unreadable();
