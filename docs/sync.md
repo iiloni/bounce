@@ -51,9 +51,54 @@ at a time, in the order they were made:
 | The change was applied already | Takes `{ txid: null }` for an answer. |
 
 A change leaves the outbox when the server has it. Its optimistic row stays until Electric
-streams the transaction the server named, and the changes after it wait meanwhile. So the stream
-also says when the server cannot be reached: a shape request that gets no answer, or one that is
-not Electric's, shows the device offline until the stream or a write gets through again.
+streams the transaction the server named, and the changes after it wait meanwhile, for up to 30
+seconds. So the stream also says when the server cannot be reached: a shape request that gets no
+answer, or one that is not Electric's, shows the device offline until the stream or a write gets
+through again.
+
+**Taken.** The rows of a change the server has taken are not on the device until Electric streams
+them and they are saved, which also waits while later changes are in the outbox. Without the change,
+a page that opened offline in between would show the rows from before it, and editing a field that
+is saved whole, as a tracker's notes are, would put the old text over what the server has. So
+`lib/takenWrites.ts` keeps it: one IndexedDB transaction moves it from its `tx:` key in the outbox
+to a `taken:` key, with each transaction the server named. It is never sent again. Every page
+shows what is there as it opens, over the saved rows and under what is still in the outbox, and so
+does a tab that takes the outbox over. A page that stays open goes on showing a change that has not
+streamed after the 30 seconds.
+
+A taken change must never cover a newer row. Electric's log of a shape is in the order of commits,
+and the device saves its place in the log (`handle` and `offset`) with the rows. This decides it,
+with no clock:
+
+- Before a change is sent, it is given the place its collection's stream has reached
+  (`lib/shapeLog.ts`). The server's transaction comes after it in the log, so all that the device
+  had read by then is older than the change.
+- A page that opens shows a change only if the place saved with the rows, read after the rows
+  themselves, is in the same log and no further than the change's. If it is further, the rows may
+  have the change or a newer one, also when an older build saved them, and the change is dropped.
+- All that streams before the change's own transaction is older too, so the change's place moves
+  along with the stream until then. The change goes as soon as that transaction streams, or a
+  snapshot that includes it, and leaves the device once the rows are saved.
+- Only the fields the change set are shown, over the row as it is then. Another device may have
+  changed the others.
+- When it cannot be told, the server's rows stand and the change is dropped: in another log, with
+  no saved place, or after the stream has gone on for 30 seconds from when it caught up without
+  bringing the transaction.
+- While the device's database does not say how far its rows are, they stand too, and the change waits
+  for it, or for the next page.
+
+Signing out deletes taken changes with the outbox, and does not count them as unsent. A tab that
+still waits for an answer then keeps nothing. A change that cannot be moved leaves the outbox all the
+same. The tabs without the outbox keep the changes they send in the same place. An older build
+neither shows nor sends what is under `taken:`, though it counts it as unsent when signing out.
+
+**Older changes under newer ones.** TanStack DB shows a queued change as the whole row it was made
+on, so one made before the page had read an older change to another field of the row would hide that
+one: a tab that takes the outbox over and is edited at once has not seen what the closed tab left.
+Once the older changes and the taken ones are read, `showThroughNewer` (`lib/collections.ts`) copies
+the fields they set into the rows of the newer changes, except those a newer one set itself or that
+are sent with them. What a change sends stays the same, so an older one that the server refuses does
+not come back with a newer one.
 
 **Tabs.** One tab per account keeps the outbox (`lib/outboxLeader.ts`), and the next in line
 takes it over when that one closes, and reads what was left in it before it sends anything new.
@@ -89,8 +134,17 @@ Known limits:
 - A row can name another that is gone: a tracker's primary tag that was just deleted, or a
   completion whose tracker was. Each shape streams on its own, too. Readers take it for none.
 - A second tab's changes are not ordered with those the first has queued.
-- A change leaves the outbox a moment before it streams back. A page that reloads in that moment
-  and has no connection shows it only once it has one.
+- A change can overwrite what another device saved since this one last synced: the last write wins
+  ([ADR 0004](decisions/0004-completions-and-conflicts.md)). For notes that is the whole text, and
+  no history keeps it.
+- A page that closes after the server took a change, but before it could move it out of the outbox,
+  leaves it to be sent again.
+- A change that was sent again and that the server had already (`{ txid: null }`) names no
+  transaction to wait for, so it is not kept as taken. The same goes for changes the server makes in
+  other collections than the one written to, such as the assignments of a deleted tag.
+- Without IndexedDB or a database for the rows, nothing taken is kept over a reload.
+- A queued change hides what other devices, or an older change that has since synced, did to the
+  other fields of its row, until it is sent.
 
 ## Add a collection
 
@@ -140,6 +194,8 @@ Import `lib/collections` only from components the router loads lazily, never fro
 
 ## Test it
 
+- `takenWrites.test.ts` and `e2e/sync-taken.spec.ts` cover what the server has and the device does
+  not, and that it never covers anything newer.
 - `e2e/sync*.spec.ts` and `trackers.spec.ts` drive the development stack. It has no service worker,
   so they cut off `/api` and leave the app's files reachable. `disconnect` keeps its route once
   it reconnects: removing a route turns Chromium's request interception off, which strands the

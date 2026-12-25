@@ -53,6 +53,17 @@ function asOne(fields: readonly string[], { changes, modified }: Update) {
   return Object.fromEntries(Object.entries(modified).filter(([field]) => fields.includes(field)));
 }
 
+const TRACKER_SCHEDULE_FIELDS = ['scheduleType', 'schedule'] as const;
+
+/** What an update set on the server's row: also the unchanged fields that travel with a changed one. */
+export const appliedChanges = (update: Update) => ({
+  ...update.changes,
+  ...asOne(TRACKER_SCHEDULE_FIELDS, update),
+  ...asOne(COMPLETION_DATE_FIELDS, update),
+  ...asOne(REMINDER_ONCE_FIELDS, update),
+  ...asOne(REMINDER_SNOOZE_FIELDS, update),
+});
+
 export const homeUpdateRequest = (changes: object): UpdateHome | null =>
   changedFields(updateHomeSchema, changes);
 
@@ -72,7 +83,7 @@ export const trackerCreateRequest = (tracker: object): CreateTracker =>
 export const trackerUpdateRequest = (update: Update): UpdateTracker | null =>
   changedFields(updateTrackerSchema, {
     ...update.changes,
-    ...asOne(['scheduleType', 'schedule'], update),
+    ...asOne(TRACKER_SCHEDULE_FIELDS, update),
     ...('deletedAt' in update.changes ? { deleted: update.changes.deletedAt !== null } : {}),
   });
 

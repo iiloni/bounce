@@ -47,6 +47,7 @@ import { createOnlineDetector, openLocalDatabase, openOutbox, outboxName } from 
 import { OutboxLeader } from './outboxLeader';
 import { getServerUrl } from './serverUrl';
 import { shapeFetch } from './shapeFetch';
+import { ShapeLogs } from './shapeLog';
 import {
   addPendingWrite,
   getPendingWriteIds,
@@ -54,7 +55,9 @@ import {
   settlePendingWrite,
   updateSyncStatus,
 } from './syncStatus';
+import { type TakenMutation, TakenWrites } from './takenWrites';
 import {
+  appliedChanges,
   completionCreateRequest,
   completionUpdateRequest,
   homeUpdateRequest,
@@ -86,6 +89,7 @@ const memoryOnly: PersistedCollectionPersistence = {
   },
 };
 const persistence = database?.persistence ?? memoryOnly;
+const shapeLogs = new ShapeLogs();
 
 /**
  * Adds the database to a synced collection's options. The wrapper swaps in a `sync` that
@@ -99,7 +103,7 @@ const persistence = database?.persistence ?? memoryOnly;
  */
 function persisted<TOptions extends object>(options: TOptions, schemaVersion: number): TOptions {
   const wrapped = persistedCollectionOptions({
-    ...(options as PersistedSyncWrappedOptions<object, string | number>),
+    ...shapeLogs.follow(options as PersistedSyncWrappedOptions<object, string | number>),
     persistence,
     schemaVersion,
   });
@@ -243,6 +247,13 @@ const writableCollections = {
 
 type WritableCollection = (typeof writableCollections)[keyof typeof writableCollections];
 
+/** Writes the server has taken, which stay on the device until their rows are. */
+const takenWrites = new TakenWrites(
+  shapeLogs,
+  writableCollections,
+  database && outbox.taken && { store: outbox.taken, rows: database.rows },
+);
+
 /** A collection's requests. Null when the change is none the server takes. */
 type Writer = Partial<
   Record<PendingMutation['type'], (mutation: PendingMutation) => Promise<TxidResponse> | null>
@@ -336,15 +347,16 @@ function sendNotificationSnooze(mutation: PendingMutation, ringAt: string) {
 
 async function sendLegacyColor(send: NonNullable<Writer['insert']>, mutation: PendingMutation) {
   try {
-    return await send(mutation);
+    return { sent: mutation, answer: await send(mutation) };
   } catch (error) {
     if (!(error instanceof ApiError && error.isRefusal(409, TAG_COLOR_CONFLICT))) throw error;
     // Protocol 1 allowed repeated colors. The server knows about claims from other devices.
-    return send({
+    const sent = {
       ...mutation,
       modified: { ...mutation.modified, color: null },
       changes: { ...mutation.changes, color: null },
-    });
+    };
+    return { sent, answer: await send(sent) };
   }
 }
 
@@ -359,6 +371,9 @@ async function pushWrites({
   transaction: Pick<OfflineTransaction, 'id' | 'mutations' | 'metadata'>;
 }) {
   const waits: { collection: WritableCollection; txid: number }[] = [];
+  const taken: TakenMutation[] = [];
+  /** Changes the server makes by itself, as part of another one of their collection. */
+  const implied: PendingMutation[] = [];
   try {
     const branch: unknown = transaction.metadata?.deleteTagBranch;
     const legacyColors = transaction.metadata?.legacyColorKeys;
@@ -368,18 +383,32 @@ async function pushWrites({
     // In the order they were made, also when a retry follows one that got halfway.
     for (const mutation of transaction.mutations) {
       const [name, collection] = writableOf(mutation);
-      if (branch && !(name === 'tags' && mutation.type === 'delete' && keyOf(mutation) === branch))
+      if (
+        branch &&
+        !(name === 'tags' && mutation.type === 'delete' && keyOf(mutation) === branch)
+      ) {
+        implied.push(mutation);
         continue;
+      }
       const send =
         name === 'reminders' && mutation.type === 'update' && notification.success
           ? (snoozed: PendingMutation) => sendNotificationSnooze(snoozed, notification.data.ringAt)
           : writers[name][mutation.type];
       if (!send) throw reject('Nothing sends this change.');
-      const answer =
+      const sentAt = await shapeLogs.of(collection.id).positionNow();
+      const { sent, answer } =
         name === 'tags' && Array.isArray(legacyColors) && legacyColors.includes(mutation.globalKey)
           ? await sendLegacyColor(send, mutation)
-          : await send(mutation);
-      if (answer && answer.txid !== null) waits.push({ collection, txid: answer.txid });
+          : { sent: mutation, answer: await send(mutation) };
+      if (answer === null) implied.push(mutation);
+      else if (answer.txid !== null) {
+        waits.push({ collection, txid: answer.txid });
+        taken.push({
+          mutation: { ...sent, changes: appliedChanges(sent) },
+          txid: answer.txid,
+          sentAt,
+        });
+      }
     }
   } catch (error) {
     const classified = classifyWriteError(error);
@@ -389,16 +418,31 @@ async function pushWrites({
   updateSyncStatus({ offline: false, signedOut: false });
   unstoredWrites.delete(transaction.id);
   settlePendingWrite(transaction.id);
-  // Now rather than once it streams back: a page that closed in between would send it again at
-  // its next start, over anything newer. The outbox removes it once more after this.
-  await executor.removeFromOutbox(transaction.id).catch(() => {});
+  for (const mutation of implied) {
+    const cause = taken.find((each) => each.mutation.collection.id === mutation.collection.id);
+    if (cause) taken.push({ ...cause, mutation });
+  }
+  // Out of the outbox now rather than once it streams back: a page that closed in between would
+  // send it again at its next start, over anything newer. That page shows it instead. What cannot
+  // be kept leaves all the same, and the outbox removes it once more after this.
+  if (!(await keepTaken(transaction.id, taken)))
+    await executor.removeFromOutbox(transaction.id).catch(() => {});
   await Promise.all(
     waits.map(({ collection, txid }) =>
       // The server has the write; a slow stream only delays the hand-over.
       collection.utils.awaitTxId(txid, SYNC_WAIT_MS).catch(() => false),
     ),
   );
+  takenWrites.show(transaction.id);
 }
+
+/** False for a write that is not on the device now: one to a signed-out account must not be. */
+async function keepTaken(id: string, taken: readonly TakenMutation[]) {
+  if (taken.length === 0 || isSigningOut()) return false;
+  return takenWrites.take(id, taken);
+}
+
+const isSigningOut = () => user !== null && localStorage.getItem(removedKey(user.id)) === 'true';
 
 function writableOf(mutation: PendingMutation) {
   const found = (
@@ -488,7 +532,11 @@ let reading: Promise<void> | null = null;
 // biome-ignore lint/complexity/useLiteralKeys: private, as below.
 const readQueue = executor['loadAndReplayTransactions'].bind(executor);
 function readOutbox() {
-  const read = readQueue().then(showUnderNewer);
+  const read = readQueue().then(() => {
+    showUnderNewer();
+    showThroughNewer();
+    return takenWrites.restore(showThroughNewer);
+  });
   reading = read;
   read.then(
     () => {
@@ -534,6 +582,39 @@ function showUnderNewer() {
   for (const state of touched) state.recomputeOptimisticState(true);
 }
 
+/**
+ * Has a write to one field of a row leave the older writes to its other fields showing. A write
+ * shows the whole row as it was when it was made, which may be before this page had read those.
+ * Only what is shown changes: `changes`, and the fields that are sent with them, stay as they are,
+ * so an older write that the server refuses is not sent again with a newer one.
+ */
+function showThroughNewer() {
+  for (const { _state: state } of Object.values(writableCollections)) {
+    /** By row, what the writes so far have set. */
+    const older = new Map<string, object>();
+    let changed = false;
+    // Oldest first, and what the server has taken before all the others.
+    for (const transaction of state.transactions.values()) {
+      if (transaction.state !== 'pending' && transaction.state !== 'persisting') continue;
+      for (const mutation of transaction.mutations) {
+        if (mutation.type !== 'update') {
+          older.set(mutation.globalKey, mutation.type === 'insert' ? mutation.modified : {});
+          continue;
+        }
+        const own = appliedChanges(mutation);
+        const before = older.get(mutation.globalKey);
+        if (before) {
+          mutation.original = { ...mutation.original, ...before };
+          mutation.modified = { ...mutation.modified, ...before, ...own };
+          changed = true;
+        }
+        older.set(mutation.globalKey, { ...before, ...own });
+      }
+    }
+    if (changed) state.recomputeOptimisticState(true);
+  }
+}
+
 function soleLeader() {
   return {
     requestLeadership: async () => true,
@@ -549,6 +630,11 @@ window.addEventListener('offline', updateConnection);
 onlineDetector.subscribe(updateConnection);
 
 await executor.waitForInit();
+// A tab without the outbox shows them too, before anyone can edit the rows from before them.
+if (!executor.isOfflineEnabled)
+  await takenWrites
+    .restore()
+    .catch((error: unknown) => console.error('The outbox could not be read.', error));
 
 /**
  * Queue times order the outbox, so they only go up: two writes in one millisecond, or a clock
@@ -614,7 +700,7 @@ interface WriteMetadata {
  * them, which offline can be much later.
  */
 export function write(mutate: () => void, metadata: WriteMetadata = {}): Transaction {
-  if (user && localStorage.getItem(removedKey(user.id)) === 'true') {
+  if (isSigningOut()) {
     const reason = 'This account is signing out. Changes cannot be saved.';
     reportUnsaved(reason);
     throw new Error(reason);

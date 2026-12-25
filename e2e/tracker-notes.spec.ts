@@ -2,7 +2,9 @@ import { expect, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   addTracker,
+  choose,
   disconnect,
+  expectAgreement,
   expectStored,
   SYNC_TIMEOUT,
   serverRows,
@@ -184,6 +186,129 @@ test('notes from another device show in the preview, blocks the editor lacks as 
   await expect(notes.locator('[contenteditable]')).toHaveCount(0);
   await expect(notes.getByText('Press test').locator('..')).toContainText('1.');
   await expect(detail(page, 'Smoke alarm')).toBeVisible();
+});
+
+test('notes the server took before the app closed are kept by an edit made offline after it', async ({
+  page,
+  context,
+}) => {
+  test.slow();
+  const account = await signUp(page);
+  await addTracker(page, 'Smoke alarm', 365);
+  const [row] = await serverRows(page.request, account, 'trackers');
+  const id = String(row?.id);
+  const seeded = await page.request.patch(`/api/trackers/${id}`, {
+    headers: account.headers,
+    data: { notes: [{ type: 'paragraph', content: [{ type: 'text', text: 'AAA', styles: {} }] }] },
+  });
+  expect(seeded.ok()).toBe(true);
+  await openDetail(page, 'Smoke alarm');
+  const notesOf = (tab: Page) => detail(tab, 'Smoke alarm').getByRole('region', { name: 'Notes' });
+  await expect(notesOf(page)).toContainText('AAA', { timeout: SYNC_TIMEOUT });
+  await expectAgreement(page, account, ['trackers']);
+
+  const append = async (tab: Page, text: string) => {
+    const notes = notesOf(tab);
+    await notes.getByRole('button', { name: 'Edit notes' }).click({ timeout: APP_LOAD_TIMEOUT });
+    await expect(notes.locator('[contenteditable="true"]')).toBeFocused({
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    await tab.keyboard.press('ControlOrMeta+End');
+    await tab.keyboard.type(text);
+    await notes.getByRole('button', { name: 'Done' }).click();
+  };
+  const serverNotes = async () => {
+    const [current] = await serverRows(page.request, account, 'trackers');
+    return JSON.stringify(current?.notes);
+  };
+
+  // The server takes the edit, and nothing streams it back.
+  await page.route('**/api/shapes/**', (route) => route.abort('connectionrefused'));
+  const taken = page.waitForResponse(
+    (response) => response.request().method() === 'PATCH' && response.ok(),
+  );
+  await append(page, ' BBB');
+  await taken;
+  // Nothing is left to send, and time for the device to note that.
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { getPendingWriteIds } = await import(/* @vite-ignore */ '/src/lib/syncStatus.ts');
+        return getPendingWriteIds().length;
+      }),
+    )
+    .toBe(0);
+  await page.waitForTimeout(500);
+
+  // The app closes, and opens again without a connection.
+  const reconnect = await disconnect(context);
+  const url = page.url();
+  await page.close();
+  const reopened = await context.newPage();
+  await reopened.goto(url);
+  await expect(notesOf(reopened)).toContainText('AAA', { timeout: APP_LOAD_TIMEOUT });
+  await append(reopened, ' CCC');
+  await reconnect();
+  await expect.poll(serverNotes, { timeout: SYNC_TIMEOUT }).toContain('CCC');
+  expect(await serverNotes()).toContain('AAA BBB CCC');
+});
+
+test('notes a closed tab could not send are kept by an edit in the tab that takes over', async ({
+  page,
+  context,
+}) => {
+  const account = await signUp(page);
+  await addTracker(page, 'Smoke alarm', 365);
+  await expectAgreement(page, account, ['trackers']);
+  await openDetail(page, 'Smoke alarm');
+  const second = await context.newPage();
+  await second.goto(page.url());
+  const shown = detail(second, 'Smoke alarm');
+  // Ready before the first tab closes: this one reads what that left as it saves its own edit.
+  await shown
+    .getByRole('button', { name: 'Edit duration and energy' })
+    .click({ timeout: APP_LOAD_TIMEOUT });
+  const effort = shown.getByRole('form', { name: 'Edit duration and energy' });
+  await choose(effort, 'High');
+
+  const reconnect = await disconnect(context);
+  const write = async (tab: Page, button: string, text: string) => {
+    const notes = detail(tab, 'Smoke alarm').getByRole('region', { name: 'Notes' });
+    const start = detail(tab, 'Smoke alarm').getByRole('button', { name: button });
+    await start.click({ timeout: APP_LOAD_TIMEOUT });
+    await expect(notes.locator('[contenteditable="true"]')).toBeFocused({
+      timeout: APP_LOAD_TIMEOUT,
+    });
+    await tab.keyboard.press('ControlOrMeta+End');
+    await tab.keyboard.type(text);
+    await notes.getByRole('button', { name: 'Done' }).click();
+  };
+  await write(page, 'Add notes', 'AAA');
+  await expect(syncStatus(page)).toHaveText('Offline · 1 unsaved');
+  await page.close();
+  // The second tab's turn has come once it no longer waits for the outbox's lock.
+  await expect
+    .poll(() =>
+      second.evaluate(async (name) => {
+        const { held = [], pending = [] } = await navigator.locks.query();
+        return [...held, ...pending].filter((lock) => lock.name === name).length;
+      }, `bounce-outbox-${account.user.id}`),
+    )
+    .toBe(0);
+  await effort.getByRole('button', { name: 'Save' }).click();
+  await expect(syncStatus(second)).toHaveText('Offline · 2 unsaved');
+
+  await write(second, 'Edit notes', ' BBB');
+  await reconnect();
+  await expect
+    .poll(
+      async () => {
+        const [row] = await serverRows(second.request, account, 'trackers');
+        return { energy: row?.energy, notes: JSON.stringify(row?.notes) };
+      },
+      { timeout: SYNC_TIMEOUT },
+    )
+    .toEqual({ energy: 'high', notes: expect.stringContaining('AAA BBB') });
 });
 
 test.describe('with a touch screen', () => {
