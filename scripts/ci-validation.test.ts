@@ -279,7 +279,7 @@ test('before approval the checks that ran decide, and nothing else opts in', () 
   }
 });
 
-test('only a confirmed wait renames the gate; every other path reports validation', () => {
+test('on a PR only a confirmed wait renames the gate; every other path reports validation', () => {
   const guard = expression(/ {2}waiting:\n(?: {4}.*\n)*? {4}if: (.+)\n/);
   assert.match(
     workflow,
@@ -326,7 +326,7 @@ test('only a confirmed wait renames the gate; every other path reports validatio
   }
 });
 
-test('rerunning only the gate says to rerun all jobs', () => {
+test('rerunning only the gate fails and says to rerun all jobs', (t) => {
   const guard = expression(/- name: Explain a rerun of the gate alone\n +if: (.+)\n/);
   for (const [confirmed, explains] of [
     [undefined, false],
@@ -340,6 +340,20 @@ test('rerunning only the gate says to rerun all jobs', () => {
     };
     assert.equal(Boolean(runInNewContext(guard, context)), explains);
   }
+  const script = workflow
+    .match(/- name: Explain a rerun of the gate alone\n[\s\S]*? run: \|\n((?: {10}.*\n)+)/)?.[1]
+    ?.replace(/^ {10}/gm, '');
+  assert.ok(script);
+  const directory = mkdtempSync(join(tmpdir(), 'gate-rerun-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const summary = join(directory, 'summary');
+  const result = spawnSync('bash', ['-e', '-c', script], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: summary },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /^::error::.*Use "Re-run all jobs"/);
+  assert.match(readFileSync(summary, 'utf8'), /Use "Re-run all jobs"/);
 });
 
 test('a replaced draft run stays silent, and validation never does', () => {
