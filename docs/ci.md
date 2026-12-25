@@ -26,10 +26,10 @@ mobile shard runs the API project and the server's `*.integration.test.ts` files
 Postgres when required. Playwright logs each test's result and duration.
 
 The required **`validation`** check enforces the selected jobs and verifies that the PR is
-still open with `merge on pass` on the tested head. Without approval, validation fails even
-when every test passes. `run e2e` forces the full plan, including native builds, without
-granting approval. Adding `merge on pass` can reuse a full suite on the same PR and exact
-merge commit. See [What gets merged](#what-gets-merged) for reuse on `main` and
+still open with `merge on pass` on the tested head. Until a PR has that label, it reports
+[`checks before approval`](#before-approval) instead. `run e2e` forces the full plan, including
+native builds, without granting approval. Adding `merge on pass` can reuse a full suite on the
+same PR and exact merge commit. See [What gets merged](#what-gets-merged) for reuse on `main` and
 [releases](releases.md) for validation of tagged commits.
 
 Optional [AI code review](ai-reviews.md) is requested separately with the `ai review`
@@ -38,6 +38,37 @@ Agents recommend a review for higher-risk changes and add the label only when th
 (see [AI code review](ai-reviews.md#when-an-agent-recommends-one)).
 Wait for requested feedback and address useful findings before merge approval.
 The AI request job and cubic's review are not part of the required `validation` check.
+
+### Before approval
+
+A PR without `merge on pass` gets **`checks before approval`** in place of `validation`. It
+passes when the jobs that ran passed and fails when one failed; E2E that nobody has requested
+yet is not a failure. GitHub blocks the merge while the required `validation` has not reported
+("Expected — Waiting for status to be reported"), so a green draft still cannot merge.
+
+GitHub goes by the latest `validation` on a commit, whichever run or PR it came from. A pass
+that is already there therefore has to be answered with a failing `validation`, not with
+silence. The gate keeps the name `validation`, and fails, on a PR without approval when:
+
+- `merge on pass` was just removed;
+- the head commit has any `validation` that did not fail, from this PR before it was reopened
+  or relabeled, from another PR or branch with the same commit, or from an earlier attempt;
+- the `waiting for approval` job, which looks for those just before the gate runs, was
+  cancelled or could not read them;
+- only the gate was rerun, so nothing looked for them again. **Re-run all jobs** clears this.
+
+An approved run in which nothing failed also reports `checks before approval`, which clears a
+red one that a draft run left on the same commit. A draft run that a newer one replaced
+reports nothing.
+
+After approval is withdrawn, `validation` stays red on that commit until the next push or a new
+approval. Pushes, merge groups and manual runs always report `validation`. The gate is never
+skipped under that name, since GitHub counts a skipped check as a pass.
+
+Two limits remain. Open PRs with the same head commit share its checks, so one's approved pass
+counts for the other. And GitHub runs no PR workflows while a PR conflicts with `main`, so
+removing `merge on pass` then leaves an earlier pass standing: keep the PR a draft until the
+conflict is resolved and pushed.
 
 ## GitHub repository setup
 
@@ -204,8 +235,9 @@ Agents assign a reused PR to its author too. A branch still on a worktree placeh
 
 To return to feature iteration, disable any pending auto-merge, make the PR a draft and
 remove `merge on pass`. Removing the label withdraws merge authorization and triggers a
-new run that fails the gate. E2E continues if `run e2e` remains; remove both labels to
-stop requesting the full suite.
+new run that fails `validation`. A pass from before stays until that run reports, so disable
+auto-merge and make the PR a draft first. E2E continues if `run e2e` remains; remove both labels
+to stop requesting the full suite.
 To repeat a test plan, use **Re-run all jobs** on the latest CI run that ran the tests.
 A manual rerun runs fresh checks using the original event's label state. Applying
 `merge on pass` after a passing full draft run can reuse those test results for the same
