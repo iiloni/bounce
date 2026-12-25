@@ -332,6 +332,8 @@ const SYNC_WAIT_MS = 30_000;
 const unstoredWrites = new Set<string>();
 /** Writes this device could not keep, which were rolled back unsent. */
 const lostWrites = new Set<string>();
+/** Writes this tab sent without the outbox, which nothing sends again. */
+const sentDirectly = new Set<string>();
 
 const notificationSnoozeMetadata = z.object({ ringAt: z.string() });
 
@@ -374,6 +376,7 @@ async function pushWrites({
   const taken: TakenMutation[] = [];
   /** Changes the server makes by itself, as part of another one of their collection. */
   const implied: PendingMutation[] = [];
+  if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
   try {
     const branch: unknown = transaction.metadata?.deleteTagBranch;
     const legacyColors = transaction.metadata?.legacyColorKeys;
@@ -561,21 +564,29 @@ function olderWritesRead(read: Promise<void>) {
   return read.catch(() => (reading === read ? readOutbox() : reading));
 }
 
+type State = PendingMutation['collection']['_state'];
 const isActive = ({ state }: Transaction) => state === 'pending' || state === 'persisting';
 
 /**
- * Has the older writes show under those this page made before it read them. The package restores
- * them as if they were made now, and the newest write to a row is the one that shows.
+ * Has the older writes show where the server gets them: after what this tab sent straight away and
+ * before what it queues behind them. The package restores them as if they were made now, and the
+ * newest write to a row is the one that shows.
  */
 function showUnderNewer() {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to them.
   const older: Map<string, Transaction> = executor['restorationTransactions'];
-  const touched = new Set<PendingMutation['collection']['_state']>();
+  let sentAt = 0;
+  for (const { _state: state } of Object.values(writableCollections))
+    for (const transaction of state.transactions.values())
+      if (sentDirectly.has(transaction.id) && isActive(transaction))
+        sentAt = Math.max(sentAt, transaction.createdAt.getTime());
+  const touched = new Set<State>();
   for (const restored of older.values()) {
     const states = new Set(restored.mutations.map(({ collection }) => collection._state));
-    // Out and in again, since they are sorted as they go in. Among themselves they keep their order.
+    // Out and in again, since they are sorted as they go in. Those of one time keep the order they
+    // were restored in.
     for (const state of states) state.transactions.delete(restored.id);
-    restored.createdAt = new Date(0);
+    restored.createdAt = new Date(sentAt);
     for (const state of states) {
       state.transactions.set(restored.id, restored);
       touched.add(state);
@@ -598,7 +609,7 @@ function showThroughNewer() {
     /** By row, what the writes so far have set. */
     const older = new Map<string, object>();
     let changed = false;
-    // Oldest first, and what the server has taken before all the others.
+    // In the order the server gets them, and what it has taken before all the others.
     for (const transaction of state.transactions.values()) {
       if (!isActive(transaction)) continue;
       for (const mutation of transaction.mutations) {

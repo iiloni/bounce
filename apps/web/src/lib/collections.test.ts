@@ -756,6 +756,21 @@ describe('changes to one row', () => {
   };
   const queued = async (count: number) => vi.waitFor(() => expect(mocks.stored.size).toBe(count));
 
+  /** Another tab leaves what it could not send, and closes as this one is open. */
+  async function follow(leave: () => void) {
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await open();
+    leave();
+    await queued(1);
+    mocks.follows = true;
+    await open();
+    expect(shown()).toEqual({ name: 'Kitchen', icon: null });
+  }
+  const close = async () => {
+    mocks.handOver();
+    await vi.advanceTimersByTimeAsync(RELOAD_MS / 10);
+  };
+
   /** A change of one tab that the server has taken, and of one that had not seen it, queued. */
   async function takenAndQueued() {
     mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
@@ -817,6 +832,20 @@ describe('changes to one row', () => {
     // Which draws the tags again.
     ignore(create('2', 'Garden'));
     expect(shown()).toEqual({ name: 'Larder', icon: 'tag' });
+  });
+
+  it('show in the order the server gets them, after one sent straight away', async () => {
+    await follow(() => change({ name: 'Pantry' }));
+    // The server has it, and it has not streamed back.
+    mocks.send.mockReset().mockResolvedValueOnce({ txid: 7 });
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    change({ name: 'Larder' });
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+    await close();
+    change({ icon: 'tag' });
+    await queued(2);
+    // What the other tab left is sent now, over it.
+    expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
   });
 
 });

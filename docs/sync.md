@@ -102,6 +102,9 @@ still shows when it has synced and a page opens with only the newer one in the o
 
 What a change sends stays the same: a copied field is never sent. A change that has been taken is not stored again, or it would be sent again.
 
+The older changes show in the order the server gets them: over what this tab sent without the outbox
+before it took over, and under what it queued behind them.
+
 **Tabs.** One tab per account keeps the outbox (`lib/outboxLeader.ts`), and the next in line takes
 it over when that one closes, and reads what was left in it before it sends anything new. It waits
 10 seconds first, so that a tab which only reloads has its outbox back: what a tab left unsent when
