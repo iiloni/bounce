@@ -293,7 +293,9 @@ test('a server upgraded under an open page pauses the queue, and its return resu
   const account = await signUp(page);
   await expectStored(page, 'homes', 1);
   const error = { code: 'INCOMPATIBLE_PROTOCOL', error: 'Update required', protocol: newer };
-  await context.route('**/api/tags', (route) => route.fulfill({ status: 426, json: error }));
+  await context.route('**/api/tags', (route) =>
+    route.fulfill({ status: 426, headers: OWN_ANSWER, json: error }),
+  );
   // The refused write brings up the prompt while the tag is being added.
   await Promise.all([addTag(page, 'Kitchen'), keepWorkingOffline(page)]);
   await expect(syncStatus(page)).toHaveText('Update the app to sync · 1 unsaved');

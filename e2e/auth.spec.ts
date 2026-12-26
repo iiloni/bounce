@@ -5,6 +5,7 @@ import {
   endSession,
   expectHomeOf,
   freshEmail,
+  OWN_ANSWER,
   signedOut,
   signIn,
   signUp,
@@ -107,6 +108,7 @@ test('a page the server has outgrown says so, and recovers by reloading', async 
   await page.route('**/api/shapes/**', (route) =>
     route.fulfill({
       status: 426,
+      headers: OWN_ANSWER,
       json: {
         code: 'INCOMPATIBLE_PROTOCOL',
         error: 'Update required',
