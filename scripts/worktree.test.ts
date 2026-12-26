@@ -77,6 +77,8 @@ test('dependencies, build and Gradle output do not block removing a worktree', (
       'apps/web/android/capacitor-cordova-android-plugins/build.gradle',
       'playwright-report/index.html',
       'test-results/.last-run.json',
+      '.backups/schedule.json',
+      '.backups/update.json',
       '.env.worktree',
     ]),
     [],
@@ -94,6 +96,7 @@ test('signing keys and local settings still block removing a worktree', () => {
     'apps/web/android/app/upload.jks',
     'apps/web/android/app/build/release.keystore',
     'apps/web/android/.idea/workspace.xml',
+    '.backups/bounce-backup-2026-10-01_03-04-05-manual.zip',
   ];
   assert.deepEqual(unexpectedIgnored(protectedFiles).sort(), protectedFiles.sort());
 });

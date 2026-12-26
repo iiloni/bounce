@@ -63,8 +63,11 @@ admin. That one route is mounted before the gate, and the request log replaces i
   everyone's homes. Files are owner-only; keep copies off the server, as securely as the server.
 - Backups default to a volume on the database's disk. That covers bad updates and mistakes;
   surviving the disk needs `BOUNCE_BACKUPS_MOUNT` on another one, or downloaded copies.
-- A restore needs free space for a scratch copy of the database, about four times its size in all,
-  and refuses to start without it. It makes the server unavailable meanwhile. Writes a device queued
+- A restore needs free space for copies of the data, for what Postgres logs and sets aside for
+  Electric meanwhile and for the safety backup, about eight times the database's size in all, and
+  refuses to start without it. It makes the server unavailable meanwhile. Writes a device queued
   before it are sent after it and apply to the restored data.
+- A backup without an admin account is refused, since nobody could manage the server or undo the
+  restore from the app. A server without accounts is replaced without a copy of it.
 - An invite link used or revoked since the backup may work again after a restore.
 - A reminder due between the backup and the restore does not ring for it.

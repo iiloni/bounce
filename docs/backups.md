@@ -75,9 +75,11 @@ Before startup migrations, the server makes an `update` backup when migrations a
 release changed since it last ran. A server that cannot start and is restarted over and over makes
 one, and every later update makes its own; `update.json` beside the backups keeps track. If that
 backup fails, the server does not migrate or start.
-`BOUNCE_UPDATE_BACKUPS=false` turns this off. `POSTGRES_MAJOR=17` in the Dockerfile follows the
-Postgres in Compose: changing Postgres needs matching client tools. Going back to an older image
-does not undo its migrations.
+`BOUNCE_UPDATE_BACKUPS=false` turns this off; the server still notes in `update.json` when it
+started, so that a backup from before then does not count for a later update.
+
+`POSTGRES_MAJOR=17` in the Dockerfile follows the Postgres in Compose: changing Postgres needs
+matching client tools. Going back to an older image does not undo its migrations.
 
 Copy `scripts/backup.sh` next to the deployment's Compose file; it also works from a checkout. Set
 `BOUNCE_COMPOSE_DIR` when the Compose file is elsewhere, and `BOUNCE_APP_SERVICE` when the app's
@@ -94,23 +96,25 @@ service is not called `app`.
 ```
 
 A restore in the app checks the archive, refuses one made by a newer Bounce or a live database
-migrated by one. It loads and migrates the dump in a scratch database, makes a `pre-restore` backup
-of the live one, then empties and refills the live tables in one transaction. The tables keep
-their identity in Electric's publication, and emptying them makes every device fetch its data
-again. A failure before that transaction commits leaves the live data as it was. Meanwhile the
-API answers `503` with `Retry-After`, except the health and compatibility checks, and devices'
-queued writes wait and apply to the restored data afterwards. Everyone's data goes back to the
-backup.
+migrated by one. It loads and migrates the dump in a scratch database, refuses one without an admin
+account, makes a `pre-restore` backup of the live one unless that has no accounts, then empties and
+refills the live tables in one transaction. The tables keep their identity in Electric's
+publication, and emptying them makes every device fetch its data again. A failure before that
+transaction commits leaves the live data as it was. Meanwhile the API answers `503` with
+`Retry-After`, except the health and compatibility checks, and devices' queued writes wait and apply
+to the restored data afterwards. Everyone's data goes back to the backup.
 
-A restore needs free space for a while, about four times the size of the database, and does not
-start without it: a Postgres whose disk is full stops. The size of a backup from before manifests
+A restore needs free space for a while, about eight times the size of the database: for copies of
+the data, and for what Postgres logs and sets aside for Electric meanwhile. It does not start
+without it: a Postgres whose disk is full stops. The size of a backup from before manifests
 had it is worked out from its dump, on the safe side. The space is measured where the backups are,
 so with `BOUNCE_BACKUPS_MOUNT` or a remote Postgres, check the database's own disk yourself. If that
 one has the room and the backups' disk does not, `backup.sh restore` takes `--skip-space-check`.
 
 A backup or restore gives up after a minute on a table that another session keeps locked. A restore
 that was killed leaves its scratch database, a full copy of the data, and the role that loaded it.
-The server drops both when it next starts, and the next restore does too.
+The server drops both when it next starts, and the next restore does too. The files it left in
+`.tmp/`, which hold the data too, are removed by a running server once they are six hours old.
 
 The database user needs `CREATEDB` and to own the tables. A superuser connection makes a
 restricted temporary role to load the dump, which may have come from anyone who could upload it.

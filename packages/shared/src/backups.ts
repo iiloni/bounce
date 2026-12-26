@@ -53,6 +53,23 @@ export const backupItemSchema = z.object({
 });
 export type BackupItem = z.infer<typeof backupItemSchema>;
 
+const MINUTE_MS = 60_000;
+const UNITS = [
+  ['day', 1440],
+  ['hour', 60],
+  ['minute', 1],
+] as const;
+
+/** How old a backup is, in words: "3 days ago". */
+export function backupAge(createdAt: string, now: Date) {
+  const minutes = Math.floor((now.getTime() - Date.parse(createdAt)) / MINUTE_MS);
+  for (const [unit, size] of UNITS) {
+    const amount = Math.floor(minutes / size);
+    if (amount >= 1) return `${amount} ${unit}${amount === 1 ? '' : 's'} ago`;
+  }
+  return 'less than a minute ago';
+}
+
 export const backupScheduleSchema = z.object({
   enabled: z.boolean(),
   /** Local time of day in `timeZone`, as HH:MM. */
@@ -106,6 +123,13 @@ export function backupDueDate(
 
 export const backupOverviewSchema = z.object({
   backups: z.array(backupItemSchema),
+  /** What is on the server now, which a restore replaces. Earlier servers do not say. */
+  current: z
+    .object({
+      users: z.number().int().nonnegative(),
+      trackers: z.number().int().nonnegative(),
+    })
+    .optional(),
   destination: z.object({
     freeBytes: z.number().nonnegative().nullable(),
     /** On the same disk as the data they protect, so one failure takes both. */

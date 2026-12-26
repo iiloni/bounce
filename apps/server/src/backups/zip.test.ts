@@ -77,12 +77,14 @@ describe('zip', () => {
   it('rejects files that are not archives, or were cut short', async () => {
     const path = join(dir, 'a.zip');
     await writeFile(path, 'not a zip');
-    await expect(readZip(path)).rejects.toThrow('It is not a zip archive.');
+    await expect(readZip(path)).rejects.toThrow('This file is not a zip archive.');
+    await writeFile(path, 'x');
+    await expect(readZip(path)).rejects.toThrow('This file is not a zip archive.');
 
     await rm(path);
     await write(path);
     await truncate(path, (await readFile(path)).length - 30);
-    await expect(readZip(path)).rejects.toThrow(/not a zip archive|damaged/);
+    await expect(readZip(path)).rejects.toThrow('This file is cut short: its end is missing.');
   });
 
   it('rejects compressed files, which backups never hold', async () => {

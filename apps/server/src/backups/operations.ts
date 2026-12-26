@@ -78,7 +78,7 @@ export async function createBackup(config: BackupConfig, options: CreateOptions)
 
 export type RestoreOutcome = {
   manifest: Manifest;
-  /** The database as it was just before, or null on a server that had none. */
+  /** The database as it was just before, or null on a server that had no accounts. */
   safetyBackup: string | null;
   /** What did not go as it should once the data was back, which the restore did not undo. */
   warning: string | null;
@@ -103,14 +103,14 @@ export async function restoreBackup(
     );
   }
 
-  let hasData = false;
+  let hasAccounts = false;
   let migrated = false;
   let liveSize = 0;
   if (await hasBounceData(config.databaseUrl)) {
     // A restore fills the tables that are there. Under a database a newer Bounce has
     // migrated, that would leave this version's rows in that version's schema, with its
     // data migrations never applied to them.
-    const { latestMigration, size } = await databaseInfo(config.databaseUrl);
+    const { latestMigration, users, size } = await databaseInfo(config.databaseUrl);
     if ((latestMigration ?? 0) > known) {
       throw new BackupError(
         'This server’s database was migrated by a newer version of Bounce than the one ' +
@@ -118,7 +118,7 @@ export async function restoreBackup(
           '(see “Going back after a bad update” in docs/backups.md).',
       );
     }
-    hasData = true;
+    hasAccounts = users > 0;
     migrated = latestMigration === known;
     liveSize = size ?? 0;
   }
@@ -129,10 +129,12 @@ export async function restoreBackup(
   );
   // The disk is often the database's too, and a Postgres without room stops. The backup's data is
   // there three times at most: in the scratch database, as text, and in the tables, whose old rows
-  // stay until the end. The safety backup comes on top.
+  // stay until the end. Postgres's log of it all, which it keeps for Electric until the end, and
+  // what Electric's slot sets aside take up to four times its size again. The safety backup comes
+  // on top.
   const dumpSize = manifest.files[DATABASE]!.size;
   const size = manifest.database.size ?? EMPTY_DATABASE + DUMP_RATIO * dumpSize;
-  const needed = dumpSize + 3 * size + liveSize;
+  const needed = dumpSize + 7 * size + liveSize;
   await mkdir(config.backupsDir, { recursive: true, mode: 0o700 });
   if (checkSpace) {
     await requireRoom(
@@ -158,7 +160,7 @@ export async function restoreBackup(
       // Only once the backup has proved good: one that fails must not push out the copies from
       // before the restores that worked.
       beforeReplace: async () => {
-        if (hasData) safetyBackup = await createBackup(config, { kind: 'pre-restore' });
+        if (hasAccounts) safetyBackup = await createBackup(config, { kind: 'pre-restore' });
       },
     });
   } finally {
