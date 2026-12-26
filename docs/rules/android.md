@@ -25,8 +25,11 @@ not run the app.
   or run `adb` against it, unless the owner asks. Without a terminal the command picks nothing.
 - Live reload goes through `cap run`, which restarts the host's `adb` server when a query takes more
   than 5 seconds, and that disconnects wireless phones. Agents run it against an `adb` server of
-  their own (`ANDROID_ADB_SERVER_PORT`) with only their emulator on it. `--static` doesn't use
-  `cap run`.
+  their own. A second server takes USB and paired wireless phones too, so export
+  `ANDROID_ADB_SERVER_PORT=<port>`, `ADB_MDNS=0` and `ADB_MDNS_AUTO_CONNECT=0`, start it with
+  `adb --one-device none start-server`, and check that `adb devices` lists only the emulator.
+- `--static` doesn't use `cap run`, and doesn't wait for a device that is still starting. Wait until
+  `adb -s <serial> shell getprop sys.boot_completed` prints 1.
 - `scripts/android-device.sh`, which picks the device and installs, is a shared file
   (`shared-files.md` here). `scripts/dev.sh` is this app's own and calls it.
 - A route that reads rows holds the launch screen (`holdsLaunchScreen`), and an overlay

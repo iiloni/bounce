@@ -44,7 +44,8 @@ live-reload session.
 - **What `--static` sends.** Only what changed since the last install, when `adb` can. platform-tools
   37.0.1 can't on Android 16 and later: it sends the whole app, and the command says so. It installs
   over the app that is there and never uninstalls it, so when Android refuses the new one, the old
-  one and its unsynced changes stay.
+  one and its unsynced changes stay. Live reload goes through `cap run`, which does uninstall an app
+  it cannot replace, such as one signed on another computer.
 - **Other options** go to `cap run android`, or to Gradle with `--static`.
 
 A bundled dev build sends its requests to the worktree it came from and has no server setup.
