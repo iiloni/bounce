@@ -42,10 +42,13 @@ export type BackupConfig = {
 const WORK = '.tmp';
 const SCHEDULE = 'schedule.json';
 const UPDATE_STATE = 'update.json';
-/** Where earlier versions kept the release that last ran, and nothing else. */
+/**
+ * The release that last started. In a file of its own, as releases before `update.json` keep it, so
+ * that going back to one of those and forward again counts as the updates they are.
+ */
 const LAST_VERSION = '.last-version';
 /** What backups, uploads and restores leave free: the disk is often the database's too. */
-const SPACE_MARGIN = 64 * 1024 * 1024;
+export const SPACE_MARGIN = 64 * 1024 * 1024;
 const STALE_WORK_MS = 6 * 60 * 60 * 1000;
 
 /**
@@ -302,11 +305,15 @@ export async function readSchedule(backupsDir: string): Promise<ScheduleState> {
 export const writeSchedule = (backupsDir: string, state: ScheduleState) =>
   writeState(backupsDir, SCHEDULE, state);
 
-async function writeState(backupsDir: string, file: string, state: unknown) {
+const writeState = (backupsDir: string, file: string, state: unknown) =>
+  writeNote(backupsDir, file, `${JSON.stringify(state, null, 2)}\n`);
+
+/** Writes what the server remembers beside its backups, whole or not at all. */
+async function writeNote(backupsDir: string, file: string, text: string) {
   await mkdir(backupsDir, { recursive: true, mode: 0o700 });
   const temporary = join(backupsDir, `.${file}.${randomUUID()}.tmp`);
   try {
-    await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+    await writeFile(temporary, text, { mode: 0o600 });
     await rename(temporary, join(backupsDir, file));
   } finally {
     // A full disk leaves one behind at every try, and a server may start over and over.
@@ -315,7 +322,7 @@ async function writeState(backupsDir: string, file: string, state: unknown) {
 }
 
 const updateStateSchema = z.object({
-  /** The release that last started, or null when that was not a released image. */
+  /** What `.last-version` said when the last update was done. */
   version: z.string().nullable(),
   /** The backup made before the update under way, and what that update is. */
   made: z.object({ name: z.string(), update: z.string() }).nullable(),
@@ -331,10 +338,25 @@ export async function readUpdateState(backupsDir: string): Promise<UpdateState> 
       JSON.parse(await readFile(join(backupsDir, UPDATE_STATE), 'utf8')),
     );
   } catch {
-    const version = await readFile(join(backupsDir, LAST_VERSION), 'utf8').catch(() => '');
-    return { version: version.trim() || null, made: null, finishedAt: null };
+    return { version: null, made: null, finishedAt: null };
   }
 }
 
 export const writeUpdateState = (backupsDir: string, state: UpdateState) =>
   writeState(backupsDir, UPDATE_STATE, state);
+
+/** The release that last started, and when that was noted: a release notes itself only once. */
+export async function readLastVersion(backupsDir: string) {
+  const file = join(backupsDir, LAST_VERSION);
+  const version = (await readFile(file, 'utf8').catch(() => '')).trim() || null;
+  const notedAt = version
+    ? await stat(file).then(
+        ({ mtimeMs }) => mtimeMs,
+        () => 0,
+      )
+    : 0;
+  return { version, notedAt };
+}
+
+export const writeLastVersion = (backupsDir: string, version: string) =>
+  writeNote(backupsDir, LAST_VERSION, `${version}\n`);

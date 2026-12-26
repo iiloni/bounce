@@ -38,7 +38,8 @@ Read `docs/backups.md` before changing them.
 - A restore changes nothing live before its one transaction, and makes its safety copy only once the
   backup has proved good. Add a new way to fail to `operations.integration.test.ts`.
 - Connect with `connect` (`backups/postgres.ts`), which gives up on a locked table. The server's
-  start waits for a backup.
+  start waits for a backup. A connection that was cut off starts anew without its settings, so
+  apply them again (`applySettings`) before using one that was idle for a while.
 
 ## Tests
 
