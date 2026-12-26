@@ -9,6 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
 import { checkOffline } from './production-offline.mjs';
+import { interruption, requestLimit } from './production-waits.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const project = `bounce_smoke_${randomBytes(6).toString('hex')}`;
@@ -44,12 +45,19 @@ const compose = [
   '-f',
   override,
 ];
+/** For a command whose output is read, such as a backup's. Building the image can take longer. */
+const CAPTURE_LIMIT = 300_000;
 function run(args, { capture = false, allowFailure = false } = {}) {
   const result = spawnSync('docker', args, {
     cwd: root,
     encoding: 'utf8',
     stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+    timeout: capture ? CAPTURE_LIMIT : undefined,
   });
+  if (result.error?.code === 'ETIMEDOUT') {
+    const command = args.slice(args[0] === 'compose' ? compose.length : 0).join(' ');
+    throw new Error(`Timed out after ${CAPTURE_LIMIT / 1000} s: docker ${command}`);
+  }
   if (!allowFailure && result.status !== 0) {
     if (capture) process.stderr.write(result.stderr ?? '');
     throw new Error(`Docker ${args[0]} failed (${result.status})`);
@@ -58,11 +66,11 @@ function run(args, { capture = false, allowFailure = false } = {}) {
 }
 const dc = (args, options) => run([...compose, ...args], options);
 // Ctrl-C also reaches the running Docker command, whose failure leads to the teardown below.
-// Without handlers it would end this process first and leave the project behind.
-let interrupted = false;
+// Without handlers it would end this process first and leave the project behind. Between
+// Docker commands, as in the steps with a browser, the waits end instead.
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
-    interrupted = true;
+    interruption.abort(new Error(`Interrupted by ${signal}`));
   });
 }
 try {
@@ -82,14 +90,15 @@ try {
   const published = () => `http://${dc(['port', 'app', '3000'], { capture: true })}`;
   let base = published();
 
-  const health = await fetch(`${base}/api/health`);
+  const get = (path, headers) => fetch(base + path, { headers, signal: requestLimit() });
+  const health = await get('/api/health');
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { ok: true });
   assert.equal(
     health.headers.get('content-security-policy'),
     "default-src 'none'; frame-ancestors 'none'",
   );
-  assert.equal((await fetch(`${base}/assets/missing.js`)).status, 404);
+  assert.equal((await get('/assets/missing.js')).status, 404);
 
   const api = (path, { token, headers, body, method = body ? 'POST' : 'GET' } = {}) =>
     fetch(`${base}/api/${path}`, {
@@ -102,6 +111,7 @@ try {
         ...headers,
       },
       body: body && JSON.stringify(body),
+      signal: requestLimit(),
     });
   const signUp = (name, headers) =>
     api('auth/sign-up/email', {
@@ -126,7 +136,7 @@ try {
       .status,
     426,
   );
-  assert.equal((await fetch(`${base}/api/${homes}`)).status, 426);
+  assert.equal((await get(`/api/${homes}`)).status, 426);
 
   // The first account is the admin. After it, registration is closed to anyone uninvited.
   const first = await signUp('first', { 'X-Bounce-Time-Zone': 'Europe/Berlin' });
@@ -134,9 +144,7 @@ try {
   assert.equal((await first.json()).user.role, 'admin');
   const admin = first.headers.get('set-auth-token');
   // Version discovery answers without the protocol header, so an outgrown app finds its update.
-  const updates = await fetch(`${base}/api/updates`, {
-    headers: { Authorization: `Bearer ${admin}` },
-  });
+  const updates = await get('/api/updates', { Authorization: `Bearer ${admin}` });
   assert.equal(updates.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await updates.json(), { version: '0.0.1-preview', channel: 'preview' });
   // Electric takes the secret it was given, through the proxy that knows whose rows to ask for.
@@ -154,7 +162,8 @@ try {
     const { token } = await (await api('admin/invites', { token: admin, body: {} })).json();
     let joined = await signUp(name, { 'X-Bounce-Invite': token });
     // Sign-ups are limited in production, and this makes several in a row.
-    while (joined.status === 429) {
+    const deadline = Date.now() + 120_000;
+    while (joined.status === 429 && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 2000));
       joined = await signUp(name, { 'X-Bounce-Invite': token });
     }
@@ -175,17 +184,17 @@ try {
   assert.equal(typeof (await renamed.json()).txid, 'number');
   assert.equal((await api('admin/users', { token: member })).status, 403);
 
-  const page = await fetch(base);
+  const page = await get('/');
   const html = await page.text();
   assert.match(html, /<title>Bounce<\/title>/);
   assert.equal(page.headers.get('cache-control'), 'no-cache');
   assert.match(page.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
   assert.equal(page.headers.get('strict-transport-security'), 'max-age=31536000');
   // A client-side route is the same page, and its script is served as one.
-  assert.equal(await (await fetch(`${base}/some/page`)).text(), html);
+  assert.equal(await (await get('/some/page')).text(), html);
   const script = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
   assert.ok(script);
-  const asset = await fetch(base + script);
+  const asset = await get(script);
   assert.equal(asset.status, 200);
   assert.match(asset.headers.get('content-type') ?? '', /javascript/);
 
@@ -194,15 +203,15 @@ try {
     ['/sw.js', /javascript/],
     ['/build.json', /json/],
   ]) {
-    const file = await fetch(base + path);
+    const file = await get(path);
     assert.equal(file.status, 200, path);
     assert.equal(file.headers.get('cache-control'), 'no-store', path);
     assert.match(file.headers.get('content-type') ?? '', type, path);
   }
-  const manifest = await (await fetch(`${base}/manifest.webmanifest`)).json();
+  const manifest = await (await get('/manifest.webmanifest')).json();
   assert.equal(manifest.name, 'Bounce Preview');
   for (const { src } of manifest.icons) {
-    const icon = await fetch(base + src);
+    const icon = await get(src);
     assert.equal(icon.headers.get('content-type'), 'image/png', src);
   }
 
@@ -251,7 +260,7 @@ try {
   // Nothing may write while the tables are replaced, so the app is stopped first.
   dc(['stop', 'app']);
   assert.match(cli(['restore', backup, '--yes'], 'run'), /Restored the backup made at/);
-  dc(['up', '-d', '--no-deps', '--wait', 'app']);
+  dc(['up', '-d', '--no-deps', '--wait', '--wait-timeout', '180', 'app']);
   // A new container publishes its port anew.
   base = published();
   const zones = sql('SELECT time_zone FROM homes').split('\n');
@@ -270,15 +279,17 @@ try {
   assert.equal(stopped, '0');
   // Signals are delivered between Docker commands, which block this process.
   await new Promise((settled) => setImmediate(settled));
-  assert.ok(!interrupted, 'interrupted');
+  interruption.signal.throwIfAborted();
   console.log(
     'PASS: production build, boot, migrations, health, accounts, invites, the protocol gate, sync, web app, offline use, updates, security headers, backup and restore, and shutdown.',
   );
 } catch (error) {
-  dc(['logs', '--tail', '80'], { allowFailure: true });
+  if (!interruption.signal.aborted) dc(['logs', '--tail', '80'], { allowFailure: true });
   throw error;
 } finally {
   dc(['down', '--volumes', '--remove-orphans'], { allowFailure: true });
   run(['image', 'rm', image], { allowFailure: true });
   rmSync(work, { recursive: true, force: true });
 }
+// A browser that did not close would keep this process waiting.
+process.exit();
