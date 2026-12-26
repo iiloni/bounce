@@ -584,7 +584,7 @@ describe('leaving the page right after a change', () => {
    * what was committed by then, in turn, up to a transaction that still waits for the page.
    */
   async function leavingPage(canCommit = true) {
-    type Asked = { committed: boolean; entries: string[] };
+    type Asked = { committed: boolean; entries: string[]; deleted: string[] };
     const transactions: Asked[] = [];
     let answers = true;
     const answer = (result: unknown) => {
@@ -595,8 +595,13 @@ describe('leaving the page right after a change', () => {
     const connection = {
       close: () => {},
       transaction: () => {
-        const asked: Asked = { committed: false, entries: [] };
+        const asked: Asked = { committed: false, entries: [], deleted: [] };
         transactions.push(asked);
+        /** As the browser does, which takes nothing more after a commit. */
+        const ask = <T>(work: () => T) => {
+          if (asked.committed) throw new DOMException('Committed', 'TransactionInactiveError');
+          return work();
+        };
         const transaction = {
           ...(canCommit && {
             commit: () => {
@@ -607,11 +612,11 @@ describe('leaving the page right after a change', () => {
         };
         const store = {
           transaction,
-          getAllKeys: () => answer([]),
-          get: () => answer('write'),
-          count: () => answer(0),
-          put: (_: string, key: string) => asked.entries.push(key),
-          delete: () => {},
+          getAllKeys: () => ask(() => answer([])),
+          get: () => ask(() => answer('write')),
+          count: () => ask(() => answer(0)),
+          put: (_: string, key: string) => ask(() => asked.entries.push(key)),
+          delete: (key: string) => ask(() => asked.deleted.push(key)),
         };
         return transaction;
       },
@@ -671,7 +676,7 @@ describe('leaving the page right after a change', () => {
     void taken.forget('0', 'write');
     expect(transactions).toMatchObject([{ committed: false }]);
     await settle();
-    expect(transactions).toMatchObject([{ committed: true }]);
+    expect(transactions).toMatchObject([{ committed: true, deleted: ['taken:0'] }]);
   });
 
   it('leaves it to the browser where a page cannot commit', async () => {

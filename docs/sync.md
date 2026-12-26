@@ -86,8 +86,9 @@ if the page goes away first. A page that is busy drawing hears late. So every tr
 is committed as it is made (`commitNow` in `lib/localStore.ts`), the reads too, since changes wait behind
 them. One that writes after a read (`forget`) is committed in the read's answer. A change can still be
 lost with the page in a tab without the outbox, which stores nothing, in one that is just taking it over
-and has yet to read what was left there, in the instant before `forget` hears its answer, and in a
-webview from before 2019, which has no `commit()`.
+and has yet to read what was left there, behind a `forget` that has not heard its answer yet, which on
+a busy page takes as long as the page is busy, and in a webview from before 2019, which has no
+`commit()`.
 
 **Whose answer it is.** A proxy, a firewall or a tunnel in front of the server can refuse a request
 too, which says nothing about the change in it. So the server marks each answer under `/api` with
