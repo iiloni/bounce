@@ -157,15 +157,20 @@ with no clock:
 
 **A change whose answer was lost** is sent again, and the server finds that it has it. It names the
 transaction that left the row so (`appliedTxid`, beside the null `txid`), and the device keeps the
-change as taken until that one streams. This is so for each new row, and for an Undo of a Bounce.
+change as taken until that one streams. This is so for each new row, an Undo of a Bounce and a Snooze
+from an Android notification.
 What that transaction made may have streamed before the second answer came, with something newer after
 it, so such a change counts from an earlier place:
 
 - The outbox keeps with each write how far its collections' logs had been read as it was made
-  (`places` in its metadata). The change shows only over rows from before that.
+  (`places` in its metadata). The change shows only over rows from before that. It has no place for a
+  collection whose rows the device had not given yet, and such a change is not kept.
 - If this page started with rows from further along, it is not kept, and the rows stand. They may have
   it, and Electric would not say so again.
 - Nothing waits for that transaction to stream, or the changes behind it would.
+- What the change did to other rows of its collection, as a backdated Bounce does to the next one's
+  `dueOn`, is kept only with an Undo. The transaction of a row can be later than that, and another
+  device may have changed those rows in between.
 
 The transaction is Postgres's `xmin` of the row (`alreadyApplied` in the server's `lib/txid.ts`). It
 may be a later write to the same row, which has the change in it. For an Undo it is that of the

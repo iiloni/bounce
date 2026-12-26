@@ -397,6 +397,8 @@ async function pushWrites({
   const taken: TakenMutation[] = [];
   /** Changes the server makes by itself, as part of another one of their collection. */
   const implied: PendingMutation[] = [];
+  /** Those taken whose transaction may be a later one than the one that made them. */
+  const madeEarlier = new Set<TakenMutation>();
   /** What the server has, also when it refuses a later change of the same write. */
   const accepted = new Set<PendingMutation>();
   /** The change being sent. */
@@ -448,12 +450,16 @@ async function pushWrites({
         // and newer rows after it, so it counts from when the change was made. If this page does not
         // know whether it has, the rows stand. Nothing waits for it, or it could hold up the rest.
         const madeAt = places?.[collection.id];
-        if (madeAt && shapeLogs.of(collection.id).hasAllSince(madeAt))
-          taken.push({
+        if (madeAt && shapeLogs.of(collection.id).hasAllSince(madeAt)) {
+          const change = {
             mutation: { ...sent, changes: sentFields(sent) },
             txid: answer.appliedTxid,
             sentAt: madeAt,
-          });
+          };
+          taken.push(change);
+          // A deletion has the transaction to itself. A row may have been written again.
+          if (mutation.type !== 'delete') madeEarlier.add(change);
+        }
       }
     }
   } catch (error) {
@@ -463,7 +469,7 @@ async function pushWrites({
     if (current && classified instanceof BlockedError && !sentDirectly.has(transaction.id))
       noteBlocked(transaction, current);
     else updateSyncStatus({ blocked: null });
-    await splitTaken(transaction, withImplied(taken, implied));
+    await splitTaken(transaction, withImplied(taken, implied, madeEarlier));
     // Before it leaves the outbox: a page that closes in between finds both, and sends it again.
     if (refused || sentDirectly.has(transaction.id))
       await undo(transaction.mutations.filter((mutation) => !accepted.has(mutation)));
@@ -476,7 +482,7 @@ async function pushWrites({
   // Out of the outbox now rather than once it streams back: a page that closed in between would
   // send it again at its next start, over anything newer. That page shows it instead. What cannot
   // be kept leaves all the same, and the outbox removes it once more after this.
-  if (!(await keepTaken(transaction.id, withImplied(taken, implied))))
+  if (!(await keepTaken(transaction.id, withImplied(taken, implied, madeEarlier))))
     await executor.removeFromOutbox(transaction.id).catch(() => {});
   await Promise.all(
     waits.map(({ collection, txid }) =>
@@ -487,13 +493,20 @@ async function pushWrites({
   takenWrites.show(transaction.id);
 }
 
-/** With what the server did by itself as part of the changes it has taken. */
-function withImplied(taken: readonly TakenMutation[], implied: readonly PendingMutation[]) {
+/**
+ * With what the server did by itself as part of the changes it has taken. Not as part of one made
+ * earlier than its transaction: others may have changed those rows in between.
+ */
+function withImplied(
+  taken: readonly TakenMutation[],
+  implied: readonly PendingMutation[],
+  madeEarlier: ReadonlySet<TakenMutation>,
+) {
   return [
     ...taken,
     ...implied.flatMap((mutation) => {
       const cause = taken.find((each) => each.mutation.collection.id === mutation.collection.id);
-      return cause ? [{ ...cause, mutation }] : [];
+      return cause && !madeEarlier.has(cause) ? [{ ...cause, mutation }] : [];
     }),
   ];
 }
@@ -1019,12 +1032,15 @@ interface WriteMetadata {
   notificationSnooze?: { ringAt: string };
 }
 
-/** Where the logs are that the write's rows are in, as far as this page has read them. */
+/**
+ * How far the logs had been read that the write's rows are in. None for a collection without the
+ * device's rows: the phone or another device may have made the same row, and those have it already.
+ */
 function placesOf({ mutations }: Transaction) {
   const places: Record<string, LogPosition> = {};
   for (const { collection } of mutations) {
-    const { position } = shapeLogs.of(collection.id);
-    if (position) places[collection.id] = position;
+    const { shownTo } = shapeLogs.of(collection.id);
+    if (shownTo) places[collection.id] = shownTo;
   }
   return places;
 }

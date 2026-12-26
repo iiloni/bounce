@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   /** How far along the log they are, which other tabs move too, and what the database waits for. */
   offset: '10_0',
   looking: Promise.resolve(),
+  /** What the device takes over its rows. */
+  loading: Promise.resolve(),
   /** Settles once the database has answered nothing for too long. */
   silence: new Promise<void>(() => {}),
   /** By shape, how to answer the request its stream is waiting on. */
@@ -68,11 +70,13 @@ vi.mock('./localStore', async (importOriginal) => {
       return {
         persistence: {
           adapter: {
-            loadSubset: async (collection: string) =>
-              (rows[collection] ?? []).map((value) => ({
+            loadSubset: async (collection: string) => {
+              await mocks.loading;
+              return (rows[collection] ?? []).map((value) => ({
                 key: 'id' in value ? value.id : value.userId,
                 value,
-              })),
+              }));
+            },
             loadCollectionMetadata: async (collection: string) => [
               {
                 key: 'electric:resume',
@@ -274,6 +278,7 @@ beforeEach(async () => {
   mocks.rows = null;
   mocks.offset = '10_0';
   mocks.looking = Promise.resolve();
+  mocks.loading = Promise.resolve();
   mocks.silence = new Promise(() => {});
   mocks.asked.mockReset();
   mocks.storing = Promise.resolve();
@@ -1975,22 +1980,75 @@ describe('a change that is sent again, which the server has already', () => {
     expect(names()).toEqual(['Kitchen', 'Garden', 'Attic', 'Cellar']);
   });
 
+  const bounce = {
+    id: garden.id,
+    trackerId: sheets,
+    completedAt: '2026-11-01T09:00:00.000Z',
+    timeKnown: true,
+    completedOn: '2026-11-01',
+    zone: 'UTC',
+    dueOn: null,
+    outsideWindow: false,
+    initial: false,
+    kind: 'complete',
+    note: null,
+    completedBy: 'user-1',
+    createdAt: '2026-11-01T09:00:00.000Z',
+  } as const;
+
+  it('is not brought back when the phone had sent it before the device’s rows were read', async () => {
+    // They have it, so its transaction never streams to this page.
+    mocks.rows = { completions: [bounce] };
+    let read = () => {};
+    mocks.loading = new Promise((resolve) => {
+      read = resolve;
+    });
+    await load();
+    mocks.send.mockReset().mockResolvedValue(applied);
+    ignore(collections.write(() => collections.completionsCollection.insert(bounce)));
+    await vi.waitFor(() => expect(mocks.send).toHaveBeenCalled());
+    read();
+    await isTaken();
+    expect(mocks.taken.size).toBe(0);
+    await streams('completions', '12_0', {
+      table: 'completions',
+      id: bounce.id,
+      value: { id: bounce.id },
+      txids: [8],
+      operation: 'delete',
+    });
+    expect(collections.completionsCollection.size).toBe(0);
+  });
+
+  it.each([
+    // The named transaction can be a later one, which another change to the neighbor came before.
+    ['leaves a Bounce’s neighbor to the rows', 'insert', null],
+    // An undo is only ever named by its own.
+    ['keeps what an undo did to its neighbor', 'delete', '2026-11-15'],
+  ] as const)('%s', async (_, type, dueOn) => {
+    const neighbor = { ...bounce, id: kitchen.id };
+    mocks.rows = { completions: type === 'insert' ? [neighbor] : [neighbor, bounce] };
+    await load();
+    mocks.send.mockReset();
+    lose();
+    mocks.send.mockResolvedValue(applied);
+    ignore(
+      collections.write(() => {
+        if (type === 'insert') collections.completionsCollection.insert(bounce);
+        else collections.completionsCollection.delete(bounce.id);
+        collections.completionsCollection.update(neighbor.id, (draft) => {
+          draft.dueOn = '2026-11-15';
+        });
+      }),
+    );
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+    await sendAgain();
+    await load();
+    expect(collections.completionsCollection.has(bounce.id)).toBe(type === 'insert');
+    expect(collections.completionsCollection.get(neighbor.id)?.dueOn).toBe(dueOn);
+  });
+
   it('stays undone after an undo, also after a reload', async () => {
-    const bounce = {
-      id: garden.id,
-      trackerId: sheets,
-      completedAt: '2026-11-01T09:00:00.000Z',
-      timeKnown: true,
-      completedOn: '2026-11-01',
-      zone: 'UTC',
-      dueOn: null,
-      outsideWindow: false,
-      initial: false,
-      kind: 'complete',
-      note: null,
-      completedBy: 'user-1',
-      createdAt: '2026-11-01T09:00:00.000Z',
-    } as const;
     mocks.rows = { completions: [bounce] };
     await load();
     mocks.send.mockReset();

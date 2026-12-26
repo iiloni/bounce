@@ -25,8 +25,8 @@ columns are snake case.
 - An update carries only the fields it changed, and they apply in the order they reach the
   server: last write wins per field.
 - Every write is safe to replay. A create whose id already exists in the home, and a delete
-  of a row that is gone, answer `{ txid: null }`, a create with the `appliedTxid` that wrote the row
-  ([sync.md](sync.md), "Taken").
+  of a row that is gone, answer `{ txid: null }`. A create, an undone completion and a notification's
+  Snooze that is there already add the `appliedTxid` that wrote it ([sync.md](sync.md), "Taken").
 - A write under a permanently removed tracker answers 404 and is dropped with a notice, except one
   that only takes something away, which is gone as it wanted: `{ txid: null }`.
 - The seven synced tables are `homes`, `tags`, `trackerTags`, `trackers`, `completions`,
