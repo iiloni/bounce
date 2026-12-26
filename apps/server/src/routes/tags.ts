@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { db, type Transaction } from '../db/client';
 import { homes, tags, trackers } from '../db/schema';
 import { type HomeEnv, requireHome } from '../lib/requireHome';
-import { currentTxid } from '../lib/txid';
+import { alreadyApplied, currentTxid } from '../lib/txid';
 
 const idParam = zValidator('param', z.object({ id: idSchema }));
 const tagIn = (homeId: string, id: string) => and(eq(tags.homeId, homeId), eq(tags.id, id));
@@ -33,18 +33,20 @@ export const tagRoutes = new Hono<HomeEnv>()
       return c.json({ error: err.message }, err.status);
     throw err;
   })
+  /** Answers `alreadyApplied` when the home has the id already: the same create, sent again. */
   .post('/', zValidator('json', createTagSchema), async (c) => {
     const homeId = c.get('homeId');
     const values = c.req.valid('json');
-    const txid = await db.transaction(async (tx) => {
+    const answer = await db.transaction(async (tx) => {
       const rows = await lockTree(tx, homeId);
-      if (rows.some((tag) => tag.id === values.id)) return null;
+      if (rows.some((tag) => tag.id === values.id))
+        return alreadyApplied(tx, tags, tagIn(homeId, values.id));
       const issue = tagWriteIssue(values, rows);
       if (issue) throw new HTTPException(409, { message: issue });
       await tx.insert(tags).values({ ...values, homeId });
-      return currentTxid(tx);
+      return { txid: await currentTxid(tx) };
     });
-    return c.json({ txid } satisfies TxidResponse, txid === null ? 200 : 201);
+    return c.json(answer satisfies TxidResponse, answer.txid === null ? 200 : 201);
   })
   .patch('/:id', idParam, zValidator('json', updateTagSchema), async (c) => {
     const homeId = c.get('homeId');
