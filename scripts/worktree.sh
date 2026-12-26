@@ -158,7 +158,7 @@ resolve_worktree() {
 DISPOSABLE='(^|/)(node_modules|dist|dev-dist|coverage|playwright-report|test-results|\.tanstack)(/|$)|\.(tsbuildinfo|log)$'
 DISPOSABLE+='|^apps/web/android/(\.gradle|build|app/build|capacitor-cordova-android-plugins|app/src/main/assets/public)(/|$)'
 DISPOSABLE+='|^apps/web/android/app/src/main/(assets/capacitor\.(config|plugins)\.json|res/xml/config\.xml)$'
-DISPOSABLE+='|^\.backups/(schedule|update)\.json$'
+DISPOSABLE+='|^\.backups/(schedule\.json|update\.json|\.last-version)$'
 # Kept wherever they are, build output included.
 PROTECTED='\.(jks|keystore)$'
 

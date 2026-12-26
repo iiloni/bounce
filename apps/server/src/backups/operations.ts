@@ -21,6 +21,7 @@ import {
   freeBackupName,
   pruneBackups,
   requireRoom,
+  SPACE_MARGIN,
   whileRoom,
   workDir,
 } from './store';
@@ -135,12 +136,14 @@ export async function restoreBackup(
   const dumpSize = manifest.files[DATABASE]!.size;
   const size = manifest.database.size ?? EMPTY_DATABASE + DUMP_RATIO * dumpSize;
   const needed = dumpSize + 7 * size + liveSize;
+  // What has to be free, with the part that must stay so.
+  const free = Math.ceil((needed + SPACE_MARGIN) / 1024 / 1024);
   await mkdir(config.backupsDir, { recursive: true, mode: 0o700 });
   if (checkSpace) {
     await requireRoom(
       config.backupsDir,
       needed,
-      `Restoring needs about ${Math.ceil(needed / 1024 / 1024)} MB of free space for a while, and the server has less.`,
+      `Restoring needs about ${free} MB of free space for a while, and the server has less.`,
     );
   }
 
@@ -182,14 +185,15 @@ export async function restoreBackup(
  * backup is dropped rather than repeated. Says whether it could; the data is restored either way.
  */
 async function rescheduleRestored(url: string) {
-  const sql = connect(url);
+  let sql: Awaited<ReturnType<typeof connect>> | null = null;
   try {
+    sql = await connect(url);
     await rescheduleEverything(drizzle(sql, { schema, casing: 'snake_case' }), new Date());
     return true;
   } catch (error) {
     console.error('Could not schedule the restored reminders', error);
     return false;
   } finally {
-    await sql.end().catch(() => {});
+    await sql?.end().catch(() => {});
   }
 }

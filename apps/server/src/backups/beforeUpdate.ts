@@ -8,7 +8,9 @@ import {
   destinationStatus,
   listBackups,
   pruneBackups,
+  readLastVersion,
   readUpdateState,
+  writeLastVersion,
   writeUpdateState,
 } from './store';
 
@@ -16,12 +18,23 @@ import {
 // should not add a second backup of the same data.
 const FRESH_MS = 15 * 60 * 1000;
 
+/**
+ * What ran here last. `earlierRan` is true after a release that notes only its version, and so
+ * leaves no trace of a second start: what `update.json` says is then from before it.
+ */
+async function lastRun({ backupsDir }: BackupConfig) {
+  const state = await readUpdateState(backupsDir);
+  const last = await readLastVersion(backupsDir);
+  const version = last.version ?? state.version;
+  return { ...state, version, notedAt: last.notedAt, earlierRan: version !== state.version };
+}
+
 /** The update this start would make, or null when it makes none or there is nothing to lose. */
 async function pendingUpdate(config: BackupConfig) {
   if (!(await hasBounceData(config.databaseUrl))) return null;
   const { latestMigration } = await databaseInfo(config.databaseUrl);
   const known = await latestKnownMigration(config.migrationsFolder);
-  const { version } = await readUpdateState(config.backupsDir);
+  const { version } = await lastRun(config);
   const isNewRelease = Boolean(config.appVersion && version && version !== config.appVersion);
   if ((latestMigration ?? 0) >= known && !isNewRelease) return null;
   return `${latestMigration ?? 0} to ${known}, ${version ?? 'no release'} to ${config.appVersion ?? 'no release'}`;
@@ -29,17 +42,18 @@ async function pendingUpdate(config: BackupConfig) {
 
 /** The backup this data has already, so that a server restarted over and over makes one. */
 async function existingBackup(config: BackupConfig, update: string, now: number) {
-  const { made, finishedAt } = await readUpdateState(config.backupsDir);
-  // Before the first noted start, a release that notes none may have run since without a trace.
-  if (finishedAt && made?.update === update && existsSync(join(config.backupsDir, made.name))) {
+  const { made, finishedAt, notedAt, earlierRan } = await lastRun(config);
+  const traced = finishedAt !== null && !earlierRan;
+  if (traced && made?.update === update && existsSync(join(config.backupsDir, made.name))) {
     return made.name;
   }
   const recent = (await listBackups(config)).find(
     ({ kind, problem }) => kind === 'update' && problem === null,
   );
   const madeAt = recent && parseBackupFileName(recent.name)?.createdAt.getTime();
-  // One from before the last update was made for that, and this data has changed since.
-  if (!madeAt || (finishedAt && madeAt <= Date.parse(finishedAt))) return null;
+  // One from before the last start was made for that, and this data has changed since.
+  const startedAt = Math.max(finishedAt ? Date.parse(finishedAt) : 0, earlierRan ? notedAt : 0);
+  if (!madeAt || madeAt <= startedAt) return null;
   return now - madeAt < FRESH_MS ? recent.name : null;
 }
 
@@ -76,8 +90,11 @@ export async function backUpBeforeUpdate(config: BackupConfig, keep: number, now
  * start, since nothing else tells one that migrated from one that did not without a release.
  */
 export async function finishUpdate(config: BackupConfig, now = new Date()) {
-  const state = await readUpdateState(config.backupsDir);
-  const version = config.appVersion ?? state.version;
+  const last = await readLastVersion(config.backupsDir);
+  const version = config.appVersion ?? (await lastRun(config)).version;
+  if (version && version !== last.version) {
+    await writeLastVersion(config.backupsDir, version).catch(() => {});
+  }
   const finished = { version, made: null, finishedAt: now.toISOString() };
   await writeUpdateState(config.backupsDir, finished).catch(() => {});
 }

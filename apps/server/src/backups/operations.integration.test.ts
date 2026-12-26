@@ -1,7 +1,17 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  statfs,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -523,7 +533,7 @@ describe.skipIf(!available)(
     it('marks a restore as under way whatever the database URL calls the server', async () => {
       const url = new URL(config.databaseUrl);
       url.searchParams.set('application_name', 'bounce-at-home');
-      const restoring = connectAs(url.href, 'bounce_restore_0123456789ab');
+      const restoring = await connectAs(url.href, 'bounce_restore_0123456789ab');
       try {
         expect(await restoring`SELECT current_setting('application_name') AS name`).toEqual([
           { name: 'bounce_restore_0123456789ab' },
@@ -567,12 +577,16 @@ describe.skipIf(!available)(
       const space = (megabytes: number) =>
         vi.mocked(statfs).mockResolvedValueOnce({ bavail: megabytes, bsize: 1024 * 1024 } as never);
       space(80);
-      await expect(restoreBackup(config, path)).rejects.toThrow(/MB of free space/);
+      const refusal = await restoreBackup(config, path).catch(String);
+      expect(refusal).toMatch(/MB of free space/);
       // Nor with room for the copies of the data alone, and none for what Postgres logs meanwhile.
       const { size } = await databaseInfo(config.databaseUrl);
       const free = 64 * 1024 * 1024 + 7.5 * size!;
       vi.mocked(statfs).mockResolvedValueOnce({ bavail: free, bsize: 1 } as never);
       await expect(restoreBackup(config, path)).rejects.toThrow(/MB of free space/);
+      // The space it names is all that has to be free.
+      space(Number(/about (\d+) MB/.exec(String(refusal))![1]));
+      await restoreBackup(config, path);
       // Whoever knows that the database is on another disk may go ahead.
       vi.mocked(statfs).mockResolvedValue({ bavail: 80, bsize: 1024 * 1024 } as never);
       await restoreBackup(config, path, { checkSpace: false });
@@ -671,6 +685,126 @@ describe.skipIf(!available)(
         lockWait.ms = usual;
         await holder.end();
       }
+    });
+
+    it('has Postgres let go of the tables soon after a restore whose container is gone', async () => {
+      // Only a lost network shows it, so this reads what the session that holds the locks has set.
+      const name = await createBackup(config, { kind: 'manual' });
+      await sql.unsafe(`
+        CREATE FUNCTION say_timeouts() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'quiet for %, unanswered for %',
+          current_setting('tcp_keepalives_idle'), current_setting('tcp_user_timeout'); END $$;
+        CREATE TRIGGER say BEFORE INSERT ON trackers FOR EACH ROW EXECUTE FUNCTION say_timeouts()`);
+      try {
+        await expect(restoreBackup(config, join(config.backupsDir, name))).rejects.toThrow(
+          /quiet for 20s?, unanswered for 50(s|000)/,
+        );
+      } finally {
+        await sql`DROP FUNCTION say_timeouts() CASCADE`;
+      }
+    });
+
+    it('gives up on a held table also when its connection was cut off on the way', async () => {
+      const name = await createBackup(config, { kind: 'manual' });
+      const before = await everything();
+      const workDir = await mkdtemp(join(dir, 'work-'));
+      const dumpFile = join(workDir, DATABASE);
+      await extractFile(await openArchive(join(config.backupsDir, name)), DATABASE, dumpFile);
+      const database = new URL(config.databaseUrl).pathname.slice(1);
+      const usual = lockWait.ms;
+      lockWait.ms = 500;
+      const holder = connect(config.databaseUrl);
+      let release = () => {};
+      let holding: Promise<unknown> = Promise.resolve();
+      try {
+        const restoring = restoreDatabase(config.databaseUrl, dumpFile, {
+          workDir,
+          migrationsFolder,
+          migrated: true,
+          // The restore's own connection has had nothing to do since before the dump was loaded.
+          beforeReplace: async () => {
+            const ended = await admin`
+              SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+              WHERE application_name LIKE 'bounce_restore_%' AND datname = ${database}`;
+            expect(ended).toHaveLength(1);
+            await new Promise<void>((held) => {
+              holding = holder.begin(async (tx) => {
+                await tx`LOCK TABLE drizzle.__drizzle_migrations`;
+                held();
+                await new Promise<void>((done) => {
+                  release = done;
+                });
+              });
+            });
+          },
+        }).then(
+          () => 'done',
+          (error: unknown) => `${error} ${error instanceof Error ? error.cause : ''}`,
+        );
+        expect(await Promise.race([restoring, sleep(20_000, 'still waiting')])).toMatch(
+          /lock timeout/,
+        );
+      } finally {
+        lockWait.ms = usual;
+        release();
+        await holding;
+        await holder.end();
+      }
+      expect(await everything()).toEqual(before);
+    });
+
+    it('keeps its scratch copy while the backup loads, also without its own connection', async () => {
+      const before = await everything();
+      const database = new URL(config.databaseUrl).pathname.slice(1);
+      // Takes its time again as the backup loads. Views are not among the tables that must match.
+      await sql`CREATE MATERIALIZED VIEW slow AS SELECT pg_sleep(2)::text AS slept`;
+      try {
+        const name = await createBackup(config, { kind: 'manual' });
+        const restoring = restoreBackup(config, join(config.backupsDir, name)).then(
+          () => 'restored',
+          String,
+        );
+        let loading = '';
+        await expect
+          .poll(
+            async () => {
+              const [found] = await admin`
+                SELECT datname AS name FROM pg_stat_activity
+                WHERE datname LIKE 'bounce_restore_%' AND query LIKE '%REFRESH MATERIALIZED VIEW%'
+                  AND datname IN (SELECT application_name FROM pg_stat_activity WHERE datname = ${database})`;
+              loading = found?.name ?? '';
+              return loading;
+            },
+            { timeout: 30_000 },
+          )
+          .not.toBe('');
+        // Postgres lets go of whatever loads it as soon as of the rest.
+        expect(
+          await admin`
+            SELECT array_to_string(setconfig, ' ') AS set FROM pg_db_role_setting
+            JOIN pg_database ON pg_database.oid = setdatabase WHERE datname = ${loading}`,
+        ).toEqual([
+          { set: expect.stringMatching(/tcp_keepalives_idle=20.*tcp_user_timeout=50000/) },
+        ]);
+        const ended = await admin`
+          SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+          WHERE application_name = ${loading} AND datname = ${database}`;
+        expect(ended).toHaveLength(1);
+        await expect
+          .poll(
+            () => admin`
+            SELECT 1 FROM pg_stat_activity
+            WHERE application_name = ${loading} AND datname = ${database}`,
+          )
+          .toHaveLength(0);
+        // As another server on the same Postgres would.
+        await dropLeftScratch(config.databaseUrl);
+        expect(await restoring).toBe('restored');
+        expect(await scratch()).not.toContain(loading);
+      } finally {
+        await sql`DROP MATERIALIZED VIEW slow`;
+      }
+      expect(await everything()).toEqual(before);
     });
 
     describe('before an update', () => {
@@ -797,6 +931,46 @@ describe.skipIf(!available)(
         // It fails, and that release, which would not note it, may have run since.
         const later = Date.now() + 5 * 60 * 60 * 1000;
         expect(await backUpBeforeUpdate(next, 2, later)).toMatch(/-update(-1)?\.zip$/);
+      });
+
+      describe('after going back to a release that notes its version alone', () => {
+        // As `v0.2.1-preview` does it, once it has made its own backup.
+        const runEarlier = (at = new Date()) => {
+          const note = join(updating.backupsDir, '.last-version');
+          return writeFile(note, '0.0.9\n').then(() => utimes(note, at, at));
+        };
+
+        it('backs up for the same update again, whose first backup is out of date', async () => {
+          await finishUpdate(updating, new Date(Date.now() - DAY));
+          const next = { ...updating, appVersion: '0.2.0' };
+          const first = await backUpBeforeUpdate(next, 9);
+          expect(first).not.toBeNull();
+          // It fails, and the data changes under the earlier release, if only for minutes.
+          await runEarlier(new Date(Date.now() + 1000));
+          const second = await backUpBeforeUpdate(next, 9, Date.now() + 60_000);
+          expect(second).not.toBeNull();
+          // It fails again. The earlier release has no new version to note this time.
+          expect(await backUpBeforeUpdate(next, 9, Date.now() + 5 * 60 * 60 * 1000)).not.toBeNull();
+          expect(await updateBackups()).toHaveLength(3);
+        });
+
+        it('backs up before the release that ran before it runs again', async () => {
+          await finishUpdate(updating, new Date(Date.now() - DAY));
+          expect(await backUpBeforeUpdate(updating, 9)).toBeNull();
+          await runEarlier();
+          expect(await backUpBeforeUpdate(updating, 9)).toMatch(/-update\.zip$/);
+          await finishUpdate(updating);
+          expect(await backUpBeforeUpdate(updating, 9)).toBeNull();
+        });
+
+        it('tells that release which one ran last', async () => {
+          await finishUpdate(updating);
+          const note = join(updating.backupsDir, '.last-version');
+          expect(await readFile(note, 'utf8')).toBe('0.1.0\n');
+          // An image that does not say its release leaves it.
+          await finishUpdate({ ...updating, appVersion: null });
+          expect(await readFile(note, 'utf8')).toBe('0.1.0\n');
+        });
       });
 
       it('stops the update when its backup cannot be made, each time', async () => {
