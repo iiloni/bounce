@@ -109,6 +109,13 @@ const keysOf = (prefix: string) =>
   IDBKeyRange.bound(prefix, `${prefix.slice(0, -1)};`, false, true);
 
 /**
+ * Has the browser finish a transaction by itself. It otherwise ends one only after the page has heard
+ * the last answer, and undoes it, with all that wait behind it, if the page goes away before that.
+ * A page that is busy drawing a change hears late. Webviews from before 2019 cannot do this.
+ */
+const commitNow = ({ transaction }: IDBObjectStore) => transaction.commit?.();
+
+/**
  * The outbox's storage. Unlike the library's, which takes a failed read for an empty outbox,
  * it passes every failure on. It also lets go of the database when another tab deletes it, so
  * a sign-out there is not held up, nor the next sign-in behind it.
@@ -154,6 +161,7 @@ class OutboxDatabase implements StorageAdapter, TakenStore {
       const kept = store.get(key);
       kept.onsuccess = () => {
         if (kept.result === value) store.delete(key);
+        commitNow(store);
       };
     }, true);
   };
@@ -197,6 +205,8 @@ class OutboxDatabase implements StorageAdapter, TakenStore {
     const store = database.transaction(OUTBOX_STORE).objectStore(OUTBOX_STORE);
     return new Promise<T>((resolve, reject) => {
       const request = ask(store);
+      // Changes wait for the reads before them.
+      commitNow(store);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -204,7 +214,7 @@ class OutboxDatabase implements StorageAdapter, TakenStore {
 
   /**
    * Asks the browser before it returns, so the change outlives a page that is killed then. One that
-   * asks on once it has an answer cannot be committed at once.
+   * asks on once it has an answer cannot be committed at once, and commits itself then.
    */
   private async change(apply: (store: IDBObjectStore) => void, asksOn = false) {
     const database = this.database ?? (await this.open());
@@ -215,8 +225,9 @@ class OutboxDatabase implements StorageAdapter, TakenStore {
       transaction.oncomplete = () => resolve();
       transaction.onabort = () =>
         reject(transaction.error ?? new DOMException('The write was rolled back', 'AbortError'));
-      apply(transaction.objectStore(OUTBOX_STORE));
-      if (!asksOn) transaction.commit();
+      const store = transaction.objectStore(OUTBOX_STORE);
+      apply(store);
+      if (!asksOn) commitNow(store);
     });
   }
 }
@@ -261,10 +272,10 @@ export function countQueuedWrites(userId: string): Promise<number> {
       const outbox = request.result;
       try {
         // Not those the server has taken.
-        const count = outbox
-          .transaction(OUTBOX_STORE)
-          .objectStore(OUTBOX_STORE)
-          .count(keysOf(QUEUED));
+        const store = outbox.transaction(OUTBOX_STORE).objectStore(OUTBOX_STORE);
+        const count = store.count(keysOf(QUEUED));
+        // The tab that keeps the outbox may be waiting to store a change.
+        commitNow(store);
         count.onsuccess = () => resolve(count.result);
         count.onerror = () => reject(count.error);
       } catch (error) {

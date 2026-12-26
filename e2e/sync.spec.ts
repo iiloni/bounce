@@ -83,6 +83,47 @@ test('a change is the device’s to keep before it is on screen', async ({ page,
   await expectTags(next, account, ['Kitchen']);
 });
 
+test('changes made right before a reload are kept while the outbox reads and the page is busy', async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  await signUp(page);
+  await openTags(page);
+  await disconnect(context);
+  await page.evaluate(async () => {
+    const { createTag } = await import(/* @vite-ignore */ '/src/lib/tags.ts');
+    // The outbox reads a change again to note that it could not be sent.
+    const { get } = IDBObjectStore.prototype;
+    const reading = new Promise<void>((resolve) => {
+      IDBObjectStore.prototype.get = function (key) {
+        IDBObjectStore.prototype.get = get;
+        queueMicrotask(resolve);
+        return get.call(this, key);
+      };
+    });
+    createTag('First');
+    await reading;
+    createTag('Second');
+    createTag('Third');
+    // From here on the page is busy, as one that draws a long list on a slow phone, and hears late
+    // from the browser.
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      const end = performance.now() + 100;
+      while (performance.now() < end);
+      port2.postMessage(null);
+    };
+    port2.postMessage(null);
+  });
+  await page.reload();
+  await expect(tag(page, 'First')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(tag(page, 'Second')).toBeVisible();
+  await expect(tag(page, 'Third')).toBeVisible();
+  await expect(syncStatus(page)).toHaveText('Offline · 3 unsaved');
+});
+
 test('creating, renaming and deleting a tag offline arrive in that order', async ({
   page,
   context,
