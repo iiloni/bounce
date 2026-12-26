@@ -19,8 +19,8 @@ four CPUs, up to four. Smaller hosts and failed resource detection use one. Set
 `DEV_TEST_SLOTS`, which wins over detection. Each run counts the slots it may use, so keep
 the value the same in every shell that shares the queue.
 
-Before it queues for a slot, a run also waits until enough memory is free: 4 GB for `test` and
-`e2e`, 6 GB for the others, and more while swap is almost full or other runs have just started. It
+Before it queues for a slot, a run also waits until enough memory is free: 4 GB for `test`,
+5 GB for `e2e`, 6 GB for the others, and more while swap is almost full or other runs have just started. It
 says what it waits for and gives up after 30 minutes. `DEV_RUN_MEMORY_MB` overrides the amount, and
 0 turns the wait off.
 
