@@ -248,6 +248,22 @@ describe('notifications when signing out', () => {
     }
   });
 
+  it('does not wait long for a browser that does not drop its subscription', async () => {
+    vi.useFakeTimers();
+    try {
+      await signInBoth();
+      mocks.leavePush.mockRejectedValueOnce(new Error('Offline'));
+      mocks.dropPushSubscription.mockImplementationOnce(() => new Promise(() => {}));
+      const left = vi.fn();
+      void accounts.signOutCurrentAccount().then(left);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mocks.serverSignOut).toHaveBeenCalledOnce();
+      expect(left).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('drops the browser subscription for a session that names no account', async () => {
     await accounts.signOutCurrentAccount();
     expect(mocks.leavePush).not.toHaveBeenCalled();
@@ -349,10 +365,21 @@ describe('following other tabs', () => {
       const running = new Promise<void>((resolve) => {
         close = resolve;
       });
+      let isRunning = true;
+      void running.then(() => {
+        isRunning = false;
+      });
+      /** Granted in the order they were asked for, as the browser does. */
+      let exclusive: Promise<unknown> = Promise.resolve();
       const locks = {
         request: async (name: string, ...args: unknown[]) => {
-          if (name === `${mark}:running` && args.length === 1) await running;
-          return (args.at(-1) as () => unknown)();
+          const act = args.at(-1) as (lock: object | null) => unknown;
+          const options = (args.length > 1 ? args[0] : {}) as LockOptions;
+          if (name !== `${mark}:running`) return act({});
+          if (options.ifAvailable) return act(isRunning ? null : {});
+          if (options.mode === 'shared') return exclusive.then(() => act({}));
+          exclusive = running;
+          return running.then(() => act({}));
         },
       };
       vi.stubGlobal('navigator', withLocks ? { locks } : {});
@@ -421,6 +448,35 @@ describe('following other tabs', () => {
       expect(mocks.clearLocalData).not.toHaveBeenCalled();
       expect(auth.getSignedInUser()).toEqual(second);
       expect(assign).not.toHaveBeenCalled();
+    });
+
+    it('does not hold up a sign-out that is asked for here', async () => {
+      await begin();
+      await vi.advanceTimersByTimeAsync(3000);
+      void accounts.signOutCurrentAccount();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(assign).toHaveBeenCalledWith('/');
+    });
+
+    it('stays on the account that signs in again while this page finishes it', async () => {
+      await begin();
+      let answer = () => {};
+      mocks.serverSignOut.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = () => resolve({});
+          }),
+      );
+      close();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(mocks.serverSignOut).toHaveBeenCalledOnce();
+      signIn('fresh-token', second);
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.clearLocalData).not.toHaveBeenCalled();
+      // With its new session, and not as the other account.
+      expect(assign.mock.calls).toEqual([['/u/2/']]);
+      expect(localStorage.getItem('bounce-auth-token')).toBe('fresh-token');
     });
 
     it('is called off by signing in again while a draft holds it up', async () => {

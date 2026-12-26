@@ -71,9 +71,13 @@ const SIGN_OUT_LIMIT_MS = 10_000;
 
 /** Waits until no other tab is signing the account out. */
 async function signOutEnded(userId: string) {
-  await after(SETTLE_MS);
-  if (navigator.locks) await navigator.locks.request(signOutLock(userId), () => {});
-  else await after(SIGN_OUT_LIMIT_MS);
+  const isFree = () =>
+    // Not in line for it, or a sign-out that is asked for in this tab would wait behind that.
+    navigator.locks.request(signOutLock(userId), { ifAvailable: true }, (lock) => lock !== null);
+  if (navigator.locks) {
+    do await after(SETTLE_MS);
+    while (!(await isFree()));
+  } else await after(SETTLE_MS + SIGN_OUT_LIMIT_MS);
   await after(SETTLE_MS);
 }
 
@@ -167,6 +171,8 @@ export async function unsyncedChanges({ user }: Account) {
 
 /** How long signing out waits for the server in all: for its notifications, then its session. */
 const SERVER_WAIT_MS = 5000;
+/** How long after that for the browser, which takes a moment to drop its subscription. */
+const DROP_MS = 1000;
 
 /**
  * Has the server let an account go, as far as it answers in time. While the session still stands,
@@ -183,7 +189,8 @@ async function leaveServer(account: Account | undefined, endSession: () => Promi
         () => false,
       )
     : false;
-  if (!(await Promise.race([quiet, timeUp]))) await dropPushSubscription().catch(() => undefined);
+  if (!(await Promise.race([quiet, timeUp])))
+    await Promise.race([dropPushSubscription().catch(() => undefined), after(DROP_MS)]);
   await Promise.race([endSession().catch(() => undefined), timeUp]);
 }
 
@@ -241,6 +248,8 @@ export async function signOutCurrentAccount() {
     });
   };
   await (user ? whileSigningOut(user.id, leave) : leave());
+  // It signed in again meanwhile, in another tab, and this page goes on with that session.
+  if (user && !pageAccountGone()) return loadPage(accountPath(user.id));
   const next = getAccounts()[0];
   if (next) activateAccount(next.user.id);
   // A full load drops this user's synced data from memory.

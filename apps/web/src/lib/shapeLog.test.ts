@@ -500,7 +500,8 @@ describe('whether a page hears all that a log has after a place', () => {
     const read = start(logs);
     read(at('5_0'));
     expect(logs.of('tags').hasAllSince(at('1_0'))).toBe(true);
-    expect(logs.of('tags').hasAllSince(at('1_0', 'other'))).toBe(false);
+    // Its snapshot has all that came before.
+    expect(logs.of('tags').hasAllSince(at('1_0', 'other'))).toBe(true);
     expect(logs.of('tags').hasAllSince(null)).toBe(true);
   });
 
@@ -517,7 +518,7 @@ describe('whether a page hears all that a log has after a place', () => {
     read(at('0_inf', 'next'));
     read(at('3_0', 'next'));
     expect(logs.of('tags').hasAllSince(at('1_0', 'next'))).toBe(true);
-    expect(logs.of('tags').hasAllSince(at('10_0'))).toBe(false);
+    expect(logs.of('tags').hasAllSince(at('10_0'))).toBe(true);
   });
 
   it('gives a change no place before the rows of that place are in the collection', async () => {

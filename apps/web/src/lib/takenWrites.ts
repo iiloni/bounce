@@ -294,7 +294,8 @@ export class TakenWrites {
           if (streamed || held.over) return;
           const { from } = stream;
           if (from && !isAfter(held.sentAt, from)) {
-            // The page went on from rows that may have it. If they did not, it would have streamed.
+            // The page went on from rows that may have it, or from after it was deleted. If not, it
+            // has streamed by now, or is late and does soon.
             if (caughtUpAt !== null || !this.isNewer(held, from)) return resolve();
           } else if (position && !isAfter(held.sentAt, position)) {
             // All that has streamed is older than it. So is a snapshot, which says what it has.

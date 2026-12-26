@@ -100,15 +100,14 @@ class Stream {
   }
 
   /**
-   * Whether all that the log has after this place streams to this page, or has. A page that began
-   * with rows from further along does not hear which transactions those have. Without a place, all
-   * that the log has from its start.
+   * Whether all that the server did after this place streams to this page, or has. One that reads a
+   * log from its start hears of everything: the snapshot says what it has. One that began with rows
+   * from further along, or whose place is not known, does not hear which transactions those have.
    */
   hasAllSince(place: LogPosition | null) {
-    const { from, position } = this;
-    if (from === undefined || (place && position && position.handle !== place.handle)) return false;
-    if (!from || !place) return !from;
-    return from.handle === place.handle && !isPast(from.offset, place.offset);
+    const { from } = this;
+    if (!from) return from === null;
+    return from.handle === place?.handle && !isPast(from.offset, place.offset);
   }
 
   /** Settles once all that has streamed so far is on screen and its saving was tried. */

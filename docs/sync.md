@@ -176,7 +176,8 @@ change made in the old one is not dropped for it. A page that opens and cannot c
 by the row (`isNewer`):
 
 - One that is not there shows, so that a new tracker does not vanish before the first sync. Had it been
-  deleted for good in those moments, it would show until the stream has caught up without it.
+  deleted for good since, it would show until the stream has caught up without it, so offline until the
+  next sync. If the transaction is only late, the tracker is off the screen until it streams.
 - One that is there stands, since it may be newer, and the change is dropped. That takes rows saved in
   the meantime, by another tab or by a page that closed before it could note the place. An edit can
   then be off the screen until the device syncs.
@@ -282,7 +283,8 @@ after the user id, and its requests carry that account's token and no cookie. Si
 the account as leaving, so nothing is written for it any more and no tab saves its session again
 from an answer that arrives meanwhile, then deletes its data (`lib/localData.ts`). The server gets 5
 seconds in all to stop the account's notifications and end its session. The request for the second
-is sent all the same, and outlives the page.
+is sent all the same, and outlives the page. If the first did not work, the browser gets up to a second
+more to drop its subscription.
 
 A sign-out that was cut short, as when its tab was closed midway, is finished rather than dropped: its
 user asked for it, and agreed to lose what was not sent. The mark stays until then, so nothing that
@@ -293,9 +295,10 @@ came later is queued, and nothing is deleted that the user was not asked about.
   sign-out.
 - A tab that is still open on the account does so too (`followAccountChanges` in `lib/accounts.ts`),
   as it would otherwise refuse every change until it was reloaded. The tab signing out holds a Web
-  Lock, which the browser frees with the tab, and the open one waits for that. Without Web Locks it
-  waits 10 seconds. It signs out in full, asking the server again, and then leaves the account as it
-  does after any sign-out in another tab: once it holds no unsaved form.
+  Lock, which the browser frees with the tab, and the open one looks for that every second. Without Web
+  Locks it waits 10 seconds. It signs out in full, asking the server again, and then leaves the account
+  as it does after any sign-out in another tab: once it holds no unsaved form. Signing in again
+  meanwhile calls it off.
 
 **The service worker** (`src/sw.ts`) caches the app's files, never an answer of the API. Requests to
 `/api` and `/build.json` go past it (`addRoutes`). To let a new build take over, Chromium stops the
