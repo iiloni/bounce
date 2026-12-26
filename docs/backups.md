@@ -131,7 +131,7 @@ The space is measured where
 the backups are, so with `BOUNCE_BACKUPS_MOUNT` or a remote Postgres, check the database's own disk yourself. If that
 one has the room and the backups' disk does not, `backup.sh restore` takes `--skip-space-check`.
 
-If Postgres goes away during a backup or restore, that ends within half a minute with an error, and a
+If Postgres goes away during a backup or restore, that ends within about a minute with an error, and a
 server that was restoring answers again. A backup or restore gives up after a minute on a table that another
 session keeps locked. A restore
 that was killed halfway changes nothing, but Postgres can take a minute to notice. Until then it keeps the

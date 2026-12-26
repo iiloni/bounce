@@ -1,5 +1,6 @@
 import type { BackupItem } from '@bounce/shared';
 import { DEFAULT_BACKUP_SCHEDULE } from '@bounce/shared';
+import postgres from 'postgres';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BackupError } from './errors';
 import { createBackup, type RestoreOutcome, restoreBackup } from './operations';
@@ -244,6 +245,19 @@ describe('clearing up after a restore that was cut off', () => {
     vi.mocked(dropLeftScratch).mockResolvedValue();
     await minutes(60);
     expect(looks()).toBe(16);
+  });
+
+  it('counts the times that Postgres refused, which it would each minute from then on', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const answer = (code: string) =>
+      Object.assign(Object.create(postgres.PostgresError.prototype), { code }) as Error;
+    // Still starting, and then a database that this user may not drop.
+    vi.mocked(dropLeftScratch).mockRejectedValueOnce(answer('57P03'));
+    vi.mocked(dropLeftScratch).mockRejectedValue(answer('42501'));
+    startBackupSchedule();
+    await minutes(60);
+    expect(looks()).toBe(6);
+    logged.mockRestore();
   });
 
   it('looks again after a restore here, which may have lost its connection', async () => {

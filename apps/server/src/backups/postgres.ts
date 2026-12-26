@@ -14,6 +14,8 @@ import { BackupError } from './errors';
 // A session that holds a table for good must fail a step, not hang it: one runs as the server
 // starts. Tests wait less.
 export const lockWait = { ms: 60_000 };
+/** How long a new connection may take to answer: as long as it may take to connect. Tests wait less. */
+export const answerWait = { ms: 30_000 };
 
 /**
  * How soon Postgres lets go of a connection whose other end is gone. A container that is killed
@@ -34,8 +36,18 @@ const settings = (values: Record<string, number>, set = 'SET') =>
     .map(([name, value]) => `${set} ${name} = ${value};\n`)
     .join('');
 
-const applySettings = (sql: postgres.Sql) =>
-  sql.unsafe(settings({ lock_timeout: lockWait.ms, ...LOST_CLIENT }));
+/**
+ * Also finds out whether Postgres is there. A proxy that takes connections and closes them, as it has
+ * none to pass them on to, would be tried again without end. This gives the connection up instead.
+ */
+async function applySettings(sql: postgres.Sql) {
+  const unanswered = setTimeout(() => void sql.end({ timeout: 0 }), answerWait.ms);
+  try {
+    await sql.unsafe(settings({ lock_timeout: lockWait.ms, ...LOST_CLIENT }));
+  } finally {
+    clearTimeout(unanswered);
+  }
+}
 
 // Each step opens its own connection instead of the server's pool: the CLI runs these with
 // no server, and a restore points one at a scratch database. The settings follow in a statement: a
@@ -50,8 +62,7 @@ export async function connect(url: string, name = 'bounce-backup') {
     // Left alone, one that idles through a long restore is closed after half an hour, and its name
     // is what tells `dropLeftScratch` that the restore is still under way.
     max_lifetime: null,
-    // Nothing here reads arrays. One cut off while it asks for their types throws where nobody
-    // catches it, which would stop the server.
+    // As in db/client.ts: cut off while it asks for the types of arrays, it would stop the server.
     fetch_types: false,
     onnotice: () => {},
     connection: { application_name: name },

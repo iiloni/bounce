@@ -40,6 +40,7 @@ import { DATABASE, extractFile, openArchive, writeArchive } from './archive';
 import { backUpBeforeUpdate, finishUpdate } from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
 import {
+  answerWait,
   connect as connectAs,
   databaseInfo,
   dropLeftScratch,
@@ -59,7 +60,7 @@ vi.mock('node:fs/promises', async (actual) => {
 });
 
 const available = Boolean(testPostgres) && spawnSync('pg_dump', ['--version']).status === 0;
-const connect = (url: string) => postgres(url, { max: 1, onnotice: () => {} });
+const connect = (url: string) => postgres(url, { max: 1, fetch_types: false, onnotice: () => {} });
 
 /**
  * Every table a Bounce server keeps, with the columns that order its rows. Sessions are left out
@@ -535,7 +536,9 @@ describe.skipIf(!available)(
     async function proxied(onSent = (_data: Buffer, _cut: () => void) => {}) {
       const real = new URL(config.databaseUrl);
       const sockets: Socket[] = [];
+      let away = false;
       const proxy = createServer((client) => {
+        if (away) return void client.on('error', () => {}).end();
         const upstream = createConnection(Number(real.port || 5432), real.hostname);
         for (const socket of [client, upstream]) sockets.push(socket.on('error', () => {}));
         client.on('data', (data) =>
@@ -549,8 +552,10 @@ describe.skipIf(!available)(
       const url = new URL(real);
       url.hostname = '127.0.0.1';
       url.port = String((proxy.address() as AddressInfo).port);
-      const cut = () => {
-        proxy.close();
+      /** One that `listens` on takes connections all the same, and closes them. */
+      const cut = ({ listens = false } = {}) => {
+        away = true;
+        if (!listens) proxy.close();
         for (const socket of sockets) socket.destroy();
       };
       return { url: url.href, cut };
@@ -563,10 +568,14 @@ describe.skipIf(!available)(
             () => 'done',
             () => 'failed',
           ),
-          sleep(20_000, 'still running'),
+          sleep(30_000, 'still running'),
         ]);
 
-      it.each(['restore', 'query'])('ends a %s', async (kind) => {
+      it.each([
+        ['restore', 'Postgres', false],
+        ['query', 'Postgres', false],
+        ['restore', 'only what is behind a proxy', true],
+      ])('ends a %s when %s goes away', async (kind, _, listens) => {
         const name = await createBackup(config, { kind: 'manual' });
         const workDir = await mkdtemp(join(dir, 'work-'));
         const dumpFile = join(workDir, DATABASE);
@@ -576,6 +585,8 @@ describe.skipIf(!available)(
         const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
         const { url, cut } = await proxied();
         const holder = connect(config.databaseUrl);
+        const usual = answerWait.ms;
+        answerWait.ms = 3000;
         try {
           await holder.begin(async (tx) => {
             await tx`LOCK TABLE drizzle.__drizzle_migrations`;
@@ -592,10 +603,11 @@ describe.skipIf(!available)(
                 { timeout: 30_000 },
               )
               .toHaveLength(1);
-            cut();
+            cut({ listens });
             expect(await outcome).toBe('failed');
           });
         } finally {
+          answerWait.ms = usual;
           cut();
           await holder.end();
           logged.mockRestore();
@@ -619,7 +631,7 @@ describe.skipIf(!available)(
         const name = await createBackup(config, { kind: 'manual' });
         const { url, cut } = await proxied();
         vi.mocked(rescheduleEverything).mockImplementationOnce(async (database) => {
-          setTimeout(cut, 200);
+          setTimeout(() => cut(), 200);
           // Postgres sleeps on after the cut. Longer would keep later tests from freeing their rows.
           await database.execute('SELECT pg_sleep(2)');
         });

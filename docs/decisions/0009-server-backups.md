@@ -67,8 +67,9 @@ All connections to a restore's scratch database carry its name, which is how a s
 after a killed restore knows one that is still under way.
 
 The other way round, a connection that lost Postgres while it waited for an answer may never say that
-it ended. Ending one takes five seconds at most, or the restore would never be over and the server
-would answer 503 until it was started again.
+it ended, and a proxy may take new ones with no Postgres behind it. Ending one takes five seconds at
+most, and a new one has 30 seconds to answer, or the restore would never be over and the server would
+answer 503 until it was started again.
 
 **Two notes on updates.** `update.json` says when this version last started and which backup its
 update has. The release itself (`unreleased` for an image without one) stays in `.last-version`, where
