@@ -19,6 +19,16 @@ four CPUs, up to four. Smaller hosts and failed resource detection use one. Set
 `DEV_TEST_SLOTS`, which wins over detection. Each run counts the slots it may use, so keep
 the value the same in every shell that shares the queue.
 
+Before it queues for a slot, a run also waits until enough memory is free: 4 GB for `test` and
+`e2e`, 6 GB for the others, and more while swap is almost full or other runs have just started. It
+says what it waits for and gives up after 30 minutes. `DEV_RUN_MEMORY_MB` overrides the amount, and
+0 turns the wait off.
+
+[`scripts/memory-limit.sh`](scripts/memory-limit.sh) holds the memory limits: one for each of the
+stack's containers, where `check`, `test` and `build` run, and one each for the browsers of `e2e`
+and for Capacitor and Gradle in `android`. A run that reaches its limit is ended and says so. A stack that was already up
+gets its limits at the next `up`. On GitHub nothing waits for memory and nothing is limited.
+
 Only the app is published to the host, on one port per worktree, from 16080 to 20000. Throw
 uses 20080 to 24000 and Catch 24080 to 28000. Project names start with `bounce_`, and the
 per-worktree lock, volumes and the download cache carry Bounce's name, so stacks of all three
