@@ -100,8 +100,9 @@ async function expectArrival(page: Page, account: TestAccount, reconnect: () => 
   );
 }
 
-// Two tests, because the longer a device is offline, the longer its outbox waits to try again.
-test('a tracker’s life offline is kept over a reload, and arrives as it was shown', async ({
+// Three tests, because the outbox waits twice as long after each failed try, also over a reload:
+// each is offline only briefly between its first change and its reload.
+test('a tracker’s history made offline is kept over a reload, and arrives as it was shown', async ({
   page,
   context,
 }) => {
@@ -134,12 +135,8 @@ test('a tracker’s life offline is kept over a reload, and arrives as it was sh
   await undoIn(detail);
   await expect(entries).toHaveCount(2);
 
-  await detail.getByRole('button', { name: 'Delete tracker' }).click();
-  await expect(detail).toBeHidden();
-  await expect(tracker(page, 'Bed sheets')).toHaveCount(0);
-  await restoreTrackerFromCatalog(page, 'Bed sheets');
   await expect(tracker(page, 'Bed sheets')).toContainText('In 14d');
-  await expect(syncStatus(page)).toHaveText('Offline · 7 unsaved');
+  await expect(syncStatus(page)).toHaveText('Offline · 5 unsaved');
 
   await page.reload();
   await expect(tracker(page, 'Bed sheets')).toContainText('In 14d', {
@@ -157,11 +154,15 @@ test('a tracker made and deleted offline stays deleted over a reload, among chan
 }) => {
   const account = await signUp(page, ZONE);
   await openTrackers(page);
-  await expectStored(page, 'homes', 1);
+  await addTracker(page, 'Bed sheets', 14, daysAgo(20));
+  await expectSynced(page, account);
+  await Promise.all([
+    expectStored(page, 'homes', 1),
+    expectStored(page, 'trackers', 1),
+    expectStored(page, 'completions', 1),
+  ]);
   const reconnect = await disconnect(context);
 
-  await addTracker(page, 'Bed sheets', 14, daysAgo(20));
-  await expect(tracker(page, 'Bed sheets')).toContainText('6d overdue');
   await addTracker(page, 'Gutters', 30);
   await expect(tracker(page, 'Gutters')).toContainText('Not logged yet');
   await bounceTracker(page, 'Bed sheets');
@@ -170,7 +171,7 @@ test('a tracker made and deleted offline stays deleted over a reload, among chan
   await page.getByRole('button', { name: 'Close toast' }).first().click();
   await deleteFromDetail(page, 'Gutters');
   await expect(tracker(page, 'Gutters')).toHaveCount(0);
-  await expect(syncStatus(page)).toHaveText('Offline · 4 unsaved');
+  await expect(syncStatus(page)).toHaveText('Offline · 3 unsaved');
 
   await page.reload();
   await expect(tracker(page, 'Bed sheets')).toContainText('In 14d', {
@@ -183,6 +184,34 @@ test('a tracker made and deleted offline stays deleted over a reload, among chan
   await expectArrival(page, account, reconnect);
   await expect(tracker(page, 'Gutters')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Restore Gutters' })).toBeVisible();
+});
+
+test('a tracker made offline can be deleted, restored and completed before a reload', async ({
+  page,
+  context,
+}) => {
+  const account = await signUp(page, ZONE);
+  await openTrackers(page);
+  await expectStored(page, 'homes', 1);
+  const reconnect = await disconnect(context);
+
+  await addTracker(page, 'Bed sheets', 14, daysAgo(20));
+  await expect(tracker(page, 'Bed sheets')).toContainText('6d overdue');
+  await deleteFromDetail(page, 'Bed sheets');
+  await expect(tracker(page, 'Bed sheets')).toHaveCount(0);
+  await restoreTrackerFromCatalog(page, 'Bed sheets');
+  await expect(tracker(page, 'Bed sheets')).toContainText('6d overdue');
+  await bounceTracker(page, 'Bed sheets');
+  await expect(tracker(page, 'Bed sheets')).toContainText('In 14d');
+  await expect(syncStatus(page)).toHaveText('Offline · 4 unsaved');
+
+  await page.reload();
+  await expect(tracker(page, 'Bed sheets')).toContainText('In 14d', {
+    timeout: APP_LOAD_TIMEOUT,
+  });
+
+  await expectArrival(page, account, reconnect);
+  await expect(historyEntries(await openDetail(page, 'Bed sheets'))).toHaveCount(2);
 });
 
 test('what a device shows of a history is what the server makes of it', async ({
