@@ -208,7 +208,10 @@ cannot read does the same. The other tabs send straight away and need a connecti
 one of them could not send is reported as such, also when that tab has taken the outbox over by the
 time it fails. In the browser, tabs that start at once use
 the SQLite database one after another, because the file changes hands slowly (`startInTurn` in
-`lib/localStore.ts`).
+`lib/localStore.ts`). In Firefox 155 and 159 (no longer in 162) that takes about 80 ms each time. So a
+tab that others wait for keeps the file until it has asked nothing for 20 ms, or has had it for 100 ms
+and no transaction is running. That is our patch of `@tanstack/browser-db-sqlite-persistence`; the
+package gives the file up after every statement. It counts while several tabs save what they stream.
 
 **Android.** The app is one page, so it needs no Web Locks and no tabs take turns. Native
 connections outlive the page that opened them: `nativeConnections` is the page's only

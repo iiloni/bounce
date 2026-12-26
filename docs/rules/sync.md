@@ -65,7 +65,8 @@ and edits travel, the steps to add or change a collection, the known limits and 
   elsewhere. A dev server that only reloaded has not run it: use `./scripts/dev.sh migrate`.
 - `patches/` carries fixes to the SQLite persistence. A collection reset by a `schemaVersion` bump
   must also forget where it was in its shape. A tab that closes or reloads halfway through a save
-  must leave the other tabs a whole database (`e2e/shared-database.spec.ts`).
+  must leave the other tabs a whole database, and one that others wait for keeps it for a burst of
+  statements (`docs/sync.md`, "Tabs"). `e2e/shared-database.spec.ts` checks both: run it in Firefox too.
 - `lib/localStore.ts` makes one `SQLiteConnection` per page on Android. A second one's consistency
   check would close the first's databases.
 - Browsers give OPFS, Web Locks and service workers only to HTTPS and localhost. On a stack's
