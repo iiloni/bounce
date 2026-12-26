@@ -142,7 +142,8 @@ test('a tracker’s history made offline is kept over a reload, and arrives as i
   await expect(tracker(page, 'Bed sheets')).toContainText('In 14d', {
     timeout: APP_LOAD_TIMEOUT,
   });
-  await expect(historyEntries(await openDetail(page, 'Bed sheets'))).toHaveCount(2);
+  // The tracker is still open. On a phone it covers the page, so its card can't be tapped.
+  await expect(entries).toHaveCount(2);
 
   await expectArrival(page, account, reconnect);
   await expect(entries).toHaveCount(2);
