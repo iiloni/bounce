@@ -12,6 +12,7 @@ import {
   trackerSchema,
   trackerTagSchema,
   type UserSettings,
+  updateCompletionSchema,
   userSettingsSchema,
 } from '@bounce/shared';
 import { BackoffDefaults, type Row, snakeCamelMapper } from '@electric-sql/client';
@@ -56,7 +57,7 @@ import {
   settlePendingWrite,
   updateSyncStatus,
 } from './syncStatus';
-import { type TakenMutation, TakenWrites } from './takenWrites';
+import { streamedRow, type TakenMutation, TakenWrites } from './takenWrites';
 import {
   appliedChanges,
   completionCreateRequest,
@@ -76,8 +77,9 @@ import {
 // Collections read from and write to the signed-in user's store on this device, so the app
 // shows and edits its data without a connection (Throw's ADR 0002).
 const user = await resolveSignedInUser();
+const shapeLogs = new ShapeLogs();
 const [database, outbox] = await Promise.all([
-  user ? openLocalDatabase(user.id) : null,
+  user ? openLocalDatabase(user.id, (id) => shapeLogs.of(id).startOver()) : null,
   openOutbox(user?.id ?? null),
 ]);
 
@@ -90,7 +92,6 @@ const memoryOnly: PersistedCollectionPersistence = {
   },
 };
 const persistence = database?.persistence ?? memoryOnly;
-const shapeLogs = new ShapeLogs();
 
 /**
  * Adds the database to a synced collection's options. The wrapper swaps in a `sync` that
@@ -108,12 +109,19 @@ function persisted<TOptions extends object>(options: TOptions, schemaVersion: nu
     persistence,
     schemaVersion,
   });
-  return (database ? trackLocalRows(wrapped) : wrapped) as unknown as TOptions;
+  const { id, sync, ...rest } = database ? trackLocalRows(wrapped) : wrapped;
+  if (!id) throw new Error('A synced collection needs an id.');
+  const start = shapeLogs.startingOver(id, (params) => {
+    const running = sync.sync(params);
+    return typeof running === 'object' ? running : { cleanup: running ?? undefined };
+  });
+  return { ...rest, id, sync: { ...sync, sync: start } } as unknown as TOptions;
 }
 
 const shapeOptions = (shape: string) => ({
   url: `${getServerUrl()}/api/shapes/${shape}`,
-  fetchClient: retryingShape(shapeFetch),
+  // Around the retries: one that waits to be sent is no failure, and Electric can still call it off.
+  fetchClient: shapeLogs.fetchFor(shape, retryingShape(shapeFetch)),
   // For the answers it still retries by itself, which say when to come back.
   backoffOptions: { ...BackoffDefaults, maxDelay: MAX_WAIT_MS },
   headers: { Authorization: () => `Bearer ${getAuthToken() ?? ''}` },
@@ -385,8 +393,11 @@ async function pushWrites({
   const implied: PendingMutation[] = [];
   /** What the server has, also when it refuses a later change of the same write. */
   const accepted = new Set<PendingMutation>();
+  /** The change being sent. */
+  let current: PendingMutation | undefined;
   if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
   try {
+    if (discarded.has(transaction.id)) throw new NonRetriableError('Discarded');
     const branch: unknown = transaction.metadata?.deleteTagBranch;
     const legacyColors = transaction.metadata?.legacyColorKeys;
     const notification = notificationSnoozeMetadata.safeParse(
@@ -394,6 +405,7 @@ async function pushWrites({
     );
     // In the order they were made, also when a retry follows one that got halfway.
     for (const mutation of transaction.mutations) {
+      current = mutation;
       const [name, collection] = writableOf(mutation);
       if (
         branch &&
@@ -407,7 +419,7 @@ async function pushWrites({
           ? (snoozed: PendingMutation) => sendNotificationSnooze(snoozed, notification.data.ringAt)
           : writers[name][mutation.type];
       if (!send) throw reject('Nothing sends this change.');
-      const sentAt = await shapeLogs.of(collection.id).positionNow();
+      const sentAt = await takenWrites.placeOf(collection.id);
       const { sent, answer } =
         name === 'tags' && Array.isArray(legacyColors) && legacyColors.includes(mutation.globalKey)
           ? await sendLegacyColor(send, mutation)
@@ -420,7 +432,7 @@ async function pushWrites({
       if (answer.txid !== null) {
         waits.push({ collection, txid: answer.txid });
         taken.push({
-          mutation: { ...sent, changes: appliedChanges(sent) },
+          mutation: { ...sent, changes: sentFields(sent) },
           txid: answer.txid,
           sentAt,
         });
@@ -429,6 +441,10 @@ async function pushWrites({
   } catch (error) {
     const classified = classifyWriteError(error);
     const refused = classified instanceof NonRetriableError;
+    // What was sent directly is undone rather than tried again, so it holds nothing up.
+    if (current && classified instanceof BlockedError && !sentDirectly.has(transaction.id))
+      noteBlocked(transaction, current);
+    else updateSyncStatus({ blocked: null });
     await splitTaken(transaction, withImplied(taken, implied));
     // Before it leaves the outbox: a page that closes in between finds both, and sends it again.
     if (refused || sentDirectly.has(transaction.id))
@@ -436,7 +452,7 @@ async function pushWrites({
     if (refused) settlePendingWrite(transaction.id);
     throw classified;
   }
-  updateSyncStatus({ offline: false, signedOut: false });
+  updateSyncStatus({ offline: false, signedOut: false, blocked: null });
   unstoredWrites.delete(transaction.id);
   settlePendingWrite(transaction.id);
   // Out of the outbox now rather than once it streams back: a page that closed in between would
@@ -465,6 +481,19 @@ function withImplied(taken: readonly TakenMutation[], implied: readonly PendingM
 }
 
 /**
+ * The fields a change set on the server's row. Of an insert, those that replace the ones of a row
+ * the server has already: it merges a first settings change into another device's, and leaves any
+ * other row as it is.
+ */
+function sentFields(mutation: PendingMutation): Record<string, unknown> {
+  const { collection, type, modified } = mutation;
+  if (type === 'update') return appliedChanges(mutation);
+  if (type === 'insert' && collection.id === userSettingsCollection.id)
+    return userSettingsCreateRequest(modified) ?? {};
+  return {};
+}
+
+/**
  * Takes out of a write that failed what the server has of it, and keeps that as taken. A retry
  * would send it once more, over anything newer, and a refusal of the rest would undo it here. The
  * outbox stores the write as it is after this.
@@ -477,11 +506,28 @@ async function splitTaken(
   if (!first || isSigningOut()) return;
   const part = `${id}:${first.txid}`;
   const kept = takenWrites.take(part, taken);
-  const rows = new Set(taken.map(({ mutation }) => mutation.globalKey));
-  // In place: the outbox and the collections hold the same list.
-  mutations.splice(0, Infinity, ...mutations.filter(({ globalKey }) => !rows.has(globalKey)));
+  // Shown under the write before it is taken out of it, so that it never leaves the screen.
   takenWrites.show(part);
+  takeOut(id, mutations, new Set(taken.map(({ mutation }) => mutation.globalKey)));
   await kept;
+}
+
+/** Takes these rows out of a write, where it is shown and in the outbox's own list of it. */
+function takeOut(id: string, mutations: PendingMutation[], rows: ReadonlySet<string>) {
+  const states = new Set(mutations.map(({ collection }) => collection._state));
+  const lists = new Set([mutations]);
+  // One found in the outbox shows a list of its own.
+  for (const state of states) lists.add(state.transactions.get(id)?.mutations ?? mutations);
+  for (const list of lists)
+    list.splice(0, list.length, ...list.filter(({ globalKey }) => !rows.has(globalKey)));
+  const left = new Set(mutations.map(({ collection }) => collection._state));
+  for (const state of states) {
+    // Nothing would tell a collection with none of the write's rows left that it is done, and the
+    // rows that stream would wait for it.
+    if (!left.has(state)) state.transactions.delete(id);
+    state.recomputeOptimisticState(true);
+    if (state.pendingSyncedTransactions.length > 0) state.commitPendingTransactions();
+  }
 }
 
 /** False for a write that is not on the device now: one to a signed-out account must not be. */
@@ -514,9 +560,10 @@ function classifyWriteError(error: unknown): Error {
   if (error instanceof ApiError) {
     // `compatibleFetch` has said so, unless the token was replaced: the retry sends the new one.
     if (error.status === 401) return new Error('Waiting for sign-in');
-    // Only the server itself can say a write will never succeed.
-    if (error.refused && error.status < 500 && error.status !== 408 && error.status !== 429) {
+    if (error.status < 500 && error.status !== 408 && error.status !== 429) {
       updateSyncStatus({ offline: false });
+      // Only the server itself can say a write will never succeed.
+      if (!error.refused) return new BlockedError();
       // A 404 is an edit to something deleted on another device before it arrived.
       return reject(
         error.status === 404 ? 'It was deleted on another device.' : 'The server turned it down.',
@@ -528,6 +575,76 @@ function classifyWriteError(error: unknown): Error {
   // `fetch` rejects when the server cannot be reached.
   updateSyncStatus({ offline: true });
   return new Error('Server unreachable');
+}
+
+/** Something in front of the server refused a write, which says nothing about the write itself. */
+class BlockedError extends Error {
+  constructor() {
+    super('Refused on the way to the server');
+  }
+}
+
+/** Writes the user gave up on, which are dropped in place of their next try. */
+const discarded = new Set<string>();
+
+/** What a write changes, for the user to tell which one it is. */
+function changeLabel(mutation: PendingMutation) {
+  const [name] = writableOf(mutation);
+  const row = mutation.type === 'delete' ? mutation.original : mutation.modified;
+  const named = z.object({ name: z.string() }).safeParse(row).data?.name;
+  const under = underTracker.safeParse(row).data?.trackerId;
+  const title = named ?? (under && trackersCollection.get(under)?.name);
+  const of = (noun: string, link = '') => (title ? `${noun}${link} “${title}”` : noun);
+  switch (name) {
+    case 'homes':
+      return 'Time zone';
+    case 'userSettings':
+      return 'Settings';
+    case 'tags':
+      return of('Tag');
+    case 'trackers':
+      return of('Tracker');
+    case 'trackerTags':
+      return of('Tags', ' of');
+    case 'reminders':
+      return of('Reminder', ' for');
+    case 'completions':
+      return of('kind' in row && row.kind === 'use' ? 'Use' : 'Bounce', ' of');
+  }
+}
+
+/** Whether a change has a request of its own, rather than being what another did to a completion. */
+const isRequested = ({ collection, type, changes }: PendingMutation) =>
+  collection.id !== completionsCollection.id ||
+  type !== 'update' ||
+  Object.keys(changes).some((field) => field in updateCompletionSchema.shape);
+
+/** Notes the write that is held up, by the change that was refused and how many are left after it. */
+function noteBlocked(
+  { id, mutations, metadata }: Pick<OfflineTransaction, 'id' | 'mutations' | 'metadata'>,
+  refused: PendingMutation,
+) {
+  const others = metadata?.deleteTagBranch
+    ? 0
+    : mutations.slice(mutations.indexOf(refused) + 1).filter(isRequested).length;
+  const label = `${changeLabel(refused)}${others > 0 ? ` and ${others} more` : ''}`;
+  const { blocked } = getSyncStatus();
+  if (blocked?.id !== id || blocked.label !== label) updateSyncStatus({ blocked: { id, label } });
+}
+
+/**
+ * Drops a change that something in front of the server keeps refusing, and undoes it here, so that
+ * the ones after it are sent. One that gets through after all before then stays.
+ */
+export async function discardBlockedWrite(id: string) {
+  if (getSyncStatus().blocked?.id !== id) return;
+  discarded.add(id);
+  // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to send before the wait is over.
+  const sender = executor['executor'];
+  // It may be on its way now, which can end in another wait.
+  await sender?.executeAll();
+  sender?.resetRetryDelays();
+  await sender?.executeAll();
 }
 
 function reject(reason: string) {
@@ -594,7 +711,7 @@ function readOutbox() {
       });
   const read = queue.then(() => {
     void showThroughNewer();
-    return takenWrites.restore(showThroughNewer);
+    return restoreTaken();
   });
   reading = read;
   read.then(
@@ -608,6 +725,18 @@ function readOutbox() {
   );
   return read;
 }
+
+/**
+ * Shows what the server has taken, before anyone can edit the rows from before that. So it waits
+ * for the device however long that takes to give its rows. If the server answers and the device
+ * does not, the page has them from there. With neither, the page opens without rows to edit, and
+ * shows these if the device answers after all.
+ */
+function restoreTaken() {
+  const restoring = takenWrites.restore(showThroughNewer);
+  return database ? database.whileAnswering(restoring) : restoring;
+}
+
 // Also when this tab takes the outbox over from another. The package sends new writes while it
 // still reads the older ones then, and after it has failed to. The page opens all the same when
 // it cannot be read: the rows still show, and `olderWritesRead` holds the writes back.
@@ -688,7 +817,7 @@ function showThroughNewer() {
         if (type === 'insert') {
           if (!failed) older.set(globalKey, { fields: mutation.modified, deleted: false });
           // There is no row to edit then.
-          else if (!before && !state.syncedData.has(mutation.key))
+          else if (!before && !streamedRow(mutation.collection, mutation.key))
             older.set(globalKey, { fields: {}, deleted: true });
         } else if (type === 'delete') {
           older.set(globalKey, { fields: before?.fields ?? {}, deleted: !failed });
@@ -705,9 +834,16 @@ function showThroughNewer() {
             // An edit does not bring a deleted row back.
             if (!failed) mutation.optimistic = !before.deleted;
           }
-          // The writes after one that failed get back what it replaced.
+          // The writes after one that failed get back what it replaced: what an older one set, or
+          // what the server has now, which another device may have changed since.
           if (failed) {
-            const row = new Map(Object.entries(mutation.original));
+            const row = new Map(
+              Object.entries({
+                ...mutation.original,
+                ...streamedRow(mutation.collection, mutation.key),
+                ...before?.fields,
+              }),
+            );
             set = Object.fromEntries(Object.keys(set).map((field) => [field, row.get(field)]));
           }
           older.set(globalKey, {
@@ -774,9 +910,9 @@ onlineDetector.subscribe(() => {
 await executor.waitForInit();
 // A tab without the outbox shows them too, before anyone can edit the rows from before them.
 if (!executor.isOfflineEnabled)
-  await takenWrites
-    .restore()
-    .catch((error: unknown) => console.error('The outbox could not be read.', error));
+  await restoreTaken().catch((error: unknown) =>
+    console.error('The outbox could not be read.', error),
+  );
 
 /**
  * Queue times order the outbox, so they only go up: two writes in one millisecond, or a clock
@@ -833,6 +969,15 @@ function createWrite(metadata: WriteMetadata) {
   );
 }
 
+/** Why this device could not keep a write that the server did not refuse. */
+function unsentReason(id: string, error: unknown) {
+  // Not whether another tab has the outbox now: this one may have taken it over since.
+  if (!sentDirectly.has(id)) return 'It could not be stored on this device.';
+  return error instanceof BlockedError
+    ? 'Something between this device and your server refused it.'
+    : 'Bounce is open in another tab, and only that tab can save changes offline.';
+}
+
 interface WriteMetadata {
   deleteTagBranch?: string;
   /** An Android notification's Snooze, and the ring it put off (`sendNotificationSnooze`). */
@@ -863,14 +1008,7 @@ export function write(mutate: () => void, metadata: WriteMetadata = {}): Transac
     settle();
     // `pushWrites` reports the changes the server refused. Anything else failed on the
     // device: in a tab without the outbox, a write that could not be sent straight away.
-    if (!(error instanceof NonRetriableError)) {
-      reportUnsaved(
-        // Not whether another tab has the outbox now: this one may have taken it over since.
-        sentDirectly.has(transaction.id)
-          ? 'Bounce is open in another tab, and only that tab can save changes offline.'
-          : 'It could not be stored on this device.',
-      );
-    }
+    if (!(error instanceof NonRetriableError)) reportUnsaved(unsentReason(transaction.id, error));
   });
   return transaction;
 }
@@ -881,7 +1019,8 @@ window.addEventListener('beforeunload', (event) => {
 
 async function clearOutbox() {
   unstoredWrites.clear();
-  await executor.clearOutbox();
+  // Another tab may have deleted it already.
+  await executor.clearOutbox().catch(() => {});
   executor.dispose();
   await outbox.destroy();
 }

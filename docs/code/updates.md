@@ -14,8 +14,9 @@ The web app is a PWA that opens offline (`sw.ts`) and offers updates.
 Settings › Update shows them, `UpdateDot` marks the ways into Settings, `WebUpdatePrompt` and
 `AppUpdatePrompt` (Throw's dialogs, on `ui/dialog.tsx`) offer an optional update or say a required
 one is needed to sync; once that is put off, the header's `SyncIndicator` and Settings › Update go
-on saying so. An ended session is the indicator's too, with Sign in again. There is no banner on
-the page.
+on saying so. An ended session is the indicator's too, with Sign in again, and so is a change that
+something in front of the server refuses, with Discard change… (`docs/sync.md`). There is no banner
+on the page.
 
 ## The pipeline
 

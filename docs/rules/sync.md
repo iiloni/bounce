@@ -32,22 +32,30 @@ and edits travel, the steps to add or change a collection, the known limits and 
 
 - A write the server has taken leaves the outbox and is shown from `lib/takenWrites.ts` until its
   rows are saved on the device. It must never cover a newer row: the rule is in `docs/sync.md`.
+- A change is dropped only over an answer that is the server's own and gives a reason
+  (`isRefusal` in `lib/api.ts`). Anything else keeps it, first in the queue (`docs/sync.md`, "Whose
+  answer it is").
 - The outbox gives up on errors whose message names a 4xx. Retried errors keep their fixed
   messages (`classifyWriteError`).
 
 ## Shapes and storage
 
+- An offset is never saved ahead of its rows, or Electric does not send them again. Every collection
+  syncs eagerly and fetches through `shapeLogs.fetchFor`, which `shapeOptions` does.
 - Electric names the rows of a shape by its key columns, so `home_id` is synced with every
   collection but `homes`; devices drop it.
-- An edit that changes nothing must still touch `updated_at`, or answer a null txid, or the device
-  waits for a transaction that never streams.
+- An edit that changes nothing must still write its row and answer that `txid`, or a device that sent
+  it twice does not keep it (`docs/sync.md`, "Taken"). Electric must stream it: in a shape whose filter
+  has a subquery it streams every `UPDATE`, in any other only one that changes a synced column, such
+  as `updated_at`. After an Electric upgrade or a change to a filter, run `e2e/sync-taken.spec.ts`.
 - Write synced tables in `db.transaction`, single statements too. Postgres 16 and later can leave
   Electric waiting up to 20 seconds for a commit on a quiet server, until the release after 17.12
   and 18.7. `db/walNudge.ts` checks 250 ms after a transaction whether Postgres is behind, and
   wakes it with an empty commit if so. A role that may not see that goes by whether anything was
   written. A bare `db.update` is not covered.
-- `patches/` carries a fix to the SQLite persistence: a collection reset by a `schemaVersion` bump
-  must also forget where it was in its shape.
+- `patches/` carries fixes to the SQLite persistence. A collection reset by a `schemaVersion` bump
+  must also forget where it was in its shape. A tab that closes or reloads halfway through a save
+  must leave the other tabs a whole database (`e2e/shared-database.spec.ts`).
 - `lib/localStore.ts` makes one `SQLiteConnection` per page on Android. A second one's consistency
   check would close the first's databases.
 - Browsers give OPFS, Web Locks and service workers only to HTTPS and localhost. On a stack's

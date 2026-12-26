@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TIME_ZONE_HEADER } from '../packages/shared/src/homes.ts';
+import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
 import { parseTimestamptz } from '../packages/shared/src/sync.ts';
 import {
   type APIRequestContext,
@@ -10,6 +11,9 @@ import {
   type Page,
   test,
 } from './fixtures';
+
+/** Headers that make a faked answer the server's own, which a device drops a change over. */
+export const OWN_ANSWER = { [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION) };
 
 // Signing in reloads the page. The dev server sends the app unbundled, so on a busy machine
 // that load far outlasts the default five seconds.
@@ -244,6 +248,13 @@ export async function keepWorkingOffline(page: Page) {
 
 /** What the header says about sync: nothing when all is well. */
 export const syncStatus = (page: Page) => page.locator('[data-sync-indicator]').getByRole('status');
+
+/** How many changes of this page the server does not have yet. */
+export const queuedCount = (page: Page) =>
+  page.evaluate(async () => {
+    const { getSyncStatus } = await import(/* @vite-ignore */ '/src/lib/syncStatus.ts');
+    return getSyncStatus().pending as number;
+  });
 
 /** The header's word that the session has ended, with its Sign in again. */
 export const signedOut = (page: Page) =>

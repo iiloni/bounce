@@ -7,6 +7,8 @@ paths:
 
 - A route gets a home only from `requireHome` (`lib/requireHome.ts`), which reads it from the
   signed-in user's membership. Requests never carry a home id; do not add one to a schema.
+- Every 4xx to a write has an `error` in its JSON body. A device takes one without it for a proxy's,
+  and keeps the change. A new write route goes into `writeRefusals.integration.test.ts`.
 - Completions change only through `lib/completions.ts`, which holds the tracker's row
   (`lockTracker`) for the whole write. A write that takes more locks takes the tree lock for
   structural writes, then tags by id, trackers by id, then the rest, or it deadlocks.

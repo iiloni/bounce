@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { act } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { StayError } from '@/lib/leavePage';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { SyncIndicator } from './SyncIndicator';
@@ -8,7 +8,9 @@ import { SyncIndicator } from './SyncIndicator';
 const mocks = vi.hoisted(() => ({
   prepare: vi.fn<() => Promise<void>>(),
   endExpiredSession: vi.fn(),
+  discard: vi.fn(async () => {}),
 }));
+vi.mock('@/lib/collections', () => ({ discardBlockedWrite: mocks.discard }));
 vi.mock('@/lib/leavePage', async (original) => ({
   ...(await original<typeof import('@/lib/leavePage')>()),
   prepareToLeavePage: mocks.prepare,
@@ -21,6 +23,7 @@ const synced = {
   signedOut: false,
   incompatibility: null,
   sharedTab: false,
+  blocked: null,
 };
 afterEach(() => {
   act(() => updateSyncStatus(synced));
@@ -74,4 +77,55 @@ it('has no way to sign in while the session stands', () => {
   act(() => updateSyncStatus({ incompatibility: 'client-too-old' }));
   render(<SyncIndicator />);
   expect(screen.queryByRole('button', { name: 'Sign in again' })).not.toBeInTheDocument();
+});
+
+describe('a change that something in front of the server refuses', () => {
+  const blocked = { id: 'write-1', label: 'Tracker “Bed sheets”' };
+
+  it('says which, and discards it only once confirmed', async () => {
+    updateSyncStatus({ blocked, pending: 3 });
+    render(<SyncIndicator />);
+    expect(screen.getByRole('status')).toHaveTextContent('Blocked · 3 unsaved');
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    expect(screen.getByRole('dialog', { name: 'Blocked change' })).toHaveTextContent(
+      'Tracker “Bed sheets”',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Discard change…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard change…' }));
+    expect(mocks.discard).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(mocks.discard).toHaveBeenCalledExactlyOnceWith('write-1'));
+  });
+
+  it('keeps the focus on its buttons when they change', () => {
+    updateSyncStatus({ blocked, pending: 1 });
+    render(<SyncIndicator />);
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard change…' }));
+    expect(screen.getByRole('button', { name: 'Keep it' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(screen.getByRole('button', { name: 'Discard change…' })).toHaveFocus();
+  });
+
+  it('says so when it could not be discarded, and can be tried again', async () => {
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+    mocks.discard.mockRejectedValueOnce(new Error('The outbox is closed'));
+    updateSyncStatus({ blocked, pending: 1 });
+    render(<SyncIndicator />);
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard change…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be discarded');
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(mocks.discard).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('gives way to being offline, which is why nothing is sent then', () => {
+    updateSyncStatus({ blocked, offline: true, pending: 1 });
+    render(<SyncIndicator />);
+    expect(screen.getByRole('status')).toHaveTextContent('Offline · 1 unsaved');
+    expect(screen.queryByRole('button')).toBeNull();
+  });
 });

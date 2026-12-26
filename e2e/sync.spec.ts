@@ -10,6 +10,7 @@ import {
   expectTags,
   keepWorkingOffline,
   newSession,
+  OWN_ANSWER,
   openHomeOf,
   openTags,
   renameTag,
@@ -195,7 +196,7 @@ test('what the server refused does not come back with a later change to the same
   // The name gets its answer, and the color waits for a connection.
   await context.route('**/api/tags/**', (route) =>
     route.request().postData()?.includes('"name"')
-      ? route.fulfill({ status: 400, json: { error: 'Refused' } })
+      ? route.fulfill({ status: 400, headers: OWN_ANSWER, json: { error: 'Refused' } })
       : route.fallback(),
   );
   await expect(page.getByText('The server turned it down.')).toBeVisible({

@@ -28,7 +28,9 @@ async function lockTree(tx: Transaction, homeId: string) {
 export const tagRoutes = new Hono<HomeEnv>()
   .use(requireHome)
   .onError((err, c) => {
-    if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+    // Those of the tree. A body cut off on the way is no refusal of the change it had.
+    if (err instanceof HTTPException && err.status === 409)
+      return c.json({ error: err.message }, err.status);
     throw err;
   })
   .post('/', zValidator('json', createTagSchema), async (c) => {

@@ -501,7 +501,10 @@ describe('starting several tabs at once', () => {
       tab?.persistence
         .resolvePersistenceForCollection?.({ collectionId, mode: 'sync-present' })
         .adapter.getStreamPosition?.(collectionId);
-    await expect(read('tags')).rejects.toThrow('Temporary SQLite lock');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // That one starts without the device's rows, and takes them from the server.
+    expect(await read('tags')).toMatchObject({ latestSeq: 0 });
+    expect(warn).toHaveBeenCalledOnce();
     await read('trackers');
     expect(lookups).toBe(2);
   });
