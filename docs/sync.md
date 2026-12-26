@@ -266,9 +266,22 @@ it is `localhost`; the native driver does not use them.
 **Accounts.** A page belongs to one account. Its database, its outbox and its lock are named
 after the user id, and its requests carry that account's token and no cookie. Signing out marks
 the account as leaving, so nothing is written for it any more and no tab saves its session again
-from an answer that arrives meanwhile, then deletes its data (`lib/localData.ts`). A sign-out
-that was cut short is finished before the next page opens anything. So is one whose database did not
-close within 5 seconds, or on Android was not deleted by then, which holds up no sign-out.
+from an answer that arrives meanwhile, then deletes its data (`lib/localData.ts`). The server gets 5
+seconds in all to stop the account's notifications and end its session. The request for the second
+is sent all the same, and outlives the page.
+
+A sign-out that was cut short, as when its tab was closed midway, is finished rather than dropped: its
+user asked for it, and agreed to lose what was not sent. The mark stays until then, so nothing that
+came later is queued, and nothing is deleted that the user was not asked about.
+
+- The next page to load finishes it before it opens anything (`finishSignOuts`). So it does one whose
+  database did not close within 5 seconds, or on Android was not deleted by then, which holds up no
+  sign-out.
+- A tab that is still open on the account does so too (`followAccountChanges` in `lib/accounts.ts`),
+  as it would otherwise refuse every change until it was reloaded. The tab signing out holds a Web
+  Lock, which the browser frees with the tab, and the open one waits for that. Without Web Locks it
+  waits 10 seconds. It signs out in full, asking the server again, and then leaves the account as it
+  does after any sign-out in another tab: once it holds no unsaved form.
 
 **The service worker** (`src/sw.ts`) caches the app's files, never an answer of the API. Requests to
 `/api` and `/build.json` go past it (`addRoutes`). To let a new build take over, Chromium stops the

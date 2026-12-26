@@ -35,6 +35,9 @@ and edits travel, the steps to add or change a collection, the known limits and 
 - A change is dropped only over an answer that is the server's own and gives a reason
   (`isRefusal` in `lib/api.ts`). Anything else keeps it, first in the queue (`docs/sync.md`, "Whose
   answer it is").
+- While an account is marked as signing out (`removedKey`) nothing is queued for it, and a sign-out
+  that was cut short is finished, never dropped. So finishing one deletes only what its user agreed to
+  lose. Keep both, or neither (`docs/sync.md`, "Accounts").
 - The outbox gives up on errors whose message names a 4xx. Retried errors keep their fixed
   messages (`classifyWriteError`).
 - `onServerBack` (`lib/compatibility.ts`) ends the outbox's wait. Call it only for a return: the check
