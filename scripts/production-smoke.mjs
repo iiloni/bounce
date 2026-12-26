@@ -90,6 +90,11 @@ try {
   const published = () => `http://${dc(['port', 'app', '3000'], { capture: true })}`;
   let base = published();
 
+  const sql = (query) =>
+    dc(
+      [...['exec', '-T', 'postgres', 'psql', '-U', 'bounce', '-d', 'bounce', '-At', '-c'], query],
+      { capture: true },
+    );
   const get = (path, headers) => fetch(base + path, { headers, signal: requestLimit() });
   const health = await get('/api/health');
   assert.equal(health.status, 200);
@@ -99,6 +104,13 @@ try {
     "default-src 'none'; frame-ancestors 'none'",
   );
   assert.equal((await get('/assets/missing.js')).status, 404);
+  // Set before any device opens a shape, which could otherwise fail a write to the table.
+  assert.equal(
+    sql(
+      "SELECT count(*) FROM pg_class WHERE oid IN ('trackers'::regclass, 'home_members'::regclass) AND relreplident = 'f'",
+    ),
+    '2',
+  );
 
   const api = (path, { token, headers, body, method = body ? 'POST' : 'GET' } = {}) =>
     fetch(`${base}/api/${path}`, {
@@ -227,11 +239,6 @@ try {
   assert.equal(migrations, 'drizzle.__drizzle_migrations');
 
   // Server backups with the CLI the image ships, as scripts/backup.sh runs it (docs/backups.md).
-  const sql = (query) =>
-    dc(
-      [...['exec', '-T', 'postgres', 'psql', '-U', 'bounce', '-d', 'bounce', '-At', '-c'], query],
-      { capture: true },
-    );
   const cli = (args, run = 'exec') =>
     dc(
       [

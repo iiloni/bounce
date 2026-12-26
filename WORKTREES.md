@@ -115,9 +115,6 @@ otherwise. Set `E2E_WORKERS` to a positive integer for a local default, or pass
 or the container's `pnpm check` directly bypasses it.
 Each run recreates the app container and waits for it to be healthy, clearing Vite's HMR
 module timestamps so test imports share the app's state. The database and Electric stay running.
-Before the first test, `scripts/prepare-shapes.mjs` has Electric set up every table in the
-server's `SHAPES`, and the `home_members` their filters read. The first shape on a table locks it,
-and on a fresh stack that could deadlock with a test's write and fail either with a 500.
 
 CI splits each of the two browser projects over two runners, each with its own stack and three
 workers. The `api` project (tests that only call the server) runs on the first `android` runner
