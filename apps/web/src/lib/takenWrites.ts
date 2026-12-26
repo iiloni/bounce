@@ -1,7 +1,7 @@
 import { type OfflineTransaction, TransactionSerializer } from '@tanstack/offline-transactions';
 import { createTransaction, type PendingMutation, type Transaction } from '@tanstack/react-db';
 import { z } from 'zod';
-import { isPast, type LogPosition, type ShapeLogs } from './shapeLog';
+import { isPast, type LogPosition, logPositionSchema, type ShapeLogs } from './shapeLog';
 
 /**
  * Writes the server has taken, but whose rows this device has not both streamed back and saved.
@@ -27,7 +27,10 @@ export type TakenMutation = {
   mutation: PendingMutation;
   /** The transaction the server made of it. */
   txid: number;
-  /** How far this device had read the collection's log without it: as it was sent, or since. */
+  /**
+   * How far this device had read the collection's log without it: as it was sent, or since. Of one
+   * that the server had already, as it was made: it may have streamed by the time it was sent again.
+   */
   sentAt: LogPosition | null;
 };
 
@@ -70,7 +73,7 @@ const keptSchema = z.object({
   sent: z.array(
     z.object({
       txid: z.number(),
-      sentAt: z.object({ handle: z.string(), offset: z.string() }).nullable(),
+      sentAt: logPositionSchema.nullable(),
     }),
   ),
 });

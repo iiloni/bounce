@@ -78,7 +78,7 @@ at a time, in the order they were made:
 | An answer of something in front of the server, such as a proxy's 403 or 404 | The same, and says that the change is blocked. |
 | 401, or a protocol the server no longer speaks (426) | Waits for a sign-in, or an update. |
 | Bounce's own 4xx | Drops that change, undoes it, says so and sends the rest. |
-| The change was applied already | Takes `{ txid: null }` for an answer. |
+| The change was applied already | Takes `{ txid: null }` for an answer, with the `appliedTxid` that made it where the server can tell. |
 
 **Whose answer it is.** A proxy, a firewall or a tunnel in front of the server can refuse a request
 too, which says nothing about the change in it. So the server marks each answer under `/api` with
@@ -154,6 +154,28 @@ with no clock:
 - When it cannot be told, the server's rows stand and the change is dropped: in another log, with
   no saved place, or after the stream has gone on for 30 seconds from when it caught up without
   bringing the transaction.
+
+**A change whose answer was lost** is sent again, and the server finds that it has it. It names the
+transaction that left the row so (`appliedTxid`, beside the null `txid`), and the device keeps the
+change as taken until that one streams. This is so for each new row, and for an Undo of a Bounce.
+What that transaction made may have streamed before the second answer came, with something newer after
+it, so such a change counts from an earlier place:
+
+- The outbox keeps with each write how far its collections' logs had been read as it was made
+  (`places` in its metadata). The change shows only over rows from before that.
+- If this page started with rows from further along, it is not kept, and the rows stand. They may have
+  it, and Electric would not say so again.
+- Nothing waits for that transaction to stream, or the changes behind it would.
+
+The transaction is Postgres's `xmin` of the row (`alreadyApplied` in the server's `lib/txid.ts`). It
+may be a later write to the same row, which has the change in it. For an Undo it is that of the
+tombstone, which is written with the removal and never again. Freezing a row keeps it. After a restore
+it is the restore's, which empties the tables, so Electric starts a new log and the change is dropped.
+A repeated edit needs none of this: it is written again, and names a new transaction.
+
+An older server sends no `appliedTxid`, and the change is then not kept, as before. An older app
+ignores it, and `places` too. A change that an older app queued has no `places`: it is sent as it is,
+and not kept if its answer was lost. None of this needs a higher protocol version.
 
 Nothing can be edited before that: a page that finds taken changes opens only once the device has
 given their rows, however slow it is, or the server has answered instead. Only a database that has
@@ -247,9 +269,13 @@ Known limits:
   no history keeps it.
 - A page that closes after the server took a change, but before it could move it out of the outbox,
   leaves it to be sent again.
-- A create or a delete that was sent again and that the server had already (`{ txid: null }`) names no
-  transaction to wait for, so it is not kept as taken. The same goes for changes the server makes in
-  other collections than the one written to, such as the assignments of a deleted tag.
+- A delete that was sent again and that the server had already names no transaction to wait for, as no
+  row is left to tell it: that of a tag, a tag on a tracker, a reminder or, for good, a tracker. It is
+  not kept as taken, so what was deleted shows again if the page opens offline before it has synced.
+  An Undo of a Bounce is kept. The same limit holds for changes the server makes in other
+  collections than the one written to, such as the assignments of a deleted tag.
+- A new row whose answer was lost is not kept either on a page that started with rows from after it
+  was made, as when another tab saved more meanwhile. It shows again once it streams.
 - An update can still fail to take over in Chromium when another tab loads one of the app's own files
   in the few milliseconds in which the old service worker stops. Reloading the page helps, pressing
   "Reload to update" again does not. Nothing is lost.
@@ -281,8 +307,8 @@ Known limits:
    `routes/<name>.ts` behind `requireHome`, and mount it in `app.ts`, or under its
    parent as completions are under `/trackers/:trackerId`. Every query
    filters on `c.get('homeId')`. Return `currentTxid(tx)` from inside the transaction. A create
-   that finds its id, and a delete that finds nothing, answer `{ txid: null }`; an edit that finds
-   nothing answers 404. An edit writes only the fields it was sent, and touches the row even when
+   that finds its id answers `alreadyApplied`, and a delete that finds nothing `{ txid: null }`; an
+   edit that finds nothing answers 404. An edit writes only the fields it was sent, and touches the row even when
    they are what it had: a device sends an edit again when its answer was lost, and keeps it only by
    a transaction that it can wait for. Without an `updatedAt`, as completions are, it sets a field to
    the value it has. Electric streams that where the shape's filter has a subquery.
@@ -324,6 +350,8 @@ Import `lib/collections` only from components the router loads lazily, never fro
   with the real persistence package on one SQLite database.
 - `takenWrites.test.ts` and `e2e/sync-taken.spec.ts` cover what the server has and the device does
   not, and that it never covers anything newer.
+- `replays.integration.test.ts` and `e2e/sync-lost-answer.spec.ts` cover changes whose answer was
+  lost, and that what the server names for them streams.
 - `e2e/sync-return.spec.ts` covers a server that is away for so long that the outbox waits, and comes
   back without an `online` event, also during a sign-out, and one that fails on a change while a table
   fails now and then.

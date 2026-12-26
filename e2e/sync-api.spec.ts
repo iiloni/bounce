@@ -312,7 +312,9 @@ test('a write that arrives again streams one row, and undoes nothing @api', asyn
   expect(rename.ok()).toBeTruthy();
   const again = await request.post('/api/tags', { headers, data: kitchen });
   expect(again.status()).toBe(200);
-  expect(await again.json()).toEqual({ txid: null });
+  // The transaction that last wrote the row, which the device waits for.
+  const { txid } = await rename.json();
+  expect(await again.json()).toEqual({ txid: null, appliedTxid: txid });
   const garden = await createTag(request, account, 'Garden');
   for (const gone of [false, true]) {
     const deleted = await request.delete(`/api/tags/${garden.id}`, { headers });

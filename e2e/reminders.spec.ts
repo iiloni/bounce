@@ -48,7 +48,7 @@ test('a reminder is made, edited, snoozed and deleted, and streams without when 
   // The same create, sent again, changes nothing.
   const again = await send('post', '', { ...due, daysBefore: 5, repeatDaily: true });
   expect(again.status()).toBe(200);
-  expect(await again.json()).toEqual({ txid: null });
+  expect(await again.json()).toEqual({ txid: null, appliedTxid: expect.any(Number) });
   const once = {
     id: crypto.randomUUID(),
     trackerId,

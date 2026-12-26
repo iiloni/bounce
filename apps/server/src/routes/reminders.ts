@@ -25,7 +25,7 @@ import {
 } from '../lib/reminders';
 import { type HomeEnv, requireHome } from '../lib/requireHome';
 import { lockTracker } from '../lib/trackers';
-import { currentTxid } from '../lib/txid';
+import { alreadyApplied, currentTxid } from '../lib/txid';
 
 const idParam = zValidator('param', z.object({ id: idSchema }));
 
@@ -118,7 +118,7 @@ export const reminderRoutes = new Hono<HomeEnv>()
     return c.json(answer satisfies ReminderRingCheck);
   })
   /**
-   * Answers a null txid when the home has the id already: the same create, sent again. Under a
+   * Answers `alreadyApplied` when the user has it already: the same create, sent again. Under a
    * tracker that is gone for good it answers 404. One made under a deleted tracker waits until it
    * is restored.
    */
@@ -137,10 +137,12 @@ export const reminderRoutes = new Hono<HomeEnv>()
         .values({ ...values, fireAt: ring?.at ?? null })
         .onConflictDoNothing({ target: [reminders.homeId, reminders.id] })
         .returning({ id: reminders.id });
-      return created.length > 0 ? currentTxid(tx) : null;
+      return created.length > 0
+        ? { txid: await currentTxid(tx) }
+        : alreadyApplied(tx, reminders, ownReminder(homeId, userId, body.id));
     });
     if (answer === 'missing') return c.json({ error: 'Tracker not found' }, 404);
-    return c.json({ txid: answer } satisfies TxidResponse, answer === null ? 200 : 201);
+    return c.json(answer satisfies TxidResponse, answer.txid === null ? 200 : 201);
   })
   /**
    * Writes only the fields sent, of the reminder's own kind. A new date and time for a one-off is
@@ -182,7 +184,9 @@ export const reminderRoutes = new Hono<HomeEnv>()
    * A Snooze tapped on an Android notification, which the phone sends while the app may be
    * closed, and again until it gets an answer. It only moves the snooze later: a late or repeated
    * delivery never pulls one set since earlier, brings back one spent, or snoozes a one-off set
-   * again after the ring it put off. The web app's outbox sends a notification's Snooze here too. Those answer a null txid; the web app's own write follows.
+   * again after the ring it put off. Those answer a null txid. The web app's outbox sends a
+   * notification's Snooze here too, as a rule after the phone, so a snooze that is there just as it
+   * was sent answers `alreadyApplied`.
    */
   .post('/:id/snooze', idParam, zValidator('json', notificationSnoozeSchema), async (c) => {
     const homeId = c.get('homeId');
@@ -196,6 +200,8 @@ export const reminderRoutes = new Hono<HomeEnv>()
       if (!fitsKind(row.kind, { snoozedUntil: until, snoozedFor })) return 'unfit';
       const now = new Date();
       const ends = new Date(until);
+      if (row.snoozedUntil?.getTime() === ends.getTime() && row.snoozedFor === snoozedFor)
+        return alreadyApplied(tx, reminders, reminderIn(homeId, id));
       if (
         ends <= now ||
         (row.snoozedUntil !== null && row.snoozedUntil >= ends) ||
@@ -209,7 +215,7 @@ export const reminderRoutes = new Hono<HomeEnv>()
             new Date(ringAt),
           ))
       ) {
-        return null;
+        return { txid: null };
       }
       const set = { snoozedUntil: ends, snoozedFor };
       const ring = ringOf({ ...row, ...set }, context, now);
@@ -217,11 +223,11 @@ export const reminderRoutes = new Hono<HomeEnv>()
         .update(reminders)
         .set({ ...set, fireAt: ring?.at ?? null })
         .where(reminderIn(homeId, id));
-      return currentTxid(tx);
+      return { txid: await currentTxid(tx) };
     });
     if (answer === 'missing') return c.json({ error: 'Reminder not found' }, 404);
     if (answer === 'unfit') return c.json({ error: 'Not a snooze of this kind of reminder' }, 400);
-    return c.json({ txid: answer } satisfies TxidResponse);
+    return c.json(answer satisfies TxidResponse);
   })
   /** Answers a null txid when it is gone already: the same delete, sent again. */
   .delete('/:id', idParam, async (c) => {

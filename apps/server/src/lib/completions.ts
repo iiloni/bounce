@@ -7,11 +7,12 @@ import {
   trackerScheduleSchema,
   type UpdateCompletion,
 } from '@bounce/shared';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import type { Transaction } from '../db/client';
 import { type CompletionRemoval, completions, completionTombstones } from '../db/schema';
 import { rescheduleReminders } from './reminders';
 import { lockTracker } from './trackers';
+import { alreadyApplied } from './txid';
 
 /**
  * The writes of completions (ADR 0004). Each holds its tracker's row, judges with the engine the
@@ -201,3 +202,27 @@ export async function removeCompletion(
   await writeTargets(tx, context, others);
   return 'written';
 }
+
+/** The answer to a create that finds its completion there. One undone since names nothing. */
+export const alreadyAdded = (
+  tx: Transaction,
+  { homeId, trackerId }: CompletionContext,
+  id: string,
+) =>
+  alreadyApplied(
+    tx,
+    completions,
+    and(completionIn(homeId, id), eq(completions.trackerId, trackerId)),
+  );
+
+/**
+ * The answer to an undo that finds it done. The tombstone was written along with the removal, and
+ * nothing writes it again. One that kept nothing was left for a completion that was never there, so
+ * no removal streamed.
+ */
+export const alreadyRemoved = (tx: Transaction, { homeId }: CompletionContext, id: string) =>
+  alreadyApplied(
+    tx,
+    completionTombstones,
+    and(tombstoneIn(homeId, id), isNotNull(completionTombstones.removed)),
+  );

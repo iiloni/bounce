@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseTimestamptz, timestampSchema } from './sync';
+import { z } from 'zod';
+import { parseTimestamptz, timestampSchema, txidResponseSchema } from './sync';
 
 describe('parseTimestamptz', () => {
   it.each([
@@ -11,5 +12,19 @@ describe('parseTimestamptz', () => {
   ])('reads %s', (printed, iso) => {
     expect(parseTimestamptz(printed)).toBe(iso);
     expect(timestampSchema.safeParse(iso).success).toBe(true);
+  });
+});
+
+describe('the answer to a write that was applied already', () => {
+  const answer = { txid: null, appliedTxid: 7 };
+
+  it('reads as it did in an app from before `appliedTxid`', () => {
+    const older = z.object({ txid: z.number().int().nullable() });
+    expect(older.parse(answer)).toEqual({ txid: null });
+  });
+
+  it('reads from a server that does not send it', () => {
+    expect(txidResponseSchema.parse({ txid: null })).toEqual({ txid: null });
+    expect(txidResponseSchema.parse(answer)).toEqual(answer);
   });
 });
