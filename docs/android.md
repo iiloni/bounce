@@ -27,14 +27,25 @@ Install JDK 21, and the Android SDK's platform 36, build-tools 36.0.0 and platfo
 ./scripts/dev.sh android                 # live reload from this worktree's URL
 ./scripts/dev.sh android --usb           # the same, over an adb port forward
 ./scripts/dev.sh android --static        # bundled code, so it also opens offline
-./scripts/dev.sh android --static --usb --target <device-id>
+./scripts/dev.sh android --static --usb --target <device>
 ```
 
-Each starts this checkout's stack and installs Bounce Dev, whatever `BOUNCE_CHANNEL` says. Other
-arguments go to `cap run android`. Without `--usb` the phone must reach the stack's URL itself; when that URL is `localhost`, the
-command forwards through adb anyway. With
-it, adb forwards the worktree's own port, so sessions of other worktrees and of the other two apps
-are left alone. Ctrl+C, `down` and removing the worktree end a live-reload session.
+Each starts this checkout's stack and installs Bounce Dev, whatever `BOUNCE_CHANNEL` says. Without
+`--usb` the phone must reach the stack's URL itself; when that URL is `localhost`, the command
+forwards through adb anyway. With it, adb forwards the worktree's own port, so sessions of other
+worktrees and of the other two apps are left alone. Ctrl+C, `down` and removing the worktree end a
+live-reload session.
+
+- **Which device.** `--target`, or else `ANDROID_SERIAL`, takes a serial, the start of one, or part
+  of the model or device name that `adb devices -l` shows, which is a code such as `SM_…` on Samsung
+  phones. It must match one device. With neither, a terminal gets the only physical device, or is
+  asked which one. Without a terminal, as when an agent runs it, the command lists the devices and
+  installs nothing.
+- **What `--static` sends.** Only what changed since the last install, when `adb` can. platform-tools
+  37.0.1 can't on Android 16 and later: it sends the whole app, and the command says so. It installs
+  over the app that is there and never uninstalls it, so when Android refuses the new one, the old
+  one and its unsynced changes stay.
+- **Other options** go to `cap run android`, or to Gradle with `--static`.
 
 A bundled dev build sends its requests to the worktree it came from and has no server setup.
 Stable and preview builds ask for a server when they first open, and require HTTPS.

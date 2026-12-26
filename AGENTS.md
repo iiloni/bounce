@@ -73,7 +73,8 @@ checkout's stack. Never hard-code container or project names.
 - `./scripts/dev.sh check`: lint, typecheck, unit tests, build. **Must pass before you finish.**
 - `./scripts/dev.sh e2e <file> [--grep <pattern>]`: targeted Playwright tests.
 - `./scripts/dev.sh generate`: create a migration after editing `apps/server/src/db/schema.ts`.
-- `./scripts/dev.sh android`: install Bounce Dev on a phone or emulator (`docs/android.md`).
+- `./scripts/dev.sh android --target <device>`: install Bounce Dev (`docs/android.md`). Agents always
+  name a device: an emulator they started, never a phone unless the owner asks.
 - `./scripts/dev.sh backup <command>`, `production-smoke`: backups (`docs/backups.md`) and a
   disposable production image, used offline in a browser.
 - `./scripts/dev.sh logs app`, `psql`, `shell`, `seed`, `reset -y`, `down`: see
