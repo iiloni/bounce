@@ -23,6 +23,11 @@ Home (its time zone, `TimeZonePicker`), Tags (the home's tags) and, for an admin
 Backups (`lib/settings.ts` lists the pages). A desktop lists the pages beside the open one; a
 phone's dock picks between them (`SettingsTabPicker`).
 
+Signing out is in `lib/accounts.ts`, for the account showing and for another one, and
+`lib/localData.ts` deletes what the device keeps for it. A sign-out that was cut short is finished by
+a tab still open on the account (`followAccountChanges`) or by the next page to load
+(`finishSignOuts`): "Accounts" in [sync.md](../sync.md) has the rules.
+
 ## Synced data and user settings
 
 Seven collections sync: `homes`, whose time zone can be edited, hierarchical `tags`, `trackers`,

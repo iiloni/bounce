@@ -7,6 +7,7 @@ import {
   followAccountNumber,
   forgetAccount,
   getAccounts,
+  getAuthToken,
   getSignedInUser,
   pageAccountGone,
   removedKey,
@@ -44,28 +45,91 @@ export function switchAccount(userId: string, path = '/') {
 // Who this page was loaded for, still known after the account has been signed out.
 const pageUser = getSignedInUser();
 
+const after = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const isLeaving = (userId: string) => localStorage.getItem(removedKey(userId)) === 'true';
+
+/** Held by a tab that is signing the account out, so the browser lets go of it with the tab. */
+const signOutLock = (userId: string) => `${removedKey(userId)}:running`;
+
+/** Runs a sign-out. From here on no tab saves a change for the account. */
+async function whileSigningOut(userId: string, leave: () => Promise<void>) {
+  localStorage.setItem(removedKey(userId), 'true');
+  // Shared: two tabs that sign the same account out do not wait for each other.
+  if (navigator.locks)
+    await navigator.locks.request(signOutLock(userId), { mode: 'shared' }, leave);
+  else await leave();
+}
+
+/**
+ * How long another tab's last changes to local storage can take to arrive here, which may be after
+ * its lock was taken or let go.
+ */
+const SETTLE_MS = 1000;
+/** Without Web Locks nothing says that a sign-out has ended, so it gets longer than one takes. */
+const SIGN_OUT_LIMIT_MS = 10_000;
+
+/** Waits until no other tab is signing the account out. */
+async function signOutEnded(userId: string) {
+  const isFree = () =>
+    // Not in line for it, or a sign-out that is asked for in this tab would wait behind that.
+    navigator.locks.request(signOutLock(userId), { ifAvailable: true }, (lock) => lock !== null);
+  if (navigator.locks) {
+    do await after(SETTLE_MS);
+    while (!(await isFree()));
+  } else await after(SETTLE_MS + SIGN_OUT_LIMIT_MS);
+  await after(SETTLE_MS);
+}
+
 /**
  * Leaves an account that was signed out in another tab. This page holds its data and outbox,
  * so it loads again as another account, or at sign-in, once it holds no open draft the load
  * would drop. A switch in another tab changes nothing here; a reorder there changes only the
  * number in this page's address.
+ *
+ * A sign-out whose tab closed midway is finished here, as the next page to load would do
+ * (`finishSignOuts`). Its user asked for it, and agreed to lose what was not sent. Nothing has been
+ * saved since: this page would otherwise go on refusing every change.
  */
 export function followAccountChanges() {
   let stopWaiting: (() => void) | null = null;
   let leaving = false;
+  let stopped = false;
+  let looking = false;
+  /** Whether a sign-out was left for this page to finish. */
+  let interrupted = false;
+  const lookForInterrupted = async () => {
+    if (!pageUser || looking || interrupted || pageAccountGone() || !isLeaving(pageUser.id)) return;
+    looking = true;
+    await signOutEnded(pageUser.id).catch(() => {});
+    looking = false;
+    if (stopped) return;
+    interrupted = true;
+    follow();
+  };
   const follow = () => {
-    if (leaving || !pageAccountGone()) return;
+    // It may have signed in again since.
+    if (pageUser && !isLeaving(pageUser.id)) interrupted = false;
+    if (leaving || !(interrupted || pageAccountGone())) return;
     if (isUpdateReloadBlocked()) {
       stopWaiting ??= watchUpdateReloadBlocked(follow);
       return;
     }
     leaving = true;
+    if (!pageAccountGone()) {
+      signOutCurrentAccount().catch((error: unknown) => {
+        // The next page to load finishes it.
+        console.warn('A sign-out that was cut short could not be finished.', error);
+        leaving = false;
+      });
+      return;
+    }
     const user = pageUser;
     // The tab that signed it out could not delete a database this one had open.
     const cleared = user
       ? Promise.resolve(
           withAccountStorage(user.id, async () => {
-            if (localStorage.getItem(removedKey(user.id)) !== 'true' || !pageAccountGone()) return;
+            if (!isLeaving(user.id) || !pageAccountGone()) return;
             await clearLocalData(user.id);
           }),
         ).catch(() => {})
@@ -77,9 +141,12 @@ export function followAccountChanges() {
     if (event.storageArea !== localStorage) return;
     followAccountNumber();
     follow();
+    void lookForInterrupted();
   };
   window.addEventListener('storage', onStorage);
+  void lookForInterrupted();
   return () => {
+    stopped = true;
     window.removeEventListener('storage', onStorage);
     stopWaiting?.();
   };
@@ -102,21 +169,29 @@ export async function unsyncedChanges({ user }: Account) {
   return sharedTab ? queued + pending : Math.max(queued, pending);
 }
 
+/** How long signing out waits for the server in all: for its notifications, then its session. */
+const SERVER_WAIT_MS = 5000;
+/** How long after that for the browser, which takes a moment to drop its subscription. */
+const DROP_MS = 1000;
+
 /**
- * While the session still stands, the server must stop sending this browser the account's
- * notifications. Not for long, though: a connection that never answers must not hold up
- * leaving, and then the browser drops its subscription instead, for the accounts that stay to
- * make again.
+ * Has the server let an account go, as far as it answers in time. While the session still stands,
+ * it must stop sending this browser the account's notifications. If it does not in that time, the
+ * browser drops its subscription instead, for the accounts that stay to make again. `endSession`
+ * is asked even with no time left, and has to outlive the page. Offline the server keeps the
+ * session until it expires; the device forgets it either way.
  */
-async function stopRinging(account: Account) {
-  const left = await Promise.race([
-    leavePush(account).then(
-      () => true,
-      () => false,
-    ),
-    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000)),
-  ]);
-  if (!left) await dropPushSubscription().catch(() => undefined);
+async function leaveServer(account: Account | undefined, endSession: () => Promise<unknown>) {
+  const timeUp = after(SERVER_WAIT_MS);
+  const quiet = account
+    ? leavePush(account).then(
+        () => true,
+        () => false,
+      )
+    : false;
+  if (!(await Promise.race([quiet, timeUp])))
+    await Promise.race([dropPushSubscription().catch(() => undefined), after(DROP_MS)]);
+  await Promise.race([endSession().catch(() => undefined), timeUp]);
 }
 
 async function deleteData(userId: string) {
@@ -131,22 +206,23 @@ async function deleteData(userId: string) {
 export async function signOutAccount(account: Account) {
   if (account.user.id === getSignedInUser()?.id) return signOutCurrentAccount();
   const { id } = account.user;
-  localStorage.setItem(removedKey(id), 'true');
-  await stopRinging(account);
-  // Offline the server keeps the session until it expires; the device forgets it either way.
-  await fetch(`${getServerUrl()}/api/auth/sign-out`, {
-    method: 'POST',
-    // The browser's own cookie is another account's session.
-    credentials: 'omit',
-    headers: { Authorization: `Bearer ${account.token}`, 'Content-Type': 'application/json' },
-    body: '{}',
-    signal: AbortSignal.timeout(5000),
-  }).catch(() => undefined);
-  await withAccountStorage(id, async () => {
-    // A fresh sign-in can finish while the old session is being revoked remotely.
-    if (localStorage.getItem(removedKey(id)) !== 'true') return;
-    await deleteData(id);
-    forgetAccount(id);
+  await whileSigningOut(id, async () => {
+    await leaveServer(account, () =>
+      fetch(`${getServerUrl()}/api/auth/sign-out`, {
+        method: 'POST',
+        // The browser's own cookie is another account's session.
+        credentials: 'omit',
+        headers: { Authorization: `Bearer ${account.token}`, 'Content-Type': 'application/json' },
+        body: '{}',
+        keepalive: true,
+      }),
+    );
+    await withAccountStorage(id, async () => {
+      // A fresh sign-in can finish while the old session is being revoked remotely.
+      if (!isLeaving(id)) return;
+      await deleteData(id);
+      forgetAccount(id);
+    });
   });
   // The browser's subscription was dropped if the server could not be told; this makes one
   // again for the accounts that stay.
@@ -157,23 +233,23 @@ export async function signOutAccount(account: Account) {
 export async function signOutCurrentAccount() {
   const user = getSignedInUser();
   const account = getAccounts().find((other) => other.user.id === user?.id);
-  if (user) localStorage.setItem(removedKey(user.id), 'true');
-  // The accounts that stay signed in go on ringing.
-  if (account) await stopRinging(account);
-  else await dropPushSubscription().catch(() => undefined);
-  // Offline the server keeps the session until it expires; the device forgets it either way.
-  await authClient
-    .signOut({ fetchOptions: { signal: AbortSignal.timeout(5000) } })
-    .catch(() => undefined);
-  const clean = async () => {
-    if (user) await deleteData(user.id);
-    clearAuthToken();
-  };
-  if (user) {
+  // Read now: this device can have forgotten it by the time a late request is sent.
+  const token = getAuthToken() ?? '';
+  const leave = async () => {
+    // The accounts that stay signed in go on ringing.
+    await leaveServer(account, () =>
+      authClient.signOut({ fetchOptions: { auth: { type: 'Bearer', token }, keepalive: true } }),
+    );
+    if (!user) return clearAuthToken();
     await withAccountStorage(user.id, async () => {
-      if (localStorage.getItem(removedKey(user.id)) === 'true') await clean();
+      if (!isLeaving(user.id)) return;
+      await deleteData(user.id);
+      clearAuthToken();
     });
-  } else await clean();
+  };
+  await (user ? whileSigningOut(user.id, leave) : leave());
+  // It signed in again meanwhile, in another tab, and this page goes on with that session.
+  if (user && !pageAccountGone()) return loadPage(accountPath(user.id));
   const next = getAccounts()[0];
   if (next) activateAccount(next.user.id);
   // A full load drops this user's synced data from memory.

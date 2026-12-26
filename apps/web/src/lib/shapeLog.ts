@@ -54,10 +54,10 @@ class Stream {
   /** The furthest it has read, or where the device's rows were when it began. */
   position: LogPosition | null = null;
   /**
-   * Where the device's rows were when it last began. Null when it reads the log from its start, and
-   * undefined before the device has said.
+   * Where the device's rows were when it last began. Null when it reads the log from its start, as
+   * from a snapshot, also once another log took over. Undefined before the device has said.
    */
-  private from: LogPosition | null | undefined;
+  from: LogPosition | null | undefined;
   private isHydrated = false;
   /** Settles when the device's rows are in the collection, since it last started. */
   hydrated: Promise<void>;
@@ -100,13 +100,14 @@ class Stream {
   }
 
   /**
-   * Whether all that the log has after this place streams to this page, or has. A page that began
-   * with rows from further along does not hear which transactions those have.
+   * Whether all that the server did after this place streams to this page, or has. One that reads a
+   * log from its start hears of everything: the snapshot says what it has. One that began with rows
+   * from further along, or whose place is not known, does not hear which transactions those have.
    */
-  hasAllSince({ handle, offset }: LogPosition) {
-    const { from, position } = this;
-    if (from === undefined || (position && position.handle !== handle)) return false;
-    return !from || (from.handle === handle && !isPast(from.offset, offset));
+  hasAllSince(place: LogPosition | null) {
+    const { from } = this;
+    if (!from) return from === null;
+    return from.handle === place?.handle && !isPast(from.offset, place.offset);
   }
 
   /** Settles once all that has streamed so far is on screen and its saving was tried. */
