@@ -9,6 +9,9 @@ services:
       target: development
     restart: 'no'
     user: '${BOUNCE_UID:-1000}:${BOUNCE_GID:-1000}'
+    # From scripts/memory-limit.sh, for the dev server and the checks beside it. 0 is no limit.
+    mem_limit: ${BOUNCE_APP_MEMORY:-0}
+    memswap_limit: ${BOUNCE_APP_MEMORY_SWAP:-0}
     env_file:
       - path: ${BOUNCE_PRIMARY_ENV:-.env}
         required: false
@@ -51,6 +54,14 @@ services:
       - shared_node_modules:/workspace/packages/shared/node_modules
       - pnpm_store:/pnpm-store
       - pnpm_cache:/pnpm-cache
+
+  postgres:
+    mem_limit: ${BOUNCE_DATABASE_MEMORY:-0}
+    memswap_limit: ${BOUNCE_DATABASE_MEMORY_SWAP:-0}
+
+  electric:
+    mem_limit: ${BOUNCE_DATABASE_MEMORY:-0}
+    memswap_limit: ${BOUNCE_DATABASE_MEMORY_SWAP:-0}
 
 volumes:
   node_modules:
