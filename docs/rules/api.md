@@ -18,6 +18,8 @@ paths:
   download is the one other exception: a plain link, it carries a signed ticket instead.
 - Every answer under `/api` carries `X-Bounce-Protocol` (`markAnswer`), which tells the server's
   own from a proxy's. A refusal of a write also says why, in `error` (`server.md` here).
-- Clients sign in with Better Auth bearer tokens, not cookies.
+- Clients sign in with Better Auth bearer tokens, not cookies. The server ignores the session cookie
+  that Better Auth still sets (`hooks.before` in `auth.ts`): it can be another account's. An older
+  server answers for it, so a request also leaves cookies out (`credentials: 'omit'`).
 - Requests never carry a home id; do not add one to a schema. The server reads it from the
   signed-in user's membership (`server.md` here).
