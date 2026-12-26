@@ -1,6 +1,6 @@
 import type { BackupOverview, BackupSchedule } from '@bounce/shared';
 import { backupDay, backupDueDate, latestBackupDay } from '@bounce/shared';
-import { eq } from 'drizzle-orm';
+import { eq, isNull } from 'drizzle-orm';
 import type { AuthSession } from '../auth';
 import { db } from '../db/client';
 import * as schema from '../db/schema';
@@ -130,7 +130,7 @@ export async function backupOverview(): Promise<BackupOverview> {
     backups: await listBackups(backupConfig),
     current: {
       users: await db.$count(schema.user),
-      trackers: await db.$count(schema.trackers),
+      trackers: await db.$count(schema.trackers, isNull(schema.trackers.deletedAt)),
     },
     destination: await destinationStatus(backupConfig),
     schedule: (await readSchedule(backupConfig.backupsDir)).schedule,

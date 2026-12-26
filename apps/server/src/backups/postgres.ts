@@ -135,7 +135,7 @@ export async function databaseInfo(url: string): Promise<DatabaseInfo> {
       migrations: migrations?.count ?? 0,
       latestMigration: migrations?.latest ? Number(migrations.latest) : null,
       users: await count('user'),
-      trackers: await count('trackers'),
+      trackers: await count('trackers', sql`deleted_at IS NULL`),
       size: Number(size?.bytes ?? 0),
     };
   } finally {

@@ -419,6 +419,16 @@ describe.skipIf(!available)(
       expect(await copies()).toEqual(kept);
     });
 
+    it('counts no deleted trackers, which nobody sees', async () => {
+      const { trackers } = await databaseInfo(config.databaseUrl);
+      await sql`UPDATE trackers SET deleted_at=now() WHERE id=${filter}`;
+      try {
+        expect((await databaseInfo(config.databaseUrl)).trackers).toBe(trackers - 1);
+      } finally {
+        await sql`UPDATE trackers SET deleted_at=NULL WHERE id=${filter}`;
+      }
+    });
+
     it('refuses a backup that would leave nobody in charge', async () => {
       const copies = async () =>
         (await listBackups(config)).filter((backup) => backup.kind === 'pre-restore').length;

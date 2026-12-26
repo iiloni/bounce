@@ -8,8 +8,9 @@ vi.mock('@tanstack/react-router', async (actual) => ({
   Navigate: () => <p>Another page</p>,
 }));
 
-let server: 'up' | 'restoring';
+let server: 'up' | 'restoring' | 'gone';
 const fetched = vi.fn(async (_input: unknown) => {
+  if (server === 'gone') throw new TypeError('Failed to fetch');
   if (server === 'restoring')
     return Response.json({ error: 'Bounce is restoring a backup.' }, { status: 503 });
   return Response.json({
@@ -38,6 +39,11 @@ it('opens an admin page that was asked for during a restore once that is done', 
   render(<AdminSettings />);
   await pass(100);
   expect(screen.getByRole('status')).toHaveTextContent('Connect to the server');
+  await pass(10_000);
+  expect(screen.getByRole('status')).toBeInTheDocument();
+
+  // A connection that drops meanwhile does not end the wait.
+  server = 'gone';
   await pass(10_000);
   expect(screen.getByRole('status')).toBeInTheDocument();
 

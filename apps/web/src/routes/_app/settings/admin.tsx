@@ -23,8 +23,8 @@ function AdminSettings() {
     if (!isPending) setUnreachable(failure !== null);
   }, [isPending, failure]);
   useEffect(() => {
-    // A connection that dropped has no status.
-    if (!failure || !(failure.status >= 500)) return;
+    // A connection that dropped has no status, as while the server restarts.
+    if (!failure || (failure.status >= 400 && failure.status < 500)) return;
     const timer = window.setTimeout(() => void refetch(), RETRY_MS);
     return () => window.clearTimeout(timer);
   }, [failure, refetch]);

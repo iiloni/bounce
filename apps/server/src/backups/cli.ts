@@ -155,7 +155,9 @@ async function main() {
 function explain(error: unknown) {
   if (error instanceof BackupError) return error.message;
   const missing = error instanceof Error && 'code' in error && error.code === 'ENOENT';
-  return missing && 'path' in error ? `There is no file at ${error.path}.` : error;
+  const path = missing && 'path' in error ? String(error.path) : '';
+  const given = path && process.argv.slice(2).some((argument) => path.endsWith(argument));
+  return given ? `There is no file at ${path}.` : error;
 }
 
 main().catch((error: unknown) => {
