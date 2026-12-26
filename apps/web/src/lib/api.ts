@@ -21,7 +21,7 @@ import {
 } from '@bounce/shared';
 import { z } from 'zod';
 import { getAuthToken } from './auth';
-import { compatibleFetch, mayBeOwnAnswer, noteSessionRefused } from './compatibility';
+import { compatibleFetch, mayBeOwnAnswer, noteSessionRefused, sendChange } from './compatibility';
 import { getServerUrl } from './serverUrl';
 
 export class ApiError extends Error {
@@ -58,7 +58,7 @@ const WRITE_TIMEOUT_MS = 30_000;
 /** Sends a write. All of them are safe to send again (docs/data-model.md). */
 async function write(method: string, path: string, body?: object): Promise<TxidResponse> {
   const token = getAuthToken();
-  const response = await compatibleFetch(`${getServerUrl()}/api${path}`, {
+  const response = await sendChange(`${getServerUrl()}/api${path}`, {
     method,
     // Only the token says whose request this is; the cookie can be another account's.
     credentials: 'omit',

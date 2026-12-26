@@ -40,7 +40,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { ApiError, api } from './api';
 import { getAuthToken, removedKey, resolveSignedInUser } from './auth';
-import { CompatibilityError, isWriteUnderWay, onServerBack } from './compatibility';
+import { CompatibilityError, onServerBack, watchChangesSent } from './compatibility';
 import { StayError } from './leavePage';
 import { registerLocalData } from './localData';
 import { trackLocalRows } from './localRows';
@@ -415,6 +415,7 @@ async function pushWrites({
     // In the order they were made, also when a retry follows one that got halfway.
     for (const mutation of transaction.mutations) {
       current = mutation;
+      hasSent = watchChangesSent();
       const [name, collection] = writableOf(mutation);
       if (
         branch &&
@@ -591,7 +592,7 @@ function classifyWriteError(error: unknown): Error {
   if (error instanceof NonRetriableError) return error;
   if (error instanceof z.ZodError) return reject('Invalid change');
   if (error instanceof ApiError) {
-    // `compatibleFetch` has said so, unless the token was replaced: the retry sends the new one.
+    // `sendChange` has said so, unless the token was replaced: the retry sends the new one.
     if (error.status === 401) return new Error('Waiting for sign-in');
     if (error.status < 500 && error.status !== 408 && error.status !== 429) {
       updateSyncStatus({ offline: false });
@@ -684,6 +685,24 @@ async function sendAgain() {
   await sender?.executeAll();
 }
 
+/** Whether the last try has sent the change it is at. */
+let hasSent = () => false;
+
+/** Has the outbox try once more after the try under way, if that fails. */
+async function tryOnceMore() {
+  // biome-ignore lint/complexity/useLiteralKeys: private, as above.
+  const sender = executor['executor'];
+  // biome-ignore lint/complexity/useLiteralKeys: private.
+  const first = () => executor['scheduler'].getAllPendingTransactions()[0]?.id;
+  const trying = first();
+  // One that the device could not store as failed has set no time for its next try either.
+  await sender?.executeAll().catch(() => {});
+  // The ones after it are first sent once it is through, to a server that is back.
+  if (first() !== trying) return;
+  sender?.resetRetryDelays();
+  await sender?.executeAll();
+}
+
 function reject(reason: string) {
   reportUnsaved(reason);
   return new NonRetriableError(reason);
@@ -693,13 +712,13 @@ function reportUnsaved(reason: string) {
   toast.error('A change could not be saved', { description: reason });
 }
 
-// A try under way as the server comes back may have begun before that, and fail. One whose own check
-// found the server back has yet to send anything, and needs no second. Nor does the one that the
-// detector starts, so this comes before it.
+// What a try has sent as the server comes back may have left before that, and fail. A change whose
+// own check found the server back has yet to leave, and needs no second try. Nor does the one that
+// the detector starts, so this comes before it.
 onServerBack(() => {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of it.
   const isTrying = Boolean(executor['executor']?.getRunningCount());
-  if (isTrying && isWriteUnderWay() && !isSigningOut()) sendAgain().catch(() => {});
+  if (isTrying && hasSent() && !isSigningOut()) tryOnceMore().catch(() => {});
 });
 const onlineDetector = createOnlineDetector(isSigningOut);
 const leaderName = outboxName(user?.id ?? '');

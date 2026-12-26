@@ -4,9 +4,16 @@ vi.mock('./serverUrl', () => ({ getServerUrl: () => 'https://bounce.example' }))
 const auth = vi.hoisted(() => ({ token: 'token' as string | null }));
 vi.mock('./auth', () => ({ getAuthToken: () => auth.token }));
 const compatibleFetch = vi.hoisted(() => vi.fn());
+/** What the outbox's changes go through, and nothing else. */
+const sendChange = vi.hoisted(() => vi.fn());
 const noteSessionRefused = vi.hoisted(() => vi.fn());
 const mayBeOwnAnswer = vi.hoisted(() => vi.fn());
-vi.mock('./compatibility', () => ({ compatibleFetch, mayBeOwnAnswer, noteSessionRefused }));
+vi.mock('./compatibility', () => ({
+  compatibleFetch,
+  mayBeOwnAnswer,
+  noteSessionRefused,
+  sendChange,
+}));
 
 import { ApiError, api } from './api';
 
@@ -22,6 +29,7 @@ const failure = (sent: Promise<unknown>) =>
 beforeEach(() => {
   auth.token = 'token';
   compatibleFetch.mockReset();
+  sendChange.mockReset();
   noteSessionRefused.mockReset();
   mayBeOwnAnswer.mockReset().mockReturnValue(true);
 });
@@ -47,9 +55,9 @@ it('finds the server’s version without the protocol header, and hears a 401 as
 });
 
 it('sends a write as this page’s account alone and returns its transaction', async () => {
-  compatibleFetch.mockResolvedValueOnce(json({ txid: 7 }));
+  sendChange.mockResolvedValueOnce(json({ txid: 7 }));
   expect(await api.updateTag('id', { name: 'Kitchen' })).toEqual({ txid: 7 });
-  expect(compatibleFetch).toHaveBeenCalledExactlyOnceWith(
+  expect(sendChange).toHaveBeenCalledExactlyOnceWith(
     'https://bounce.example/api/tags/id',
     expect.objectContaining({
       method: 'PATCH',
@@ -71,7 +79,7 @@ it.each([
   ['something that only says there was an error', { error: true }, 400, false],
 ])('tells a refusal by %s apart', async (_, body, status, refused) => {
   const response = typeof body === 'string' ? new Response(body, { status }) : json(body, status);
-  compatibleFetch.mockResolvedValueOnce(response);
+  sendChange.mockResolvedValueOnce(response);
   const error = await failure(api.deleteTag('id'));
   expect(error).toBeInstanceOf(ApiError);
   expect(error).toMatchObject({ status, refused });
@@ -80,7 +88,7 @@ it.each([
 it('takes no refusal from an answer that lacks the server’s mark, whatever it says', async () => {
   const answer = json({ error: 'Request blocked' }, 403);
   mayBeOwnAnswer.mockReturnValue(false);
-  compatibleFetch.mockResolvedValueOnce(answer);
+  sendChange.mockResolvedValueOnce(answer);
   expect(await failure(api.deleteTag('id'))).toMatchObject({ status: 403, refused: false });
   expect(mayBeOwnAnswer).toHaveBeenCalledExactlyOnceWith(answer);
 });
@@ -88,7 +96,7 @@ it('takes no refusal from an answer that lacks the server’s mark, whatever it 
 it.each([{ ok: true }, [], null])(
   'takes a 200 with words of its own for one from something in front of the server: %j',
   async (answer) => {
-    compatibleFetch.mockResolvedValueOnce(json(answer));
+    sendChange.mockResolvedValueOnce(json(answer));
     const error = await failure(api.deleteTag('id'));
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status: 200, refused: false });
@@ -99,7 +107,7 @@ it.each([
   ['an HTML page', () => new Response('<html>Sign in</html>')],
   ['nothing', () => new Response(null)],
 ])('takes a 200 that is no word on the write for a failure to retry: %s', async (_, answer) => {
-  compatibleFetch.mockResolvedValueOnce(answer());
+  sendChange.mockResolvedValueOnce(answer());
   const error = await failure(api.deleteTag('id'));
   expect(error).not.toBeInstanceOf(ApiError);
   expect(error).not.toHaveProperty('name', 'ZodError');
@@ -107,7 +115,7 @@ it.each([
 
 it('gives up on a connection that hangs, so the writes behind it are not held up', async () => {
   const timeout = vi.spyOn(AbortSignal, 'timeout');
-  compatibleFetch.mockResolvedValueOnce(json({ txid: 7 }));
+  sendChange.mockResolvedValueOnce(json({ txid: 7 }));
   await api.deleteTag('id');
   expect(timeout).toHaveBeenCalledWith(30_000);
 });
