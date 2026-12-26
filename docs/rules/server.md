@@ -37,9 +37,10 @@ Read `docs/backups.md` before changing them.
 - Backups made by earlier versions must still restore: read a new manifest field as optional.
 - A restore changes nothing live before its one transaction, and makes its safety copy only once the
   backup has proved good. Add a new way to fail to `operations.integration.test.ts`.
-- Connect with `connect` (`backups/postgres.ts`), which gives up on a locked table. The server's
-  start waits for a backup. A connection that was cut off starts anew without its settings, so
-  apply them again (`applySettings`) before using one that was idle for a while.
+- Connect with `connect` (`backups/postgres.ts`), which gives up on a locked table, and end with
+  `close`: a plain `end()` can wait forever once Postgres is gone. The server's start waits for a
+  backup. A connection that was cut off starts anew without its settings, so apply them again
+  (`applySettings`) before using one that was idle for a while.
 
 ## Tests
 

@@ -66,8 +66,13 @@ before a connection that was idle is used, because one that was cut off starts a
 All connections to a restore's scratch database carry its name, which is how a server that clears up
 after a killed restore knows one that is still under way.
 
+The other way round, a connection that lost Postgres while it waited for an answer may never say that
+it ended. Ending one takes five seconds at most, or the restore would never be over and the server
+would answer 503 until it was started again.
+
 **Two notes on updates.** `update.json` says when this version last started and which backup its
-update has. The release itself stays in `.last-version`, where the first releases keep it: going back
+update has. The release itself (`unreleased` for an image without one) stays in `.last-version`, where
+the first releases keep it: going back
 to one of those and forward again is then seen as the updates they are.
 
 ## Consequences
@@ -77,8 +82,8 @@ to one of those and forward again is then seen as the updates they are.
 - Backups default to a volume on the database's disk. That covers bad updates and mistakes;
   surviving the disk needs `BOUNCE_BACKUPS_MOUNT` on another one, or downloaded copies.
 - A restore needs free space for copies of the data, for what Postgres logs and sets aside for
-  Electric meanwhile and for the safety backup, about eight times the database's size in all, and
-  refuses to start without it. The space it names includes the 64 MB that must stay free. It makes
+  Electric meanwhile and for the safety backup, about eight times the database's size in all, or more
+  when its text repeats itself, and refuses to start without it. The space it names includes the 64 MB that must stay free. It makes
   the server unavailable meanwhile. Writes a device queued before it are sent after it and apply to
   the restored data.
 - A backup without an admin account is refused, since nobody could manage the server or undo the

@@ -36,11 +36,27 @@ export const isBusy = () => running !== null;
 export const startedAt = () => running?.startedAt ?? null;
 
 /**
- * How often the schedule still looks for the scratch database of a restore that was cut off.
- * Postgres can take a minute to notice, and until then that copy of the data counts as in use.
+ * Postgres can take a minute to let go of a restore that was cut off, and until then its copy of the
+ * data counts as in use. So the server looks for one in the first minutes after a start, and after
+ * each restore of its own, whose connection may have been lost before it could clear up.
  */
-const SWEEPS = 5;
-let sweeps = 0;
+const LOOKS = 5;
+let looksLeft = 0;
+let looking: Promise<void> | null = null;
+
+function lookForLeftScratch() {
+  if (running || looking || looksLeft === 0) return;
+  looksLeft -= 1;
+  looking = dropLeftScratch(backupConfig.databaseUrl)
+    .catch((error: unknown) => {
+      // Postgres may be away for longer, as after a full disk.
+      looksLeft += 1;
+      console.error('Could not remove what an interrupted restore left', error);
+    })
+    .finally(() => {
+      looking = null;
+    });
+}
 
 export const BUSY = 'A backup or restore is already running.';
 
@@ -63,6 +79,7 @@ export async function runBackup(
 ) {
   begin('backup');
   try {
+    await looking;
     await first?.();
     const name = await createBackup(backupConfig, { kind });
     if (keep) await pruneBackups(backupConfig.backupsDir, kind, keep);
@@ -90,6 +107,7 @@ export async function runRestore(name: string, session: AuthSession['session'] |
   let resume: (() => void) | null = null;
   try {
     resume = await pauseReminders();
+    await looking;
     const outcome = await restoreBackup(backupConfig, backupPath(backupConfig.backupsDir, name));
     // The data is in: failing to sign the admin in again does not make that a failure.
     if (session) {
@@ -118,8 +136,7 @@ export async function runRestore(name: string, session: AuthSession['session'] |
     forgetVapidKeys();
     resume?.();
     running = null;
-    // One that lost Postgres at the end could not clear up after itself.
-    sweeps = SWEEPS;
+    looksLeft = LOOKS;
   }
 }
 
@@ -196,17 +213,12 @@ export async function runDueBackup(now = new Date()) {
 
 /** Checks the schedule each minute. A missed day is caught up when the server next runs. */
 export function startBackupSchedule() {
-  sweeps = SWEEPS;
+  looksLeft = LOOKS;
   const tick = () => {
     // What a restart cut short is too new to clear away at this start. Work under way is not old
     // before it has taken hours, and then is not to be cleared either.
     if (!isBusy()) clearStaleWork(backupConfig.backupsDir).catch(() => {});
-    if (!isBusy() && sweeps > 0) {
-      sweeps -= 1;
-      dropLeftScratch(backupConfig.databaseUrl).catch((error: unknown) =>
-        console.error('Could not remove what an interrupted restore left', error),
-      );
-    }
+    lookForLeftScratch();
     return runDueBackup().catch((error: unknown) =>
       console.error('Scheduled backup failed', error),
     );

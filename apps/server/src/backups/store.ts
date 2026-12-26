@@ -345,16 +345,20 @@ export async function readUpdateState(backupsDir: string): Promise<UpdateState> 
 export const writeUpdateState = (backupsDir: string, state: UpdateState) =>
   writeState(backupsDir, UPDATE_STATE, state);
 
-/** The release that last started, and when that was noted: a release notes itself only once. */
+/**
+ * The release that last started, and when that was noted: a release notes itself only once. Null
+ * when none did. Empty is one that had no room to write it down, as earlier releases leave it.
+ */
 export async function readLastVersion(backupsDir: string) {
   const file = join(backupsDir, LAST_VERSION);
-  const version = (await readFile(file, 'utf8').catch(() => '')).trim() || null;
-  const notedAt = version
-    ? await stat(file).then(
-        ({ mtimeMs }) => mtimeMs,
-        () => 0,
-      )
-    : 0;
+  const version = await readFile(file, 'utf8').then(
+    (text) => text.trim(),
+    () => null,
+  );
+  const notedAt = await stat(file).then(
+    ({ mtimeMs }) => mtimeMs,
+    () => 0,
+  );
   return { version, notedAt };
 }
 

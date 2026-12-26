@@ -78,7 +78,8 @@ start. `BOUNCE_UPDATE_BACKUPS=false` turns this off.
 
 Two notes beside the backups keep track, and every start writes them, also with these backups turned
 off: `.last-version` has the release, and `update.json` when it started. Releases up to
-`v0.2.1-preview` know only `.last-version`. After going back to one of those, the next update makes a
+`v0.2.1-preview` know only `.last-version`, and leave it empty when the disk is full. An image without
+a release notes `unreleased`. After going back to one of those releases, the next update makes a
 new backup. If that update fails too, trying it again more than 15 minutes later makes another, since
 nothing tells whether the old release has run in between.
 
@@ -110,17 +111,35 @@ to the restored data afterwards. Everyone's data goes back to the backup.
 
 A restore needs free space for a while, about eight times the size of the database: for copies of
 the data, and for what Postgres logs and sets aside for Electric meanwhile. It does not start
-without it, and 64 MB to spare: a Postgres whose disk is full stops. The size of a backup from
-before manifests had it is worked out from its dump, on the safe side. The space is measured where
+without it, and 64 MB to spare: a Postgres whose disk is full stops. The message that refuses it
+names all that has to be free. Notes with text that repeats itself, such as pasted logs, take far
+less room in the database than written out, so a restore counts the backup's rows as text first and
+asks for more where that is larger. The size of a backup from before manifests had it is worked out
+from that text too, on the safe side. Measured with 60 to 150,000 rows of a kind, on disk beside the
+9 MB of an empty database:
+
+| Rows | Text, compared to the dump | On disk, compared to the text |
+| --- | --- | --- |
+| Completions | 7 times | 1.0 times |
+| Trackers without notes | 9 | 1.0 |
+| Tags on trackers | 20 | 1.3 |
+| Long notes | 6 | 0.4 |
+| Notes with pasted logs | 15 | 0.1 |
+| Notes that repeat one phrase | 370 | 0.002 |
+
+The space is measured where
 the backups are, so with `BOUNCE_BACKUPS_MOUNT` or a remote Postgres, check the database's own disk yourself. If that
 one has the room and the backups' disk does not, `backup.sh restore` takes `--skip-space-check`.
 
-A backup or restore gives up after a minute on a table that another session keeps locked. A restore
+If Postgres goes away during a backup or restore, that ends within half a minute with an error, and a
+server that was restoring answers again. A backup or restore gives up after a minute on a table that another
+session keeps locked. A restore
 that was killed halfway changes nothing, but Postgres can take a minute to notice. Until then it keeps the
 tables locked, and Bounce waits. The restore also leaves its scratch database, a full copy of the
-data, and the role that loaded it. The server looks for both when it starts and each minute for a few
-minutes after a start or a restore, and drops them once they are no longer in use. The next restore
-does too. The files it left in `.tmp/`, which hold the data too, are removed by a running server once
+data, and the role that loaded it. The server looks for both five times, a minute apart, after it
+starts and after each restore of its own, and drops them once they are no longer in use. It never
+looks while it makes or restores a backup, and a time that it cannot reach Postgres does not count.
+The next restore looks too. The files it left in `.tmp/`, which hold the data too, are removed by a running server once
 they are six hours old.
 
 The database user needs `CREATEDB` and to own the tables. A superuser connection makes a
