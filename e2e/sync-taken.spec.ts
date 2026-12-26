@@ -2,11 +2,14 @@ import { expect, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   addTag,
+  addTracker,
   disconnect,
   expectAgreement,
+  expectStored,
   expectTags,
   keptData,
   openTags,
+  queuedCount,
   renameTag,
   SYNC_TIMEOUT,
   serverRows,
@@ -131,6 +134,91 @@ test('one of a tab without the outbox is shown after a restart too', async ({ pa
   await expect(tag(reopened.page, 'Pantry')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
 });
 
+/** A tracker with one completion, both on the device, and how the page edits that one's note. */
+async function withCompletion(page: Page) {
+  const account = await signUp(page);
+  await addTracker(page, 'Bed sheets', 14);
+  await page.evaluate(async () => {
+    const { trackersCollection } = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+    const { complete } = await import(/* @vite-ignore */ '/src/lib/completions.ts');
+    const [{ id }] = trackersCollection.values();
+    complete(id, undefined, 'Cold');
+  });
+  await expectAgreement(page, account, ['trackers', 'completions']);
+  await expectStored(page, 'completions', 1);
+  const [completion] = await serverRows(page.request, account, 'completions');
+  const path = `/api/trackers/${completion?.trackerId}/completions/${completion?.id}`;
+  return { account, id: String(completion?.id), path };
+}
+
+test('a completion’s note is kept when the answer to its first try was lost', async ({
+  page,
+  context,
+}) => {
+  const { account, id, path } = await withCompletion(page);
+  await context.route('**/api/shapes/**', (route) => route.abort('connectionrefused'));
+  let tries = 0;
+  await context.route(`**${path}`, async (route) => {
+    tries += 1;
+    if (tries > 1) return route.fallback();
+    await route.fetch();
+    await route.abort('connectionreset');
+  });
+  await page.evaluate(async (id) => {
+    const { editCompletion } = await import(/* @vite-ignore */ '/src/lib/completions.ts');
+    editCompletion(id, { note: 'Cold, with vinegar' });
+  }, id);
+  await expect.poll(() => tries, { timeout: SYNC_TIMEOUT }).toBe(2);
+  // The second try found it done. The rows on the device are from before both.
+  await expect.poll(() => queuedCount(page)).toBe(0);
+  const reopened = await reopenOffline(page);
+  await expect
+    .poll(async () => (await shownRows(reopened.page, 'completions')).map(({ note }) => note), {
+      timeout: APP_LOAD_TIMEOUT,
+    })
+    .toEqual(['Cold, with vinegar']);
+  await context.unroute('**/api/shapes/**');
+  await reopened.reconnect();
+  await expect.poll(() => takenCount(reopened.page, account), { timeout: SYNC_TIMEOUT }).toBe(0);
+  await expectAgreement(reopened.page, account, ['completions']);
+});
+
+test('a write that finds the row as it wants it streams all the same', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'What Electric streams does not depend on the layout.');
+  // A device shows a change until the transaction the server named streams, over what others do.
+  const { account, path } = await withCompletion(page);
+  await addTag(page, 'Kitchen');
+  await expectAgreement(page, account, ['tags']);
+  const [tagRow] = await serverRows(page.request, account, 'tags');
+  const { trackerId } = (await serverRows(page.request, account, 'completions'))[0] ?? {};
+  await page.request.patch('/api/user-settings', {
+    headers: account.headers,
+    data: { sound: false },
+  });
+  for (const [collection, url, data] of [
+    ['completions', path, { note: 'Cold' }],
+    ['tags', `/api/tags/${tagRow?.id}`, { name: 'Kitchen' }],
+    ['trackers', `/api/trackers/${trackerId}`, { name: 'Bed sheets' }],
+    ['userSettings', '/api/user-settings', { sound: false }],
+  ] as const) {
+    const answer = await page.request.patch(url, { headers: account.headers, data });
+    expect(answer.ok(), collection).toBe(true);
+    const { txid } = await answer.json();
+    expect(txid, collection).toEqual(expect.any(Number));
+    const streamed = page.evaluate(
+      async ([collection, txid, ms]) => {
+        const collections = await import(/* @vite-ignore */ '/src/lib/collections.ts');
+        return collections[`${collection}Collection`].utils.awaitTxId(txid, ms).catch(String);
+      },
+      [collection, txid, SYNC_TIMEOUT] as const,
+    );
+    expect(await streamed, collection).toBe(true);
+  }
+});
+
 test('one left behind never covers a newer edit from another device', async ({ page, context }) => {
   const account = await withoutStream(page);
   await renameTag(page, 'Kitchen', 'Pantry');
@@ -160,6 +248,23 @@ test('one left behind never covers a newer edit from another device', async ({ p
   await expect(tag(reopened.page, 'Larder')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
   await expect(tag(reopened.page, 'Pantry')).toHaveCount(0);
   await expect.poll(() => takenCount(reopened.page, account)).toBe(0);
+});
+
+test('one is forgotten only as it was found', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  await page.goto('/login');
+  const kept = await page.evaluate(async () => {
+    const { openOutbox } = await import(/* @vite-ignore */ '/src/lib/localStore.ts');
+    const { taken, destroy } = await openOutbox('forgets');
+    await taken.take('1', 'moved on');
+    await taken.forget('1', 'as found');
+    const before = await taken.all();
+    await taken.forget('1', 'moved on');
+    const after = await taken.all();
+    await destroy();
+    return { before, after };
+  });
+  expect(kept).toEqual({ before: [{ id: '1', value: 'moved on' }], after: [] });
 });
 
 test('signing out deletes one, and does not call it unsent', async ({ page }) => {

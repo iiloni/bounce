@@ -1,7 +1,7 @@
-import { createCollection, type PendingMutation } from '@tanstack/react-db';
+import { createCollection, createTransaction, type PendingMutation } from '@tanstack/react-db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type LogPosition, RESUME_KEY, ShapeLogs } from './shapeLog';
-import { GIVE_UP_MS, LOOK_MS, type TakenStore, TakenWrites } from './takenWrites';
+import { GIVE_UP_MS, PLACE_MS, type TakenStore, TakenWrites } from './takenWrites';
 
 type Row = { id: string; text: string; color?: string };
 type Params = {
@@ -20,7 +20,9 @@ function device() {
   const store: TakenStore = {
     take: async (id, value) => void taken.set(id, value),
     all: async () => [...taken].map(([id, value]) => ({ id, value })),
-    forget: async (id) => void taken.delete(id),
+    forget: async (id, value) => {
+      if (value === undefined || taken.get(id) === value) taken.delete(id);
+    },
   };
   const saved = {
     row: { id: 'a', text: 'old' } as Row | null,
@@ -34,18 +36,20 @@ function device() {
     const logs = new ShapeLogs();
     const seen = new Set<number>();
     const waiting = new Map<number, () => void>();
+    const stops: (() => void)[] = [];
     let params: Params | undefined;
     const collection = createCollection<Row, string>(
       logs.follow({
-        id: 'notes',
+        id: 'tags',
         getKey: (row: Row) => row.id,
         startSync: true,
         gcTime: 0,
         utils: {
           awaitTxId: (txid: number) =>
-            new Promise<boolean>((resolve) => {
-              if (seen.has(txid)) resolve(true);
-              else waiting.set(txid, () => resolve(true));
+            new Promise<boolean>((resolve, reject) => {
+              if (seen.has(txid)) return resolve(true);
+              waiting.set(txid, () => resolve(true));
+              stops.push(() => reject(new Error('Stream aborted')));
             }),
         },
         sync: {
@@ -73,7 +77,7 @@ function device() {
     if (saved.position) stream(saved.position, saved.row);
     const writes = new TakenWrites(
       logs,
-      { notes: collection as never },
+      { tags: collection as never },
       {
         store,
         rows: {
@@ -87,7 +91,7 @@ function device() {
       return {
         type,
         key: 'a',
-        globalKey: 'KEY::notes/a',
+        globalKey: 'KEY::tags/a',
         modified,
         original: { id: 'a', text: 'old' },
         changes: { text },
@@ -101,10 +105,30 @@ function device() {
     return {
       stream,
       writes,
-      take: (id: string, text: string, txid: number, type?: string) =>
-        writes.take(id, [
-          { mutation: mutation(text, type), txid, sentAt: logs.of('notes').position },
-        ]),
+      take: async (id: string, text: string, txid: number, type?: string) => {
+        const sentAt = await writes.placeOf('tags');
+        return writes.take(id, [{ mutation: mutation(text, type), txid, sentAt }]);
+      },
+      mutation,
+      /** Nothing used the collection for a while, and then something does. */
+      restart: async () => {
+        await collection.cleanup();
+        for (const stop of stops.splice(0)) stop();
+        collection.startSyncImmediate();
+        if (saved.position) stream(saved.position, saved.row);
+      },
+      /** Sends a write of another row, which holds back what streams until it is done. */
+      send: () => {
+        let done = () => {};
+        const sent = createTransaction({
+          mutationFn: () =>
+            new Promise<void>((resolve) => {
+              done = resolve;
+            }),
+        });
+        sent.mutate(() => collection.insert({ id: 'b', text: 'other' }));
+        return () => done();
+      },
       text: () => collection.get('a')?.text,
       row: () => collection.get('a'),
     };
@@ -139,6 +163,13 @@ async function closedInBetween() {
   expect(await kept.open().take('w', 'mine', 7)).toBe(true);
   expect(kept.taken.size).toBe(1);
   return kept;
+}
+
+/** What a page shows that opens now and streams nothing. */
+async function textOffline(kept: ReturnType<typeof device>) {
+  const page = kept.open();
+  await page.writes.restore();
+  return page.text();
 }
 
 describe('a page that opens after a write was taken', () => {
@@ -237,6 +268,119 @@ describe('a page that opens after a write was taken', () => {
     expect(page.text()).toBe('two');
   });
 
+  it('never shows one that changed nothing over a later change that streamed', async () => {
+    const kept = device();
+    kept.saved.position = at('10_0');
+    const first = kept.open();
+    // The server had this value already, so its transaction never streams.
+    await first.take('nothing', 'one', 7);
+    await first.take('later', 'two', 8);
+    first.writes.show('nothing');
+    first.stream(at('12_0'), { id: 'a', text: 'two' }, 8);
+    await settle();
+    expect(first.text()).toBe('two');
+    expect(kept.taken.size).toBe(0);
+  });
+
+  it('does not show it on the next page either, when this one closes at once', async () => {
+    const kept = device();
+    kept.saved.position = at('10_0');
+    const first = kept.open();
+    await first.take('nothing', 'one', 7);
+    await first.take('later', 'two', 8);
+    // Neither is forgotten before the page closes.
+    kept.store.forget = async () => {};
+    first.stream(at('12_0'), { id: 'a', text: 'two' }, 8);
+    await settle();
+    const next = kept.open();
+    await next.writes.restore();
+    expect(next.text()).toBe('two');
+    next.stream(at('13_0'), { id: 'a', text: 'theirs' }, 9);
+    await settle();
+    expect(next.text()).toBe('theirs');
+  });
+
+  it('ends on what the server has when two changes were committed in the other order', async () => {
+    const kept = device();
+    kept.saved.position = at('10_0');
+    // Two tabs sent them at once. The first got its number first, and was committed last.
+    await kept.open().take('first', 'one', 7);
+    await kept.open().take('second', 'two', 8);
+    const page = kept.open();
+    await page.writes.restore();
+    page.stream(at('12_0'), { id: 'a', text: 'two' }, 8);
+    await settle();
+    page.stream(at('13_0'), { id: 'a', text: 'one' }, 7);
+    await settle();
+    expect(page.text()).toBe('one');
+    expect(kept.saved.row?.text).toBe('one');
+    expect(kept.taken.size).toBe(0);
+  });
+
+  it('keeps each of two changes that stream while another write is being sent', async () => {
+    const kept = device();
+    kept.saved.position = at('10_0');
+    await kept.open().take('text', 'mine', 7);
+    const first = kept.open();
+    await first.writes.take('color', [
+      {
+        mutation: { ...first.mutation('old'), changes: { color: 'red' } },
+        txid: 8,
+        sentAt: at('10_0'),
+      },
+    ]);
+    const page = kept.open();
+    await page.writes.restore();
+    expect(page.row()).toMatchObject({ text: 'mine', color: 'red' });
+    const done = page.send();
+    page.stream(at('12_0'), { id: 'a', text: 'mine', color: 'red' }, 7, 8);
+    await settle();
+    expect(page.row()).toMatchObject({ text: 'mine', color: 'red' });
+    done();
+    await settle();
+    expect(page.row()).toMatchObject({ text: 'mine', color: 'red' });
+  });
+
+  it('is not forgotten by a page that read how far it was before another moved it on', async () => {
+    const kept = device();
+    kept.saved.position = at('10_0');
+    const first = kept.open();
+    await first.take('write', 'mine', 7);
+    let answer = () => {};
+    kept.lookAfter(
+      new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const second = kept.open();
+    const restored = second.writes.restore();
+    await settle();
+    // Something else streams to the first page, which saves it, and how far the write is now.
+    first.stream(at('12_0'), { id: 'a', text: 'old' });
+    await settle();
+    answer();
+    await restored;
+    await settle();
+    expect(second.text()).toBe('mine');
+    expect(kept.taken.size).toBe(1);
+    expect(await textOffline(kept)).toBe('mine');
+  });
+
+  // A known limit (`docs/sync.md`). Another device's change that streams first is as a rule older than
+  // this one, which is still to come, and nothing here says that it never will: transaction ids are
+  // not in the order of commits. No request answers with a transaction that never streams, which
+  // `e2e/sync-taken.spec.ts` checks. If this passes, the limit is gone: make it an `it`.
+  it.fails('never shows one that changed nothing over a newer change of another device', async () => {
+    const kept = device();
+    kept.saved.position = at('10_0');
+    const page = kept.open();
+    await page.take('nothing', 'one', 7);
+    page.writes.show('nothing');
+    page.stream(at('12_0'), { id: 'a', text: 'theirs' }, 8);
+    await settle();
+    expect(page.text()).toBe('theirs');
+  });
+
   it('shows a row it made, and hides one it deleted', async () => {
     for (const [type, before, after] of [
       ['insert', null, 'mine'],
@@ -273,6 +417,68 @@ it('is still newer than what was saved while it was on its way', async () => {
   const next = kept.open();
   await next.writes.restore();
   expect(next.text()).toBe('mine');
+});
+
+it('is still newer than what another tab had saved before it was sent', async () => {
+  const kept = device();
+  kept.saved.position = at('10_0');
+  // This tab's stream is behind.
+  const page = kept.open();
+  kept.saved.position = at('20_0');
+  await page.take('w', 'mine', 30);
+  const next = kept.open();
+  await next.writes.restore();
+  expect(next.text()).toBe('mine');
+  // Rows saved further along may be newer than it.
+  kept.saved.position = at('40_0');
+  const later = kept.open();
+  await later.writes.restore();
+  expect(later.text()).toBe('old');
+});
+
+it('takes its place from this tab when the device does not say or has another log', async () => {
+  const kept = device();
+  kept.saved.position = at('10_0');
+  const { writes } = kept.open();
+  kept.saved.position = at('20_0', 'other');
+  expect(await writes.placeOf('tags')).toEqual(at('10_0'));
+  kept.saved.position = at('20_0');
+  let answer = () => {};
+  kept.lookAfter(
+    new Promise<void>((resolve) => {
+      answer = resolve;
+    }),
+  );
+  const place = writes.placeOf('tags');
+  await vi.advanceTimersByTimeAsync(PLACE_MS);
+  expect(await place).toEqual(at('10_0'));
+  // The next request does not wait as long again.
+  expect(await writes.placeOf('tags')).toEqual(at('10_0'));
+  answer();
+  await settle();
+  expect(await writes.placeOf('tags')).toEqual(at('20_0'));
+});
+
+it('is kept once for all of its changes as the log goes on', async () => {
+  const kept = device();
+  kept.saved.position = at('10_0');
+  const page = kept.open();
+  const take = vi.spyOn(kept.store, 'take');
+  await page.writes.take(
+    'w',
+    ['one', 'two', 'three'].map((text) => ({
+      mutation: page.mutation(text),
+      txid: 7,
+      sentAt: at('10_0'),
+    })),
+  );
+  expect(take).toHaveBeenCalledTimes(1);
+  page.stream(at('15_0'), { id: 'a', text: 'old' }, 6);
+  await settle();
+  expect(take).toHaveBeenCalledTimes(2);
+  const next = kept.open();
+  await next.writes.restore();
+  expect(next.text()).toBe('three');
 });
 
 it('covers no other field that another device changed in the meantime', async () => {
@@ -314,13 +520,14 @@ it('waits for a slow database, and leaves it to the next page if that fails', as
     }),
   );
   const slow = kept.open();
-  const restored = slow.writes.restore();
-  await vi.advanceTimersByTimeAsync(LOOK_MS);
-  await restored;
+  const done = vi.fn();
+  const restored = slow.writes.restore().then(done);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(done).not.toHaveBeenCalled();
   expect(slow.text()).toBe('old');
   expect(kept.taken.size).toBe(1);
   answer();
-  await settle();
+  await restored;
   expect(slow.text()).toBe('mine');
 
   const broken = Promise.reject(new Error('SQLite'));
@@ -366,4 +573,18 @@ it('says when it could not keep one, and still shows it on this page', async () 
   expect(await page.take('w', 'mine', 7)).toBe(false);
   page.writes.show('w');
   expect(page.text()).toBe('mine');
+});
+
+it('is followed on after its collection stopped and started again', async () => {
+  const kept = await closedInBetween();
+  const page = kept.open();
+  await page.writes.restore();
+  await page.restart();
+  await settle();
+  expect(page.text()).toBe('mine');
+  expect(kept.taken.size).toBe(1);
+  page.stream(at('12_0'), { id: 'a', text: 'mine' }, 7);
+  await settle();
+  expect(page.text()).toBe('mine');
+  expect(kept.taken.size).toBe(0);
 });

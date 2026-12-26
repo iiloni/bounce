@@ -235,8 +235,8 @@ recompute its reminders.
 
 - Create inserts one row. It never replaces another completion.
 - Edit changes `completedOn`, `completedAt`, `timeKnown` and `zone` as one field, and `note`
-  as another. Nothing else can change. One that changes nothing answers `{ txid: null }`: there is
-  no `updatedAt` to touch, so nothing would stream.
+  as another. Nothing else can change. One that changes nothing still writes the row, and names that
+  transaction, which Electric streams ([sync.md](sync.md)).
 - Undo and removal delete the row and leave a tombstone, also when the row is not there.
 - Undoing a removal creates a completion with a new id that `restores` the removed one.
 

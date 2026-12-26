@@ -11,7 +11,14 @@ const mocks = vi.hoisted(() => ({
   stored: new Map<string, string>(),
   taken: new Map<string, string>(),
   /** The device's saved rows by collection, or null where it has no database. */
-  rows: null as Record<string, { id: string }[]> | null,
+  rows: null as Record<string, ({ id: string } | { userId: string })[]> | null,
+  /** How far along the log they are, which other tabs move too, and what the database waits for. */
+  offset: '10_0',
+  looking: Promise.resolve(),
+  /** Settles once the database has answered nothing for too long. */
+  silence: new Promise<void>(() => {}),
+  /** By shape, how to answer the request its stream is waiting on. */
+  streams: new Map<string, (response: Response) => void>(),
   asked: vi.fn(),
   storing: Promise.resolve(),
   reading: Promise.resolve(),
@@ -35,7 +42,12 @@ vi.mock('./auth', () => ({
   resolveSignedInUser: async () => mocks.user,
   removedKey: (userId: string) => `bounce-account-removed:${userId}`,
 }));
-vi.mock('./shapeFetch', () => ({ shapeFetch: () => new Promise(() => {}) }));
+vi.mock('./shapeFetch', () => ({
+  shapeFetch: (input: string) =>
+    new Promise((resolve) => {
+      mocks.streams.set(new URL(input).pathname.split('/').at(-1) ?? '', resolve);
+    }),
+}));
 vi.mock('./localData', () => ({ registerLocalData: vi.fn() }));
 vi.mock('./localStore', async (importOriginal) => {
   const original = await importOriginal<typeof import('./localStore')>();
@@ -49,20 +61,40 @@ vi.mock('./localStore', async (importOriginal) => {
     openLocalDatabase: async () => {
       const { rows } = mocks;
       if (!rows) return null;
-      const position = { handle: 'log', offset: '10_0' };
+      const position = { handle: 'log', offset: mocks.offset };
       return {
         persistence: {
           adapter: {
             loadSubset: async (collection: string) =>
-              (rows[collection] ?? []).map((value) => ({ key: value.id, value })),
-            loadCollectionMetadata: async () => [
-              { key: 'electric:resume', value: { kind: 'resume', ...position } },
+              (rows[collection] ?? []).map((value) => ({
+                key: 'id' in value ? value.id : value.userId,
+                value,
+              })),
+            loadCollectionMetadata: async (collection: string) => [
+              {
+                key: 'electric:resume',
+                value: {
+                  kind: 'resume',
+                  ...position,
+                  // Without these Electric's collection starts over from a snapshot.
+                  shapeId: `{"params":null,"url":"https://bounce.example/api/shapes/${collection}"}`,
+                  updatedAt: 1,
+                  requiresTagState: false,
+                },
+              },
             ],
             applyCommittedTx: async () => {},
             ensureIndex: async () => {},
           },
         },
-        rows: { savedPosition: async () => position, isBehind: () => false },
+        rows: {
+          savedPosition: async () => {
+            await mocks.looking;
+            return { handle: 'log', offset: mocks.offset };
+          },
+          isBehind: () => false,
+        },
+        whileAnswering: (work: Promise<void>) => Promise.race([work, mocks.silence]),
         destroy: async () => {},
       };
     },
@@ -77,7 +109,9 @@ vi.mock('./localStore', async (importOriginal) => {
           await mocks.readingTaken;
           return [...mocks.taken].map(([id, value]) => ({ id, value }));
         },
-        forget: async (id: string) => void mocks.taken.delete(id),
+        forget: async (id: string, value?: string) => {
+          if (value === undefined || mocks.taken.get(id) === value) mocks.taken.delete(id);
+        },
       },
       storage: {
         get: async (key: string) => mocks.stored.get(key) ?? null,
@@ -154,6 +188,7 @@ async function load() {
   // The last page's retries end with it.
   vi.clearAllTimers();
   mocks.leave();
+  mocks.streams.clear();
   vi.resetModules();
   status = await import('./syncStatus');
   errors = await import('./api');
@@ -179,6 +214,39 @@ const ignore = (transaction: { isPersisted: { promise: Promise<unknown> } }) =>
   transaction.isPersisted.promise.catch(() => {});
 const sent = () => mocks.send.mock.calls.map(([what]) => what);
 const names = () => [...collections.tagsCollection.values()].map(({ name }) => name);
+type Streamed = { table: string; id: string; value: object; txids: number[] };
+let cursor = 0;
+/** Has the server's log of a shape go on with these updates. */
+async function streams(shape: string, offset: string, ...updates: Streamed[]) {
+  await vi.waitFor(() => expect(mocks.streams.has(shape)).toBe(true));
+  const answer = mocks.streams.get(shape);
+  mocks.streams.delete(shape);
+  const messages = updates.map(({ table, id, value, txids }) => ({
+    key: `"public"."${table}"/"${id}"`,
+    value,
+    headers: { operation: 'update', txids },
+  }));
+  answer?.(
+    new Response(JSON.stringify([...messages, { headers: { control: 'up-to-date' } }]), {
+      headers: {
+        'content-type': 'application/json',
+        'electric-handle': 'log',
+        'electric-offset': offset,
+        'electric-schema': '{"id":{"type":"text"},"name":{"type":"text"}}',
+        // Never the same twice: Electric's client takes one it has seen for a cached answer.
+        'electric-cursor': String(cursor++),
+        'electric-up-to-date': '',
+      },
+    }),
+  );
+  await vi.advanceTimersByTimeAsync(100);
+}
+const renamed = (id: string, name: string, ...txids: number[]): Streamed => ({
+  table: 'tags',
+  id,
+  value: { id, name },
+  txids,
+});
 /** Every reading of what the outbox holds fails from now on. */
 function unreadable() {
   mocks.reading = Promise.reject(new DOMException('Unreadable', 'UnknownError'));
@@ -193,6 +261,9 @@ beforeEach(async () => {
   mocks.stored.clear();
   mocks.taken.clear();
   mocks.rows = null;
+  mocks.offset = '10_0';
+  mocks.looking = Promise.resolve();
+  mocks.silence = new Promise(() => {});
   mocks.asked.mockReset();
   mocks.storing = Promise.resolve();
   mocks.reading = Promise.resolve();
@@ -225,12 +296,9 @@ describe('what the outbox keeps', () => {
       { offline: true },
     ],
     ['too many requests', () => new errors.ApiError(429, '{"error":"x"}', true), { offline: true }],
-    ['a proxy’s 403', () => new errors.ApiError(403, 'Forbidden'), { offline: true }],
-    ['a proxy’s 404', () => new errors.ApiError(404, 'Not Found'), { offline: true }],
-    ['a proxy’s 400', () => new errors.ApiError(400, 'Bad Request 400 422'), { offline: true }],
     [
-      'an answer that is not Bounce’s',
-      () => new Error('Unexpected answer to a write'),
+      'an answer cut off halfway',
+      () => new SyntaxError('Unexpected end of JSON input'),
       { offline: true },
     ],
     // `compatibleFetch` says so.
@@ -274,6 +342,104 @@ describe('what the outbox keeps', () => {
     expect(sent().length).toBeGreaterThan(20);
     expect(mocks.stored.size).toBe(1);
     expect(mocks.toast).not.toHaveBeenCalled();
+  });
+});
+
+describe('a change that something in front of the server refuses', () => {
+  const label = 'Tag “Kitchen”';
+  const answer = (code: number) => new errors.ApiError(code, 'Bad Request 400 422');
+  const blocked = () => status.getSyncStatus().blocked;
+
+  it.each([
+    400, 403, 404, 413, 422,
+    // What a gateway says went well, in words of its own.
+    200,
+  ])('is kept, and sent before the next (%i)', async (code) => {
+    mocks.send.mockRejectedValue(answer(code));
+    const kitchen = create('1', 'Kitchen');
+    const { id } = kitchen;
+    ignore(kitchen);
+    ignore(create('2', 'Garden'));
+    await vi.waitFor(() => expect(blocked()).toEqual({ id, label }));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(names()).toEqual(['Kitchen', 'Garden']);
+    expect(new Set(sent())).toEqual(new Set(['create Kitchen']));
+    expect(status.getSyncStatus()).toMatchObject({ pending: 2, offline: false });
+    expect(mocks.stored.size).toBe(2);
+
+    await load();
+    expect(names()).toEqual(['Kitchen', 'Garden']);
+    await vi.waitFor(() => expect(blocked()).toEqual({ id, label }));
+    mocks.send.mockReset().mockResolvedValue(done);
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen', 'create Garden']));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(status.getSyncStatus()).toMatchObject({ pending: 0, blocked: null, offline: false });
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('is offline rather than blocked once the connection is gone', async () => {
+    mocks.send.mockRejectedValueOnce(answer(403));
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    ignore(create('1', 'Kitchen'));
+    await vi.waitFor(() => expect(blocked()).not.toBeNull());
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.waitFor(() =>
+      expect(status.getSyncStatus()).toMatchObject({ blocked: null, offline: true }),
+    );
+  });
+
+  it.each(['waiting', 'being sent'])(
+    'can be discarded, which sends the next (while it is %s)',
+    async (when) => {
+      mocks.send.mockRejectedValue(answer(403));
+      const kitchen = create('1', 'Kitchen');
+      ignore(kitchen);
+      ignore(create('2', 'Garden'));
+      await vi.waitFor(() => expect(blocked()).not.toBeNull());
+      let refuse = () => {};
+      if (when === 'being sent') {
+        mocks.send.mockReturnValueOnce(
+          new Promise((_, reject) => {
+            refuse = () => reject(answer(403));
+          }),
+        );
+        const tries = sent().length;
+        window.dispatchEvent(new Event('online'));
+        await vi.waitFor(() => expect(sent()).toHaveLength(tries + 1));
+      }
+      mocks.send.mockClear().mockImplementation(async () => done);
+      const discarding = collections.discardBlockedWrite(kitchen.id);
+      refuse();
+      await discarding;
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      expect(sent()).toEqual(['create Garden']);
+      expect(names()).not.toContain('Kitchen');
+      expect(status.getSyncStatus()).toMatchObject({ pending: 0, blocked: null });
+      expect(mocks.toast).not.toHaveBeenCalled();
+    },
+  );
+
+  it('is not discarded once it got through', async () => {
+    mocks.send.mockRejectedValueOnce(answer(403));
+    const { id } = create('1', 'Kitchen');
+    await vi.waitFor(() => expect(blocked()).not.toBeNull());
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+    await collections.discardBlockedWrite(id);
+    expect(sent()).toEqual(['create Kitchen', 'create Kitchen']);
+  });
+
+  it('is undone and reported in a tab without the outbox, which does not try again', async () => {
+    mocks.follows = true;
+    await load();
+    mocks.send.mockRejectedValue(answer(403));
+    await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow();
+    expect(names()).toEqual([]);
+    expect(blocked()).toBeNull();
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+      description: 'Something between this device and your server refused it.',
+    });
   });
 });
 
@@ -1104,6 +1270,26 @@ describe('changes to one row', () => {
       await vi.waitFor(() => expect(shown()).toEqual({ name: 'Larder', icon: 'tag' }));
     });
 
+    it.each([false, true])(
+      'but with what another device set meanwhile (reloaded: %s)',
+      async (reloads) => {
+        mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+        await open();
+        change({ name: 'Pantry' });
+        change({ icon: 'tag' });
+        await queued(2);
+        if (reloads) await open();
+        await streams('tags', '20_0', renamed(id, 'Larder', 20));
+        expect(shown()).toEqual({ name: 'Pantry', icon: 'tag' });
+        await refuse();
+        await queued(1);
+        await vi.waitFor(() => expect(shown()).toEqual({ name: 'Larder', icon: 'tag' }));
+        expect(JSON.parse([...mocks.stored.values()][0] ?? '').mutations[0].modified.name).toBe(
+          'Larder',
+        );
+      },
+    );
+
     it('for good, if the page closes as it leaves the outbox', async () => {
       mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
       await open();
@@ -1284,6 +1470,130 @@ describe('a write the server took only a part of', () => {
   });
 });
 
+describe('what streams after the server took a part of a write', () => {
+  const [first, second] = [sampleTag('1', 'Kitchen'), sampleTag('2', 'Garden')];
+
+  it('replaces that part while the rest still waits, also in a page that found the write', async () => {
+    mocks.rows = { tags: [first, second] };
+    await load();
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    ignore(
+      collections.write(() => {
+        for (const { id } of [first, second])
+          collections.tagsCollection.update(id, (tag) => {
+            tag.name = `${tag.name} 2`;
+          });
+      }),
+    );
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+    mocks.send.mockReset().mockResolvedValueOnce({ txid: 7 });
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await load();
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+    expect(names()).toEqual(['Kitchen 2', 'Garden 2']);
+    await streams(
+      'tags',
+      '20_0',
+      renamed(first.id, 'Kitchen 2', 7),
+      renamed(first.id, 'Theirs', 20),
+    );
+    expect(names()).toEqual(['Theirs', 'Garden 2']);
+  });
+
+  it('shows in a collection that none of the rest is in', async () => {
+    mocks.rows = { tags: [first], trackers: [tracker] };
+    await load();
+    mocks.send.mockReset().mockResolvedValueOnce({ txid: 7 });
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    ignore(
+      collections.write(() => {
+        collections.tagsCollection.update(first.id, (tag) => {
+          tag.name = 'Kitchen 2';
+        });
+        collections.trackersCollection.update(sheets, (draft) => {
+          draft.name = 'Linen';
+        });
+      }),
+    );
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+    await streams(
+      'tags',
+      '20_0',
+      renamed(first.id, 'Kitchen 2', 7),
+      renamed(first.id, 'Theirs', 20),
+    );
+    expect(names()).toEqual(['Theirs']);
+    expect(collections.trackersCollection.get(sheets)?.name).toBe('Linen');
+  });
+});
+
+describe('what the server has taken and has not streamed back', () => {
+  const id = sampleTag('1', '').id;
+  const rename = (name: string) =>
+    ignore(
+      collections.write(() =>
+        collections.tagsCollection.update(id, (tag) => {
+          tag.name = name;
+        }),
+      ),
+    );
+  /** The page has closed after the server took a name, and nothing streams. */
+  async function taken() {
+    mocks.rows = { tags: [sampleTag('1', 'Kitchen')] };
+    await load();
+    mocks.send.mockReset().mockResolvedValue({ txid: 7 });
+    rename('Pantry');
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+  }
+
+  it.each([
+    ['', false],
+    [' in a tab without the outbox', true],
+  ])(
+    'is shown before anyone can edit the row, however slow the device is%s',
+    async (_, follows) => {
+      await taken();
+      let answer = () => {};
+      mocks.looking = new Promise((resolve) => {
+        answer = resolve;
+      });
+      mocks.follows = follows;
+      const opened = vi.fn();
+      const opening = load().then(opened);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(opened).not.toHaveBeenCalled();
+      answer();
+      await opening;
+      expect(names()).toEqual(['Pantry']);
+    },
+  );
+
+  it('lets the page open when the device answers nothing, and shows if it does after all', async () => {
+    await taken();
+    let answer = () => {};
+    mocks.looking = new Promise((resolve) => {
+      answer = resolve;
+    });
+    mocks.silence = Promise.resolve();
+    await load();
+    expect(names()).toEqual(['Kitchen']);
+    answer();
+    await vi.waitFor(() => expect(names()).toEqual(['Pantry']));
+  });
+
+  it('is newer than what another tab had saved before it was sent', async () => {
+    mocks.rows = { tags: [sampleTag('1', 'Kitchen')] };
+    await load();
+    // This tab has not streamed that far.
+    mocks.offset = '20_0';
+    mocks.send.mockReset().mockResolvedValue({ txid: 30 });
+    rename('Pantry');
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+    await load();
+    expect(names()).toEqual(['Pantry']);
+  });
+});
+
 describe('what is under a tracker', () => {
   const id = (last: string) => `019bd4c0-0000-7000-8000-0000000000${last}`;
   const [quick, tap, next] = [id('b1'), id('c1'), id('c2')];
@@ -1348,6 +1658,45 @@ describe('what is under a tracker', () => {
     for (const mutate of inOrder) ignore(collections.write(mutate));
     await vi.waitFor(() => expect(mocks.stored.size).toBe(inOrder.length));
   }
+
+  describe('is named when something in front of the server refuses it', () => {
+    const label = () => status.getSyncStatus().blocked?.label;
+    beforeEach(() => {
+      mocks.send.mockRejectedValue(new errors.ApiError(403, 'Forbidden'));
+    });
+
+    it('by what was refused, with how many more go with it', async () => {
+      ignore(
+        collections.write(() => {
+          collections.trackersCollection.insert(tracker);
+          collections.trackerTagsCollection.insert({ trackerId: sheets, tagId: quick });
+          collections.completionsCollection.insert(completion(tap, '2026-11-01'));
+        }),
+      );
+      await vi.waitFor(() => expect(label()).toBe('Tracker “Bed sheets” and 2 more'));
+      // What gets through is no longer part of it.
+      mocks.send.mockResolvedValueOnce({ txid: 1 });
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(label()).toBe('Tags of “Bed sheets” and 1 more'));
+    });
+
+    it.each([
+      ['complete', 'Bounce of “Bed sheets”'],
+      ['use', 'Use of “Bed sheets”'],
+    ] as const)('without what the server does by itself (%s)', async (kind, name) => {
+      mocks.rows = { trackers: [tracker], completions: [completion(tap, '2026-11-01')] };
+      await load();
+      ignore(
+        collections.write(() => {
+          collections.completionsCollection.insert({ ...completion(next, '2026-11-20'), kind });
+          collections.completionsCollection.update(tap, (draft) => {
+            draft.dueOn = '2026-11-15';
+          });
+        }),
+      );
+      await vi.waitFor(() => expect(label()).toBe(name));
+    });
+  });
 
   it('is sent to that tracker, in order, with only what the server takes', async () => {
     await queueAll();
@@ -1503,6 +1852,34 @@ describe('the user’s settings', () => {
       ['update settings', { showHomeFreshness: true }],
     ]);
     expect(mocks.toast).not.toHaveBeenCalled();
+  });
+});
+
+it('shows a first settings change over the row another device had made', async () => {
+  const theirs = {
+    userId: 'user-1',
+    showHomeFreshness: true,
+    sound: false,
+    snoozeMinutes: 30,
+    reminderTimes: null,
+    createdAt: '2026-12-01T08:00:00.000Z',
+    updatedAt: '2026-12-01T08:00:00.000Z',
+  };
+  mocks.rows = {};
+  await load();
+  mocks.send.mockReset().mockResolvedValue({ txid: 7 });
+  // With the defaults, for want of a row.
+  ignore(
+    collections.write(() =>
+      collections.userSettingsCollection.insert({ ...theirs, sound: true, snoozeMinutes: 60 }),
+    ),
+  );
+  await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+  mocks.rows = { userSettings: [theirs] };
+  await load();
+  expect(collections.userSettingsCollection.get('user-1')).toMatchObject({
+    sound: false,
+    snoozeMinutes: 60,
   });
 });
 

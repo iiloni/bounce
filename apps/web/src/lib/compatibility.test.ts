@@ -359,3 +359,39 @@ describe('client compatibility transport', () => {
     },
   );
 });
+
+describe('which answers can be the server’s own', () => {
+  const marked = () => new Response('{}', { headers: { [API_PROTOCOL_HEADER]: '1' } });
+  const check = async (answer: Response) => {
+    fetcher.mockResolvedValueOnce(answer);
+    const { checkCompatibility, mayBeOwnAnswer } = await import('./compatibility');
+    await checkCompatibility(true);
+    return mayBeOwnAnswer;
+  };
+  const range = (headers = {}) => new Response(JSON.stringify(compatible), { headers });
+
+  it('are those it marks, once its check arrived marked', async () => {
+    const mayBeOwn = await check(range({ [API_PROTOCOL_HEADER]: '1' }));
+    expect(mayBeOwn(marked())).toBe(true);
+    expect(mayBeOwn(new Response('{}'))).toBe(false);
+  });
+
+  it('are looked for again after one of something else, whose server may be away', async () => {
+    await check(range({ [API_PROTOCOL_HEADER]: '1' }));
+    const { compatibleFetch } = await import('./compatibility');
+    fetcher.mockImplementation(async () => new Response('Not found', { status: 404 }));
+    // The check from before still counts, so this one is sent.
+    expect((await compatibleFetch(home, { method: 'POST' })).status).toBe(404);
+    fetcher.mockClear();
+    await expect(compatibleFetch(home, { method: 'POST' })).rejects.toThrow(
+      'Could not check API compatibility',
+    );
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('are all of them from a server that does not mark them, or no longer does', async () => {
+    expect((await check(range()))(new Response('{}'))).toBe(true);
+    await check(range({ [API_PROTOCOL_HEADER]: '1' }));
+    expect((await check(range()))(new Response('{}'))).toBe(true);
+  });
+});
