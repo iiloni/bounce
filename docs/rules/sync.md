@@ -39,8 +39,10 @@ and edits travel, the steps to add or change a collection, the known limits and 
   messages (`classifyWriteError`).
 - `onServerBack` (`lib/compatibility.ts`) ends the outbox's wait. Call it only for a return: the check
   works after it had not, or a table that had itself failed gets through. Any other answer would have a
-  blocked change sent in a loop. It must not lead to `tryAgainSoon` or to `offline: false`: listen with
-  `onConnection` (`lib/localStore.ts`) for those.
+  blocked change sent in a loop. Tables may tell of one every 30 seconds at most, or a change that the
+  server fails on would be too. It must not lead to `tryAgainSoon` or to `offline: false`: listen with
+  `onConnection` (`lib/localStore.ts`) for those. A listener that sends checks `isSigningOut` first.
+  `e2e/sync-return.spec.ts` checks it.
 
 ## Shapes and storage
 
