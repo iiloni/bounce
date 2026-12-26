@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, statfs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -24,6 +24,11 @@ import {
   type TestServer,
   testPostgres,
 } from '../testing/server';
+
+vi.mock('node:fs/promises', async (actual) => {
+  const fs = await actual<typeof import('node:fs/promises')>();
+  return { ...fs, statfs: vi.fn(fs.statfs) };
+});
 
 const available = Boolean(testPostgres) && spawnSync('pg_dump', ['--version']).status === 0;
 
@@ -187,6 +192,24 @@ describe.skipIf(!available)('server backups through the API', { timeout: 120_000
     expect((await readSchedule(dir)).lastRunDate).toBe(lastRunDate);
     await saveSchedule({ ...schedule, keep: 8, time: '03:05' }, later);
     expect((await readSchedule(dir)).lastRunDate).toBe('2026-10-01');
+  });
+
+  it('stops an upload before it fills the disk, whatever it says of its size', async () => {
+    const nearlyFull = { bavail: 70, bsize: 1024 * 1024 } as never;
+    vi.mocked(statfs).mockResolvedValueOnce(nearlyFull).mockResolvedValueOnce(nearlyFull);
+    const upload = await server.app.request(`${server.origin}/api/admin/backups/upload`, {
+      method: 'POST',
+      headers: {
+        [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION),
+        Authorization: `Bearer ${ada.token}`,
+      },
+      body: new Uint8Array(8 * 1024 * 1024),
+    });
+    expect(upload.status).toBe(400);
+    expect(await upload.json()).toEqual({
+      error: 'There is not enough free space for this backup.',
+    });
+    expect(await readdir(join(dir, '.tmp'))).toEqual([]);
   });
 
   it('restores with reminders paused, and puts back the push key and the admin’s session', async () => {

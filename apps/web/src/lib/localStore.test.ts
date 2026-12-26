@@ -9,7 +9,16 @@ import {
 } from './localStore';
 import { updateSyncStatus } from './syncStatus';
 
-const mocks = vi.hoisted(() => ({ open: vi.fn() }));
+const mocks = vi.hoisted(() => ({ open: vi.fn(), back: () => {} }));
+vi.mock('./compatibility', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./compatibility')>()),
+  onServerBack: (listener: () => void) => {
+    mocks.back = listener;
+    return () => {
+      mocks.back = () => {};
+    };
+  },
+}));
 vi.mock('@tanstack/browser-db-sqlite-persistence', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/browser-db-sqlite-persistence')>()),
   openBrowserWASQLiteOPFSDatabase: mocks.open,
@@ -598,4 +607,39 @@ it('holds the outbox back while the server and the app disagree on a protocol', 
   expect(detector.isOnline()).toBe(true);
   expect(changed).toHaveBeenCalledTimes(2);
   detector.dispose();
+});
+
+describe('once the server is back', () => {
+  it('has the outbox try again, but is no news of the connection', () => {
+    const detector = createOnlineDetector();
+    const changed = vi.fn();
+    const connected = vi.fn();
+    detector.subscribe(changed);
+    const stop = detector.onConnection(connected);
+    mocks.back();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(connected).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event('online'));
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(connected).toHaveBeenCalledOnce();
+    stop();
+    window.dispatchEvent(new Event('online'));
+    expect(connected).toHaveBeenCalledOnce();
+    detector.dispose();
+    mocks.back();
+    expect(changed).toHaveBeenCalledTimes(3);
+  });
+
+  it('goes on after a listener that fails, in the middle of an answer', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const detector = createOnlineDetector();
+    detector.subscribe(() => {
+      throw new Error('Not now');
+    });
+    const changed = vi.fn();
+    detector.subscribe(changed);
+    expect(() => mocks.back()).not.toThrow();
+    expect(changed).toHaveBeenCalledOnce();
+    detector.dispose();
+  });
 });

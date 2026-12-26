@@ -4,6 +4,7 @@ import {
   APP_LOAD_TIMEOUT,
   addTag,
   addTracker,
+  bounceTracker,
   deleteTag,
   disconnect,
   dockPanel,
@@ -80,16 +81,42 @@ async function expectSynced(page: Page, account: TestAccount) {
   await expectAgreement(page, account);
 }
 
-test('a tracker’s life offline is kept over a reload, and arrives as it was shown', async ({
+/**
+ * Connects a page again that completed Bed sheets once offline, and checks that the server made
+ * of its history what the device had: but for when it received it.
+ */
+async function expectArrival(page: Page, account: TestAccount, reconnect: () => Promise<void>) {
+  const shown = await shownRows(page, 'completions');
+  await reconnect();
+  await expectSynced(page, account);
+  expect(await completions(page, account)).toEqual([
+    `${daysAgo(20)} for null`,
+    `${daysAgo(0)} for ${daysAgo(6)}`,
+  ]);
+  const key = ({ id, trackerId, completedOn, completedAt, dueOn, initial }: (typeof shown)[0]) =>
+    JSON.stringify([id, trackerId, completedOn, completedAt, dueOn, initial]);
+  expect(shown.map(key).sort()).toEqual(
+    (await serverRows(page.request, account, 'completions')).map(key).sort(),
+  );
+}
+
+// Three tests, because the outbox waits twice as long after each failed try, also over a reload:
+// each is offline only briefly between its first change and its reload.
+test('a tracker’s history made offline is kept over a reload, and arrives as it was shown', async ({
   page,
   context,
 }) => {
   const account = await signUp(page, ZONE);
   await openTrackers(page);
-  await expectStored(page, 'homes', 1);
+  await addTracker(page, 'Bed sheets', 14, daysAgo(20));
+  await expectSynced(page, account);
+  await Promise.all([
+    expectStored(page, 'homes', 1),
+    expectStored(page, 'trackers', 1),
+    expectStored(page, 'completions', 1),
+  ]);
   const reconnect = await disconnect(context);
 
-  await addTracker(page, 'Bed sheets', 14, daysAgo(20));
   await expect(tracker(page, 'Bed sheets')).toContainText('6d overdue');
   const detail = await openDetail(page, 'Bed sheets');
   const entries = historyEntries(detail);
@@ -108,39 +135,84 @@ test('a tracker’s life offline is kept over a reload, and arrives as it was sh
   await undoIn(detail);
   await expect(entries).toHaveCount(2);
 
-  await detail.getByRole('button', { name: 'Delete tracker' }).click();
-  await expect(detail).toBeHidden();
-  await expect(tracker(page, 'Bed sheets')).toHaveCount(0);
-  await restoreTrackerFromCatalog(page, 'Bed sheets');
   await expect(tracker(page, 'Bed sheets')).toContainText('In 14d');
-  await addTracker(page, 'Gutters', 30);
-  await expect(tracker(page, 'Gutters')).toContainText('Not logged yet');
-  await deleteFromDetail(page, 'Gutters');
-  await expect(tracker(page, 'Gutters')).toHaveCount(0);
-  await expect(syncStatus(page)).toHaveText('Offline · 10 unsaved');
+  await expect(syncStatus(page)).toHaveText('Offline · 5 unsaved');
 
   await page.reload();
   await expect(tracker(page, 'Bed sheets')).toContainText('In 14d', {
     timeout: APP_LOAD_TIMEOUT,
   });
+  // The tracker is still open. On a phone it covers the page, so its card can't be tapped.
+  await expect(entries).toHaveCount(2);
+
+  await expectArrival(page, account, reconnect);
+  await expect(entries).toHaveCount(2);
+});
+
+test('a tracker made and deleted offline stays deleted over a reload, among changes to another', async ({
+  page,
+  context,
+}) => {
+  const account = await signUp(page, ZONE);
+  await openTrackers(page);
+  await addTracker(page, 'Bed sheets', 14, daysAgo(20));
+  await expectSynced(page, account);
+  await Promise.all([
+    expectStored(page, 'homes', 1),
+    expectStored(page, 'trackers', 1),
+    expectStored(page, 'completions', 1),
+  ]);
+  const reconnect = await disconnect(context);
+
+  await addTracker(page, 'Gutters', 30);
+  await expect(tracker(page, 'Gutters')).toContainText('Not logged yet');
+  await bounceTracker(page, 'Bed sheets');
+  await expect(tracker(page, 'Bed sheets')).toContainText('In 14d');
+  // On a phone the toast is over the detail's buttons.
+  await page.getByRole('button', { name: 'Close toast' }).first().click();
+  await deleteFromDetail(page, 'Gutters');
+  await expect(tracker(page, 'Gutters')).toHaveCount(0);
+  await expect(syncStatus(page)).toHaveText('Offline · 3 unsaved');
+
+  await page.reload();
+  await expect(tracker(page, 'Bed sheets')).toContainText('In 14d', {
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  await expect(tracker(page, 'Gutters')).toHaveCount(0);
   await page.getByRole('button', { name: /^Deleted/ }).click();
   await expect(page.getByRole('button', { name: 'Restore Gutters' })).toBeVisible();
-  await expect(historyEntries(await openDetail(page, 'Bed sheets'))).toHaveCount(2);
-  const shown = await shownRows(page, 'completions');
 
-  await reconnect();
-  await expectSynced(page, account);
-  expect(await completions(page, account)).toEqual([
-    `${daysAgo(20)} for null`,
-    `${daysAgo(0)} for ${daysAgo(6)}`,
-  ]);
-  // What the device made of it, the server did: but for when it received it.
-  const key = ({ id, trackerId, completedOn, completedAt, dueOn, initial }: (typeof shown)[0]) =>
-    JSON.stringify([id, trackerId, completedOn, completedAt, dueOn, initial]);
-  expect(shown.map(key).sort()).toEqual(
-    (await serverRows(page.request, account, 'completions')).map(key).sort(),
-  );
-  await expect(entries).toHaveCount(2);
+  await expectArrival(page, account, reconnect);
+  await expect(tracker(page, 'Gutters')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Restore Gutters' })).toBeVisible();
+});
+
+test('a tracker made offline can be deleted, restored and completed before a reload', async ({
+  page,
+  context,
+}) => {
+  const account = await signUp(page, ZONE);
+  await openTrackers(page);
+  await expectStored(page, 'homes', 1);
+  const reconnect = await disconnect(context);
+
+  await addTracker(page, 'Bed sheets', 14, daysAgo(20));
+  await expect(tracker(page, 'Bed sheets')).toContainText('6d overdue');
+  await deleteFromDetail(page, 'Bed sheets');
+  await expect(tracker(page, 'Bed sheets')).toHaveCount(0);
+  await restoreTrackerFromCatalog(page, 'Bed sheets');
+  await expect(tracker(page, 'Bed sheets')).toContainText('6d overdue');
+  await bounceTracker(page, 'Bed sheets');
+  await expect(tracker(page, 'Bed sheets')).toContainText('In 14d');
+  await expect(syncStatus(page)).toHaveText('Offline · 4 unsaved');
+
+  await page.reload();
+  await expect(tracker(page, 'Bed sheets')).toContainText('In 14d', {
+    timeout: APP_LOAD_TIMEOUT,
+  });
+
+  await expectArrival(page, account, reconnect);
+  await expect(historyEntries(await openDetail(page, 'Bed sheets'))).toHaveCount(2);
 });
 
 test('what a device shows of a history is what the server makes of it', async ({

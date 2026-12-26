@@ -10,8 +10,22 @@ import type { DatabaseInfo } from './archive';
 import { BackupError } from './errors';
 
 // Each step opens its own connection instead of the server's pool: the CLI runs these with
-// no server, and a restore points one at a scratch database.
-const connect = (url: string) => postgres(url, { max: 1, onnotice: () => {} });
+// no server, and a restore points one at a scratch database. A session that holds a table for
+// good must fail a step, not hang it: one runs as the server starts. Tests wait less.
+export const lockWait = { ms: 60_000 };
+export function connect(url: string, name = 'bounce-backup') {
+  const target = new URL(url);
+  // One in the URL would win over the name given here.
+  target.searchParams.delete('application_name');
+  return postgres(target.href, {
+    max: 1,
+    // Left alone, one that idles through a long restore is closed after half an hour, and its name
+    // is what tells `dropLeftScratch` that the restore is still under way.
+    max_lifetime: null,
+    onnotice: () => {},
+    connection: { application_name: name, lock_timeout: lockWait.ms },
+  });
+}
 
 /** The connection as libpq's environment, which keeps the password out of process arguments. */
 function connectionEnv(url: string): NodeJS.ProcessEnv {
@@ -54,11 +68,12 @@ const WITHOUT_CREDENTIALS = CREDENTIAL_TABLES.map(
 const UNSAFE_ROLE =
   'The database user can make roles or reach the database host’s files or programs, which a backup could misuse. Restore with a superuser, or with a user that has none of those powers.';
 
-function run(command: string, args: string[], url: string) {
+function run(command: string, args: string[], url: string, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, {
       env: connectionEnv(url),
       stdio: ['ignore', 'ignore', 'pipe'],
+      signal,
     });
     let stderr = '';
     child.stderr.on('data', (chunk: Buffer) => {
@@ -103,6 +118,8 @@ export async function databaseInfo(url: string): Promise<DatabaseInfo> {
     const [migrations] = await sql<{ count: number; latest: string | null }[]>`
       SELECT count(*)::int AS count, max(created_at)::text AS latest
       FROM drizzle.__drizzle_migrations`;
+    const [size] = await sql<{ bytes: string }[]>`
+      SELECT pg_database_size(current_database())::text AS bytes`;
     // Counted for the admin's benefit only, and before this build's migrations have run: a
     // table an older version did not have counts as empty rather than failing the backup.
     const count = async (table: string, where = sql`TRUE`) => {
@@ -119,6 +136,7 @@ export async function databaseInfo(url: string): Promise<DatabaseInfo> {
       latestMigration: migrations?.latest ? Number(migrations.latest) : null,
       users: await count('user'),
       trackers: await count('trackers'),
+      size: Number(size?.bytes ?? 0),
     };
   } finally {
     await sql.end();
@@ -136,7 +154,7 @@ export async function latestKnownMigration(migrationsFolder: string) {
 }
 
 /** Dumps the whole database in pg_dump's custom format, which is compressed. */
-export async function dumpDatabase(url: string, file: string) {
+export async function dumpDatabase(url: string, file: string, signal?: AbortSignal) {
   await run(
     'pg_dump',
     [
@@ -146,11 +164,13 @@ export async function dumpDatabase(url: string, file: string) {
       // Electric's publication belongs to the running server, not to the data.
       '--no-publications',
       '--no-subscriptions',
+      `--lock-wait-timeout=${lockWait.ms}`,
       ...WITHOUT_CREDENTIALS,
       '--file',
       file,
     ],
     url,
+    signal,
   );
   // Reading the dump's table of contents catches one that pg_dump left unfinished.
   await run('pg_restore', ['--list', '--file', '/dev/null', file], url);
@@ -162,6 +182,40 @@ async function publicTables(sql: postgres.Sql) {
     SELECT format('%I.%I', schemaname, tablename) AS name
     FROM pg_tables WHERE schemaname = 'public' ORDER BY 1`;
   return rows.map((row) => row.name);
+}
+
+const SCRATCH = /^bounce_restore_[0-9a-f]{12}$/;
+
+/**
+ * Drops the scratch databases, and their roles, of restores that were killed before they could:
+ * each is a whole copy of somebody's data. A restore under way holds a connection by the name of
+ * its own, which other servers on the same Postgres are seen by too.
+ */
+export async function dropLeftScratch(url: string) {
+  const sql = connect(url);
+  try {
+    const left = await sql<{ name: string; database: boolean }[]>`
+      SELECT name, database FROM (
+        SELECT datname AS name, true AS database FROM pg_database
+        WHERE pg_has_role(current_user, datdba, 'MEMBER')
+        UNION ALL
+        SELECT rolname, false FROM pg_roles
+        WHERE (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+      ) AS found
+      WHERE name LIKE 'bounce_restore_%'
+        AND name NOT IN (SELECT application_name FROM pg_stat_activity WHERE application_name IS NOT NULL)
+      ORDER BY database DESC`;
+    for (const { name, database } of left) {
+      if (!SCRATCH.test(name)) continue;
+      await sql.unsafe(
+        database
+          ? `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`
+          : `DROP ROLE IF EXISTS "${name}"`,
+      );
+    }
+  } finally {
+    await sql.end();
+  }
 }
 
 /**
@@ -186,22 +240,25 @@ export async function restoreDatabase(
   {
     workDir,
     migrationsFolder,
+    migrated,
     prepare,
+    beforeReplace,
   }: {
     workDir: string;
     migrationsFolder: string;
+    /** Whether the live database has this build's schema already. */
+    migrated?: boolean;
     /** Changes the loaded rows in the scratch database, before they replace the live ones. */
     prepare?: (scratch: ReturnType<typeof connect>) => Promise<unknown>;
+    /** Runs once the dump has proved good, just before the live rows are replaced. */
+    beforeReplace?: () => Promise<unknown>;
   },
 ) {
-  const live = connect(url);
   const scratchName = `bounce_restore_${randomBytes(6).toString('hex')}`;
+  const live = connect(url, scratchName);
   let scratchUrl = withDatabase(url, scratchName);
   let sandboxed = false;
   try {
-    // The server's database is migrated already. A new server's (the CLI on a fresh host)
-    // has no tables to restore into yet.
-    await migrate(drizzle(live), { migrationsFolder });
     try {
       const [role] = await live<{ superuser: boolean; powerful: boolean }[]>`
         SELECT rolsuper AS superuser,
@@ -231,9 +288,9 @@ export async function restoreDatabase(
         }`,
       );
     }
-    // One transaction, which also refuses statements that cannot run inside one, such as
-    // dropping a database: without a superuser to make a sandbox role, the dump is loaded as
-    // the live database's owner.
+    // Without a superuser to make a sandbox role, the dump is loaded as the live database's
+    // owner, and SQL written to do harm could reach that database: `--single-transaction` does not
+    // stop it. docs/backups.md says to restore only files you trust.
     await run(
       'pg_restore',
       [
@@ -249,14 +306,10 @@ export async function restoreDatabase(
     );
 
     const scratch = connect(scratchUrl);
-    let tables: string[];
+    let restored: string[];
     try {
       await migrate(drizzle(scratch), { migrationsFolder });
-      tables = await publicTables(live);
-      const restored = await publicTables(scratch);
-      if (tables.join() !== restored.join()) {
-        throw new BackupError('The backup’s tables do not match this version of Bounce.');
-      }
+      restored = await publicTables(scratch);
       await prepare?.(scratch);
     } finally {
       await scratch.end();
@@ -276,10 +329,24 @@ export async function restoreDatabase(
       ],
       scratchUrl,
     );
+
+    const matchingTables = async () => {
+      const tables = await publicTables(live);
+      if (tables.join() !== restored.join()) {
+        throw new BackupError('The backup’s tables do not match this version of Bounce.');
+      }
+      return tables;
+    };
+    if (migrated) await matchingTables();
+    await beforeReplace?.();
+    // A running server's database is migrated already. A new server's (the CLI on a fresh host)
+    // has no tables to restore into yet, and one that is behind is backed up as it is first.
+    await migrate(drizzle(live), { migrationsFolder });
+    const tables = await matchingTables();
     const clearFile = join(workDir, 'clear.sql');
     await writeFile(
       clearFile,
-      tables.length > 0 ? `TRUNCATE TABLE ${tables.join(', ')} CASCADE;\n` : '',
+      `SET LOCAL lock_timeout = ${lockWait.ms};\nTRUNCATE TABLE ${tables.join(', ')} CASCADE;\n`,
     );
     await run(
       'psql',
