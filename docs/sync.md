@@ -336,7 +336,11 @@ Import `lib/collections` only from components the router loads lazily, never fro
 - `./scripts/dev.sh production-smoke` also runs `scripts/production-offline.mjs` against the
   production image: opening offline, queueing, a lost answer, an update and the content security
   policy, over HTTP/2 with a certificate made by `openssl`. Add `E2E_FIREFOX=1` to run it in
-  Firefox too.
+  Firefox too. Give each new wait a limit with `within` or `until`
+  (`scripts/production-waits.ts`): `page.evaluate` has none, and `navigator.serviceWorker.ready`
+  never settles when the worker fails to install. A step that fails prints the worker's state and
+  the browser's failed requests. When another stack changes the host's network while the app
+  first loads, the page is opened again, at most twice.
 - Browsers give OPFS, Web Locks and service workers only to `https://` and `localhost`. On a
   stack's other addresses rows are kept in memory, a lone tab takes about ten seconds to get the
   outbox, and the app does not open offline. Use `http://localhost:<port>` to try those.
