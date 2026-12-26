@@ -115,7 +115,8 @@ make one as well, an empty view that asks for a name first; that is left for lat
 (`lib/pageTransition.ts`), a short slide while the pages cross-fade on one timing, clipped beside
 the desktop's dock; both docks stay live through them. The pager shows the route the router has
 resolved, not the one it is loading, so the transition's picture of the page it leaves is that page. A
-page flung into its top or bottom bounces (`lib/scrollBounce.ts`).
+page flung into its top or bottom bounces (`lib/scrollBounce.ts`), as a scroller inside it does. One
+that changes height, as a sheet does while the keyboard opens, stays still.
 
 **Pulling away.** On a phone, what covers the screen closes by a pull down from its top or up from
 its bottom, as Catch's notes and Throw's tasks and settings do (`lib/useSwipeToDismiss.ts`): a

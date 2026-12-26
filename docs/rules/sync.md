@@ -67,6 +67,10 @@ and edits travel, the steps to add or change a collection, the known limits and 
   and 18.7. `db/walNudge.ts` checks 250 ms after a transaction whether Postgres is behind, and
   wakes it with an empty commit if so. A role that may not see that goes by whether anything was
   written. A bare `db.update` is not covered.
+- Electric deadlocks with a write if it has to set `REPLICA IDENTITY FULL` when a table's first shape
+  opens, so `db/replicaIdentity.ts` sets it with the migrations, before every server start. It reads
+  the tables from `SHAPES`, those in a `where`'s subquery included, so a new shape needs no entry
+  elsewhere. A dev server that only reloaded has not run it: use `./scripts/dev.sh migrate`.
 - `patches/` carries fixes to the SQLite persistence. A collection reset by a `schemaVersion` bump
   must also forget where it was in its shape. A tab that closes or reloads halfway through a save
   must leave the other tabs a whole database (`e2e/shared-database.spec.ts`).
