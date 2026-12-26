@@ -1,6 +1,6 @@
 {
   "source": "iiloni/foundation",
-  "commit": "4a61e796949ea3adf416a14b65b5f00f4586b203",
+  "commit": "f20ec619b0f29f4f14c5b9c2adc348e5ff1c57b3",
   "app": {
     "slug": "bounce",
     "name": "Bounce",
@@ -28,8 +28,8 @@
     "scripts/ci-check.sh": "70cb8cc5de1b00c9003e25cf53bd23e52be317dd3308899c41cf505bf52c6b50",
     "scripts/ci-validation.sh": "42ca7b2c52c367aa97c131b2c5b17330dd352625a54e0422208affb09534f286",
     "scripts/foundation.ts": "c656ed5845dfc73b4a6e4bbd12f4b4ab5d9855595f895fb2b28e880354aadc8a",
-    "scripts/memory-limit.sh": "82f4fef8cef24fd115db3d9b7f68059ec7aa14d25a12dbb705fc5591b4c256b5",
-    "scripts/memory-limit.test.ts": "8f9edd96e871d91d5a2131856d3713f3182c8b1fdcb23d4330988c720cec96b6",
+    "scripts/memory-limit.sh": "3b0036537ae1cea69ad0e7f728bed9265f7719defb3f11e8e5118e50c005dea3",
+    "scripts/memory-limit.test.ts": "0883754da058fa7f35bbdedaee5c2ba4c5ec729c0e24784d9dcd367a2e8c4c70",
     "scripts/pr-ci-reuse.test.ts": "f16f8068621e7672aa40bee84f109706d8f5ae5b53c6ef4f7837fc15a9f461c5",
     "scripts/pr-ci-reuse.ts": "eb400544eaa62e2b78e19000cac73ffa323ae70846f9dd3984cecc08bda60a09",
     "scripts/turn-queue.sh": "7da93321c63bd646519dadf86eadc2130b5f10dee7b44fe122506bce0d29af95",
