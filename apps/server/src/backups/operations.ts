@@ -7,6 +7,7 @@ import { rescheduleEverything } from '../lib/reminders';
 import { DATABASE, extractFile, type Manifest, verifyArchive, writeArchive } from './archive';
 import { BackupError } from './errors';
 import {
+  close,
   connect,
   databaseInfo,
   dropLeftScratch,
@@ -14,6 +15,7 @@ import {
   hasBounceData,
   latestKnownMigration,
   restoreDatabase,
+  rowsAsText,
 } from './postgres';
 import {
   type BackupConfig,
@@ -28,10 +30,11 @@ import {
 
 // The database of a moment ago is kept before each restore; these are for undoing one.
 const SAFETY_BACKUPS_KEPT = 3;
-// A new database's own tables take about this much, and a dump is compressed to a fraction of the
-// rows and indexes it is loaded into: for backups that do not say how large their database was.
+// The most that rows take in the database, for backups that do not say how large theirs was: this
+// much when it is empty, and this many times their text, indexes included. Measured, the smallest
+// rows with the most indexes take 1.3 times. Their dump tells less: it can be a 26th.
 const EMPTY_DATABASE = 10 * 1024 * 1024;
-const DUMP_RATIO = 8;
+const TEXT_RATIO = 1.5;
 
 type CreateOptions = {
   kind: Exclude<BackupKind, 'upload'>;
@@ -128,18 +131,20 @@ export async function restoreBackup(
   await dropLeftScratch(config.databaseUrl).catch((error: unknown) =>
     console.error('Could not remove what an interrupted restore left', error),
   );
-  // The disk is often the database's too, and a Postgres without room stops. The backup's data is
-  // there three times at most: in the scratch database, as text, and in the tables, whose old rows
-  // stay until the end. Postgres's log of it all, which it keeps for Electric until the end, and
-  // what Electric's slot sets aside take up to four times its size again. The safety backup comes
-  // on top.
-  const dumpSize = manifest.files[DATABASE]!.size;
-  const size = manifest.database.size ?? EMPTY_DATABASE + DUMP_RATIO * dumpSize;
-  const needed = dumpSize + 7 * size + liveSize;
-  // What has to be free, with the part that must stay so.
-  const free = Math.ceil((needed + SPACE_MARGIN) / 1024 / 1024);
   await mkdir(config.backupsDir, { recursive: true, mode: 0o700 });
   if (checkSpace) {
+    // The disk is often the database's too, and a Postgres without room stops. The backup's data is
+    // there three times at most: in the scratch database, as text, and in the tables, whose old rows
+    // stay until the end. Postgres's log of it all, which it keeps for Electric until the end, and
+    // what Electric's slot sets aside take up to four times its size again. The safety backup comes
+    // on top. Text that repeats itself, as pasted logs do, takes far less room in the database than
+    // written out, so the text is counted.
+    const dump = archive.entries.get(DATABASE)!;
+    const text = await rowsAsText(config.databaseUrl, await dump.open());
+    const size = manifest.database.size ?? EMPTY_DATABASE + TEXT_RATIO * text;
+    const needed = dump.size + Math.max(size, text) + 6 * size + liveSize;
+    // What has to be free, with the part that must stay so.
+    const free = Math.ceil((needed + SPACE_MARGIN) / 1024 / 1024);
     await requireRoom(
       config.backupsDir,
       needed,
@@ -194,6 +199,6 @@ async function rescheduleRestored(url: string) {
     console.error('Could not schedule the restored reminders', error);
     return false;
   } finally {
-    await sql?.end().catch(() => {});
+    if (sql) await close(sql).catch(() => {});
   }
 }

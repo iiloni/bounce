@@ -12,6 +12,9 @@ paths:
 - Completions change only through `lib/completions.ts`, which holds the tracker's row
   (`lockTracker`) for the whole write. A write that takes more locks takes the tree lock for
   structural writes, then tags by id, trackers by id, then the rest, or it deadlocks.
+- A query cannot send or read a Postgres array: the pool does not know their types (`db/client.ts`).
+  Pass a list as text, `${JSON.stringify(list)}::text::jsonb`, and give a test's own client
+  `fetch_types: false` too.
 - Signup hooks run inside Better Auth's transaction (`currentTransaction` in `auth.ts`). A write
   that uses `db` there is not rolled back with the account.
 - Development stacks run with `REGISTRATION: open`, because seeding and the E2E tests make
@@ -37,9 +40,10 @@ Read `docs/backups.md` before changing them.
 - Backups made by earlier versions must still restore: read a new manifest field as optional.
 - A restore changes nothing live before its one transaction, and makes its safety copy only once the
   backup has proved good. Add a new way to fail to `operations.integration.test.ts`.
-- Connect with `connect` (`backups/postgres.ts`), which gives up on a locked table. The server's
-  start waits for a backup. A connection that was cut off starts anew without its settings, so
-  apply them again (`applySettings`) before using one that was idle for a while.
+- Connect with `connect` (`backups/postgres.ts`), which gives up on a locked table, and end with
+  `close`: a plain `end()` can wait forever once Postgres is gone. The server's start waits for a
+  backup. A connection that was cut off starts anew without its settings, so apply them again
+  (`applySettings`) before using one that was idle for a while.
 
 ## Tests
 

@@ -12,6 +12,7 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
+import { type AddressInfo, createConnection, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -39,6 +40,7 @@ import { DATABASE, extractFile, openArchive, writeArchive } from './archive';
 import { backUpBeforeUpdate, finishUpdate } from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
 import {
+  answerWait,
   connect as connectAs,
   databaseInfo,
   dropLeftScratch,
@@ -58,7 +60,7 @@ vi.mock('node:fs/promises', async (actual) => {
 });
 
 const available = Boolean(testPostgres) && spawnSync('pg_dump', ['--version']).status === 0;
-const connect = (url: string) => postgres(url, { max: 1, onnotice: () => {} });
+const connect = (url: string) => postgres(url, { max: 1, fetch_types: false, onnotice: () => {} });
 
 /**
  * Every table a Bounce server keeps, with the columns that order its rows. Sessions are left out
@@ -530,6 +532,151 @@ describe.skipIf(!available)(
       expect(killed.filter((name) => left.includes(name))).toEqual([]);
     });
 
+    /** Another way to the database, which can be cut without touching Postgres itself. */
+    async function proxied(onSent = (_data: Buffer, _cut: () => void) => {}) {
+      const real = new URL(config.databaseUrl);
+      const sockets: Socket[] = [];
+      let away = false;
+      const proxy = createServer((client) => {
+        if (away) return void client.on('error', () => {}).end();
+        const upstream = createConnection(Number(real.port || 5432), real.hostname);
+        for (const socket of [client, upstream]) sockets.push(socket.on('error', () => {}));
+        client.on('data', (data) =>
+          onSent(data, () => {
+            for (const socket of [client, upstream]) socket.destroy();
+          }),
+        );
+        client.pipe(upstream).pipe(client);
+      }).listen(0, '127.0.0.1');
+      await once(proxy, 'listening');
+      const url = new URL(real);
+      url.hostname = '127.0.0.1';
+      url.port = String((proxy.address() as AddressInfo).port);
+      /** One that `listens` on takes connections all the same, and closes them. */
+      const cut = ({ listens = false } = {}) => {
+        away = true;
+        if (!listens) proxy.close();
+        for (const socket of sockets) socket.destroy();
+      };
+      return { url: url.href, cut };
+    }
+
+    describe('when Postgres goes away while a connection waits for its answer', () => {
+      const soon = (work: Promise<unknown>) =>
+        Promise.race([
+          work.then(
+            () => 'done',
+            () => 'failed',
+          ),
+          sleep(30_000, 'still running'),
+        ]);
+
+      it.each([
+        ['restore', 'Postgres', false],
+        ['query', 'Postgres', false],
+        ['restore', 'only what is behind a proxy', true],
+      ])('ends a %s when %s goes away', async (kind, _, listens) => {
+        const name = await createBackup(config, { kind: 'manual' });
+        const workDir = await mkdtemp(join(dir, 'work-'));
+        const dumpFile = join(workDir, DATABASE);
+        await extractFile(await openArchive(join(config.backupsDir, name)), DATABASE, dumpFile);
+        const before = await everything();
+        const others = await scratch();
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { url, cut } = await proxied();
+        const holder = connect(config.databaseUrl);
+        const usual = answerWait.ms;
+        answerWait.ms = 3000;
+        try {
+          await holder.begin(async (tx) => {
+            await tx`LOCK TABLE drizzle.__drizzle_migrations`;
+            const outcome = soon(
+              kind === 'restore'
+                ? restoreDatabase(url, dumpFile, { workDir, migrationsFolder, migrated: true })
+                : databaseInfo(url),
+            );
+            await expect
+              .poll(
+                () => admin`
+                  SELECT 1 FROM pg_locks JOIN pg_database ON pg_database.oid = database
+                  WHERE datname = ${new URL(config.databaseUrl).pathname.slice(1)} AND NOT granted`,
+                { timeout: 30_000 },
+              )
+              .toHaveLength(1);
+            cut({ listens });
+            expect(await outcome).toBe('failed');
+          });
+        } finally {
+          answerWait.ms = usual;
+          cut();
+          await holder.end();
+          logged.mockRestore();
+        }
+        expect(await everything()).toEqual(before);
+        // The restore could not clear up after itself. The next look does.
+        const left = (await scratch()).filter((name) => !others.includes(name));
+        if (kind === 'restore') expect(left.length).toBeGreaterThanOrEqual(2);
+        await expect
+          .poll(
+            async () => {
+              await dropLeftScratch(config.databaseUrl);
+              return (await scratch()).filter((name) => left.includes(name));
+            },
+            { timeout: 30_000 },
+          )
+          .toEqual([]);
+      });
+
+      it('ends a restore that is working out the reminders, which stands', async () => {
+        const name = await createBackup(config, { kind: 'manual' });
+        const { url, cut } = await proxied();
+        vi.mocked(rescheduleEverything).mockImplementationOnce(async (database) => {
+          setTimeout(() => cut(), 200);
+          // Postgres sleeps on after the cut. Longer would keep later tests from freeing their rows.
+          await database.execute('SELECT pg_sleep(2)');
+        });
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+          const path = join(config.backupsDir, name);
+          const restoring = restoreBackup({ ...config, databaseUrl: url }, path);
+          expect(await soon(restoring)).toBe('done');
+          expect((await restoring).warning).toMatch(/Reminders could not be scheduled/);
+        } finally {
+          cut();
+          logged.mockRestore();
+        }
+        await restoreBackup(config, join(config.backupsDir, name));
+      });
+    });
+
+    it('leaves no error uncaught when it is cut off just as it connects again', async () => {
+      // While a transaction's connection asks for the types of arrays, the error of that query
+      // reaches nobody. It stops a server, and fails this run as an unhandled one.
+      let again = false;
+      let drops: (() => void)[] = [];
+      const { url, cut } = await proxied((data, drop) => {
+        drops.push(drop);
+        if (again && data.includes('pg_catalog.pg_type')) drop();
+      });
+      const db = await connectAs(url);
+      const uncaught = vi.fn();
+      process.on('unhandledRejection', uncaught);
+      try {
+        await db`SELECT 1`;
+        again = true;
+        for (const drop of drops) drop();
+        drops = [];
+        await sleep(200);
+        const answer = db.begin((tx) => tx`SELECT 1 AS one`).then(([row]) => row, String);
+        expect(await Promise.race([answer, sleep(5000, 'still waiting')])).toEqual({ one: 1 });
+        expect(uncaught).not.toHaveBeenCalled();
+      } finally {
+        process.off('unhandledRejection', uncaught);
+        await db.end({ timeout: 1 });
+        cut();
+      }
+    });
+
     it('marks a restore as under way whatever the database URL calls the server', async () => {
       const url = new URL(config.databaseUrl);
       url.searchParams.set('application_name', 'bounce-at-home');
@@ -612,15 +759,14 @@ describe.skipIf(!available)(
       }
     });
 
-    it('restores a backup from before they noted the size of the database', async () => {
-      const name = await createBackup(config, { kind: 'manual' });
-      const before = await everything();
+    /** The same backup as a release made it that did not note the size of the database. */
+    async function unsized(name: string) {
       const archive = await openArchive(join(config.backupsDir, name));
       const dumpFile = join(dir, 'earlier.dump');
       await extractFile(archive, DATABASE, dumpFile);
       const { kind, appVersion, database } = archive.manifest;
       const { size: _, ...earlier } = database;
-      const path = join(dir, 'earlier.zip');
+      const path = join(dir, `earlier-${uuidv7()}.zip`);
       await writeArchive(path, {
         kind,
         appVersion,
@@ -629,11 +775,92 @@ describe.skipIf(!available)(
         secret: config.secret,
         dumpFile,
       });
+      return path;
+    }
+    const MB = 1024 * 1024;
+    /** What a restore that has 80 MB says it needs. */
+    async function askedFor(path: string) {
+      vi.mocked(statfs).mockResolvedValueOnce({ bavail: 80, bsize: MB } as never);
+      const refusal = await restoreBackup(config, path).catch(String);
+      return Number(/about (\d+) MB of free space/.exec(String(refusal))?.[1]);
+    }
+
+    it('restores a backup from before they noted the size of the database', async () => {
+      const path = await unsized(await createBackup(config, { kind: 'manual' }));
+      const before = await everything();
       await change();
-      // Its size is worked out from the dump's.
-      vi.mocked(statfs).mockResolvedValueOnce({ bavail: 80, bsize: 1024 * 1024 } as never);
-      await expect(restoreBackup(config, path)).rejects.toThrow(/MB of free space/);
+      // Its size is worked out from its rows.
+      expect(await askedFor(path)).toBeGreaterThan(80);
       await restoreBackup(config, path);
+      expect(await everything()).toEqual(before);
+    });
+
+    it('asks for enough also when small rows take far more room than their dump', async () => {
+      const before = await everything();
+      // Every tracker with every tag, one tracker after another: ids that repeat, and two indexes.
+      const [{ home }] = (await sql`SELECT home_id AS home FROM trackers WHERE id=${sheets}`) as [
+        { home: string },
+      ];
+      await sql`INSERT INTO tags (home_id, id, name)
+        SELECT ${home}, md5('tag' || i)::uuid, 'Tag ' || i FROM generate_series(1, 200) i`;
+      await sql`INSERT INTO trackers (home_id, id, name, schedule_type, schedule, escalation, priority)
+        SELECT ${home}, md5('tracker' || i)::uuid, 'Chore ' || i, schedule_type, schedule, escalation, priority
+        FROM trackers, generate_series(1, 400) i WHERE id=${sheets}`;
+      await sql`INSERT INTO tracker_tags (home_id, tracker_id, tag_id)
+        SELECT ${home}, md5('tracker' || i)::uuid, md5('tag' || j)::uuid
+        FROM generate_series(1, 400) i, generate_series(1, 200) j ORDER BY i, j`;
+      let path: string;
+      let loaded: number;
+      try {
+        await sql`VACUUM FULL`;
+        loaded = (await databaseInfo(config.databaseUrl)).size!;
+        path = await unsized(await createBackup(config, { kind: 'manual' }));
+      } finally {
+        await sql`DELETE FROM tracker_tags WHERE tag_id IN (SELECT id FROM tags WHERE name LIKE 'Tag %')`;
+        await sql`DELETE FROM trackers WHERE name LIKE 'Chore %'`;
+        await sql`DELETE FROM tags WHERE name LIKE 'Tag %'`;
+        await sql`VACUUM FULL`;
+      }
+      expect(await everything()).toEqual(before);
+      // As for a backup that says its size, beside what always stays free.
+      expect(await askedFor(path)).toBeGreaterThan(64 + (7 * loaded) / MB);
+    });
+
+    it('asks for the room that text which repeats itself takes once it is written out', async () => {
+      const before = await everything();
+      const text = 'lorem ipsum '.repeat(80_000);
+      const blocks = JSON.stringify([{ type: 'paragraph', content: [{ type: 'text', text }] }]);
+      const [{ home }] = (await sql`SELECT home_id AS home FROM trackers WHERE id=${sheets}`) as [
+        { home: string },
+      ];
+      await sql`VACUUM FULL`;
+      // As large as the server takes a note, a hundred times.
+      await sql`INSERT INTO trackers (home_id, id, name, notes, schedule_type, schedule, escalation, priority)
+        SELECT ${home}, md5('note' || i)::uuid, 'Note ' || i, ${blocks}::text::jsonb, schedule_type, schedule, escalation, priority
+        FROM trackers, generate_series(1, 100) i WHERE id=${sheets}`;
+      const written = (100 * blocks.length) / MB;
+      let name: string;
+      let size: number;
+      try {
+        size = (await databaseInfo(config.databaseUrl)).size! / MB;
+        name = await createBackup(config, { kind: 'manual' });
+      } finally {
+        await sql`DELETE FROM trackers WHERE name LIKE 'Note %'`;
+        await sql`VACUUM FULL`;
+      }
+      expect(await everything()).toEqual(before);
+      expect(written).toBeGreaterThan(5 * size);
+      for (const path of [join(config.backupsDir, name), await unsized(name)]) {
+        const needed = await askedFor(path);
+        // The text, what Postgres takes besides, and what always stays free.
+        expect(needed).toBeGreaterThan(64 + written + 6 * size);
+        // The space it names is all that has to be free.
+        vi.mocked(statfs).mockResolvedValueOnce({ bavail: needed, bsize: MB } as never);
+        await restoreBackup(config, path);
+        expect(await count('trackers')).toBeGreaterThan(100);
+        await sql`DELETE FROM trackers WHERE name LIKE 'Note %'`;
+        await sql`VACUUM FULL`;
+      }
       expect(await everything()).toEqual(before);
     });
 
@@ -967,9 +1194,45 @@ describe.skipIf(!available)(
           await finishUpdate(updating);
           const note = join(updating.backupsDir, '.last-version');
           expect(await readFile(note, 'utf8')).toBe('0.1.0\n');
-          // An image that does not say its release leaves it.
-          await finishUpdate({ ...updating, appVersion: null });
+        });
+
+        it('backs up when that release had no room to write down its version', async () => {
+          // What it leaves on a full disk. Nothing else says that it ran, or that this one did not.
+          const note = join(updating.backupsDir, '.last-version');
+          await writeFile(note, '');
+          expect(await backUpBeforeUpdate(updating, 9)).toMatch(/-update\.zip$/);
+          await finishUpdate(updating, new Date(Date.now() + 1000));
           expect(await readFile(note, 'utf8')).toBe('0.1.0\n');
+          expect(await backUpBeforeUpdate(updating, 9)).toBeNull();
+          // Nor does it hide that it ran in between.
+          await writeFile(note, '');
+          expect(await backUpBeforeUpdate(updating, 9, Date.now() + DAY)).toMatch(/-update/);
+        });
+
+        it('backs up again for an image without a release, whose first backup is out of date', async () => {
+          await runEarlier(new Date(Date.now() - DAY));
+          const unreleased = { ...updating, appVersion: null };
+          await finishUpdate(unreleased, new Date(Date.now() - DAY));
+          const [latest] = await sql`
+            DELETE FROM drizzle.__drizzle_migrations
+            WHERE created_at = (SELECT max(created_at) FROM drizzle.__drizzle_migrations)
+            RETURNING hash, created_at`;
+          try {
+            expect(await backUpBeforeUpdate(unreleased, 9)).toMatch(/-update/);
+            const later = Date.now() + 5 * 60 * 60 * 1000;
+            expect(await backUpBeforeUpdate(unreleased, 9, later)).toBeNull();
+            // It does not start, and the earlier release runs again, which notes only a version
+            // that is not there already.
+            const note = join(updating.backupsDir, '.last-version');
+            if ((await readFile(note, 'utf8')) !== '0.0.9\n') await runEarlier();
+            expect(await backUpBeforeUpdate(unreleased, 9, later)).toMatch(/-update/);
+          } finally {
+            await sql`INSERT INTO drizzle.__drizzle_migrations (hash, created_at)
+              VALUES (${latest!.hash}, ${latest!.created_at})`;
+          }
+          // A release that comes after it is another version.
+          await finishUpdate(unreleased, new Date(Date.now() + 1000));
+          expect(await backUpBeforeUpdate(updating, 9)).toMatch(/-update/);
         });
       });
 

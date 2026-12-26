@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
@@ -12,6 +14,8 @@ import { BackupError } from './errors';
 // A session that holds a table for good must fail a step, not hang it: one runs as the server
 // starts. Tests wait less.
 export const lockWait = { ms: 60_000 };
+/** How long a new connection may take to answer: as long as it may take to connect. Tests wait less. */
+export const answerWait = { ms: 30_000 };
 
 /**
  * How soon Postgres lets go of a connection whose other end is gone. A container that is killed
@@ -32,8 +36,18 @@ const settings = (values: Record<string, number>, set = 'SET') =>
     .map(([name, value]) => `${set} ${name} = ${value};\n`)
     .join('');
 
-const applySettings = (sql: postgres.Sql) =>
-  sql.unsafe(settings({ lock_timeout: lockWait.ms, ...LOST_CLIENT }));
+/**
+ * Also finds out whether Postgres is there. A proxy that takes connections and closes them, as it has
+ * none to pass them on to, would be tried again without end. This gives the connection up instead.
+ */
+async function applySettings(sql: postgres.Sql) {
+  const unanswered = setTimeout(() => void sql.end({ timeout: 0 }), answerWait.ms);
+  try {
+    await sql.unsafe(settings({ lock_timeout: lockWait.ms, ...LOST_CLIENT }));
+  } finally {
+    clearTimeout(unanswered);
+  }
+}
 
 // Each step opens its own connection instead of the server's pool: the CLI runs these with
 // no server, and a restore points one at a scratch database. The settings follow in a statement: a
@@ -48,17 +62,26 @@ export async function connect(url: string, name = 'bounce-backup') {
     // Left alone, one that idles through a long restore is closed after half an hour, and its name
     // is what tells `dropLeftScratch` that the restore is still under way.
     max_lifetime: null,
+    // As in db/client.ts: cut off while it asks for the types of arrays, it would stop the server.
+    fetch_types: false,
     onnotice: () => {},
     connection: { application_name: name },
   });
   try {
     await applySettings(sql);
   } catch (error) {
-    await sql.end();
+    await close(sql);
     throw error;
   }
   return sql;
 }
+
+/**
+ * Ends a connection within seconds. One that was cut off while it waited for an answer, and cannot
+ * connect again, would otherwise never say that it ended. The restore would never be over, and the
+ * server would turn everyone away until it was started again.
+ */
+export const close = (sql: postgres.Sql) => sql.end({ timeout: 5 });
 
 /** The connection as libpq's environment, which keeps the password out of process arguments. */
 function connectionEnv(url: string): NodeJS.ProcessEnv {
@@ -105,16 +128,29 @@ function run(
   command: string,
   args: string[],
   url: string,
-  { signal, name }: { signal?: AbortSignal; name?: string } = {},
+  {
+    signal,
+    name,
+    input,
+    onOutput,
+  }: {
+    signal?: AbortSignal;
+    name?: string;
+    input?: Readable;
+    onOutput?: (chunk: Buffer) => void;
+  } = {},
 ) {
   return new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, {
       env: { ...connectionEnv(url), ...(name ? { PGAPPNAME: name } : {}) },
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: [input ? 'pipe' : 'ignore', onOutput ? 'pipe' : 'ignore', 'pipe'],
       signal,
     });
+    // A command that stops reading early says why itself.
+    if (input && child.stdin) pipeline(input, child.stdin).catch(() => {});
+    if (onOutput) child.stdout?.on('data', onOutput);
     let stderr = '';
-    child.stderr.on('data', (chunk: Buffer) => {
+    child.stderr?.on('data', (chunk: Buffer) => {
       stderr = (stderr + chunk.toString()).slice(-2000);
     });
     child.on('error', (error: NodeJS.ErrnoException) =>
@@ -142,7 +178,7 @@ export async function hasBounceData(url: string) {
       SELECT to_regclass('drizzle.__drizzle_migrations') IS NOT NULL AS found`;
     return row?.found === true;
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 
@@ -177,7 +213,7 @@ export async function databaseInfo(url: string): Promise<DatabaseInfo> {
       size: Number(size?.bytes ?? 0),
     };
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 
@@ -213,6 +249,21 @@ export async function dumpDatabase(url: string, file: string, signal?: AbortSign
   // Reading the dump's table of contents catches one that pg_dump left unfinished.
   await run('pg_restore', ['--list', '--file', '/dev/null', file], url);
   if ((await stat(file)).size === 0) throw new BackupError('pg_dump wrote an empty dump.');
+}
+
+/**
+ * The size of a dump's rows as text, which is not written anywhere. A dump is compressed, and can
+ * hold hundreds of times its own size.
+ */
+export async function rowsAsText(url: string, dump: Readable) {
+  let bytes = 0;
+  await run('pg_restore', ['--data-only', '--file', '-'], url, {
+    input: dump,
+    onOutput: (chunk) => {
+      bytes += chunk.byteLength;
+    },
+  });
+  return bytes;
 }
 
 async function publicTables(sql: postgres.Sql) {
@@ -252,7 +303,7 @@ export async function dropLeftScratch(url: string) {
       );
     }
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 
@@ -363,7 +414,7 @@ export async function restoreDatabase(
       await requireAdminAccount(scratch);
       await prepare?.(scratch);
     } finally {
-      await scratch.end();
+      await close(scratch);
     }
 
     const dataFile = join(workDir, 'data.sql');
@@ -430,6 +481,6 @@ export async function restoreDatabase(
         .unsafe(`DROP ROLE IF EXISTS "${scratchName}"`)
         .catch((error: unknown) => console.error(`Could not drop role ${scratchName}`, error));
     }
-    await live.end();
+    await close(live);
   }
 }

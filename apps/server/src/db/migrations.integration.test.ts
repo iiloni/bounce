@@ -13,7 +13,7 @@ describe.skipIf(!url)('migrations', { timeout: 30_000 }, () => {
     const name = `bounce_migrations_${crypto.randomUUID().replaceAll('-', '')}`;
     await admin`CREATE DATABASE ${admin(name)}`;
     try {
-      const sql = postgres(url ?? '', { database: name, onnotice: () => {} });
+      const sql = postgres(url ?? '', { database: name, fetch_types: false, onnotice: () => {} });
       try {
         await migrate(drizzle(sql), { migrationsFolder });
         const applied = () => sql`SELECT hash FROM drizzle.__drizzle_migrations ORDER BY id`;
