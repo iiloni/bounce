@@ -57,6 +57,19 @@ one file and expires a minute after it is issued; the server checks again that i
 admin. That one route is mounted before the gate, and the request log replaces its ticket with
 `redacted`.
 
+**A lost restore lets go by itself.** A restore locks every table while it replaces the rows. When
+its container is killed or its network is cut, Postgres hears nothing, and would keep those locks
+for up to two hours. The connections of a restore therefore ask Postgres to give up on a silent
+client within a minute, and give up themselves on a table that stays locked for one. Both are set in
+a statement after connecting, because PgBouncer refuses them as startup settings, and set again
+before a connection that was idle is used, because one that was cut off starts anew without them.
+All connections to a restore's scratch database carry its name, which is how a server that clears up
+after a killed restore knows one that is still under way.
+
+**Two notes on updates.** `update.json` says when this version last started and which backup its
+update has. The release itself stays in `.last-version`, where the first releases keep it: going back
+to one of those and forward again is then seen as the updates they are.
+
 ## Consequences
 
 - Backups are not encrypted. They hold password hashes, invite hashes, the push private key and
@@ -65,8 +78,9 @@ admin. That one route is mounted before the gate, and the request log replaces i
   surviving the disk needs `BOUNCE_BACKUPS_MOUNT` on another one, or downloaded copies.
 - A restore needs free space for copies of the data, for what Postgres logs and sets aside for
   Electric meanwhile and for the safety backup, about eight times the database's size in all, and
-  refuses to start without it. It makes the server unavailable meanwhile. Writes a device queued
-  before it are sent after it and apply to the restored data.
+  refuses to start without it. The space it names includes the 64 MB that must stay free. It makes
+  the server unavailable meanwhile. Writes a device queued before it are sent after it and apply to
+  the restored data.
 - A backup without an admin account is refused, since nobody could manage the server or undo the
   restore from the app. A server without accounts is replaced without a copy of it.
 - An invite link used or revoked since the backup may work again after a restore.

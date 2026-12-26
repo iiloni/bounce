@@ -3,6 +3,7 @@ import { DEFAULT_BACKUP_SCHEDULE } from '@bounce/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BackupError } from './errors';
 import { createBackup, type RestoreOutcome, restoreBackup } from './operations';
+import { dropLeftScratch } from './postgres';
 import {
   backupOverview,
   isBusy,
@@ -192,6 +193,29 @@ it('keeps looking for what a killed operation left, but not while one is at work
     expect(clearStaleWork).toHaveBeenCalledTimes(looked);
     archive.resolve('bounce-backup-2026-10-01_03-04-05-manual.zip');
     await backup;
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
+});
+
+it('looks again for the copy of a killed restore, once Postgres has noticed that it is gone', async () => {
+  vi.useFakeTimers();
+  vi.mocked(dropLeftScratch).mockClear();
+  try {
+    startBackupSchedule();
+    expect(dropLeftScratch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(dropLeftScratch).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    const looked = vi.mocked(dropLeftScratch).mock.calls.length;
+    expect(looked).toBeLessThan(10);
+
+    // A restore that lost Postgres could not drop its own, and the server runs on.
+    vi.mocked(restoreBackup).mockRejectedValueOnce(new BackupError('Connection lost'));
+    await runRestore('bounce-backup-2026-10-01_03-04-05-manual.zip', null);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(dropLeftScratch).toHaveBeenCalledTimes(looked + 2);
   } finally {
     vi.clearAllTimers();
     vi.useRealTimers();

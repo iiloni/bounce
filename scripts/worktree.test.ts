@@ -79,6 +79,7 @@ test('dependencies, build and Gradle output do not block removing a worktree', (
       'test-results/.last-run.json',
       '.backups/schedule.json',
       '.backups/update.json',
+      '.backups/.last-version',
       '.env.worktree',
     ]),
     [],
@@ -99,6 +100,12 @@ test('signing keys and local settings still block removing a worktree', () => {
     '.backups/bounce-backup-2026-10-01_03-04-05-manual.zip',
   ];
   assert.deepEqual(unexpectedIgnored(protectedFiles).sort(), protectedFiles.sort());
+});
+
+test('a real backup blocks removing a worktree, whatever the server noted beside it', () => {
+  const backup = '.backups/bounce-backup-2026-10-01_03-04-05-update.zip';
+  const notes = ['.backups/schedule.json', '.backups/update.json', '.backups/.last-version'];
+  assert.deepEqual(unexpectedIgnored([...notes, backup]), [backup]);
 });
 
 test('remove-all passes over a worktree it refuses and removes the others', () => {

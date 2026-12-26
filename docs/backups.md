@@ -73,10 +73,14 @@ until its tracker next changes, since the rings it brought back are cleared on t
 
 Before startup migrations, the server makes an `update` backup when migrations are pending or the
 release changed since it last ran. A server that cannot start and is restarted over and over makes
-one, and every later update makes its own; `update.json` beside the backups keeps track. If that
-backup fails, the server does not migrate or start.
-`BOUNCE_UPDATE_BACKUPS=false` turns this off; the server still notes in `update.json` when it
-started, so that a backup from before then does not count for a later update.
+one, and every later update makes its own. If that backup fails, the server does not migrate or
+start. `BOUNCE_UPDATE_BACKUPS=false` turns this off.
+
+Two notes beside the backups keep track, and every start writes them, also with these backups turned
+off: `.last-version` has the release, and `update.json` when it started. Releases up to
+`v0.2.1-preview` know only `.last-version`. After going back to one of those, the next update makes a
+new backup. If that update fails too, trying it again more than 15 minutes later makes another, since
+nothing tells whether the old release has run in between.
 
 `POSTGRES_MAJOR=17` in the Dockerfile follows the Postgres in Compose: changing Postgres needs
 matching client tools. Going back to an older image does not undo its migrations.
@@ -106,15 +110,18 @@ to the restored data afterwards. Everyone's data goes back to the backup.
 
 A restore needs free space for a while, about eight times the size of the database: for copies of
 the data, and for what Postgres logs and sets aside for Electric meanwhile. It does not start
-without it: a Postgres whose disk is full stops. The size of a backup from before manifests
-had it is worked out from its dump, on the safe side. The space is measured where the backups are,
-so with `BOUNCE_BACKUPS_MOUNT` or a remote Postgres, check the database's own disk yourself. If that
+without it, and 64 MB to spare: a Postgres whose disk is full stops. The size of a backup from
+before manifests had it is worked out from its dump, on the safe side. The space is measured where
+the backups are, so with `BOUNCE_BACKUPS_MOUNT` or a remote Postgres, check the database's own disk yourself. If that
 one has the room and the backups' disk does not, `backup.sh restore` takes `--skip-space-check`.
 
 A backup or restore gives up after a minute on a table that another session keeps locked. A restore
-that was killed leaves its scratch database, a full copy of the data, and the role that loaded it.
-The server drops both when it next starts, and the next restore does too. The files it left in
-`.tmp/`, which hold the data too, are removed by a running server once they are six hours old.
+that was killed halfway changes nothing, but Postgres can take a minute to notice. Until then it keeps the
+tables locked, and Bounce waits. The restore also leaves its scratch database, a full copy of the
+data, and the role that loaded it. The server looks for both when it starts and each minute for a few
+minutes after a start or a restore, and drops them once they are no longer in use. The next restore
+does too. The files it left in `.tmp/`, which hold the data too, are removed by a running server once
+they are six hours old.
 
 The database user needs `CREATEDB` and to own the tables. A superuser connection makes a
 restricted temporary role to load the dump, which may have come from anyone who could upload it.
@@ -140,6 +147,17 @@ its Postgres and Electric volumes, keeping the backup volume. Check the real nam
 `docker compose config --volumes` and `docker volume inspect`. Pin the older image, start it on
 the empty database, and restore the pre-update archive. Deleting a volume cannot be undone: check
 the exports and the targets first.
+
+### Behind PgBouncer
+
+Backups, also those before an update, work when `DATABASE_URL` goes through a pooler such as
+PgBouncer. Use session pooling (`pool_mode = session`): in transaction mode, what a backup sets, such
+as giving up on a lock after a minute, can stay on connections that the app gets next.
+
+Restore with a `DATABASE_URL` that goes to Postgres itself. As a superuser, a restore makes a role and
+a database of its own. A pooler with a fixed list of users or databases does not know them, and the
+restore then stops before it changes anything. Postgres also cannot see through a pooler whether a
+killed restore is gone, so how soon it lets go of the tables is up to the pooler.
 
 ## Development
 
