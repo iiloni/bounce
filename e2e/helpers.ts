@@ -103,18 +103,30 @@ async function openSettingsPage(page: Page, name: string, path: string) {
   await expect(page).toHaveURL(new RegExp(`${path}$`));
 }
 
+/**
+ * Waits for the page transition that brought the content on screen to end. Until then it takes
+ * every tap, and from the third try Playwright scrolls the page in search of a spot that isn't
+ * covered. On a phone that hides the dock, and Back with it. Wait for something on the new page
+ * first: the address can change before the transition starts.
+ */
+async function transitionEnded(page: Page) {
+  await expect(page.locator('html:active-view-transition')).toHaveCount(0);
+}
+
 /** Opens Settings › Appearance and waits for the section with Pulse's switches. */
 export async function openAppearance(page: Page) {
   await openSettingsPage(page, 'Appearance', '/settings/appearance');
   await expect(page.getByRole('region', { name: 'Display and sound' })).toBeVisible({
     timeout: APP_LOAD_TIMEOUT,
   });
+  await transitionEnded(page);
 }
 
 /** Opens Settings › Tags, the home's tags, from wherever the page is and without a reload. */
 export async function openTags(page: Page) {
   await openSettingsPage(page, 'Tags', '/settings/tags');
   await expect(tagsSection(page)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await transitionEnded(page);
 }
 
 /** The page is the account's: Settings › Home shows its time zone, and then its tags are open. */

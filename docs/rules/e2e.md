@@ -9,6 +9,9 @@ paths:
 - Run the affected specs or cases with `./scripts/dev.sh e2e <file> [--grep <pattern>]` and the
   host-scaled worker count. Reserve `--workers=1` for low-memory hosts or isolating a flaky test.
   When to run Firefox or the full suite is in `docs/ci.md`.
+- Repeat a test, or run many specs, on GitHub with `node scripts/start-e2e.ts` rather than on the
+  development machine (`docs/ci.md`, "Chosen E2E tests"). It runs three at once, as CI does.
+  Start repeats in the background: they can wait an hour for room.
 - Import `test`, `expect` and Playwright types from `./fixtures` in E2E specs. Its browser
   fixture restarts app loads that Chromium drops with `net::ERR_NETWORK_CHANGED` when
   another stack changes the host's networks. The app retries its own data requests.
