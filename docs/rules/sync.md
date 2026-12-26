@@ -37,6 +37,10 @@ and edits travel, the steps to add or change a collection, the known limits and 
   answer it is").
 - The outbox gives up on errors whose message names a 4xx. Retried errors keep their fixed
   messages (`classifyWriteError`).
+- `onServerBack` (`lib/compatibility.ts`) ends the outbox's wait. Call it only for a return: the check
+  works after it had not, or a table that had itself failed gets through. Any other answer would have a
+  blocked change sent in a loop. It must not lead to `tryAgainSoon` or to `offline: false`: listen with
+  `onConnection` (`lib/localStore.ts`) for those.
 
 ## Shapes and storage
 

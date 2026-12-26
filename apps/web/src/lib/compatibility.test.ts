@@ -216,6 +216,90 @@ describe('client compatibility transport', () => {
     },
   );
 
+  describe('says that the server is back', () => {
+    const other = 'https://bounce.example/api/shapes/trackers';
+    type Answer = () => Promise<Response>;
+    const noAnswer: Answer = () => Promise.reject(new TypeError('Failed to fetch'));
+    const serverError: Answer = async () => json({ error: 'No database' }, 500);
+
+    /** What answers the check and each table's requests from now on, and who hears of a return. */
+    async function listen() {
+      const { compatibleShapeFetch, onServerBack } = await import('./compatibility');
+      const answers = { check: async () => json(compatible), tags: async () => rows() } as Record<
+        'check' | 'tags' | 'trackers',
+        Answer
+      >;
+      answers.trackers = answers.tags;
+      fetcher.mockImplementation((url: string) => {
+        if (url.endsWith('/compatibility')) return answers.check();
+        return url === other ? answers.trackers() : answers.tags();
+      });
+      const back = vi.fn();
+      const stop = onServerBack(back);
+      const ask = (url: string) => compatibleShapeFetch(url).catch(() => {});
+      return { answers, back, stop, ask };
+    }
+
+    it('once it answers the check, though it holds the tables’ requests', async () => {
+      const { answers, back, stop, ask } = await listen();
+      await ask(shape);
+      expect(back).not.toHaveBeenCalled();
+      Object.assign(answers, { check: noAnswer, tags: noAnswer, trackers: noAnswer });
+      for (let tries = 0; tries < 3; tries += 1) await Promise.all([ask(shape), ask(other)]);
+      expect(back).not.toHaveBeenCalled();
+
+      answers.check = async () => json(compatible);
+      let answer = (_: Response) => {};
+      answers.tags = () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        });
+      const held = ask(shape);
+      await vi.waitFor(() => expect(back).toHaveBeenCalledOnce());
+      // Not again for each table that gets through after that.
+      answer(rows());
+      await held;
+      answers.trackers = async () => rows();
+      await ask(other);
+      expect(back).toHaveBeenCalledOnce();
+
+      stop();
+      answers.check = noAnswer;
+      answers.tags = noAnswer;
+      await ask(shape);
+      await ask(shape);
+      answers.check = async () => json(compatible);
+      await ask(shape);
+      expect(back).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ['no answer', noAnswer],
+      ['an error of the server', serverError],
+      ['an answer of a proxy', async () => new Response('Bad gateway', { status: 502 })],
+    ])('once a table gets through after %s, though the check worked', async (_, failure) => {
+      const { answers, back, ask } = await listen();
+      Object.assign(answers, { tags: failure, trackers: failure });
+      for (let tries = 0; tries < 3; tries += 1) await Promise.all([ask(shape), ask(other)]);
+      expect(back).not.toHaveBeenCalled();
+      answers.tags = async () => rows();
+      answers.trackers = async () => rows();
+      await Promise.all([ask(shape), ask(other)]);
+      await ask(shape);
+      expect(back).toHaveBeenCalledOnce();
+    });
+
+    it('never over a table that syncs while another keeps failing', async () => {
+      const { answers, back, ask } = await listen();
+      answers.trackers = noAnswer;
+      for (let tries = 0; tries < 5; tries += 1) {
+        await ask(other);
+        await ask(shape);
+      }
+      expect(back).not.toHaveBeenCalled();
+    });
+  });
+
   it('leaves it to Electric when the check says when to come back', async () => {
     fetcher.mockImplementation(
       async () => new Response('{}', { status: 503, headers: { 'retry-after': '3' } }),
