@@ -395,7 +395,6 @@ async function pushWrites({
   const accepted = new Set<PendingMutation>();
   /** The change being sent. */
   let current: PendingMutation | undefined;
-  hasSent = watchChangesSent();
   if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
   try {
     if (discarded.has(transaction.id)) throw new NonRetriableError('Discarded');
@@ -407,6 +406,7 @@ async function pushWrites({
     // In the order they were made, also when a retry follows one that got halfway.
     for (const mutation of transaction.mutations) {
       current = mutation;
+      hasSent = watchChangesSent();
       const [name, collection] = writableOf(mutation);
       if (
         branch &&
@@ -559,7 +559,7 @@ function classifyWriteError(error: unknown): Error {
   if (error instanceof NonRetriableError) return error;
   if (error instanceof z.ZodError) return reject('Invalid change');
   if (error instanceof ApiError) {
-    // `compatibleFetch` has said so, unless the token was replaced: the retry sends the new one.
+    // `sendChange` has said so, unless the token was replaced: the retry sends the new one.
     if (error.status === 401) return new Error('Waiting for sign-in');
     if (error.status < 500 && error.status !== 408 && error.status !== 429) {
       updateSyncStatus({ offline: false });
@@ -652,7 +652,7 @@ async function sendAgain() {
   await sender?.executeAll();
 }
 
-/** Whether the last try has sent anything. */
+/** Whether the last try has sent the change it is at. */
 let hasSent = () => false;
 
 /** Has the outbox try once more after the try under way, if that fails. */
@@ -679,8 +679,8 @@ function reportUnsaved(reason: string) {
   toast.error('A change could not be saved', { description: reason });
 }
 
-// What a try has sent as the server comes back may have left before that, and fail. One whose own
-// check found the server back has yet to send anything, and needs no second. Nor does the one that
+// What a try has sent as the server comes back may have left before that, and fail. A change whose
+// own check found the server back has yet to leave, and needs no second try. Nor does the one that
 // the detector starts, so this comes before it.
 onServerBack(() => {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of it.

@@ -14,8 +14,9 @@ paths:
   (`packages/shared/src/protocol.ts`); `docs/sync.md`, "Change a collection", has the rest.
 - Every route under `/api` except `/api/auth`, `/api/compatibility`, `/api/health` and the reads
   of `/api/updates` answers 426 without `X-Bounce-Protocol`, unknown routes included. Clients go
-  through `compatibleFetch`, except version discovery (`bootstrap` in `lib/api.ts`). A backup's
-  download is the one other exception: a plain link, it carries a signed ticket instead.
+  through `compatibleFetch`, or `sendChange` for the outbox's changes (`sync.md` here), except version
+  discovery (`bootstrap` in `lib/api.ts`). A backup's download is the one other exception: a plain
+  link, it carries a signed ticket instead.
 - Every answer under `/api` carries `X-Bounce-Protocol` (`markAnswer`), which tells the server's
   own from a proxy's. A refusal of a write also says why, in `error` (`server.md` here).
 - Clients sign in with Better Auth bearer tokens, not cookies.

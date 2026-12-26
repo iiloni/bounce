@@ -1031,6 +1031,56 @@ describe('a server that comes back while the device keeps its connection', () =>
     },
   );
 
+  it.each(['tags', 'compatibility'])(
+    'gets a change at once although %s returned just before, once what waited then got through',
+    async (name) => {
+      const answered = () => (name === 'compatibility' ? check() : ask(name));
+      for (const [id, change] of [
+        ['1', 'Kitchen'],
+        ['2', 'Garden'],
+      ] as const) {
+        mocks.send.mockReset().mockImplementation(lost);
+        failing.add(name);
+        ignore(create(id, change));
+        // After tries at 0, 1, 3 and 7 seconds or a little later, the next is at 15.
+        await vi.advanceTimersByTimeAsync(11_000);
+        await answered();
+        mocks.send.mockReset().mockResolvedValue(done);
+        failing.delete(name);
+        await answered();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(sent()).toEqual([`create ${change}`]);
+      }
+    },
+  );
+
+  it('gets no second try of a write whose first change was through before it was back', async () => {
+    mocks.send.mockImplementation(lost);
+    ignore(
+      collections.write(() => {
+        collections.tagsCollection.insert(sampleTag('1', 'Kitchen'));
+        collections.tagsCollection.insert(sampleTag('2', 'Garden'));
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(20_000);
+    mocks.send
+      .mockReset()
+      .mockImplementation(request)
+      .mockImplementationOnce(async () => {
+        await request();
+        // The server goes away, and is back by the check before the next change, which then fails.
+        failing.add('tags').add('compatibility');
+        await ask('tags');
+        await ask('tags');
+        failing.clear();
+        failing.add('home');
+        return done;
+      });
+    while (sent().length === 0) await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual(['create Kitchen', 'create Garden']);
+  });
+
   it.each([
     [403, 'refuses on the way'],
     [500, 'fails on'],

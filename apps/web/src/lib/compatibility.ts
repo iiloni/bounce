@@ -52,6 +52,13 @@ let tableReturnedAt = Number.NEGATIVE_INFINITY;
 let checkReturnedAt = Number.NEGATIVE_INFINITY;
 /** Whether a return by the check came too soon after the last, and waits to be told of. */
 let isHeldBack = false;
+let pending = 0;
+// Once a change is through, those after it have not been sent again yet, and wait for no time.
+subscribeToSyncStatus(() => {
+  const before = pending;
+  pending = getSyncStatus().pending;
+  if (pending < before) tableReturnedAt = checkReturnedAt = Number.NEGATIVE_INFINITY;
+});
 /** The changes that have left, past the check before them. */
 let changesSent = 0;
 const backListeners = new Set<() => void>();

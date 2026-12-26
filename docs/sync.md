@@ -103,8 +103,8 @@ that hangs takes up to 10 seconds more. The outbox adds no request to a server t
 - The check wakes it every 30 seconds at most, and so do the tables, or a change that cannot get
   through would be sent each time that a server which comes and goes is back. A return too soon after
   the last counts once that time is over: the check tells of it then if the server is still there, a
-  table at its next answer. Only a return while changes wait starts the time, or one lost request
-  could delay what is sent after an outage.
+  table at its next answer. Only a return while changes wait starts the time, and a change that gets
+  through ends it, or one lost request could delay what is sent after an outage.
 - It does not make the tables try again, for the same reason. The check does that itself, once.
 - It does not say that the device is online: a change or a table that gets through does.
 - Only the tab with the outbox sends, first what is first in the queue. What a try has sent as the
