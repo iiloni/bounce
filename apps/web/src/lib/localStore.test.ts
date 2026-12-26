@@ -578,6 +578,113 @@ it('rejects an outbox count when its transactions store cannot be read', async (
   }
 });
 
+describe('leaving the page right after a change', () => {
+  /**
+   * An IndexedDB whose page goes away before it hears of anything it asked. The browser then keeps
+   * what was committed by then, in turn, up to a transaction that still waits for the page.
+   */
+  async function leavingPage(canCommit = true) {
+    type Asked = { committed: boolean; entries: string[] };
+    const transactions: Asked[] = [];
+    let answers = true;
+    const answer = (result: unknown) => {
+      const request = { result, onsuccess: () => {} };
+      if (answers) queueMicrotask(() => request.onsuccess());
+      return request;
+    };
+    const connection = {
+      close: () => {},
+      transaction: () => {
+        const asked: Asked = { committed: false, entries: [] };
+        transactions.push(asked);
+        const transaction = {
+          ...(canCommit && {
+            commit: () => {
+              asked.committed = true;
+            },
+          }),
+          objectStore: () => store,
+        };
+        const store = {
+          transaction,
+          getAllKeys: () => answer([]),
+          get: () => answer('write'),
+          count: () => answer(0),
+          put: (_: string, key: string) => asked.entries.push(key),
+          delete: () => {},
+        };
+        return transaction;
+      },
+    };
+    vi.stubGlobal('IDBKeyRange', { bound: () => ({}) });
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        const request = { result: connection, onsuccess: () => {} };
+        queueMicrotask(() => request.onsuccess());
+        return request;
+      },
+    });
+    const { storage, taken } = await openOutbox('user-1');
+    if (!taken) throw new Error('The outbox did not open.');
+    transactions.length = 0;
+    answers = false;
+    return {
+      storage,
+      taken,
+      transactions,
+      hear: () => {
+        answers = true;
+      },
+      kept: () => {
+        const waiting = transactions.findIndex(({ committed }) => !committed);
+        const kept = waiting < 0 ? transactions : transactions.slice(0, waiting);
+        return kept.flatMap(({ entries }) => entries);
+      },
+    };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+  /** Lets the page go on, but not hear from the browser. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+  it('keeps it', async () => {
+    const { storage, kept } = await leavingPage();
+    void storage.set('tx:1', 'write');
+    expect(kept()).toEqual(['tx:1']);
+  });
+
+  it('keeps it behind whatever else the outbox was asked', async () => {
+    const { storage, taken, kept } = await leavingPage();
+    void storage.keys();
+    void storage.get('tx:0');
+    void taken.all();
+    void countQueuedWrites('user-1');
+    void storage.delete('tx:0');
+    void taken.take('0', 'write');
+    await settle();
+    void storage.set('tx:1', 'write');
+    expect(kept()).toEqual(['taken:0', 'tx:1']);
+  });
+
+  it('commits a deletion that depends on a read once that is answered', async () => {
+    const { taken, transactions, hear } = await leavingPage();
+    hear();
+    void taken.forget('0', 'write');
+    expect(transactions).toMatchObject([{ committed: false }]);
+    await settle();
+    expect(transactions).toMatchObject([{ committed: true }]);
+  });
+
+  it('leaves it to the browser where a page cannot commit', async () => {
+    const { storage, transactions } = await leavingPage(false);
+    const failed = vi.fn();
+    storage.set('tx:1', 'write').catch(failed);
+    storage.get('tx:1').catch(failed);
+    await settle();
+    expect(failed).not.toHaveBeenCalled();
+    expect(transactions).toMatchObject([{ entries: ['tx:1'] }, { entries: [] }]);
+  });
+});
+
 it('keeps writes in memory where there is no IndexedDB', async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.stubGlobal('indexedDB', undefined);

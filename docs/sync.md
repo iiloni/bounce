@@ -80,6 +80,15 @@ at a time, in the order they were made:
 | Bounce's own 4xx | Drops that change, undoes it, says so and sends the rest. |
 | The change was applied already | Takes `{ txid: null }` for an answer. |
 
+**A change is on the device as soon as it is on the screen.** Left to itself, the browser commits a
+transaction only once the page has heard its last answer, and undoes it, with all that wait behind it,
+if the page goes away first. A page that is busy drawing hears late. So every transaction on the outbox
+is committed as it is made (`commitNow` in `lib/localStore.ts`), the reads too, since changes wait behind
+them. One that writes after a read (`forget`) is committed in the read's answer. A change can still be
+lost with the page in a tab without the outbox, which stores nothing, in one that is just taking it over
+and has yet to read what was left there, in the instant before `forget` hears its answer, and in a
+webview from before 2019, which has no `commit()`.
+
 **Whose answer it is.** A proxy, a firewall or a tunnel in front of the server can refuse a request
 too, which says nothing about the change in it. So the server marks each answer under `/api` with
 `X-Bounce-Protocol`, and every refusal of a change says why in the `error` of a JSON body

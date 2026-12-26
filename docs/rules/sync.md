@@ -35,6 +35,9 @@ and edits travel, the steps to add or change a collection, the known limits and 
 - A change is dropped only over an answer that is the server's own and gives a reason
   (`isRefusal` in `lib/api.ts`). Anything else keeps it, first in the queue (`docs/sync.md`, "Whose
   answer it is").
+- Every transaction on the outbox's IndexedDB, a read too, is committed as it is made (`commitNow` in
+  `lib/localStore.ts`), or a page that closes just after a change could lose it. One that writes after
+  a read is committed in that read's `onsuccess`, since nothing can be added after a commit.
 - The outbox gives up on errors whose message names a 4xx. Retried errors keep their fixed
   messages (`classifyWriteError`).
 - `onServerBack` (`lib/compatibility.ts`) ends the outbox's wait. Call it only for a return: the check
