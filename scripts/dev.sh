@@ -149,7 +149,8 @@ case "$command" in
         ;;
     production-smoke)
         wait_for_turn production-smoke
-        node "$repo_root/scripts/production-smoke.mjs"
+        # `exec`, so that a signal to this script reaches the run, which then removes its stack.
+        exec node "$repo_root/scripts/production-smoke.mjs"
         ;;
     test)
         wait_for_turn test
