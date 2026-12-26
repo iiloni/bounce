@@ -49,16 +49,52 @@ that is away, a 404 too: a proxy gives one while the server restarts. When Elect
 server's own secret, the shape proxy answers 502, because a device takes a 401 for the end of its
 session.
 
+**Saved rows are those of the offset saved with them.** Electric sends a device only what comes
+after its offset, so a row that is missing from before it stays missing. `saveInOrder`
+(`lib/localStore.ts`) runs a collection's saves one at a time across tabs, and takes only one whose
+offset is past the saved one in the same log. A save that fails, or that does not follow the saved
+rows, is not made, and that tab saves no more of the collection until it starts again, takes a
+snapshot or finds that another tab saved as much. Its screen stays right, and the next start streams
+the rest from the older offset.
+
+Electric's collection holds back what streams until the device's rows are loaded, and then stamps all
+of it with the last offset it read. Saved in two parts, the first would claim the rows of the second.
+So a stream that has caught up asks for nothing more until those rows are there
+(`ShapeLogs.fetchFor` in `lib/shapeLog.ts`). It holds the request outside `retryingShape`, where
+Electric can still call it off.
+
+If the device's rows cannot be read, or its database has answered nothing for ten seconds while the
+server answers, the collection starts over without the device: that page takes all its rows from the
+server and saves none, and the next page tries the device again. Without a connection it waits on,
+and so it does while sync waits for an update or a sign-in: the device's rows are all there is then.
+
 **Up.** `write()` (`lib/collections.ts`) changes the collections at once and stores the change
 in the account's outbox, an IndexedDB database, before it is sent. The outbox sends changes one
 at a time, in the order they were made:
 
 | What happens | What the outbox does |
 | --- | --- |
-| No connection, a server error, a proxy's answer (its 404 too), a timeout | Retries, for as long as it takes. |
+| No connection, a server error, a timeout | Retries, for as long as it takes. |
+| An answer of something in front of the server, such as a proxy's 403 or 404 | The same, and says that the change is blocked. |
 | 401, or a protocol the server no longer speaks (426) | Waits for a sign-in, or an update. |
 | Bounce's own 4xx | Drops that change, undoes it, says so and sends the rest. |
 | The change was applied already | Takes `{ txid: null }` for an answer. |
+
+**Whose answer it is.** A proxy, a firewall or a tunnel in front of the server can refuse a request
+too, which says nothing about the change in it. So the server marks each answer under `/api` with
+`X-Bounce-Protocol`, and every refusal of a change says why in the `error` of a JSON body
+(`writeRefusals.integration.test.ts`). A device drops a change only over an answer with both
+(`isRefusal` in `lib/api.ts`). It learns from the compatibility check whether the server marks its
+answers. One that does not, or whose mark a proxy takes off, is believed by the reason alone. A 2xx whose
+JSON names no transaction is not the server's either. A 404 without a reason is a route the server
+does not have yet, and the change waits for its update.
+
+A refused change stays first in the queue and holds up the ones after it, and it may never get
+through: a firewall can take its text for an attack. The sync indicator then says "Blocked", names
+the change and lets the user discard it (`discardBlockedWrite`), which undoes it as a refusal does
+and sends the rest. A proxy whose server is away can refuse a change too, so the compatibility check
+is made again before the next try: when that fails as well, the device is offline. A tab without the outbox does not try again, so it undoes the change at once and
+says that something refused it on the way.
 
 A change leaves the outbox when the server has it. Its optimistic row stays until Electric
 streams the transaction the server named, and the changes after it wait meanwhile, for up to 30
@@ -80,25 +116,38 @@ A taken change must never cover a newer row. Electric's log of a shape is in the
 and the device saves its place in the log (`handle` and `offset`) with the rows. This decides it,
 with no clock:
 
-- Before a change is sent, it is given the place its collection's stream has reached
-  (`lib/shapeLog.ts`). The server's transaction comes after it in the log, so all that the device
-  had read by then is older than the change.
+- Before a change is sent, it is given a place in its collection's log: the further of what this tab
+  has streamed (`lib/shapeLog.ts`) and what any tab has saved. The server's transaction comes after
+  it, so all that the device had read by then is older than the change.
 - A page that opens shows a change only if the place saved with the rows, read after the rows
   themselves, is in the same log and no further than the change's. If it is further, the rows may
   have the change or a newer one, also when an older build saved them, and the change is dropped.
 - All that streams before the change's own transaction is older too, so the change's place moves
   along with the stream until then. The change goes as soon as that transaction streams, or a
-  snapshot that includes it, and leaves the device once the rows are saved.
+  snapshot that includes it, and leaves the device once the rows are saved. A later change of this
+  device to the same row ends it too when that one streams.
+- A page that finds a change in the store drops it only as it found it: another tab may have moved
+  its place along with the rows since.
 - Only the fields the change set are shown, over the row as it is then. Another device may have
-  changed the others.
+  changed the others. A first settings change shows so too over a row that another device made, as
+  the server merges it.
 - When it cannot be told, the server's rows stand and the change is dropped: in another log, with
   no saved place, or after the stream has gone on for 30 seconds from when it caught up without
   bringing the transaction.
-- While the device's database does not say how far its rows are, they stand too, and the change waits
-  for it, or for the next page.
+
+Nothing can be edited before that: a page that finds taken changes opens only once the device has
+given their rows, however slow it is, or the server has answered instead. Only a database that has
+answered nothing for 10 seconds ends the wait. The page then opens without those rows, and shows the
+changes if the database answers after all.
+
+Electric sends its changes late now and then: Postgres can miss the wakeup for a commit and hold back
+all that follows for up to 20 seconds on a quiet server. The server watches for that and wakes it
+(`db/walNudge.ts`), but one from before that does not. So the two limits after which a change is no
+longer waited for, `SYNC_WAIT_MS` and `GIVE_UP_MS`, stay well above that.
 
 Signing out deletes taken changes with the outbox, and does not count them as unsent. A tab that
-still waits for an answer then keeps nothing. A change that cannot be moved leaves the outbox all the
+still waits for an answer then keeps nothing, and one whose outbox was deleted does not open it
+again, which would make it anew. A change that cannot be moved leaves the outbox all the
 same. The tabs without the outbox keep the changes they send in the same place. An older build
 neither shows nor sends what is under `taken:`, though it counts it as unsent when signing out.
 
@@ -113,12 +162,14 @@ older change deletes stays off the screen: a later edit does not bring it back.
 
 What a change sends stays the same: a copied field is never sent. When a change fails for good, as
 one the server refuses does, the later ones to its rows get back what it had replaced, on the screen
-and in the outbox, before it leaves the outbox. They would otherwise go on showing what the server
+and in the outbox, before it leaves the outbox: what an older change set, or else what the server has
+now. They would otherwise go on showing what the server
 does not have. A change that has been taken is not stored again, or it would be sent again.
 
 A write whose first changes the server takes before a later one fails is split. What was taken
 leaves it and is kept as a taken change of its own, so a retry sends only the rest, and a refusal of
-the rest does not undo it.
+the rest does not undo it. It also leaves the lists the collections show, or what streams later to
+those rows would stay hidden until the rest is through.
 
 The older changes show in the order the server gets them: over what this tab sent without the outbox
 before it took over, and under what it queued behind them.
@@ -174,7 +225,7 @@ Known limits:
   no history keeps it.
 - A page that closes after the server took a change, but before it could move it out of the outbox,
   leaves it to be sent again.
-- A change that was sent again and that the server had already (`{ txid: null }`) names no
+- A create or a delete that was sent again and that the server had already (`{ txid: null }`) names no
   transaction to wait for, so it is not kept as taken. The same goes for changes the server makes in
   other collections than the one written to, such as the assignments of a deleted tag.
 - An update can still fail to take over in Chromium when another tab loads one of the app's own files
@@ -184,8 +235,15 @@ Known limits:
 - A queued change hides what other devices, or tabs that sent theirs without the outbox, did to the
   other fields of its row, until it is sent. An edit left alone in the outbox when the page opens
   even shows a row that has been deleted since, until the server answers that it is gone.
-- Two tabs that each make the user's first settings change show only one of them until both have
-  synced: each is a whole new row on the device, though the server merges them.
+- Two tabs that each make the user's first settings change show only one of them while they are
+  queued: each is a whole new row on the device, though the server merges them.
+- A taken change whose own transaction never streams shows over what other devices change, for up to
+  half a minute. No request answers with one: Electric (measured on 1.8.1) streams every `UPDATE` in a
+  shape whose filter has a subquery, also one that changes nothing, and `user_settings`, which has
+  none, always changes `updated_at`. An Electric upgrade, or a change to a shape's filter, must pass
+  `e2e/sync-taken.spec.ts`.
+- If a database that was silent for 10 seconds answers after all, its rows show a moment before the
+  taken changes do. An edit begun in that moment starts from the older text.
 
 ## Add a collection
 
@@ -196,13 +254,16 @@ Known limits:
 2. **Table.** Add it to `apps/server/src/db/schema.ts` with the primary key `(homeId, id)`, so an
    id another home uses is neither blocked nor given away, and an `updatedAt` with `$onUpdate`.
    Run `./scripts/dev.sh generate` and commit what it writes. One branch at a time may do this.
-3. **Writes.** Add `routes/<name>.ts` behind `requireHome`, and mount it in `app.ts`, or under its
+3. **Writes.** Every 4xx to a write has an `error` in a JSON body, or the device takes it for a
+   proxy's and never drops the change: add the route to `writeRefusals.integration.test.ts`. Add
+   `routes/<name>.ts` behind `requireHome`, and mount it in `app.ts`, or under its
    parent as completions are under `/trackers/:trackerId`. Every query
    filters on `c.get('homeId')`. Return `currentTxid(tx)` from inside the transaction. A create
    that finds its id, and a delete that finds nothing, answer `{ txid: null }`; an edit that finds
    nothing answers 404. An edit writes only the fields it was sent, and touches the row even when
-   they are what it had, or the device waits for a transaction that never streams. Without an
-   `updatedAt` to touch, as completions are, it answers `{ txid: null }` to such an edit instead.
+   they are what it had: a device sends an edit again when its answer was lost, and keeps it only by
+   a transaction that it can wait for. Without an `updatedAt`, as completions are, it sets a field to
+   the value it has. Electric streams that where the shape's filter has a subquery.
 4. **Shape.** Add it to `SHAPES` with an explicit column list and the membership filter. Include
    every key column, which Electric names rows by, and `updated_at`, so that such an edit streams.
 5. **Collection.** In `lib/collections.ts`, add it with `schemaVersion` 1, its key in
@@ -232,12 +293,17 @@ Import `lib/collections` only from components the router loads lazily, never fro
   version queued: a change they cannot read is dropped, with a notice.
 - A request or an answer that older clients cannot use needs a higher protocol version
   (`packages/shared/src/protocol.ts`).
-- Collections sync eagerly. `saveInOrder` in `lib/localStore.ts` counts on it.
+- Collections sync eagerly, and fetch through `shapeLogs.fetchFor` (`shapeOptions`). `saveInOrder` in
+  `lib/localStore.ts` counts on both.
 
 ## Test it
 
+- `shapeLog.test.ts` and `sharedDatabase.test.ts` cover that no offset is saved ahead of its rows,
+  with the real persistence package on one SQLite database.
 - `takenWrites.test.ts` and `e2e/sync-taken.spec.ts` cover what the server has and the device does
   not, and that it never covers anything newer.
+- `e2e/blocked-changes.spec.ts` covers answers that are not the server's. A test that fakes one of the
+  server's own refusals sends `OWN_ANSWER` (`e2e/helpers.ts`) with it.
 - `e2e/sync*.spec.ts` and `trackers.spec.ts` drive the development stack. It has no service worker,
   so they cut off `/api` and leave the app's files reachable. `disconnect` keeps its route once
   it reconnects: removing a route turns Chromium's request interception off, which strands the

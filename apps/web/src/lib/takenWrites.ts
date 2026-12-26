@@ -20,11 +20,14 @@ import { isPast, type LogPosition, type ShapeLogs } from './shapeLog';
 
 /** One change the server has taken. */
 export type TakenMutation = {
-  /** Of an update, `changes` must name every field the server was sent. */
+  /**
+   * Its `changes` must name every field the server was sent, or for an insert those that replace
+   * the ones of a row that is there already.
+   */
   mutation: PendingMutation;
   /** The transaction the server made of it. */
   txid: number;
-  /** How far this device has read the collection's log without it: as it was sent, or since. */
+  /** How far this device had read the collection's log without it: as it was sent, or since. */
   sentAt: LogPosition | null;
 };
 
@@ -33,12 +36,16 @@ export interface TakenStore {
   /** Keeps the write and takes it out of the outbox, both or neither. */
   take: (id: string, value: string) => Promise<void>;
   all: () => Promise<{ id: string; value: string }[]>;
-  forget: (id: string) => Promise<void>;
+  /** Forgets the write, or if `value` is given, only while that is still what is kept of it. */
+  forget: (id: string, value?: string) => Promise<void>;
 }
 
 /** The device's saved rows. */
 export interface SavedRows {
-  /** How far along the log a collection's saved rows are, or null when that is not known. */
+  /**
+   * How far along the log a collection's saved rows are, or null when that is not known. Rejects
+   * when the device does not say, or did not give this page the rows.
+   */
   savedPosition: (collectionId: string) => Promise<LogPosition | null>;
   /** Whether this page has streamed rows of a collection that it could not save. */
   isBehind: (collectionId: string) => boolean;
@@ -46,8 +53,8 @@ export interface SavedRows {
 
 type Streamed = { utils: { awaitTxId: (txid: number, timeout: number) => Promise<boolean> } };
 
-type Held = TakenMutation & { shown: boolean; over: boolean };
-type Entry = { held: Held[]; kept: Promise<void> };
+type Held = TakenMutation & { shown: boolean; over: boolean; onEnd: () => void };
+type Entry = { held: Held[]; kept: Promise<void>; keepingAgain?: boolean };
 /** What is drawn over a row, and what it was made from. */
 type Overlay = { transaction: Transaction; row: object | undefined; from: Held[] };
 
@@ -55,8 +62,8 @@ type Overlay = { transaction: Transaction; row: object | undefined; from: Held[]
 const FOREVER = 2 ** 31 - 1;
 /** How long a stream that has caught up may go on without the write before it is given up. */
 export const GIVE_UP_MS = 30_000;
-/** How long a page that opens waits to learn how far its saved rows are. */
-export const LOOK_MS = 5000;
+/** How long a write waits to be sent for the device to say how far its saved rows are. */
+export const PLACE_MS = 1000;
 
 const keptSchema = z.object({
   write: z.string(),
@@ -68,6 +75,24 @@ const keptSchema = z.object({
   ),
 });
 
+/**
+ * The row as it has streamed, also while that waits for a write to be sent. A change that has
+ * streamed is drawn no more, and would go from the row until then.
+ */
+export function streamedRow({ _state: state }: PendingMutation['collection'], key: unknown) {
+  let row: object | undefined = state.syncedData.get(key);
+  for (const { committed, operations } of state.pendingSyncedTransactions) {
+    if (!committed) continue;
+    for (const operation of operations) {
+      if (operation.key !== key) continue;
+      if (operation.type === 'delete') row = undefined;
+      else if (operation.type === 'insert') row = operation.value;
+      else row = { ...row, ...operation.value };
+    }
+  }
+  return row;
+}
+
 const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve));
 
 export class TakenWrites {
@@ -75,6 +100,8 @@ export class TakenWrites {
   /** By the key TanStack DB gives a row across collections. */
   private readonly overlays = new Map<string, Overlay>();
   private readonly serializer: TransactionSerializer;
+  /** Collections whose saved position the device is slow to say. */
+  private readonly slow = new Set<string>();
 
   constructor(
     private readonly logs: ShapeLogs,
@@ -83,6 +110,31 @@ export class TakenWrites {
     private readonly device: { store: TakenStore; rows: SavedRows } | null,
   ) {
     this.serializer = new TransactionSerializer(collections);
+  }
+
+  /**
+   * How far the collection's log had been read before a write that is sent after this. Another tab
+   * may have saved more of it than this one has streamed. A later page finds those rows, which are
+   * older than the write too.
+   */
+  async placeOf(collectionId: string): Promise<LogPosition | null> {
+    const { device, slow } = this;
+    const streamed = await this.logs.of(collectionId).positionNow();
+    if (!streamed || !device || slow.has(collectionId)) return streamed;
+    const asking = device.rows.savedPosition(collectionId).catch(() => null);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLong = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        // Not asked again before it answers, or each request of a large write would wait as long.
+        slow.add(collectionId);
+        void asking.then(() => slow.delete(collectionId));
+        resolve(null);
+      }, PLACE_MS);
+    });
+    const saved = await Promise.race([asking, tooLong]);
+    clearTimeout(timer);
+    const isFurther = saved?.handle === streamed.handle && isPast(saved.offset, streamed.offset);
+    return isFurther ? saved : streamed;
   }
 
   /** Whether the write is now on the device, and out of the outbox. */
@@ -108,9 +160,9 @@ export class TakenWrites {
 
   /**
    * Shows the writes that earlier pages or other tabs left, and forgets those that the saved rows
-   * may already have. Rejects when they cannot be read. Where the device is slow to say how far
-   * its rows are, a write is decided on later, and if it cannot say, by the next page. `onShown` is
-   * called each time one may have come to show under writes that are not sent yet.
+   * may already have. Rejects when they cannot be read. Settles once all are decided on, however
+   * long the device takes to say how far its rows are. If it cannot say, the next page decides.
+   * `onShown` is called each time one may have come to show under writes that are not sent yet.
    */
   async restore(onShown = () => {}) {
     const { device } = this;
@@ -125,13 +177,17 @@ export class TakenWrites {
       positions.set(id, position);
       return position;
     };
-    const deciding = left.map(async ({ id, value }) => {
-      const mutations = this.parse(value);
-      if (!mutations) return device.store.forget(id);
-      const saved = await Promise.all(mutations.map((each) => savedPosition(collectionId(each))));
-      // This page took it or read it meanwhile.
-      if (this.entries.has(id)) return;
-      this.hold(id, mutations, Promise.resolve(), (index) => {
+    const deciding = left.map(async ({ id, value: found }) => {
+      const read = this.parse(found);
+      if (!read) return device.store.forget(id);
+      const saved = await Promise.all(read.map((each) => savedPosition(collectionId(each))));
+      // Another tab that follows it may have moved it along with the rows since it was read.
+      const value = (await device.store.all()).find((each) => each.id === id)?.value;
+      // Its rows are saved, or this page took it or read it meanwhile.
+      if (value === undefined || this.entries.has(id)) return;
+      const mutations = value === found ? read : this.parse(value);
+      if (!mutations) return;
+      this.hold(id, mutations, Promise.resolve(), value, (index) => {
         const position = saved[index];
         const sentAt = mutations[index]?.sentAt;
         return Boolean(
@@ -146,46 +202,51 @@ export class TakenWrites {
       this.show(id);
       onShown();
     });
-    const decided = Promise.allSettled(deciding).then((results) => {
-      for (const result of results)
-        if (result.status === 'rejected')
-          console.warn('A change the server has waits for the next page.', result.reason);
-    });
-    await Promise.race([decided, new Promise((resolve) => setTimeout(resolve, LOOK_MS))]);
+    for (const result of await Promise.allSettled(deciding))
+      if (result.status === 'rejected')
+        console.warn('A change the server has waits for the next page.', result.reason);
   }
 
   private hold(
     id: string,
     mutations: readonly TakenMutation[],
     kept: Promise<void>,
+    found?: string,
     isNewest: (index: number) => boolean = () => true,
   ) {
     const held = mutations.map((mutation, index) => ({
       ...mutation,
       shown: false,
       over: !isNewest(index),
+      onEnd: () => {},
     }));
     const entry: Entry = { held, kept };
     kept.catch(() => {});
     this.entries.set(id, entry);
-    void this.release(id, entry);
+    // What the saved rows seem to have is forgotten only as it was found: a tab that still follows it
+    // may move it further along.
+    void this.release(id, entry, held.every(({ over }) => over) ? found : undefined);
   }
 
   /** Forgets the write once each of its changes is over and no later page needs to show it. */
-  private async release(id: string, entry: Entry) {
+  private async release(id: string, entry: Entry, found?: string) {
     const done = await Promise.all(
       entry.held.map((each) => each.over || this.follow(each, () => this.keepAgain(id, entry))),
     );
     if (this.entries.get(id) === entry) this.entries.delete(id);
     if (!done.every(Boolean)) return;
-    await entry.kept.then(() => this.device?.store.forget(id)).catch(() => {});
+    await entry.kept.then(() => this.device?.store.forget(id, found)).catch(() => {});
   }
 
   /** Keeps how far the log was read without it. What is kept already is right, only earlier. */
   private keepAgain(id: string, entry: Entry) {
-    entry.kept = entry.kept.then(() =>
-      this.device?.store.take(id, this.serialize(id, entry.held)).catch(() => {}),
-    );
+    // Each of its changes asks for this as the log goes on. Once does for all of them.
+    if (entry.keepingAgain) return;
+    entry.keepingAgain = true;
+    entry.kept = entry.kept.then(nextTask).then(() => {
+      entry.keepingAgain = false;
+      return this.device?.store.take(id, this.serialize(id, entry.held)).catch(() => {});
+    });
     entry.kept.catch(() => {});
   }
 
@@ -201,14 +262,18 @@ export class TakenWrites {
     let unfollow = () => {};
     const arrived = new Promise<void>((resolve) => {
       const { utils } = held.mutation.collection as unknown as Streamed;
-      utils.awaitTxId(held.txid, FOREVER).then(
-        () => {
-          streamed = true;
-          resolve();
-        },
-        // The stream has ended with the page.
-        () => {},
-      );
+      const wait = () => {
+        utils.awaitTxId(held.txid, FOREVER).then(
+          () => {
+            streamed = true;
+            this.endBefore(held);
+            resolve();
+          },
+          // The collection has stopped. It may start again.
+          () => void nextTask().then(() => held.over || wait()),
+        );
+      };
+      wait();
     });
     const lost = new Promise<void>((resolve) => {
       const look = () => {
@@ -241,7 +306,10 @@ export class TakenWrites {
       // The stream may have moved on since the write was sent.
       if (stream.position) look();
     });
-    await Promise.race([arrived, lost]);
+    const ended = new Promise<void>((resolve) => {
+      held.onEnd = resolve;
+    });
+    await Promise.race([arrived, lost, ended]);
     unfollow();
     this.end(held);
     try {
@@ -252,10 +320,23 @@ export class TakenWrites {
     return !this.device?.rows.isBehind(id);
   }
 
+  /**
+   * Ends the changes to a row that the server made before one that has streamed. They have streamed
+   * too, or never will: Electric leaves out a transaction that changed nothing. Followed any
+   * further, one of those would take its place after newer changes and be shown over them. Two that
+   * were sent at once may stream in the other order: then the row is right again a moment later.
+   */
+  private endBefore({ txid, mutation: { globalKey } }: Held) {
+    for (const { held } of this.entries.values())
+      for (const each of held)
+        if (each.mutation.globalKey === globalKey && each.txid < txid) this.end(each);
+  }
+
   /** Leaves it to the synced rows. */
   private end(held: Held) {
     if (held.over) return;
     held.over = true;
+    held.onEnd();
     this.draw(held);
   }
 
@@ -266,7 +347,7 @@ export class TakenWrites {
       .flatMap(({ held }) => held)
       .filter((each) => !each.over && each.mutation.globalKey === globalKey)
       .sort((a, b) => a.txid - b.txid);
-    const row = state.syncedData.get(key);
+    const row = streamedRow(collection, key);
     const old = this.overlays.get(globalKey);
     const last = from.at(-1);
     if (!last || !from.some(({ shown }) => shown)) {
@@ -284,11 +365,13 @@ export class TakenWrites {
     let result: object | undefined = row;
     let changes = {};
     for (const { mutation } of from) {
-      if (mutation.type === 'update') changes = { ...changes, ...mutation.changes };
       if (mutation.type === 'delete') result = undefined;
       // A row that is there already may hold more than the one this device made.
-      else if (mutation.type === 'insert') result ??= mutation.modified;
-      else if (result) result = { ...result, ...mutation.changes };
+      else if (mutation.type === 'insert' && !result) result = mutation.modified;
+      else if (result) {
+        result = { ...result, ...mutation.changes };
+        changes = { ...changes, ...mutation.changes };
+      }
     }
     const transaction = createTransaction({
       id: `taken:${globalKey}`,

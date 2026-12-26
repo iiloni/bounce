@@ -155,7 +155,8 @@ export function PageHeader({
         <div className="relative mx-auto h-[var(--header-height)] max-w-7xl pr-[var(--safe-right)] pl-[var(--safe-left)]">
           {/* Fixed, not in the page: scrolling would carry it under the system status bar. */}
           <motion.div
-            className="pointer-events-none absolute top-1 left-3 flex h-[50px] origin-left items-center"
+            // A sync indicator with a button would cover the wordmark on a phone: only the icon fits.
+            className="pointer-events-none absolute top-1 left-3 flex h-[50px] origin-left items-center max-sm:in-[header:has([data-sync-indicator]_button)]:w-12"
             style={{ x: cornerShift }}
             initial={false}
             animate={{

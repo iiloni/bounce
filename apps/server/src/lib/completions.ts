@@ -130,7 +130,7 @@ export async function editCompletion(
   context: CompletionContext,
   id: string,
   { note, ...sent }: UpdateCompletion,
-): Promise<CompletionWrite> {
+): Promise<'written' | 'missing'> {
   const locked = await lockHistory(tx, context);
   const row = locked?.history.find((each) => each.id === id);
   if (!locked || !row) return 'missing';
@@ -150,13 +150,8 @@ export async function editCompletion(
   const { own, others } = moved
     ? recomputeCompletions(locked.tracker, locked.history, { type: 'edit', id, ...moved })
     : { own: null, others: [] };
-  // With nothing changed nothing would stream, and the device would wait for it.
-  const changed =
-    others.length > 0 ||
-    moved !== null ||
-    (dates && (dates.timeKnown !== row.timeKnown || dates.zone !== row.zone)) ||
-    (note !== undefined && note !== row.note);
-  if (!changed) return 'unchanged';
+  // Also when it is all as it was, as when the answer to a first try was lost. Electric streams
+  // that update too (`docs/sync.md`), so the device has a transaction to keep the edit until.
   await tx
     .update(completions)
     .set({ ...dates, ...own, ...(note === undefined ? {} : { note }) })

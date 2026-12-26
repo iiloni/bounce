@@ -273,6 +273,31 @@ test('a page still open takes no writes for an account that is signing out', asy
   expect(writes).toEqual([]);
 });
 
+test('a tab that had the outbox of an account open does not bring it back', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  await page.goto('/login');
+  const left = await page.evaluate(async () => {
+    const { openOutbox } = await import(/* @vite-ignore */ '/src/lib/localStore.ts');
+    const failed = () => 'refused';
+    const tab = await openOutbox('left');
+    await tab.storage.set('tx:1', 'queued');
+    // Another tab signs the account out while this one is still sending the change.
+    await (await openOutbox('left')).destroy();
+    const answers = [
+      await tab.storage.get('tx:1').catch(failed),
+      await tab.storage.set('tx:1', 'to retry').catch(failed),
+      await tab.taken.take('1', 'taken').catch(failed),
+      await tab.taken.forget('1').catch(failed),
+    ];
+    const names = (await indexedDB.databases()).map(({ name }) => name);
+    return { answers, kept: names.includes('bounce-outbox-left') };
+  });
+  expect(left).toEqual({ answers: Array(4).fill('refused'), kept: false });
+});
+
 test('a sign-out that was cut short is finished before anything opens', async ({ page }) => {
   const account = await signUp(page);
   await addTag(page, 'Kitchen');
