@@ -395,6 +395,10 @@ test('a new tag from before the first sync whose answer was lost is there after 
   const tags = '**/api/shapes/tags**';
   await context.route(tags, (route) => route.abort('connectionrefused'));
   const account = await signUp(page);
+  // Then nothing streams. If another table did, the page would think it is online and go on waiting
+  // for the tags, with New tag disabled.
+  const shapes = '**/api/shapes/**';
+  await context.route(shapes, (route) => route.abort('connectionrefused'));
   const answers = await loseAnswer(context, 'POST', /\/api\/tags$/);
   await addTag(page, 'Kitchen');
   await expect.poll(() => answers.length, { timeout: SYNC_TIMEOUT }).toBe(2);
@@ -406,6 +410,7 @@ test('a new tag from before the first sync whose answer was lost is there after 
   const shown = async () => (await shownRows(reopened.page, 'tags')).map(({ name }) => name);
   await expect.poll(shown, { timeout: APP_LOAD_TIMEOUT }).toEqual(['Kitchen']);
   await context.unroute(tags);
+  await context.unroute(shapes);
   await reopened.reconnect();
   await expect
     .poll(() => kept(reopened.page, account, 'taken:'), { timeout: SYNC_TIMEOUT })
