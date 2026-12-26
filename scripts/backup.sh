@@ -20,6 +20,7 @@ Usage: backup.sh <command>
   export <backup> [file]      Copy a backup out of the server's volume
   import <file>               Add a backup made elsewhere to the server's list
   restore <backup|file> [-y]  Stop Bounce, replace its data with a backup, start it again
+                              --skip-space-check: when the database is on another disk
   prune --kind K --keep N     Remove all but the newest N backups of one kind
 
 <backup> is a name from 'list'. Set BOUNCE_COMPOSE_DIR when the Compose file is elsewhere.
@@ -121,9 +122,11 @@ case "$command" in
         target=${1:?Usage: backup.sh restore <backup|file> [-y]}
         shift
         yes=false
+        restore_options=(--yes)
         for option in "$@"; do
             case "$option" in
                 -y|--yes) yes=true ;;
+                --skip-space-check) restore_options+=("$option") ;;
                 *) echo "Unknown restore option: $option" >&2; exit 2 ;;
             esac
         done
@@ -140,7 +143,7 @@ case "$command" in
         fi
         # Nothing may write to the database while its tables are replaced.
         docker compose stop "$app_service"
-        if docker compose run --rm -T "$app_service" node dist/backups/cli.mjs restore "$name" --yes; then
+        if docker compose run --rm -T "$app_service" node dist/backups/cli.mjs restore "$name" "${restore_options[@]}"; then
             docker compose up -d --no-deps --wait "$app_service"
             echo "Bounce is running with the restored data. Devices re-sync on their own."
         else

@@ -1,6 +1,6 @@
-import { createReadStream, createWriteStream } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { createReadStream } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
 import { type BackupItem, backupKindSchema } from '@bounce/shared';
@@ -16,7 +16,6 @@ import {
   importBackup,
   listBackups,
   pruneBackups,
-  workDir,
 } from './store';
 
 /**
@@ -32,6 +31,8 @@ const USAGE = `Usage: backup <command>
   list                    List the backups on this server.
   inspect <backup>        Check every file in a backup against its checksum.
   restore <backup> --yes  Replace this server's data with a backup. Stop the server first.
+                          --skip-space-check goes ahead without the free space it asks for,
+                          for a database on another disk than the backups.
   export <backup>         Write a backup to standard output.
   import [file]           Add a backup from a file, or from standard input.
   prune --kind K --keep N Remove all but the newest N backups of one kind.
@@ -61,6 +62,7 @@ async function main() {
       kind: { type: 'string' },
       keep: { type: 'string' },
       'allow-ephemeral': { type: 'boolean', default: false },
+      'skip-space-check': { type: 'boolean', default: false },
       yes: { type: 'boolean', short: 'y', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -112,7 +114,9 @@ async function main() {
           'Restoring replaces every tracker, account and session on this server. Pass --yes to go ahead.',
         );
       }
-      const outcome = await restoreBackup(config, path);
+      const outcome = await restoreBackup(config, path, {
+        checkSpace: !values['skip-space-check'],
+      });
       console.log(`Restored the backup made at ${outcome.manifest.createdAt}.`);
       if (outcome.safetyBackup) {
         console.log(`The database as it was is in ${outcome.safetyBackup}.`);
@@ -126,15 +130,10 @@ async function main() {
       return;
     }
     case 'import': {
-      const work = await workDir(config.backupsDir);
-      try {
-        const file = join(work, 'import.zip');
-        const source = target && target !== '-' ? createReadStream(target) : process.stdin;
-        await pipeline(source, createWriteStream(file, { mode: 0o600 }));
-        console.log(describe(await describeBackup(config, await importBackup(config, file))));
-      } finally {
-        await rm(work, { recursive: true, force: true });
-      }
+      // Opened first: a stream of a file that is not there fails before anything listens to it.
+      const source =
+        target && target !== '-' ? (await open(target)).createReadStream() : process.stdin;
+      console.log(describe(await describeBackup(config, await importBackup(config, source))));
       return;
     }
     case 'prune': {

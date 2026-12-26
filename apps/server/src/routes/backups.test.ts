@@ -53,5 +53,7 @@ describe('server backups api', () => {
     }
     // The server is up, only busy: whatever watches its health must not replace it mid-restore.
     expect((await app.request('/api/health')).status).toBe(200);
+    // Asked before every request: an app that cannot tell would call the server unreachable.
+    expect((await app.request('/api/compatibility')).status).toBe(200);
   });
 });

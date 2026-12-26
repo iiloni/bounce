@@ -1,5 +1,5 @@
 import type { BackupOverview, BackupSchedule } from '@bounce/shared';
-import { backupDay, backupDueDate } from '@bounce/shared';
+import { backupDay, backupDueDate, latestBackupDay } from '@bounce/shared';
 import { eq } from 'drizzle-orm';
 import type { AuthSession } from '../auth';
 import { db } from '../db/client';
@@ -9,6 +9,7 @@ import { pauseReminders } from '../reminders/scheduler';
 import { backupConfig } from './config';
 import { BackupError } from './errors';
 import { createBackup, restoreBackup } from './operations';
+import { dropLeftScratch } from './postgres';
 import {
   backupPath,
   clearStaleWork,
@@ -142,21 +143,35 @@ export async function saveSchedule(schedule: BackupSchedule, now = new Date()) {
     (schedule.enabled && !before.enabled) ||
     schedule.time !== before.time ||
     schedule.timeZone !== before.timeZone;
-  const today = backupDay(schedule, now);
-  // Turning the schedule on, or moving its time, after today's time has passed starts it
-  // tomorrow rather than at once. Any other change leaves a backup still due today due.
-  const lastRunDate = moved && today.reached ? today.date : previous.lastRunDate;
-  await writeSchedule(backupConfig.backupsDir, { schedule, lastRunDate });
+  // Turning the schedule on, or moving its time, starts it the next time that time comes rather
+  // than at once. Any other change leaves a backup that is still due due.
+  const latest = latestBackupDay(schedule, now);
+  // Today's has run already when its time moves to later today.
+  const ranToday = previous.ran !== false && previous.lastRunDate === backupDay(schedule, now).date;
+  const lastRun =
+    moved && !ranToday
+      ? { lastRunDate: latest, ran: false }
+      : { lastRunDate: previous.lastRunDate, ran: previous.ran };
+  await writeSchedule(backupConfig.backupsDir, { schedule, ...lastRun });
 }
 
-async function runDueBackup() {
+/** The run last tried, for when a folder that cannot be written to cannot keep it either. */
+let attempted = '';
+
+export async function runDueBackup(now = new Date()) {
   const state = await readSchedule(backupConfig.backupsDir);
-  const due = backupDueDate(state.schedule, state.lastRunDate, new Date());
-  if (!due || isBusy()) return;
+  const due = backupDueDate(state.schedule, state.lastRunDate, now);
+  const { time, timeZone, keep } = state.schedule;
+  const run = `${due} ${time} ${timeZone}`;
+  if (!due || run === attempted || isBusy()) return;
+  attempted = run;
   // Recorded first, so a backup that fails is reported once rather than retried each minute,
   // and only once the server is claimed, so a manual backup cannot take the day's turn.
-  const name = await runBackup('scheduled', state.schedule.keep, () =>
-    writeSchedule(backupConfig.backupsDir, { ...state, lastRunDate: due }),
+  const name = await runBackup('scheduled', keep, () =>
+    // What is wrong with the folder is for the backup itself to say.
+    writeSchedule(backupConfig.backupsDir, { ...state, lastRunDate: due, ran: true }).catch(
+      () => {},
+    ),
   );
   console.log(`Scheduled backup saved as ${name}`);
 }
@@ -166,6 +181,9 @@ export function startBackupSchedule() {
   const tick = () =>
     runDueBackup().catch((error: unknown) => console.error('Scheduled backup failed', error));
   clearStaleWork(backupConfig.backupsDir).catch(() => {});
+  dropLeftScratch(backupConfig.databaseUrl).catch((error: unknown) =>
+    console.error('Could not remove what an interrupted restore left', error),
+  );
   setInterval(tick, 60_000).unref();
   void tick();
 }

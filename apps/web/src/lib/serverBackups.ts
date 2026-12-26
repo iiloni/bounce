@@ -151,6 +151,10 @@ export type ServerBackupsState =
   | { status: 'ready'; overview: BackupOverview };
 
 const POLL_MS = 1500;
+/** Polls without an answer after which a restore is no longer taken to be under way: a minute. */
+const MAX_MISSED = 40;
+/** No connection, or a proxy that has none. */
+const MISSED = [0, 502, 504];
 
 /**
  * The backups page's view of the server. It polls while a backup or restore runs, and while
@@ -161,6 +165,8 @@ export function useServerBackups(onAccessDenied: () => void) {
   const [state, setState] = useState<ServerBackupsState>({ status: 'loading' });
   const timer = useRef<number | undefined>(undefined);
   const mounted = useRef(true);
+  const restoring = useRef(false);
+  const missed = useRef(0);
 
   const refresh = useCallback(async () => {
     window.clearTimeout(timer.current);
@@ -170,15 +176,20 @@ export function useServerBackups(onAccessDenied: () => void) {
       const overview = await serverBackups.overview();
       next = { status: 'ready', overview };
       again = overview.running !== null;
+      restoring.current = false;
     } catch (error) {
       const status = error instanceof BackupRequestError ? error.status : 0;
       if (status === 401 || status === 403) {
         if (mounted.current) onAccessDenied();
         return;
       }
-      // The server turns everyone away during a restore.
-      next = status === 503 ? { status: 'restoring' } : { status: 'unavailable' };
-      again = status === 503;
+      // The server turns everyone away during a restore. A connection that drops on the way
+      // does not mean that it has ended.
+      missed.current = MISSED.includes(status) ? missed.current + 1 : 0;
+      restoring.current =
+        status === 503 || (restoring.current && missed.current > 0 && missed.current <= MAX_MISSED);
+      again = restoring.current;
+      next = { status: restoring.current ? 'restoring' : 'unavailable' };
     }
     if (!mounted.current) return;
     setState(next);
@@ -196,6 +207,8 @@ export function useServerBackups(onAccessDenied: () => void) {
 
   /** Shows a restore as under way at once, before the next poll finds the server busy. */
   const expectRestore = useCallback(() => {
+    restoring.current = true;
+    missed.current = 0;
     setState({ status: 'restoring' });
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void refresh(), POLL_MS);
