@@ -42,13 +42,18 @@ let unreachable = false;
 /** The tables whose last request failed, by path, unless the server has come back since. */
 const awayTables = new Set<string>();
 /**
- * The least between two returns that a table tells of. A change that the server fails on would
- * otherwise be sent again each time that one of the tables loses a request.
+ * The least between two returns that tables tell of, and between two that the check does. A change
+ * that cannot get through would otherwise be sent again each time that a server which comes and goes
+ * is back, or that one of the tables loses a request.
  */
-const TABLE_RETURNS_APART_MS = 30_000;
+const RETURNS_APART_MS = 30_000;
+/** When each last told of one while changes waited. Without any, nothing was sent again. */
 let tableReturnedAt = Number.NEGATIVE_INFINITY;
-/** The requests that change something and are on their way, past the check before them. */
-let writesUnderWay = 0;
+let checkReturnedAt = Number.NEGATIVE_INFINITY;
+/** Whether a return by the check came too soon after the last, and waits to be told of. */
+let isHeldBack = false;
+/** The changes that have left, past the check before them. */
+let changesSent = 0;
 const backListeners = new Set<() => void>();
 
 /**
@@ -61,8 +66,11 @@ export function onServerBack(listener: () => void) {
   return () => void backListeners.delete(listener);
 }
 
-/** Whether a change may have been sent before the server was back, and so fail. */
-export const isWriteUnderWay = () => writesUnderWay > 0;
+/** Tells whether a change has left since, also one that is answered by now. */
+export function watchChangesSent() {
+  const before = changesSent;
+  return () => changesSent > before;
+}
 
 /**
  * A table gets through. If it had failed, the server is back: the check can work while the database
@@ -72,14 +80,30 @@ export const isWriteUnderWay = () => writesUnderWay > 0;
 function tableIsBack(table: string) {
   if (getSyncStatus().blocked) awayTables.delete(table);
   // Still counted as away, so that its next answer tells once the time is over.
-  if (!awayTables.has(table) || performance.now() < tableReturnedAt + TABLE_RETURNS_APART_MS)
+  if (!awayTables.has(table) || performance.now() < tableReturnedAt + RETURNS_APART_MS) return;
+  if (getSyncStatus().pending > 0) tableReturnedAt = performance.now();
+  awayTables.clear();
+  serverIsBack();
+}
+
+/** The check works after it had not. It may never fail again, so one too soon is told of later. */
+function checkIsBack() {
+  const wait = checkReturnedAt + RETURNS_APART_MS - performance.now();
+  if (wait > 0) {
+    if (isHeldBack) return;
+    isHeldBack = true;
+    setTimeout(() => {
+      isHeldBack = false;
+      // Away again, the next return tells.
+      if (!unreachable) checkIsBack();
+    }, wait);
     return;
-  tableReturnedAt = performance.now();
+  }
+  if (getSyncStatus().pending > 0) checkReturnedAt = performance.now();
   serverIsBack();
 }
 
 function serverIsBack() {
-  awayTables.clear();
   for (const listener of backListeners) listener();
 }
 
@@ -87,6 +111,8 @@ function serverIsBack() {
 export function checkCompatibility(force = false): Promise<void> {
   if (!force && Date.now() < checkedUntil) return Promise.resolve();
   checking ??= (async () => {
+    // Not one that fails while this is asked: the server can answer before its database is back.
+    const awayBefore = [...awayTables];
     const response = await fetch(`${getServerUrl()}/api/compatibility`, {
       cache: 'no-store',
       signal: AbortSignal.timeout(10_000),
@@ -104,8 +130,9 @@ export function checkCompatibility(force = false): Promise<void> {
     checkedUntil = Date.now() + 60_000;
     if (unreachable) {
       unreachable = false;
+      for (const table of awayBefore) awayTables.delete(table);
       tryAgainSoon();
-      serverIsBack();
+      checkIsBack();
     }
   })()
     .catch((error: unknown) => {
@@ -181,23 +208,31 @@ export function noteSessionRefused(headers: HeadersInit) {
   noteRefusal(new Headers(headers));
 }
 
-export const compatibleFetch: typeof fetch = async (input, init) => {
+export const compatibleFetch: typeof fetch = (input, init) => gatedFetch(input, init);
+
+/** Sends a change of the user's, which the outbox may have to send again (`watchChangesSent`). */
+export const sendChange: typeof fetch = (input, init) =>
+  gatedFetch(input, init, () => {
+    changesSent += 1;
+  });
+
+async function gatedFetch(
+  input: Parameters<typeof fetch>[0],
+  init?: RequestInit,
+  onLeaving = () => {},
+) {
   await ensureCompatible();
   const headers = headersOf(input, init);
   headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
-  const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
-  const underWay = method === 'GET' ? 0 : 1;
-  writesUnderWay += underWay;
-  const response = await fetch(input, { ...init, headers }).finally(() => {
-    writesUnderWay -= underWay;
-  });
+  onLeaving();
+  const response = await fetch(input, { ...init, headers });
   if (response.status === 401) noteRefusal(headers);
   // Something else answered, as a proxy does while the server restarts. The next request asks first
   // whether the server is there: if not, it is offline, and nothing blocks its changes.
   if (!response.ok && !mayBeOwnAnswer(response)) checkedUntil = 0;
   await observeProtocolResponse(response);
   return response;
-};
+}
 
 /**
  * Each attempt carries the token this device holds when it is sent: Electric works its headers

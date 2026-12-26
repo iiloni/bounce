@@ -38,11 +38,11 @@ and edits travel, the steps to add or change a collection, the known limits and 
 - The outbox gives up on errors whose message names a 4xx. Retried errors keep their fixed
   messages (`classifyWriteError`).
 - `onServerBack` (`lib/compatibility.ts`) ends the outbox's wait. Call it only for a return: the check
-  works after it had not, or a table that had itself failed gets through. Any other answer would have a
-  blocked change sent in a loop. Tables may tell of one every 30 seconds at most, or a change that the
-  server fails on would be too. It must not lead to `tryAgainSoon` or to `offline: false`: listen with
-  `onConnection` (`lib/localStore.ts`) for those. A listener that sends checks `isSigningOut` first.
-  `e2e/sync-return.spec.ts` checks it.
+  works after it had not, or a table that had itself failed gets through, and for each of the two every
+  30 seconds at most. Anything more would have a change that cannot get through sent in a loop. Send
+  the outbox's changes, and nothing else, with `sendChange`. A return must not lead to `tryAgainSoon`
+  or to `offline: false`: listen with `onConnection` (`lib/localStore.ts`) for those. A listener that
+  sends checks `isSigningOut` first. `e2e/sync-return.spec.ts` checks it.
 
 ## Shapes and storage
 
