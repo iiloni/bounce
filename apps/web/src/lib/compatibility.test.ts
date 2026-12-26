@@ -289,6 +289,44 @@ describe('client compatibility transport', () => {
       expect(back).toHaveBeenCalledOnce();
     });
 
+    it('again when a table that failed as the check returned gets through', async () => {
+      const { answers, back, ask } = await listen();
+      answers.check = noAnswer;
+      await ask(shape);
+      await ask(shape);
+      // The server answers before its database does.
+      answers.check = async () => json(compatible);
+      answers.tags = serverError;
+      await ask(shape);
+      expect(back).toHaveBeenCalledOnce();
+      answers.tags = async () => rows();
+      await ask(shape);
+      expect(back).toHaveBeenCalledTimes(2);
+    });
+
+    it('at most every 30 seconds over tables that fail now and then, but in the end', async () => {
+      vi.useFakeTimers();
+      try {
+        const { answers, back, ask } = await listen();
+        const works: Answer = async () => rows();
+        for (let second = 0; second < 60; second += 1) {
+          answers.tags = second % 2 === 0 ? serverError : works;
+          answers.trackers = second % 2 === 0 ? works : serverError;
+          await Promise.all([ask(shape), ask(other)]);
+          await vi.advanceTimersByTimeAsync(1000);
+        }
+        expect(back).toHaveBeenCalledTimes(2);
+        Object.assign(answers, { tags: works, trackers: works });
+        await Promise.all([ask(shape), ask(other)]);
+        expect(back).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(30_000);
+        for (let tries = 0; tries < 3; tries += 1) await Promise.all([ask(shape), ask(other)]);
+        expect(back).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('never over a table that syncs while another keeps failing', async () => {
       const { answers, back, ask } = await listen();
       answers.trackers = noAnswer;
