@@ -48,7 +48,7 @@ import { createOnlineDetector, openLocalDatabase, openOutbox, outboxName } from 
 import { OutboxLeader } from './outboxLeader';
 import { getServerUrl } from './serverUrl';
 import { shapeFetch } from './shapeFetch';
-import { ShapeLogs } from './shapeLog';
+import { type LogPosition, logPositionSchema, ShapeLogs } from './shapeLog';
 import { MAX_WAIT_MS, retryingShape, tryAgainSoon } from './shapeRetry';
 import {
   addPendingWrite,
@@ -350,6 +350,12 @@ const undone = new WeakSet<PendingMutation>();
 /** Writes whose rows were corrected while they were not in the outbox, or only on their way. */
 const correctedUnstored = new Set<string>();
 
+/**
+ * How far each collection's log had been read as a write was made, which the outbox keeps with it.
+ * One that an older version queued has none, and those pass over it.
+ */
+const placesMetadata = z.object({ places: z.record(z.string(), logPositionSchema) });
+
 const notificationSnoozeMetadata = z.object({ ringAt: z.string() });
 
 /**
@@ -391,6 +397,8 @@ async function pushWrites({
   const taken: TakenMutation[] = [];
   /** Changes the server makes by itself, as part of another one of their collection. */
   const implied: PendingMutation[] = [];
+  /** Those taken whose transaction may be a later one than the one that made them. */
+  const madeEarlier = new Set<TakenMutation>();
   /** What the server has, also when it refuses a later change of the same write. */
   const accepted = new Set<PendingMutation>();
   /** The change being sent. */
@@ -400,6 +408,7 @@ async function pushWrites({
     if (discarded.has(transaction.id)) throw new NonRetriableError('Discarded');
     const branch: unknown = transaction.metadata?.deleteTagBranch;
     const legacyColors = transaction.metadata?.legacyColorKeys;
+    const places = placesMetadata.safeParse(transaction.metadata).data?.places;
     const notification = notificationSnoozeMetadata.safeParse(
       transaction.metadata?.notificationSnooze,
     );
@@ -436,6 +445,21 @@ async function pushWrites({
           txid: answer.txid,
           sentAt,
         });
+      } else if (answer.appliedTxid !== undefined) {
+        // An earlier try got through and its answer was lost. What that made can have streamed since,
+        // and newer rows after it, so it counts from when the change was made. If this page does not
+        // know whether it has, the rows stand. Nothing waits for it, or it could hold up the rest.
+        const madeAt = places?.[collection.id];
+        if (madeAt && shapeLogs.of(collection.id).hasAllSince(madeAt)) {
+          const change = {
+            mutation: { ...sent, changes: sentFields(sent) },
+            txid: answer.appliedTxid,
+            sentAt: madeAt,
+          };
+          taken.push(change);
+          // A deletion has the transaction to itself. A row may have been written again.
+          if (mutation.type !== 'delete') madeEarlier.add(change);
+        }
       }
     }
   } catch (error) {
@@ -445,7 +469,7 @@ async function pushWrites({
     if (current && classified instanceof BlockedError && !sentDirectly.has(transaction.id))
       noteBlocked(transaction, current);
     else updateSyncStatus({ blocked: null });
-    await splitTaken(transaction, withImplied(taken, implied));
+    await splitTaken(transaction, withImplied(taken, implied, madeEarlier));
     // Before it leaves the outbox: a page that closes in between finds both, and sends it again.
     if (refused || sentDirectly.has(transaction.id))
       await undo(transaction.mutations.filter((mutation) => !accepted.has(mutation)));
@@ -458,7 +482,7 @@ async function pushWrites({
   // Out of the outbox now rather than once it streams back: a page that closed in between would
   // send it again at its next start, over anything newer. That page shows it instead. What cannot
   // be kept leaves all the same, and the outbox removes it once more after this.
-  if (!(await keepTaken(transaction.id, withImplied(taken, implied))))
+  if (!(await keepTaken(transaction.id, withImplied(taken, implied, madeEarlier))))
     await executor.removeFromOutbox(transaction.id).catch(() => {});
   await Promise.all(
     waits.map(({ collection, txid }) =>
@@ -469,13 +493,20 @@ async function pushWrites({
   takenWrites.show(transaction.id);
 }
 
-/** With what the server did by itself as part of the changes it has taken. */
-function withImplied(taken: readonly TakenMutation[], implied: readonly PendingMutation[]) {
+/**
+ * With what the server did by itself as part of the changes it has taken. Not as part of one made
+ * earlier than its transaction: others may have changed those rows in between.
+ */
+function withImplied(
+  taken: readonly TakenMutation[],
+  implied: readonly PendingMutation[],
+  madeEarlier: ReadonlySet<TakenMutation>,
+) {
   return [
     ...taken,
     ...implied.flatMap((mutation) => {
       const cause = taken.find((each) => each.mutation.collection.id === mutation.collection.id);
-      return cause ? [{ ...cause, mutation }] : [];
+      return cause && !madeEarlier.has(cause) ? [{ ...cause, mutation }] : [];
     }),
   ];
 }
@@ -504,7 +535,8 @@ async function splitTaken(
 ) {
   const [first] = taken;
   if (!first || isSigningOut()) return;
-  const part = `${id}:${first.txid}`;
+  // By a row, which is in one part only: one transaction can be named for several.
+  const part = `${id}:${first.mutation.globalKey}`;
   const kept = takenWrites.take(part, taken);
   // Shown under the write before it is taken out of it, so that it never leaves the screen.
   takenWrites.show(part);
@@ -1001,6 +1033,19 @@ interface WriteMetadata {
 }
 
 /**
+ * How far the logs had been read that the write's rows are in. None for a collection without the
+ * device's rows: the phone or another device may have made the same row, and those have it already.
+ */
+function placesOf({ mutations }: Transaction) {
+  const places: Record<string, LogPosition> = {};
+  for (const { collection } of mutations) {
+    const { shownTo } = shapeLogs.of(collection.id);
+    if (shownTo) places[collection.id] = shownTo;
+  }
+  return places;
+}
+
+/**
  * Applies the changes `mutate` makes to the collections optimistically and queues them for
  * the server. The returned transaction's `isPersisted.promise` settles once the server has
  * them, which offline can be much later.
@@ -1011,8 +1056,11 @@ export function write(mutate: () => void, metadata: WriteMetadata = {}): Transac
     reportUnsaved(reason);
     throw new Error(reason);
   }
-  const offline = createWrite(metadata);
+  // The outbox stores it only after this, with what is in it by then.
+  const kept: WriteMetadata & { places?: Record<string, LogPosition> } = { ...metadata };
+  const offline = createWrite(kept);
   const transaction = offline.mutate(mutate);
+  kept.places = placesOf(transaction);
   addPendingWrite(transaction.id);
   unstoredWrites.add(transaction.id);
   const settle = () => {

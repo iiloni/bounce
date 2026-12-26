@@ -2,7 +2,8 @@ import type { SyncConfig, SyncConfigRes } from '@tanstack/react-db';
 import { z } from 'zod';
 
 /** How far along Electric's log of a shape some rows are. The log is in the order of commits. */
-export type LogPosition = { handle: string; offset: string };
+export const logPositionSchema = z.object({ handle: z.string(), offset: z.string() });
+export type LogPosition = z.infer<typeof logPositionSchema>;
 
 export const RESUME_KEY = 'electric:resume';
 
@@ -52,6 +53,12 @@ const START_MS = 5000;
 class Stream {
   /** The furthest it has read, or where the device's rows were when it began. */
   position: LogPosition | null = null;
+  /**
+   * Where the device's rows were when it last began. Null when it reads the log from its start, and
+   * undefined before the device has said.
+   */
+  private from: LogPosition | null | undefined;
+  private isHydrated = false;
   /** Settles when the device's rows are in the collection, since it last started. */
   hydrated: Promise<void>;
   /** Has the collection start again, for when the device's rows cannot be read. */
@@ -87,6 +94,21 @@ class Stream {
     return this.position;
   }
 
+  /** The position, once the device's rows are in the collection: until then it says nothing of them. */
+  get shownTo() {
+    return this.isHydrated ? this.position : null;
+  }
+
+  /**
+   * Whether all that the log has after this place streams to this page, or has. A page that began
+   * with rows from further along does not hear which transactions those have.
+   */
+  hasAllSince({ handle, offset }: LogPosition) {
+    const { from, position } = this;
+    if (from === undefined || (position && position.handle !== handle)) return false;
+    return !from || (from.handle === handle && !isPast(from.offset, offset));
+  }
+
   /** Settles once all that has streamed so far is on screen and its saving was tried. */
   async saved() {
     await this.last;
@@ -100,12 +122,19 @@ class Stream {
 
   watch(params: SyncParams): SyncParams {
     const { metadata, commit } = params;
-    this.position = logPosition(metadata?.collection.get(RESUME_KEY));
+    this.position = this.from = logPosition(metadata?.collection.get(RESUME_KEY));
     this.setStarted();
     const hydrated = Promise.resolve(metadata?.row.whenHydrated?.());
     this.setHydrated(hydrated);
     this.hydrated = hydrated;
-    hydrated.catch(() => {});
+    this.isHydrated = false;
+    hydrated.then(
+      () => {
+        // It may have started again since.
+        if (this.hydrated === hydrated) this.isHydrated = true;
+      },
+      () => {},
+    );
     let advanced = false;
     return {
       ...params,
@@ -118,6 +147,8 @@ class Stream {
               metadata.collection.set(key, value);
               const next = key === RESUME_KEY ? logPosition(value) : null;
               if (!next) return;
+              // Another log took over, which is read from its start.
+              if (this.from && this.from.handle !== next.handle) this.from = null;
               this.position = next;
               advanced = true;
             },
