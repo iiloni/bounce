@@ -13,7 +13,7 @@ import { trackers } from '../db/schema';
 import { rescheduleReminders } from '../lib/reminders';
 import { type HomeEnv, requireHome } from '../lib/requireHome';
 import { existingTag, trackerIn } from '../lib/trackers';
-import { currentTxid } from '../lib/txid';
+import { alreadyApplied, currentTxid } from '../lib/txid';
 import { completionRoutes } from './completions';
 import { trackerTagRoutes } from './trackerTags';
 
@@ -21,20 +21,22 @@ const idParam = zValidator('param', z.object({ id: idSchema }));
 
 export const trackerRoutes = new Hono<HomeEnv>()
   .use(requireHome)
-  /** Answers a null txid when the home has the id already: the same create, sent again. */
+  /** Answers `alreadyApplied` when the home has the id already: the same create, sent again. */
   .post('/', zValidator('json', createTrackerSchema), async (c) => {
     const homeId = c.get('homeId');
     const values = c.req.valid('json');
-    const txid = await db.transaction(async (tx) => {
+    const answer = await db.transaction(async (tx) => {
       const primaryTagId = await existingTag(tx, homeId, values.primaryTagId);
       const created = await tx
         .insert(trackers)
         .values({ ...values, homeId, primaryTagId })
         .onConflictDoNothing({ target: [trackers.homeId, trackers.id] })
         .returning({ id: trackers.id });
-      return created.length > 0 ? currentTxid(tx) : null;
+      return created.length > 0
+        ? { txid: await currentTxid(tx) }
+        : alreadyApplied(tx, trackers, trackerIn(homeId, values.id));
     });
-    return c.json({ txid } satisfies TxidResponse, txid === null ? 200 : 201);
+    return c.json(answer satisfies TxidResponse, answer.txid === null ? 200 : 201);
   })
   /**
    * Writes only the fields sent, so edits to different fields never undo each other. Deleting

@@ -53,7 +53,12 @@ and edits travel, the steps to add or change a collection, the known limits and 
 - An edit that changes nothing must still write its row and answer that `txid`, or a device that sent
   it twice does not keep it (`docs/sync.md`, "Taken"). Electric must stream it: in a shape whose filter
   has a subquery it streams every `UPDATE`, in any other only one that changes a synced column, such
-  as `updated_at`. After an Electric upgrade or a change to a filter, run `e2e/sync-taken.spec.ts`.
+  as `updated_at`. After an Electric upgrade or a change to a filter, run `e2e/sync-taken.spec.ts` and
+  `e2e/sync-lost-answer.spec.ts`.
+- A create that finds its row answers `alreadyApplied` (`lib/txid.ts`), which names the row's `xmin`,
+  and a device waits for that to stream. So never write a synced row in a savepoint (a nested
+  `tx.transaction`), which has a number of its own that does not stream. Add a new create to
+  `replays.integration.test.ts`.
 - Write synced tables in `db.transaction`, single statements too. Postgres 16 and later can leave
   Electric waiting up to 20 seconds for a commit on a quiet server, until the release after 17.12
   and 18.7. `db/walNudge.ts` checks 250 ms after a transaction whether Postgres is behind, and
