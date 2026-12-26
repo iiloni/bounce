@@ -21,9 +21,10 @@ workflows, E2E helpers, mixed application areas, code deletions and renames, unk
 unreadable diffs all trigger full CI.
 
 Ordinary unit tests run once in `check`. Each of the two desktop and two mobile shards uses
-its own stack and one Playwright worker. Mobile E2E emulates Android in Chromium. The first
+its own stack and three Playwright workers. Mobile E2E emulates Android in Chromium. The first
 mobile shard runs the API project and the server's `*.integration.test.ts` files against
-Postgres when required. Playwright logs each test's result and duration.
+Postgres when required. The API project and a run of only changed specs use one worker.
+Playwright logs each test's result and duration.
 
 The required **`validation`** check enforces the selected jobs and verifies that the PR is
 still open with `merge on pass` on the tested head. Until a PR has that label, it reports

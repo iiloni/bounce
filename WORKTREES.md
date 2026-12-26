@@ -109,10 +109,10 @@ Before the first test, `scripts/prepare-shapes.mjs` has Electric set up every ta
 server's `SHAPES`, and the `home_members` their filters read. The first shape on a table locks it,
 and on a fresh stack that could deadlock with a test's write and fail either with a 500.
 
-CI runs the two browser projects on a runner each, with its own stack and one worker. The
-`api` project (tests that only call the server) runs on the `android` project's runner; that
-project is Chromium with a phone viewport. To reproduce
-a failure, run that project the same way: `./scripts/dev.sh e2e --project=android --workers=1`.
+CI splits each of the two browser projects over two runners, each with its own stack and three
+workers. The `api` project (tests that only call the server) runs on the first `android` runner
+with one worker; `android` is Chromium with a phone viewport. To reproduce a failure, run that
+shard the same way: `./scripts/dev.sh e2e --project=android --shard=1/2 --workers=3`.
 
 ## Shared settings
 
