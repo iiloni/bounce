@@ -56,7 +56,11 @@ describe.skipIf(!base)('the WAL nudge against Postgres', () => {
   it('can check as a superuser', async () => {
     const log = vi.spyOn(console, 'error');
     const queries: string[] = [];
-    const client = postgres(url(), { max: 1, debug: (_, query) => queries.push(query) });
+    const client = postgres(url(), {
+      max: 1,
+      fetch_types: false,
+      debug: (_, query) => queries.push(query),
+    });
     nudgeWalAfterCommits(client, 10);
     await client.begin((tx) => tx`INSERT INTO things VALUES (1)`);
     await vi.waitFor(() =>
@@ -68,7 +72,7 @@ describe.skipIf(!base)('the WAL nudge against Postgres', () => {
 
   it('wakes the WAL sender after a write as a role that may not see it', async () => {
     const log = vi.spyOn(console, 'error');
-    const client = postgres(url(name), { max: 1 });
+    const client = postgres(url(name), { max: 1, fetch_types: false });
     nudgeWalAfterCommits(client, 10);
     const before = await nudges();
     await client.begin((tx) => tx`INSERT INTO things VALUES (2)`);

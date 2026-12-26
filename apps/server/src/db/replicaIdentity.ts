@@ -30,7 +30,8 @@ export async function setReplicaIdentities(sql: Sql, tables = syncedTables()) {
   try {
     const missing = await sql<{ name: string }[]>`
       SELECT oid::regclass::text AS name FROM pg_class
-      WHERE oid IN (SELECT to_regclass(name) FROM unnest(${tables}::text[]) AS name)
+      WHERE oid IN (SELECT to_regclass(name)
+          FROM jsonb_array_elements_text(${JSON.stringify(tables)}::text::jsonb) AS name)
         AND relreplident <> 'f'
       ORDER BY 1`;
     for (const { name } of missing) {
