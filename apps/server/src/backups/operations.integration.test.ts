@@ -620,7 +620,8 @@ describe.skipIf(!available)(
         const { url, cut } = await proxied();
         vi.mocked(rescheduleEverything).mockImplementationOnce(async (database) => {
           setTimeout(cut, 200);
-          await database.execute('SELECT pg_sleep(30)');
+          // Postgres sleeps on after the cut. Longer would keep later tests from freeing their rows.
+          await database.execute('SELECT pg_sleep(2)');
         });
         const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
         try {
