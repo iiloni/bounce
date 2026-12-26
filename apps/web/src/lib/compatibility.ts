@@ -39,6 +39,24 @@ let checkedUntil = 0;
 let checking: Promise<void> | null = null;
 /** The last check got no answer it could use. */
 let unreachable = false;
+/** The tables whose last request failed, by path, unless the server has come back since. */
+const awayTables = new Set<string>();
+const backListeners = new Set<() => void>();
+
+/**
+ * Calls `listener` once each time the server is back: it answers the check after it had not, or
+ * else a table gets through that had failed. One that synced all along says nothing new, or it
+ * would keep saying so for as long as another fails.
+ */
+export function onServerBack(listener: () => void) {
+  backListeners.add(listener);
+  return () => void backListeners.delete(listener);
+}
+
+function serverIsBack() {
+  awayTables.clear();
+  for (const listener of backListeners) listener();
+}
 
 /** The bootstrap endpoint is stable and public, including when data requests are blocked. */
 export function checkCompatibility(force = false): Promise<void> {
@@ -59,8 +77,11 @@ export function checkCompatibility(force = false): Promise<void> {
       incompatibility: protocolCompatibility(API_PROTOCOL_VERSION, range.data),
     });
     checkedUntil = Date.now() + 60_000;
-    if (unreachable) tryAgainSoon();
-    unreachable = false;
+    if (unreachable) {
+      unreachable = false;
+      tryAgainSoon();
+      serverIsBack();
+    }
   })()
     .catch((error: unknown) => {
       unreachable = true;
@@ -204,7 +225,7 @@ const recoverable = (status: number) => status === 409 || status === 429 || stat
  * halfway, and a proxy, a captive portal or a lost connection gives those. It tries again after
  * an error.
  */
-async function shapeAnswer(response: Response) {
+async function shapeAnswer(response: Response, table: string) {
   if (!response.ok) {
     if (recoverable(response.status)) return response;
     throw new Error(`A shape was answered with ${response.status}`);
@@ -214,6 +235,8 @@ async function shapeAnswer(response: Response) {
   // The server answers again. A write still waiting says so itself once it has tried, and an
   // event says when the device has a connection.
   if (navigator.onLine && getSyncStatus().pending === 0) updateSyncStatus({ offline: false });
+  // The check can work while the database is away, so it does not always tell.
+  if (awayTables.has(table)) serverIsBack();
   return new Response(body || null, response);
 }
 
@@ -226,6 +249,7 @@ async function shapeAnswer(response: Response) {
  */
 export const compatibleShapeFetch: typeof fetch = async (input, init) => {
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  const table = new URL(input instanceof Request ? input.url : input, location.href).pathname;
   for (;;) {
     signal?.throwIfAborted();
     await waitForSync(() => !getSyncStatus().signedOut, signal);
@@ -243,8 +267,9 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         await pause(1000, signal);
         continue;
       }
+      if (response.status >= 500) awayTables.add(table);
       if (response.status >= 500 && !saysWhen(response)) checkedUntil = 0;
-      return await shapeAnswer(response);
+      return await shapeAnswer(response, table);
     } catch (error) {
       if (error instanceof CheckError && saysWhen(error.response))
         // Electric's client waits that long. Its body is not needed, and other streams share it.
@@ -253,6 +278,7 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         // The server could not be reached, or something else answered for it. Writes cannot say
         // so while the one ahead of them waits for this stream to bring it back (`pushWrites`).
         if (!signal?.aborted) {
+          awayTables.add(table);
           updateSyncStatus({ offline: true });
           checkedUntil = 0;
         }

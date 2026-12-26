@@ -89,6 +89,21 @@ answers. One that does not, or whose mark a proxy takes off, is believed by the 
 JSON names no transaction is not the server's either. A 404 without a reason is a route the server
 does not have yet, and the change waits for its update.
 
+**When the server is back.** After each failed try the outbox waits twice as long, up to 78 seconds,
+and keeps that count over a reload. The connection returning or the app coming back ends the wait. So
+does the server, which can be away while the device keeps its connection (`onServerBack` in
+`lib/compatibility.ts`). It is back when it answers the compatibility check after it had not, or when
+a table that had failed gets through, as after the database was away and the check still worked. The
+tables ask at least every 10 seconds, at random, so devices do not all return at once, and the outbox
+adds no request to a server that is still away.
+
+- The outbox is woken once for each return, not once for each table. A table that synced all along
+  does not wake it, or a blocked change would be sent over and over while another table keeps failing.
+- It does not make the tables try again, for the same reason. The check does that itself, once.
+- It does not say that the device is online: a change or a table that gets through does.
+- Only the tab with the outbox sends, first what is first in the queue, and a try under way is not
+  doubled.
+
 A refused change stays first in the queue and holds up the ones after it, and it may never get
 through: a firewall can take its text for an attack. The sync indicator then says "Blocked", names
 the change and lets the user discard it (`discardBlockedWrite`), which undoes it as a refusal does
@@ -219,6 +234,8 @@ Known limits:
   the row back. The server keeps no list of changes it has seen.
 - A row can name another that is gone: a tracker's primary tag that was just deleted, or a
   completion whose tracker was. Each shape streams on its own, too. Readers take it for none.
+- A page in the background streams nothing, so it does not notice that the server is back. If it has the
+  outbox, what waits there goes out at the outbox's own next try, or when the page is shown.
 - A second tab's changes are not ordered with those the first has queued.
 - A change can overwrite what another device saved since this one last synced: the last write wins
   ([ADR 0004](decisions/0004-completions-and-conflicts.md)). For notes that is the whole text, and
@@ -302,6 +319,8 @@ Import `lib/collections` only from components the router loads lazily, never fro
   with the real persistence package on one SQLite database.
 - `takenWrites.test.ts` and `e2e/sync-taken.spec.ts` cover what the server has and the device does
   not, and that it never covers anything newer.
+- `e2e/sync-return.spec.ts` covers a server that is away for so long that the outbox waits, and comes
+  back without an `online` event.
 - `e2e/blocked-changes.spec.ts` covers answers that are not the server's. A test that fakes one of the
   server's own refusals sends `OWN_ANSWER` (`e2e/helpers.ts`) with it.
 - `e2e/sync*.spec.ts` and `trackers.spec.ts` drive the development stack. It has no service worker,

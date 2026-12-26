@@ -901,9 +901,13 @@ const updateConnection = () => updateSyncStatus({ offline: !onlineDetector.isCon
 updateConnection();
 window.addEventListener('offline', updateConnection);
 // When the connection returns, and when the app comes back.
-onlineDetector.subscribe(() => {
+onlineDetector.onConnection(() => {
   updateConnection();
   if (onlineDetector.isConnected()) tryAgainSoon();
+});
+// Also when the server is back, which says nothing about the connection: the device is offline until
+// a change or a table gets through, and a table that does must not hurry one that keeps failing.
+onlineDetector.subscribe(() => {
   if (unread) readOutbox().catch(() => {});
 });
 

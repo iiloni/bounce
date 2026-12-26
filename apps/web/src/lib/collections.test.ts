@@ -1,4 +1,4 @@
-import { TAG_COLOR_CONFLICT, type TxidResponse } from '@bounce/shared';
+import { API_PROTOCOL_VERSION, TAG_COLOR_CONFLICT, type TxidResponse } from '@bounce/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RELOAD_MS } from './outboxLeader';
@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   /** Whether another tab keeps the outbox, and how it hands it over. */
   follows: false,
   handOver: () => {},
+  /** The open page's own: the mocked module outlives a page load, and so would what it imports. */
+  createOnlineDetector: null as typeof import('./localStore').createOnlineDetector | null,
   /** Ends what the open page hears of its connection. */
   leave: () => {},
   toast: vi.fn(),
@@ -54,7 +56,7 @@ vi.mock('./localStore', async (importOriginal) => {
   return {
     ...original,
     createOnlineDetector: () => {
-      const detector = original.createOnlineDetector();
+      const detector = (mocks.createOnlineDetector ?? original.createOnlineDetector)();
       mocks.leave = detector.dispose;
       return detector;
     },
@@ -193,6 +195,8 @@ async function load() {
   status = await import('./syncStatus');
   errors = await import('./api');
   compatibility = await import('./compatibility');
+  const store = await vi.importActual<typeof import('./localStore')>('./localStore');
+  mocks.createOnlineDetector = store.createOnlineDetector;
   collections = await import('./collections');
 }
 
@@ -795,9 +799,140 @@ it('has waiting streams try again when the device has a connection, however it h
   await stopped;
 });
 
+describe('a server that comes back while the device keeps its connection', () => {
+  const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+  const range = { min: API_PROTOCOL_VERSION, max: API_PROTOCOL_VERSION };
+  const check = () => compatibility.checkCompatibility(true).catch(() => {});
+  /** Has a table ask once, without the tries that follow. */
+  const ask = (table: string) =>
+    compatibility
+      .compatibleShapeFetch(`https://bounce.example/api/shapes/${table}`)
+      .catch(() => {});
+  /** The tables that get no answer, and whether the check does not either. */
+  const failing = new Set<string>();
+
+  beforeEach(() => {
+    failing.clear();
+    vi.stubGlobal('fetch', async (url: string) => {
+      const name = url.split('/').at(-1) ?? '';
+      if (failing.has(name)) return lost();
+      return name === 'compatibility'
+        ? new Response(JSON.stringify(range))
+        : new Response('[]', { headers: { 'electric-handle': 'log' } });
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Two changes that wait for about a minute, since the first has failed so often. */
+  async function waitLong() {
+    mocks.send.mockImplementation(lost);
+    ignore(create('1', 'Kitchen'));
+    ignore(create('2', 'Garden'));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    await vi.advanceTimersByTimeAsync(90_000);
+    // Right after a try, so that the next is far off.
+    const tries = sent().length;
+    while (sent().length === tries) await vi.advanceTimersByTimeAsync(1000);
+    mocks.send.mockClear();
+  }
+
+  it('gets the waiting changes at once, in order, and none before', async () => {
+    failing.add('compatibility');
+    await waitLong();
+    for (let second = 0; second < 30; second += 1) {
+      await check();
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(sent()).toEqual([]);
+
+    mocks.send.mockReset().mockResolvedValue(done);
+    failing.clear();
+    await check();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent()).toEqual(['create Kitchen', 'create Garden']);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(status.getSyncStatus()).toMatchObject({ pending: 0, offline: false });
+  });
+
+  it('is not taken for a connection: the device is offline until a change gets through', async () => {
+    failing.add('tags');
+    await waitLong();
+    await ask('tags');
+    const { retryingShape } = await import('./shapeRetry');
+    vi.spyOn(Math, 'random').mockReturnValue(1);
+    const waiting = vi.fn<typeof fetch>().mockImplementation(lost);
+    const controller = new AbortController();
+    const stopped = retryingShape(waiting)('https://bounce.example/api/shapes/homes', {
+      signal: controller.signal,
+    }).catch(() => {});
+    await vi.advanceTimersByTimeAsync(8000);
+    waiting.mockClear();
+
+    let answer = (_: TxidResponse) => {};
+    mocks.send.mockReset().mockResolvedValue(done);
+    mocks.send.mockReturnValueOnce(
+      new Promise<TxidResponse>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    failing.clear();
+    await ask('tags');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent()).toEqual(['create Kitchen']);
+    expect(status.getSyncStatus()).toMatchObject({ pending: 2, offline: true });
+    // A table that gets through must not hurry one that keeps failing.
+    expect(waiting).not.toHaveBeenCalled();
+    answer(done);
+    await vi.waitFor(() =>
+      expect(status.getSyncStatus()).toMatchObject({ pending: 0, offline: false }),
+    );
+    controller.abort();
+    await stopped;
+  });
+
+  it('does not have a blocked change sent more often, whatever the tables do', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    mocks.send.mockImplementation(() => Promise.reject(new errors.ApiError(403, 'Forbidden')));
+    ignore(create('1', 'Kitchen'));
+    await vi.waitFor(() => expect(status.getSyncStatus().blocked).not.toBeNull());
+    failing.add('homes');
+    for (let second = 0; second < 60; second += 1) {
+      await Promise.all([ask('tags'), ask('homes')]);
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    // After 0, 1, 3, 7, 15 and 31 seconds, as the outbox does by itself.
+    expect(sent()).toHaveLength(6);
+  });
+
+  it('gets nothing from a tab without the outbox', async () => {
+    await waitLong();
+    mocks.follows = true;
+    await load();
+    mocks.send.mockReset().mockResolvedValue(done);
+    failing.add('compatibility');
+    await check();
+    failing.clear();
+    await check();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sent()).toEqual([]);
+    expect(mocks.stored.size).toBe(2);
+  });
+});
+
 describe('an outbox that could not be read', () => {
   const connect = () => window.dispatchEvent(new Event('online'));
   const comeBack = () => document.dispatchEvent(new Event('visibilitychange'));
+  /** The server answers the check again, after it had not. */
+  const serverBack = async () => {
+    const fetcher = vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fetcher.mockResolvedValueOnce(
+      new Response(JSON.stringify({ min: API_PROTOCOL_VERSION, max: API_PROTOCOL_VERSION })),
+    );
+    vi.stubGlobal('fetch', fetcher);
+    await compatibility.checkCompatibility(true).catch(() => {});
+    await compatibility.checkCompatibility(true);
+    vi.unstubAllGlobals();
+  };
 
   /** Opens the page over a write that an earlier one could not send, and cannot read it. */
   async function open() {
@@ -814,6 +949,7 @@ describe('an outbox that could not be read', () => {
   it.each([
     ['the connection returns', connect],
     ['the app comes back', comeBack],
+    ['the server is back', serverBack],
   ])('is read again when %s, and what it holds is sent', async (_, happen) => {
     await open();
     mocks.reading = Promise.resolve();
