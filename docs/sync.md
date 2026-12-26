@@ -94,15 +94,16 @@ and keeps that count over a reload. The connection returning or the app coming b
 does the server, which can be away while the device keeps its connection (`onServerBack` in
 `lib/compatibility.ts`). It is back when it answers the compatibility check after it had not, or when
 a table that had failed gets through, as after the database was away and the check still worked. The
-tables ask at least every 10 seconds, at random, so devices do not all return at once, and the outbox
-adds no request to a server that is still away.
+tables wait up to 10 seconds between tries, at random, so devices do not all return at once. A check
+that hangs takes up to 10 seconds more. The outbox adds no request to a server that is still away.
 
 - The outbox is woken once for each return, not once for each table. A table that synced all along
   does not wake it, or a blocked change would be sent over and over while another table keeps failing.
+  While a change is blocked, only the check wakes it, as tables can also fail now and then.
 - It does not make the tables try again, for the same reason. The check does that itself, once.
 - It does not say that the device is online: a change or a table that gets through does.
-- Only the tab with the outbox sends, first what is first in the queue, and a try under way is not
-  doubled.
+- Only the tab with the outbox sends, first what is first in the queue. A try under way as the server
+  comes back may have begun before that, so if it fails there is one more at once.
 
 A refused change stays first in the queue and holds up the ones after it, and it may never get
 through: a firewall can take its text for an attack. The sync indicator then says "Blocked", names

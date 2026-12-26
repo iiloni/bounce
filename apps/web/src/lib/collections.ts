@@ -40,7 +40,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { ApiError, api } from './api';
 import { getAuthToken, removedKey, resolveSignedInUser } from './auth';
-import { CompatibilityError } from './compatibility';
+import { CompatibilityError, onServerBack } from './compatibility';
 import { StayError } from './leavePage';
 import { registerLocalData } from './localData';
 import { trackLocalRows } from './localRows';
@@ -639,9 +639,13 @@ function noteBlocked(
 export async function discardBlockedWrite(id: string) {
   if (getSyncStatus().blocked?.id !== id) return;
   discarded.add(id);
+  await sendAgain();
+}
+
+/** Sends what waits, after a try that is under way, which can end in another wait. */
+async function sendAgain() {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to send before the wait is over.
   const sender = executor['executor'];
-  // It may be on its way now, which can end in another wait.
   await sender?.executeAll();
   sender?.resetRetryDelays();
   await sender?.executeAll();
@@ -656,6 +660,12 @@ function reportUnsaved(reason: string) {
   toast.error('A change could not be saved', { description: reason });
 }
 
+// A try under way as the server comes back may have begun before that, and fail. Before the detector,
+// which starts one: that try needs no second.
+onServerBack(() => {
+  // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of it.
+  if (executor['executor']?.getRunningCount()) sendAgain().catch(() => {});
+});
 const onlineDetector = createOnlineDetector();
 const leaderName = outboxName(user?.id ?? '');
 const leader =

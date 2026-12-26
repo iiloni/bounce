@@ -890,13 +890,47 @@ describe('a server that comes back while the device keeps its connection', () =>
     await stopped;
   });
 
-  it('does not have a blocked change sent more often, whatever the tables do', async () => {
+  it('tries once more when it comes back during a try that then fails', async () => {
+    failing.add('compatibility');
+    await waitLong();
+    await check();
+    let hang = () => {};
+    mocks.send.mockReset().mockResolvedValue(done);
+    mocks.send.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        hang = () => reject(new DOMException('Timed out', 'TimeoutError'));
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(sent()).toEqual(['create Kitchen']);
+    failing.clear();
+    await check();
+    hang();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent()).toEqual(['create Kitchen', 'create Kitchen', 'create Garden']);
+  });
+
+  it('tries once when it comes back while the outbox waits, also if that fails', async () => {
+    failing.add('compatibility');
+    await waitLong();
+    await check();
+    failing.clear();
+    await check();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual(['create Kitchen']);
+  });
+
+  it.each([
+    ['always', () => true],
+    ['now and then', (second: number) => second % 2 === 0],
+  ])('does not hurry a blocked change while a table fails %s', async (_, fails) => {
     vi.spyOn(Math, 'random').mockReturnValue(0);
     mocks.send.mockImplementation(() => Promise.reject(new errors.ApiError(403, 'Forbidden')));
     ignore(create('1', 'Kitchen'));
     await vi.waitFor(() => expect(status.getSyncStatus().blocked).not.toBeNull());
-    failing.add('homes');
     for (let second = 0; second < 60; second += 1) {
+      if (fails(second)) failing.add('homes');
+      else failing.delete('homes');
       await Promise.all([ask('tags'), ask('homes')]);
       await vi.advanceTimersByTimeAsync(1000);
     }

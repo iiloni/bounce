@@ -52,7 +52,7 @@ test('changes are sent soon after the server is back, in the order they were mad
 
   const writes = watchWrites(context);
   await reconnect();
-  // The tables ask at least every ten seconds whether the server is there.
+  // The tables wait at most ten seconds between tries, and here each is refused at once.
   await expect.poll(() => writes.length, { timeout: 13_000, intervals: [50] }).toBeGreaterThan(0);
   await expectTags(page, account, ['Garden', 'Kitchen']);
   expect(writes.map(({ what }) => what)).toEqual(['POST Kitchen', 'POST Garden']);
