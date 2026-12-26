@@ -1,4 +1,4 @@
-import { expect, type Page, test } from './fixtures';
+import { expect, type Page, type Route, test } from './fixtures';
 import { APP_LOAD_TIMEOUT, signUp } from './helpers';
 
 test.beforeEach(({ browserName }) => {
@@ -272,5 +272,115 @@ for (const [kind, path] of [
     expect(failures.length).toBeGreaterThan(3);
     // The time spent trying again is not kept.
     expect(test.info().timeout).toBeLessThan(15_000 + 25_000);
+  });
+}
+
+/**
+ * A page that imports /hidden.js and then /screen.js, which both import /shared.js. The browser
+ * asks for that once, for /hidden.js, while a failure names /screen.js. `share` answers it, once
+ * /screen.js waits for it too. The first document starts when the test says so, after its load.
+ */
+async function openSharing(page: Page, share: (route: Route, load: number) => Promise<void>) {
+  let load = 0;
+  let sharedAsked = Promise.withResolvers<void>();
+  let screenWaits = Promise.withResolvers<void>();
+  const script = (body: string) => ({ contentType: 'text/javascript', body });
+  await page.route('**/sharing', (route) => {
+    load++;
+    sharedAsked = Promise.withResolvers();
+    screenWaits = Promise.withResolvers();
+    return route.fulfill({
+      contentType: 'text/html',
+      body: `<div id="root"><p>Loading</p></div><script type="module">
+        const draw = (text) => {
+          const main = document.createElement('main');
+          main.textContent = text;
+          document.querySelector('#root').replaceChildren(main);
+        };
+        const start = () => {
+          import('/hidden.js').catch(() => {});
+          import('/screen.js').then(() => draw('Recovered'), (error) => draw(error.message));
+        };
+        ${load === 1 ? "addEventListener('start', start);" : 'start();'}
+      </script>`,
+    });
+  });
+  await page.route('**/hidden.js', (route) => route.fulfill(script("import '/shared.js';")));
+  await page.route('**/screen.js', async (route) => {
+    await sharedAsked.promise;
+    await route.fulfill(script("import '/shared.js'; import '/own.js';"));
+  });
+  await page.route('**/own.js', async (route) => {
+    screenWaits.resolve();
+    await route.fulfill(script(''));
+  });
+  await page.route('**/shared.js', async (route) => {
+    sharedAsked.resolve();
+    await screenWaits.promise;
+    await share(route, load);
+  });
+  const loads = countLoads(page);
+  await page.goto('/sharing');
+  return { loads, start: () => page.evaluate(() => void dispatchEvent(new Event('start'))) };
+}
+
+const drop = (route: Route) => route.abort('internetdisconnected');
+const lostScreen = (page: Page) =>
+  page.getByText(/^Failed to fetch dynamically imported module: \S+\/screen\.js$/);
+
+/** The page stays on its error screen for several of the fixture's looks at it. */
+async function expectLeftAlone(page: Page, loads: () => number, count: number) {
+  await expect(lostScreen(page)).toBeVisible();
+  await page.waitForTimeout(1_000);
+  await expect(lostScreen(page)).toBeVisible();
+  expect(loads()).toBe(count);
+}
+
+test('a dropped module that a page off screen asked for first restarts the page', async ({
+  page,
+}) => {
+  const failures = simulateNetworkChange(page, '/shared.js');
+  const { loads, start } = await openSharing(page, (route, load) =>
+    load === 1 ? drop(route) : route.fulfill({ contentType: 'text/javascript', body: '' }),
+  );
+  await start();
+  await expect(page.locator('#root')).toHaveText('Recovered');
+  expect(failures).toEqual(['net::ERR_INTERNET_DISCONNECTED']);
+  expect(loads()).toBe(2);
+});
+
+test('a dropped shared module leaves a page the test has acted in', async ({ page }) => {
+  const failures = simulateNetworkChange(page, '/shared.js');
+  const { loads, start } = await openSharing(page, drop);
+  await page.getByText('Loading').click();
+  await start();
+  await expectLeftAlone(page, loads, 1);
+  expect(failures).toEqual(['net::ERR_INTERNET_DISCONNECTED']);
+});
+
+test('a shared module that is missing after the restart is not tried again', async ({ page }) => {
+  simulateNetworkChange(page, '/shared.js');
+  const { loads, start } = await openSharing(page, (route, load) =>
+    load === 1 ? drop(route) : route.fulfill({ status: 404 }),
+  );
+  await start();
+  await expect.poll(loads).toBe(2);
+  await expectLeftAlone(page, loads, 2);
+});
+
+for (const [kind, response] of [
+  ['missing', { status: 404 }],
+  // What a server that answers every unknown address with the app does.
+  ['answered with a page', { contentType: 'text/html', body: '<div id="root"></div>' }],
+] as const) {
+  test(`a shared module that is ${kind} is not hidden by a dropped one`, async ({ page }) => {
+    const failures = simulateNetworkChange(page, '/late.js');
+    await page.route('**/late.js', drop);
+    const { loads, start } = await openSharing(page, (route) => route.fulfill(response));
+    await start();
+    await expect(lostScreen(page)).toBeVisible();
+    await page.evaluate(() => import(`${location.origin}/late.js`).catch(() => {}));
+    await expect.poll(() => failures).toEqual(['net::ERR_INTERNET_DISCONNECTED']);
+    await expectLeftAlone(page, loads, 1);
   });
 }
