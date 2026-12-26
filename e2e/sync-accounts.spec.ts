@@ -395,6 +395,24 @@ test('a sign-out whose tab closed midway is finished by a tab that is still open
   await expectTags(page, await newSession(page.request, second), ['Second kitchen']);
 });
 
+test('a slow sign-out is left to the tab that runs it', async ({ page, context, isMobile }) => {
+  test.skip(isMobile, 'Which tab signs out does not depend on the layout.');
+  test.slow();
+  const { first, second, tab } = await openWhereAnotherTabKeepsTheQueue(page, context);
+  let asked = 0;
+  await context.route('**/api/auth/sign-out', async (route) => {
+    asked += 1;
+    // Longer than the other tab waits once one has ended.
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+    await route.fallback();
+  });
+  await signOutWithUnsent(tab, second);
+  await expectOnlyFirst(page, first);
+  await expectHomeOf(tab, first);
+  await expect.poll(() => keptFor(page, second)).toEqual([]);
+  expect(asked).toBe(1);
+});
+
 test('the sign-in page opens nobody’s data', async ({ page, isMobile }) => {
   test.skip(isMobile, 'What a page loads does not depend on the layout.');
   await signUp(page);

@@ -343,20 +343,19 @@ describe('following other tabs', () => {
     let close = () => {};
 
     /** This page is open on the second account, which another tab begins to sign out. */
-    async function begin() {
+    async function begin(withLocks = true) {
       await signInBoth();
       stop = accounts.followAccountChanges();
       const running = new Promise<void>((resolve) => {
         close = resolve;
       });
-      vi.stubGlobal('navigator', {
-        locks: {
-          request: async (name: string, ...args: unknown[]) => {
-            if (name === `${mark}:running` && args.length === 1) await running;
-            return (args.at(-1) as () => unknown)();
-          },
+      const locks = {
+        request: async (name: string, ...args: unknown[]) => {
+          if (name === `${mark}:running` && args.length === 1) await running;
+          return (args.at(-1) as () => unknown)();
         },
-      });
+      };
+      vi.stubGlobal('navigator', withLocks ? { locks } : {});
       localStorage.setItem(mark, 'true');
       storageChanged();
     }
@@ -390,7 +389,41 @@ describe('following other tabs', () => {
       expect(mocks.clearLocalData.mock.calls).toEqual([[second.id]]);
     });
 
-    it('is dropped once the account has signed in again', async () => {
+    it.each([
+      ['with Web Locks, however long it takes', true, 60_000],
+      ['without them, for longer than one takes', false, 9000],
+    ])('is not taken from a tab that is still slow at it, %s', async (_, withLocks, ms) => {
+      await begin(withLocks);
+      await vi.advanceTimersByTimeAsync(ms);
+      expect(mocks.clearLocalData).not.toHaveBeenCalled();
+      expect(assign).not.toHaveBeenCalled();
+      // It finishes, and this page only leaves the account.
+      auth.forgetAccount(second.id);
+      close();
+      storageChanged();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(mocks.serverSignOut).not.toHaveBeenCalled();
+      expect(mocks.clearLocalData.mock.calls).toEqual([[second.id]]);
+      expect(assign.mock.calls).toEqual([['/']]);
+    });
+
+    it.each([
+      ['with Web Locks', true],
+      ['without them', false],
+    ])('is called off by signing in again before it is finished, %s', async (_, withLocks) => {
+      await begin(withLocks);
+      await vi.advanceTimersByTimeAsync(1500);
+      localStorage.removeItem(mark);
+      storageChanged();
+      close();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(mocks.serverSignOut).not.toHaveBeenCalled();
+      expect(mocks.clearLocalData).not.toHaveBeenCalled();
+      expect(auth.getSignedInUser()).toEqual(second);
+      expect(assign).not.toHaveBeenCalled();
+    });
+
+    it('is called off by signing in again while a draft holds it up', async () => {
       await begin();
       const release = reloads.holdUpdateReload();
       close();
@@ -404,10 +437,7 @@ describe('following other tabs', () => {
     });
 
     it('is finished after a while where nothing says that the tab has closed', async () => {
-      await begin();
-      stop();
-      vi.stubGlobal('navigator', {});
-      stop = accounts.followAccountChanges();
+      await begin(false);
       await vi.advanceTimersByTimeAsync(9000);
       expect(mocks.clearLocalData).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(3000);
