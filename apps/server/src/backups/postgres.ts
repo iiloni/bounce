@@ -135,7 +135,7 @@ export async function databaseInfo(url: string): Promise<DatabaseInfo> {
       migrations: migrations?.count ?? 0,
       latestMigration: migrations?.latest ? Number(migrations.latest) : null,
       users: await count('user'),
-      trackers: await count('trackers'),
+      trackers: await count('trackers', sql`deleted_at IS NULL`),
       size: Number(size?.bytes ?? 0),
     };
   } finally {
@@ -215,6 +215,14 @@ export async function dropLeftScratch(url: string) {
     }
   } finally {
     await sql.end();
+  }
+}
+
+/** A restore that left nobody in charge could not be undone from the app. */
+async function requireAdminAccount(scratch: ReturnType<typeof connect>) {
+  const [admin] = await scratch`SELECT 1 FROM public."user" WHERE role = 'admin' LIMIT 1`;
+  if (!admin) {
+    throw new BackupError('This backup has no admin account, so nobody could manage the server.');
   }
 }
 
@@ -310,6 +318,7 @@ export async function restoreDatabase(
     try {
       await migrate(drizzle(scratch), { migrationsFolder });
       restored = await publicTables(scratch);
+      await requireAdminAccount(scratch);
       await prepare?.(scratch);
     } finally {
       await scratch.end();

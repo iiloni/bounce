@@ -205,7 +205,14 @@ export async function readZip(path: string): Promise<ZipEntry[]> {
         break;
       }
     }
-    if (end < 0) throw new BackupError('It is not a zip archive.');
+    if (end < 0) {
+      const isZip = total >= 4 && (await read(handle, 0, 4)).readUInt32LE(0) === LOCAL_HEADER;
+      throw new BackupError(
+        isZip
+          ? 'This file is cut short: its end is missing. Copy or download it again.'
+          : 'This file is not a zip archive.',
+      );
+    }
 
     let count = tail.readUInt16LE(end + 10);
     let size = tail.readUInt32LE(end + 12);

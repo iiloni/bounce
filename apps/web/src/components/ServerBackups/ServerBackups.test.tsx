@@ -50,6 +50,7 @@ const backup = (changes: Partial<BackupItem> = {}): BackupItem => ({
 
 const overview = (changes: Partial<BackupOverview> = {}): BackupOverview => ({
   backups: [],
+  current: { users: 3, trackers: 20 },
   destination: { freeBytes: 1000000, sameDiskAsData: true, persistent: true },
   schedule: DEFAULT_BACKUP_SCHEDULE,
   running: null,
@@ -125,11 +126,29 @@ describe('server backups', () => {
 
     fireEvent.click(await choose(item.createdAt, 'Restore'));
     const dialog = screen.getByRole('dialog', { name: 'Restore this backup?' });
-    expect(within(dialog).getByText(/Changes made since then are lost/)).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(/This backup was made \d+ days ago/);
+    expect(dialog).toHaveTextContent(
+      'The 3 accounts and 20 trackers here now make way for the backup’s 2 accounts and 14 trackers.',
+    );
     expect(serverBackups.restore).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
     await vi.waitFor(() => expect(expectRestore).toHaveBeenCalled());
     expect(serverBackups.restore).toHaveBeenCalledWith(item.name);
+  });
+
+  it('asks without the numbers of a server that does not say what it has', async () => {
+    const item = backup();
+    show({ status: 'ready', overview: overview({ backups: [item], current: undefined }) });
+    fireEvent.click(await choose(item.createdAt, 'Restore'));
+    const dialog = screen.getByRole('dialog', { name: 'Restore this backup?' });
+    expect(dialog).toHaveTextContent('reminders and settings. What was added');
+  });
+
+  it('does not say how many trackers are in a file that it cannot read', () => {
+    const problem = 'This file is not a zip archive.';
+    const item = backup({ problem, users: 0, trackers: 0 });
+    show({ status: 'ready', overview: overview({ backups: [item] }) });
+    expect(screen.getByText('Made by hand · 2.0 MB')).toBeInTheDocument();
   });
 
   it('offers no restore of a backup this server cannot restore', async () => {

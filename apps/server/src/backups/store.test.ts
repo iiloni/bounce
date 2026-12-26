@@ -82,7 +82,10 @@ describe('the backups directory', () => {
       'bounce-backup-2026-09-30_10-00-00-manual.zip',
     ]);
     // A file that is not an archive is still listed, so it can be seen and removed.
-    expect(backups[0]).toMatchObject({ kind: 'scheduled', problem: 'It is not a zip archive.' });
+    expect(backups[0]).toMatchObject({
+      kind: 'scheduled',
+      problem: 'This file is not a zip archive.',
+    });
     expect(backups[1]).toMatchObject({
       kind: 'manual',
       createdAt: '2026-09-30T10:00:00.000Z',
@@ -163,7 +166,7 @@ describe('the backups directory', () => {
 
     await writeFile(join(work, 'junk.zip'), 'junk');
     await expect(importBackup(config, createReadStream(join(work, 'junk.zip')))).rejects.toThrow(
-      'It is not a zip archive.',
+      'This file is not a zip archive.',
     );
     expect(await listBackups(config)).toHaveLength(1);
   });
@@ -175,6 +178,13 @@ describe('the backups directory', () => {
     await utimes(stale, yesterday, yesterday);
     await clearStaleWork(config.backupsDir);
     expect(await readdir(join(config.backupsDir, '.tmp'))).toEqual([fresh.split('/').at(-1)]);
+  });
+
+  it('leaves no temporary file when a note cannot be put in place', async () => {
+    await mkdir(join(config.backupsDir, 'schedule.json'));
+    const state = { schedule: DEFAULT_BACKUP_SCHEDULE, lastRunDate: null };
+    await expect(writeSchedule(config.backupsDir, state)).rejects.toThrow();
+    expect(await names()).toEqual(['schedule.json']);
   });
 
   it('keeps the schedule in the directory, off until set', async () => {
