@@ -817,7 +817,7 @@ describe('a server that comes back while the device keeps its connection', () =>
   const check = () => compatibility.checkCompatibility(true).catch(() => {});
   /** Sends a change as the app does, after the check. */
   const request = () =>
-    compatibility.compatibleFetch('https://bounce.example/api/home', { method: 'PATCH' });
+    compatibility.sendChange('https://bounce.example/api/home', { method: 'PATCH' });
   /** Has a table ask once, without the tries that follow. */
   const ask = (table: string) =>
     compatibility
@@ -926,6 +926,8 @@ describe('a server that comes back while the device keeps its connection', () =>
     expect(sent()).toEqual(['create Kitchen']);
     failing.add('compatibility');
     await check();
+    // A return sooner than this after the last one waits.
+    await vi.advanceTimersByTimeAsync(30_000);
     failing.clear();
     return () => hang();
   }
@@ -937,6 +939,178 @@ describe('a server that comes back while the device keeps its connection', () =>
     await vi.advanceTimersByTimeAsync(100);
     expect(sent()).toEqual(['create Kitchen', 'create Kitchen', 'create Garden']);
   });
+
+  it('tries once more also when the device cannot store that the try failed', async () => {
+    const hang = await hangTry();
+    await check();
+    mocks.storing = Promise.reject(new DOMException('Full', 'QuotaExceededError'));
+    mocks.storing.catch(() => {});
+    mocks.asked.mockClear();
+    mocks.asked.mockImplementationOnce(() => {
+      // Only that once.
+      queueMicrotask(() => {
+        mocks.storing = Promise.resolve();
+      });
+    });
+    hang();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(mocks.asked).toHaveBeenCalled();
+    expect(sent()).toEqual(['create Kitchen', 'create Kitchen', 'create Garden']);
+  });
+
+  it('gets the next change once when the try under way got through, also if that fails', async () => {
+    failing.add('compatibility');
+    await waitLong();
+    await check();
+    failing.clear();
+    let answer = () => {};
+    const answering = fetch;
+    vi.stubGlobal('fetch', (url: string) =>
+      url.endsWith('/home')
+        ? new Promise((resolve) => {
+            answer = () => resolve(new Response('{}'));
+          })
+        : answering(url),
+    );
+    mocks.send
+      .mockReset()
+      .mockImplementation(lost)
+      .mockImplementationOnce(async () => {
+        await request();
+        return done;
+      });
+    await check();
+    await vi.advanceTimersByTimeAsync(100);
+    failing.add('compatibility');
+    await check();
+    await vi.advanceTimersByTimeAsync(30_000);
+    failing.clear();
+    await check();
+    answer();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent()).toEqual(['create Kitchen', 'create Garden']);
+  });
+
+  it('gets no second try of a change over another request, such as an admin’s', async () => {
+    await waitLong();
+    failing.add('tags');
+    await ask('tags');
+    failing.clear();
+    // The try has sent nothing yet when the server is back.
+    let lose = () => {};
+    mocks.send.mockReset().mockImplementation(lost);
+    mocks.send.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          lose = () => reject(new TypeError('Failed to fetch'));
+        }),
+    );
+    while (sent().length === 0) await vi.advanceTimersByTimeAsync(1000);
+    const answering = fetch;
+    vi.stubGlobal('fetch', (url: string) =>
+      url.includes('/admin/') ? new Promise(() => {}) : answering(url),
+    );
+    void compatibility.compatibleFetch('https://bounce.example/api/admin/users', {
+      method: 'POST',
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    await ask('tags');
+    lose();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent()).toEqual(['create Kitchen']);
+  });
+
+  it.each(['tags', 'compatibility'])(
+    'gets the waiting changes at once although %s had failed and returned before them',
+    async (name) => {
+      const answered = () => (name === 'compatibility' ? check() : ask(name));
+      failing.add(name);
+      await answered();
+      failing.delete(name);
+      await answered();
+      mocks.send.mockImplementation(lost);
+      failing.add(name);
+      ignore(create('1', 'Kitchen'));
+      // After tries at 0, 1, 3 and 7 seconds or a little later, the next is at 15.
+      await vi.advanceTimersByTimeAsync(11_000);
+      await answered();
+      mocks.send.mockReset().mockResolvedValue(done);
+      failing.delete(name);
+      await answered();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(sent()).toEqual(['create Kitchen']);
+    },
+  );
+
+  it.each(['tags', 'compatibility'])(
+    'gets a change at once although %s returned just before, once what waited then got through',
+    async (name) => {
+      const answered = () => (name === 'compatibility' ? check() : ask(name));
+      for (const [id, change] of [
+        ['1', 'Kitchen'],
+        ['2', 'Garden'],
+      ] as const) {
+        mocks.send.mockReset().mockImplementation(lost);
+        failing.add(name);
+        ignore(create(id, change));
+        // After tries at 0, 1, 3 and 7 seconds or a little later, the next is at 15.
+        await vi.advanceTimersByTimeAsync(11_000);
+        await answered();
+        mocks.send.mockReset().mockResolvedValue(done);
+        failing.delete(name);
+        await answered();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(sent()).toEqual([`create ${change}`]);
+      }
+    },
+  );
+
+  it('gets no second try of a write whose first change was through before it was back', async () => {
+    mocks.send.mockImplementation(lost);
+    ignore(
+      collections.write(() => {
+        collections.tagsCollection.insert(sampleTag('1', 'Kitchen'));
+        collections.tagsCollection.insert(sampleTag('2', 'Garden'));
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(20_000);
+    mocks.send
+      .mockReset()
+      .mockImplementation(request)
+      .mockImplementationOnce(async () => {
+        await request();
+        // The server goes away, and is back by the check before the next change, which then fails.
+        failing.add('tags').add('compatibility');
+        await ask('tags');
+        await ask('tags');
+        failing.clear();
+        failing.add('home');
+        return done;
+      });
+    while (sent().length === 0) await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual(['create Kitchen', 'create Garden']);
+  });
+
+  it.each([
+    [403, 'refuses on the way'],
+    [500, 'fails on'],
+  ])(
+    'gets a change that it answers with %s, so %s, a few times a minute at most while it comes and goes',
+    async (code) => {
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      await waitLong(() => Promise.reject(new errors.ApiError(code, 'No')));
+      for (let second = 0; second < 60; second += 1) {
+        if (second % 2 === 0) failing.add('compatibility');
+        else failing.delete('compatibility');
+        await check();
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      // One of the outbox's own, and one for each half minute.
+      expect(sent().length).toBeLessThanOrEqual(3);
+      expect(mocks.stored.size).toBe(2);
+    },
+  );
 
   it('tries once when it comes back while the outbox waits, also if that fails', async () => {
     failing.add('compatibility');

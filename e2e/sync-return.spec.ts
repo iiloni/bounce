@@ -91,6 +91,35 @@ test('a change that the server fails on is not sent over and over while a table 
   await expectTags(page, account, ['Kitchen']);
 });
 
+test('a change that the server fails on is not sent over and over while it comes and goes', async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const account = await signUp(page);
+  await openTags(page);
+  let fails = true;
+  const start = Date.now();
+  await context.route('**/api/**', (route) => {
+    // Away for every other second, for the check too.
+    const isAway = fails && Math.floor((Date.now() - start) / 1000) % 2 === 1;
+    if (isAway) return route.abort('connectionrefused');
+    return fails && new URL(route.request().url()).pathname === '/api/tags'
+      ? route.fulfill({ status: 500, headers: OWN_ANSWER, json: { error: 'No database' } })
+      : route.fallback();
+  });
+  const writes = watchWrites(context);
+  await addTag(page, 'Kitchen');
+  await page.waitForTimeout(40_000);
+  // By itself the outbox tries after 0, 1, 3, 7, 15 and 31 seconds, or a little later. The check and
+  // the tables may each add one for each half minute.
+  expect(writes.length).toBeLessThanOrEqual(10);
+  fails = false;
+  await expectTags(page, account, ['Kitchen']);
+});
+
 test('nothing is sent for an account that is signing out as the server comes back', async ({
   page,
   context,
