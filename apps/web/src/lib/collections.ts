@@ -449,8 +449,9 @@ async function pushWrites({
         // An earlier try got through and its answer was lost. What that made can have streamed since,
         // and newer rows after it, so it counts from when the change was made. If this page does not
         // know whether it has, the rows stand. Nothing waits for it, or it could hold up the rest.
-        const madeAt = places?.[collection.id];
-        if (madeAt && shapeLogs.of(collection.id).hasAllSince(madeAt)) {
+        // One made before anything was read has no place, and is heard of in a log read from its start.
+        const madeAt = places?.[collection.id] ?? null;
+        if (shapeLogs.of(collection.id).hasAllSince(madeAt)) {
           const change = {
             mutation: { ...sent, changes: sentFields(sent) },
             txid: answer.appliedTxid,

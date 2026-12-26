@@ -151,9 +151,24 @@ with no clock:
 - Only the fields the change set are shown, over the row as it is then. Another device may have
   changed the others. A first settings change shows so too over a row that another device made, as
   the server merges it.
-- When it cannot be told, the server's rows stand and the change is dropped: in another log, with
-  no saved place, or after the stream has gone on for 30 seconds from when it caught up without
-  bringing the transaction.
+- When the stream has gone on for 30 seconds from when it caught up without bringing the
+  transaction, the server's rows stand and the change is dropped.
+
+**A change without a place.** One sent before the device has read anything, as right after signing in,
+has no place in the log, and it is not held up for that. The first snapshot settles it: Electric says
+which transactions a snapshot has, so the page forgets the change if it is in there, and otherwise
+gives it the snapshot's place once that is saved. A log that starts again is read the same way, so a
+change made in the old one is not dropped for it. A page that opens and cannot compare the places goes
+by the row (`isNewer`):
+
+- One that is not there shows, so that a new tracker does not vanish before the first sync. Had it been
+  deleted for good in those moments, it would show until the stream has caught up without it.
+- One that is there stands, since it may be newer, and the change is dropped. That takes rows saved in
+  the meantime, by another tab or by a page that closed before it could note the place. An edit can
+  then be off the screen until the device syncs.
+
+Earlier builds stored the same null and dropped the change as they opened, so either can read what the
+other left.
 
 **A change whose answer was lost** is sent again, and the server finds that it has it. It names the
 transaction that left the row so (`appliedTxid`, beside the null `txid`), and the device keeps the
@@ -164,9 +179,10 @@ it, so such a change counts from an earlier place:
 
 - The outbox keeps with each write how far its collections' logs had been read as it was made
   (`places` in its metadata). The change shows only over rows from before that. It has no place for a
-  collection whose rows the device had not given yet, and such a change is not kept.
+  collection whose rows the device had not given yet, or that had not synced once.
 - If this page started with rows from further along, it is not kept, and the rows stand. They may have
-  it, and Electric would not say so again.
+  it, and Electric would not say so again. For a change without a place that is any rows at all. A page
+  that reads the log from its start hears of every transaction, and keeps it.
 - Nothing waits for that transaction to stream, or the changes behind it would.
 - What the change did to other rows of its collection, as a backdated Bounce does to the next one's
   `dueOn`, is kept only with an Undo. The transaction of a row can be later than that, and another
@@ -175,12 +191,12 @@ it, so such a change counts from an earlier place:
 The transaction is Postgres's `xmin` of the row (`alreadyApplied` in the server's `lib/txid.ts`). It
 may be a later write to the same row, which has the change in it. For an Undo it is that of the
 tombstone, which is written with the removal and never again. Freezing a row keeps it. After a restore
-it is the restore's, which empties the tables, so Electric starts a new log and the change is dropped.
+it is the restore's, which empties the tables, so Electric starts a new log, whose snapshot has it.
 A repeated edit needs none of this: it is written again, and names a new transaction.
 
 An older server sends no `appliedTxid`, and the change is then not kept, as before. An older app
 ignores it, and `places` too. A change that an older app queued has no `places`: it is sent as it is,
-and not kept if its answer was lost. None of this needs a higher protocol version.
+and if its answer was lost it counts as one without a place. None of this needs a higher protocol version.
 
 Nothing can be edited before that: a page that finds taken changes opens only once the device has
 given their rows, however slow it is, or the server has answered instead. Only a database that has

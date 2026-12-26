@@ -12,8 +12,11 @@ const mocks = vi.hoisted(() => ({
   taken: new Map<string, string>(),
   /** The device's saved rows by collection, or null where it has no database. */
   rows: null as Record<string, ({ id: string } | { userId: string })[]> | null,
-  /** How far along the log they are, which other tabs move too, and what the database waits for. */
-  offset: '10_0',
+  /**
+   * How far along the log they are, which other tabs move too, or null before the first sync, and
+   * what the database waits for.
+   */
+  offset: '10_0' as string | null,
   looking: Promise.resolve(),
   /** What the device takes over its rows. */
   loading: Promise.resolve(),
@@ -66,7 +69,8 @@ vi.mock('./localStore', async (importOriginal) => {
     openLocalDatabase: async () => {
       const { rows } = mocks;
       if (!rows) return null;
-      const position = { handle: 'log', offset: mocks.offset };
+      const { offset } = mocks;
+      const position = { handle: 'log', offset };
       return {
         persistence: {
           adapter: {
@@ -77,19 +81,22 @@ vi.mock('./localStore', async (importOriginal) => {
                 value,
               }));
             },
-            loadCollectionMetadata: async (collection: string) => [
-              {
-                key: 'electric:resume',
-                value: {
-                  kind: 'resume',
-                  ...position,
-                  // Without these Electric's collection starts over from a snapshot.
-                  shapeId: `{"params":null,"url":"https://bounce.example/api/shapes/${collection}"}`,
-                  updatedAt: 1,
-                  requiresTagState: false,
-                },
-              },
-            ],
+            loadCollectionMetadata: async (collection: string) =>
+              offset === null
+                ? []
+                : [
+                    {
+                      key: 'electric:resume',
+                      value: {
+                        kind: 'resume',
+                        ...position,
+                        // Without these Electric's collection starts over from a snapshot.
+                        shapeId: `{"params":null,"url":"https://bounce.example/api/shapes/${collection}"}`,
+                        updatedAt: 1,
+                        requiresTagState: false,
+                      },
+                    },
+                  ],
             applyCommittedTx: async () => {},
             ensureIndex: async () => {},
           },
@@ -97,7 +104,7 @@ vi.mock('./localStore', async (importOriginal) => {
         rows: {
           savedPosition: async () => {
             await mocks.looking;
-            return { handle: 'log', offset: mocks.offset };
+            return mocks.offset === null ? null : { handle: 'log', offset: mocks.offset };
           },
           isBehind: () => false,
         },
@@ -1903,6 +1910,45 @@ describe('a change that is sent again, which the server has already', () => {
     await isTaken();
     expect(names()).toEqual(['Kitchen', 'Garden']);
     expect(mocks.taken.size).toBe(1);
+  });
+
+  it('is shown too when it was made before the first sync', async () => {
+    mocks.rows = {};
+    mocks.offset = null;
+    await load();
+    mocks.send.mockReset();
+    lose();
+    mocks.send.mockResolvedValue(applied);
+    ignore(create('2', 'Garden'));
+    await vi.waitFor(() => expect(mocks.send).toHaveBeenCalled());
+    await sendAgain();
+    expect(sentAt()).toEqual([[{ txid: 7, sentAt: null }]]);
+    expect(names()).toEqual(['Garden']);
+    await load();
+    expect(names()).toEqual(['Garden']);
+    await streams('tags', '13_0', inserted(7));
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(0));
+    await streams('tags', '14_0', deleted(8));
+    expect(names()).toEqual([]);
+  });
+
+  it('is left to the rows when it was made before the first sync, which is over by then', async () => {
+    mocks.rows = {};
+    mocks.offset = null;
+    await load();
+    mocks.send.mockReset();
+    lose();
+    mocks.send.mockResolvedValue(applied);
+    ignore(create('2', 'Garden'));
+    await vi.waitFor(() =>
+      expect([...mocks.stored.values()].map((value) => JSON.parse(value).retryCount)).toEqual([1]),
+    );
+    // Another tab has saved rows, which may be from after it was deleted again.
+    mocks.offset = '20_0';
+    await load();
+    await isTaken();
+    expect(mocks.taken.size).toBe(0);
+    await vi.waitFor(() => expect(names()).toEqual([]));
   });
 
   it('is not brought back when it streamed and was deleted before the answer came', async () => {
