@@ -21,6 +21,8 @@
     "apps/web/src/lib/shapeRetry.test.ts": "66a65f5a011d372a0193c58844e3b256a82ac753984148905553025f05f9dda7",
     "apps/web/src/lib/shapeRetry.ts": "8a9056a31b6b18b35ff4007beda54c83b2513f42e86166e727f0d15d14120633",
     "e2e/fixtures.ts": "b99382040442af03f34ab1013b613a543310d6e500b532893e6d15a914215c48",
+    "scripts/android-device.sh": "5b2aefb22ec7cb767a6256e02d0291fd6066dbd9c01a94254e702ff3e5da3af2",
+    "scripts/android-device.test.ts": "40bf3e83659b80ab4d697d65a8b09b7cbb57bb5d958a4837ce569cb11a7f883b",
     "scripts/change-scope.ts": "389020aa6a73a33559712e2555f4106dc2659a9a1c2f00c377a11256203744e1",
     "scripts/changelog.ts": "f6aa74daf80864f6912b8a3a95ce753993d5c7f440e28a3f3bfb4117a8ed0900",
     "scripts/ci-check.sh": "e1324a04ffda73699862b5474bc301649fbc13afc4232fa90801a9f894f7502a",
