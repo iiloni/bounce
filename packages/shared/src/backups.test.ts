@@ -66,6 +66,20 @@ describe('backupDueDate', () => {
     );
   });
 
+  it('catches up after midnight on a night the server was off', () => {
+    const late = { ...schedule, time: '23:30' };
+    expect(backupDueDate(late, '2026-09-29', new Date('2026-10-01T07:00:00Z'))).toBe('2026-09-30');
+    expect(backupDueDate(late, '2026-09-30', new Date('2026-10-01T07:01:00Z'))).toBeNull();
+    expect(backupDueDate(late, '2026-09-30', new Date('2026-10-01T23:30:00Z'))).toBe('2026-10-01');
+  });
+
+  it('goes on after a clock that was ahead', () => {
+    expect(backupDueDate(schedule, '2030-01-01', new Date('2026-10-01T02:59:00Z'))).toBeNull();
+    expect(backupDueDate(schedule, '2030-01-01', new Date('2026-10-01T03:00:00Z'))).toBe(
+      '2026-10-01',
+    );
+  });
+
   it('follows the schedule’s time zone', () => {
     const jerusalem = { ...schedule, timeZone: 'Asia/Jerusalem' };
     // 03:00 in Jerusalem (UTC+3 in summer) is midnight UTC.

@@ -1,6 +1,6 @@
 import { type BackupItem, type BackupOverview, DEFAULT_BACKUP_SCHEDULE } from '@bounce/shared';
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -61,12 +61,18 @@ const overview = (changes: Partial<BackupOverview> = {}): BackupOverview => ({
 function show(state: ReturnType<typeof useServerBackups>['state']) {
   const hook = { state, refresh: vi.fn().mockResolvedValue(undefined), expectRestore: vi.fn() };
   vi.mocked(useServerBackups).mockReturnValue(hook);
-  render(
+  const page = () => (
     <TooltipProvider>
       <ServerBackups onAccessDenied={vi.fn()} />
-    </TooltipProvider>,
+    </TooltipProvider>
   );
-  return hook;
+  const { rerender } = render(page());
+  /** What the server answers next. */
+  const answer = (next: typeof state) => {
+    vi.mocked(useServerBackups).mockReturnValue({ ...hook, state: next });
+    rerender(page());
+  };
+  return { ...hook, answer };
 }
 
 function Page({ overview }: { overview: BackupOverview }) {
@@ -183,6 +189,67 @@ describe('server backups', () => {
     await vi.waitFor(() =>
       expect(serverBackups.saveSchedule).toHaveBeenCalledWith({ ...schedule, keep: 9 }),
     );
+  });
+
+  it('keeps the time and its zone when the field is only passed through', async () => {
+    const schedule = { enabled: true, time: '03:00', timeZone: 'Pacific/Chatham', keep: 7 };
+    show({ status: 'ready', overview: overview({ schedule }) });
+    fireEvent.focus(screen.getByLabelText('Backup time'));
+    fireEvent.blur(screen.getByLabelText('Backup time'));
+    expect(serverBackups.saveSchedule).not.toHaveBeenCalled();
+  });
+
+  it('keeps a change that is being saved when the server answers from before it', async () => {
+    const schedule = { enabled: true, time: '03:00', timeZone: 'Pacific/Chatham', keep: 7 };
+    let saved = () => {};
+    vi.mocked(serverBackups.saveSchedule).mockReturnValueOnce(
+      new Promise((resolve) => {
+        saved = () => resolve({ ok: true } as never);
+      }),
+    );
+    const { answer } = show({ status: 'ready', overview: overview({ schedule }) });
+    const time = screen.getByLabelText('Backup time');
+    fireEvent.change(time, { target: { value: '04:00' } });
+    fireEvent.blur(time);
+    await waitFor(() => expect(serverBackups.saveSchedule).toHaveBeenCalledTimes(1));
+    answer({ status: 'ready', overview: overview({ schedule: { ...schedule } }) });
+    const keep = screen.getByLabelText('Backups to keep');
+    fireEvent.change(keep, { target: { value: '9' } });
+    fireEvent.blur(keep);
+    // The second waits for the first, and has its change too.
+    expect(serverBackups.saveSchedule).toHaveBeenCalledTimes(1);
+    saved();
+    await waitFor(() =>
+      expect(serverBackups.saveSchedule).toHaveBeenLastCalledWith(
+        expect.objectContaining({ time: '04:00', keep: 9 }),
+      ),
+    );
+  });
+
+  it('keeps what is being typed when a save before it is done', async () => {
+    const schedule = { enabled: false, time: '03:00', timeZone: 'UTC', keep: 7 };
+    // As the hook has it: its answer is on its way to the page when `refresh` is done.
+    vi.mocked(useServerBackups).mockImplementation(() => {
+      const [state, setState] = useState(overview({ schedule }));
+      return {
+        state: { status: 'ready', overview: state },
+        refresh: async () => setState(overview({ schedule: { ...schedule, enabled: true } })),
+        expectRestore: vi.fn(),
+      };
+    });
+    render(
+      <TooltipProvider>
+        <ServerBackups onAccessDenied={vi.fn()} />
+      </TooltipProvider>,
+    );
+    fireEvent.click(screen.getByRole('switch', { name: 'Back up every day' }));
+    const keep = screen.getByLabelText('Backups to keep');
+    fireEvent.change(keep, { target: { value: '9' } });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(keep).toBeInTheDocument();
+    expect(keep).toHaveValue(9);
   });
 
   it('warns when a restore could not schedule the reminders again', () => {

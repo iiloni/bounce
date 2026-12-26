@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { createWriteStream, existsSync } from 'node:fs';
 import {
   access,
-  chmod,
   constants,
   mkdir,
   readdir,
@@ -15,6 +14,8 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
+import { type Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import {
   type BackupItem,
   type BackupKind,
@@ -40,6 +41,11 @@ export type BackupConfig = {
 
 const WORK = '.tmp';
 const SCHEDULE = 'schedule.json';
+const UPDATE_STATE = 'update.json';
+/** Where earlier versions kept the release that last ran, and nothing else. */
+const LAST_VERSION = '.last-version';
+/** What backups, uploads and restores leave free: the disk is often the database's too. */
+const SPACE_MARGIN = 64 * 1024 * 1024;
 const STALE_WORK_MS = 6 * 60 * 60 * 1000;
 
 /**
@@ -154,6 +160,9 @@ export async function deleteBackup(backupsDir: string, name: string) {
   await rm(path);
 }
 
+/** Without its ending, a second backup made in one second (`…-1`) sorts after the first. */
+const sortName = (name: string) => name.replace(/\.zip$/, '');
+
 /**
  * Keeps the newest `keep` backups of one kind and removes the older ones. Other kinds are
  * never touched, so a scheduled backup's retention cannot delete one made by hand.
@@ -161,23 +170,78 @@ export async function deleteBackup(backupsDir: string, name: string) {
 export async function pruneBackups(backupsDir: string, kind: BackupKind, keep: number) {
   const names = (await backupNames(backupsDir))
     .filter((name) => parseBackupFileName(name)?.kind === kind)
-    .sort()
-    .reverse();
+    .sort((a, b) => sortName(b).localeCompare(sortName(a), 'en', { numeric: true }));
   const removed = names.slice(Math.max(0, keep));
   for (const name of removed) await rm(join(backupsDir, name), { force: true });
   return removed;
 }
 
+const NO_ROOM = 'There is not enough free space for this backup.';
+
+/** What fits beside the backups with the margin left free, in bytes. */
+async function room(backupsDir: string) {
+  const space = await statfs(backupsDir);
+  return space.bavail * space.bsize - SPACE_MARGIN;
+}
+
+/** Refuses what would fill the disk, before it starts. */
+export async function requireRoom(backupsDir: string, bytes: number, message = NO_ROOM) {
+  if (bytes > (await room(backupsDir))) throw new BackupError(message);
+}
+
+/** Does work that writes a file of unknown size, and stops it before it fills the disk. */
+export async function whileRoom<T>(backupsDir: string, work: (signal: AbortSignal) => Promise<T>) {
+  await requireRoom(backupsDir, 0);
+  const full = new AbortController();
+  const watch = setInterval(() => {
+    requireRoom(backupsDir, 0).catch((error: unknown) => {
+      if (error instanceof BackupError) full.abort(error);
+    });
+  }, 100);
+  try {
+    const done = await work(full.signal);
+    full.signal.throwIfAborted();
+    return done;
+  } catch (error) {
+    throw full.signal.aborted ? full.signal.reason : error;
+  } finally {
+    clearInterval(watch);
+  }
+}
+
+/** Stops a file that says nothing of its size, or lies, before it fills the disk. */
+function atMost(bytes: number) {
+  let seen = 0;
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      seen += chunk.byteLength;
+      if (seen > bytes) callback(new BackupError(NO_ROOM));
+      else callback(null, chunk);
+    },
+  });
+}
+
 /**
  * Takes in an archive from elsewhere (an upload, or a file given to the CLI) once every file
- * in it matches its checksum. `source` must be on the backups directory's file system.
+ * in it matches its checksum. `length` is its size, as far as it is known.
  */
-export async function importBackup(config: BackupConfig, source: string) {
-  const { manifest } = await verifyArchive(source);
-  const name = await freeBackupName(config.backupsDir, 'upload', new Date(manifest.createdAt));
-  await chmod(source, 0o600);
-  await rename(source, join(config.backupsDir, name));
-  return name;
+export async function importBackup(config: BackupConfig, source: Readable, length = 0) {
+  const work = await workDir(config.backupsDir);
+  try {
+    await requireRoom(config.backupsDir, length);
+    const file = join(work, 'import.zip');
+    await pipeline(
+      source,
+      atMost(await room(config.backupsDir)),
+      createWriteStream(file, { mode: 0o600 }),
+    );
+    const { manifest } = await verifyArchive(file);
+    const name = await freeBackupName(config.backupsDir, 'upload', new Date(manifest.createdAt));
+    await rename(file, join(config.backupsDir, name));
+    return name;
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
 }
 
 /** Whether a directory is a mount of its own: in a container, a volume rather than its layer. */
@@ -216,6 +280,8 @@ const scheduleStateSchema = z.object({
   schedule: backupScheduleSchema,
   /** The local date of the last scheduled run, so each day's backup runs once. */
   lastRunDate: z.string().nullable(),
+  /** False when nothing ran on that date: the schedule was set after its time had passed. */
+  ran: z.boolean().optional(),
 });
 export type ScheduleState = z.infer<typeof scheduleStateSchema>;
 
@@ -233,9 +299,37 @@ export async function readSchedule(backupsDir: string): Promise<ScheduleState> {
   }
 }
 
-export async function writeSchedule(backupsDir: string, state: ScheduleState) {
+export const writeSchedule = (backupsDir: string, state: ScheduleState) =>
+  writeState(backupsDir, SCHEDULE, state);
+
+async function writeState(backupsDir: string, file: string, state: unknown) {
   await mkdir(backupsDir, { recursive: true, mode: 0o700 });
-  const temporary = join(backupsDir, `.${SCHEDULE}.${randomUUID()}.tmp`);
+  const temporary = join(backupsDir, `.${file}.${randomUUID()}.tmp`);
   await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  await rename(temporary, join(backupsDir, SCHEDULE));
+  await rename(temporary, join(backupsDir, file));
 }
+
+const updateStateSchema = z.object({
+  /** The release that last started, or null when that was not a released image. */
+  version: z.string().nullable(),
+  /** The backup made before the update under way, and what that update is. */
+  made: z.object({ name: z.string(), update: z.string() }).nullable(),
+  /** When the last update was done. A backup from before then was of the data before it. */
+  finishedAt: z.iso.datetime().nullable(),
+});
+export type UpdateState = z.infer<typeof updateStateSchema>;
+
+/** What startup has to remember about updates and the backups before them (`beforeUpdate.ts`). */
+export async function readUpdateState(backupsDir: string): Promise<UpdateState> {
+  try {
+    return updateStateSchema.parse(
+      JSON.parse(await readFile(join(backupsDir, UPDATE_STATE), 'utf8')),
+    );
+  } catch {
+    const version = await readFile(join(backupsDir, LAST_VERSION), 'utf8').catch(() => '');
+    return { version: version.trim() || null, made: null, finishedAt: null };
+  }
+}
+
+export const writeUpdateState = (backupsDir: string, state: UpdateState) =>
+  writeState(backupsDir, UPDATE_STATE, state);

@@ -11,16 +11,16 @@ takes Catch's handling of push keys, which Throw does not have.
 
 ## Decisions
 
-**Throw's design, as it is.** A backup is a streaming ZIP64 archive of `database.dump`
-(`pg_dump`'s custom format) and `manifest.json` (format `bounce-backup`, version 1, the release,
-the newest migration, the users and trackers counted, a fingerprint of `BETTER_AUTH_SECRET`, and
-the size and SHA-256 of each file). Its kinds are `manual`, `scheduled`, `update`, `pre-restore`
-and `upload`, each pruned on its own. The schedule is `schedule.json` beside the backups, so a
-restore does not bring back the schedule of the day it was made. Startup backs up before pending
-migrations or a new release touch the database, and does not start if that fails, unless
-`BOUNCE_UPDATE_BACKUPS=false`. The image ships the Postgres 17 client tools and the CLI
-(`dist/backups/cli.mjs`), which `scripts/backup.sh` runs on a deployment's host. An archive of
-Throw or Catch is refused.
+**Throw's design, as it is.** A backup is a streaming ZIP64 archive of `database.dump` (`pg_dump`'s
+custom format) and `manifest.json` (format `bounce-backup`, version 1, the release, the newest
+migration, the users and trackers counted, the database's size, a fingerprint of
+`BETTER_AUTH_SECRET`, and the size and SHA-256 of each file). Its kinds are `manual`, `scheduled`,
+`update`, `pre-restore` and `upload`, each pruned on its own. The schedule is `schedule.json` beside
+the backups, so a restore does not bring back the schedule of the day it was made. Startup backs up
+before pending migrations or a new release touch the database, and does not start if that fails,
+unless `BOUNCE_UPDATE_BACKUPS=false`. The image ships the Postgres 17 client tools and the CLI
+(`dist/backups/cli.mjs`), which `scripts/backup.sh` runs on a deployment's host. An archive of Throw
+or Catch is refused.
 
 **The whole database, but sessions.** Nothing in the backup code lists Bounce's tables, so a new
 table is backed up without a change here. Only `session` is left out, also from what a restore
@@ -45,10 +45,10 @@ replace the live ones, so if working them out fails, reminders stay quiet until 
 next change rather than ring again; the restore stands and warns. The host CLI does the same,
 with the server stopped.
 
-**The server refuses requests while it restores.** Every `/api` route but the health check
-answers `503` with `Retry-After`, so nothing writes to tables being replaced; the outbox retries.
-The live tables are emptied and refilled in one transaction rather than dropped, so Electric keeps
-following them and the truncate makes every device fetch its shapes again.
+**The server refuses requests while it restores.** Every `/api` route but the health and
+compatibility checks answers `503` with `Retry-After`, so nothing writes to tables being replaced;
+the outbox retries. The live tables are emptied and refilled in one transaction rather than dropped,
+so Electric keeps following them and the truncate makes every device fetch its shapes again.
 
 **Admin-only, as Settings > Admin > Backups.** The routes are under `/api/admin/backups`, behind
 the admin guard and the protocol gate. A download is a plain link, which cannot carry the bearer
@@ -63,7 +63,8 @@ admin. That one route is mounted before the gate, and the request log replaces i
   everyone's homes. Files are owner-only; keep copies off the server, as securely as the server.
 - Backups default to a volume on the database's disk. That covers bad updates and mistakes;
   surviving the disk needs `BOUNCE_BACKUPS_MOUNT` on another one, or downloaded copies.
-- A restore needs free space for a scratch copy of the database, and makes the server unavailable
-  meanwhile. Writes a device queued before it are sent after it and apply to the restored data.
+- A restore needs free space for a scratch copy of the database, about four times its size in all,
+  and refuses to start without it. It makes the server unavailable meanwhile. Writes a device queued
+  before it are sent after it and apply to the restored data.
 - An invite link used or revoked since the backup may work again after a restore.
 - A reminder due between the backup and the restore does not ring for it.
