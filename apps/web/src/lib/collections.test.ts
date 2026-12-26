@@ -55,8 +55,9 @@ vi.mock('./localStore', async (importOriginal) => {
   const original = await importOriginal<typeof import('./localStore')>();
   return {
     ...original,
-    createOnlineDetector: () => {
-      const detector = (mocks.createOnlineDetector ?? original.createOnlineDetector)();
+    createOnlineDetector: (isSigningOut: () => boolean) => {
+      const create = mocks.createOnlineDetector ?? original.createOnlineDetector;
+      const detector = create(isSigningOut);
       mocks.leave = detector.dispose;
       return detector;
     },
@@ -803,12 +804,15 @@ describe('a server that comes back while the device keeps its connection', () =>
   const lost = () => Promise.reject(new TypeError('Failed to fetch'));
   const range = { min: API_PROTOCOL_VERSION, max: API_PROTOCOL_VERSION };
   const check = () => compatibility.checkCompatibility(true).catch(() => {});
+  /** Sends a change as the app does, after the check. */
+  const request = () =>
+    compatibility.compatibleFetch('https://bounce.example/api/home', { method: 'PATCH' });
   /** Has a table ask once, without the tries that follow. */
   const ask = (table: string) =>
     compatibility
       .compatibleShapeFetch(`https://bounce.example/api/shapes/${table}`)
       .catch(() => {});
-  /** The tables that get no answer, and whether the check does not either. */
+  /** What gets no answer, by the last part of its path. */
   const failing = new Set<string>();
 
   beforeEach(() => {
@@ -824,8 +828,8 @@ describe('a server that comes back while the device keeps its connection', () =>
   afterEach(() => vi.unstubAllGlobals());
 
   /** Two changes that wait for about a minute, since the first has failed so often. */
-  async function waitLong() {
-    mocks.send.mockImplementation(lost);
+  async function waitLong(failure: () => Promise<never> = lost) {
+    mocks.send.mockImplementation(failure);
     ignore(create('1', 'Kitchen'));
     ignore(create('2', 'Garden'));
     await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
@@ -890,20 +894,33 @@ describe('a server that comes back while the device keeps its connection', () =>
     await stopped;
   });
 
-  it('tries once more when it comes back during a try that then fails', async () => {
+  /** A try that is on its way as the server goes away once more. Returns what makes it fail. */
+  async function hangTry() {
     failing.add('compatibility');
     await waitLong();
     await check();
     let hang = () => {};
-    mocks.send.mockReset().mockResolvedValue(done);
-    mocks.send.mockReturnValueOnce(
-      new Promise((_, reject) => {
-        hang = () => reject(new DOMException('Timed out', 'TimeoutError'));
-      }),
+    const answering = fetch;
+    vi.stubGlobal('fetch', (url: string) =>
+      url.endsWith('/home')
+        ? new Promise((_, reject) => {
+            hang = () => reject(new DOMException('Timed out', 'TimeoutError'));
+          })
+        : answering(url),
     );
-    await vi.advanceTimersByTimeAsync(80_000);
-    expect(sent()).toEqual(['create Kitchen']);
+    mocks.send.mockReset().mockResolvedValue(done).mockImplementationOnce(request);
     failing.clear();
+    await check();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent()).toEqual(['create Kitchen']);
+    failing.add('compatibility');
+    await check();
+    failing.clear();
+    return () => hang();
+  }
+
+  it('tries once more when it comes back during a try that then fails', async () => {
+    const hang = await hangTry();
     await check();
     hang();
     await vi.advanceTimersByTimeAsync(100);
@@ -917,6 +934,59 @@ describe('a server that comes back while the device keeps its connection', () =>
     failing.clear();
     await check();
     await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual(['create Kitchen']);
+  });
+
+  it('gets one try of a change whose own check finds it back, also if that fails', async () => {
+    failing.add('compatibility');
+    await waitLong();
+    await check();
+    failing.clear();
+    failing.add('home');
+    mocks.send.mockReset().mockImplementation(request);
+    // The outbox's next try is the first to ask.
+    while (sent().length === 0) await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual(['create Kitchen']);
+  });
+
+  it.each([500, 408, 429])(
+    'gets a change that it answers with %s a few times a minute at most while tables fail',
+    async (code) => {
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      await waitLong(() => Promise.reject(new errors.ApiError(code, '{"error":"x"}', true)));
+      const tables = ['tags', 'homes', 'trackers'];
+      for (let second = 0; second < 60; second += 1) {
+        for (const [index, table] of tables.entries())
+          if ((second + index) % 2 === 0) failing.add(table);
+          else failing.delete(table);
+        await Promise.all(tables.map(ask));
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      // One of the outbox's own, and one for each half minute.
+      expect(sent().length).toBeLessThanOrEqual(3);
+      expect(mocks.stored.size).toBe(2);
+    },
+  );
+
+  it('gets nothing of an account that is signing out', async () => {
+    failing.add('compatibility');
+    await waitLong();
+    await check();
+    localStorage.setItem('bounce-account-removed:user-1', 'true');
+    mocks.send.mockReset().mockResolvedValue(done);
+    failing.clear();
+    await check();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual([]);
+  });
+
+  it('gets no second try of an account that is signing out', async () => {
+    const hang = await hangTry();
+    localStorage.setItem('bounce-account-removed:user-1', 'true');
+    await check();
+    hang();
+    await vi.advanceTimersByTimeAsync(500);
     expect(sent()).toEqual(['create Kitchen']);
   });
 

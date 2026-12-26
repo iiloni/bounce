@@ -1,8 +1,11 @@
 import { expect, type Page, test } from './fixtures';
 import {
+  APP_LOAD_TIMEOUT,
   addTag,
   disconnect,
   expectTags,
+  newSession,
+  OWN_ANSWER,
   openTags,
   SYNC_TIMEOUT,
   signUp,
@@ -37,9 +40,7 @@ const tries = (page: Page, userId: string) =>
 test('changes are sent soon after the server is back, in the order they were made', async ({
   page,
   context,
-  isMobile,
 }) => {
-  test.skip(isMobile, 'The outbox does not depend on the layout.');
   test.slow();
   const account = await signUp(page);
   await openTags(page);
@@ -57,4 +58,75 @@ test('changes are sent soon after the server is back, in the order they were mad
   await expectTags(page, account, ['Garden', 'Kitchen']);
   expect(writes.map(({ what }) => what)).toEqual(['POST Kitchen', 'POST Garden']);
   await expect(syncStatus(page)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
+});
+
+test('a change that the server fails on is not sent over and over while a table fails', async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'The outbox does not depend on the layout.');
+  test.slow();
+  const account = await signUp(page);
+  await openTags(page);
+  let asked = 0;
+  // Every other time, so that it also gets through now and then.
+  await context.route(/\/api\/shapes\/homes\b/, (route) => {
+    asked += 1;
+    return asked % 2 === 1 ? route.abort('connectionrefused') : route.fallback();
+  });
+  let fails = true;
+  await context.route('**/api/tags', (route) =>
+    fails
+      ? route.fulfill({ status: 500, headers: OWN_ANSWER, json: { error: 'No database' } })
+      : route.fallback(),
+  );
+  const writes = watchWrites(context);
+  await addTag(page, 'Kitchen');
+  await expect.poll(() => asked, { timeout: 60_000 }).toBeGreaterThanOrEqual(30);
+  // By itself the outbox tries after 0, 1, 3, 7, 15 and 31 seconds, or a little later. The table
+  // may add one for each half minute.
+  expect(writes.length).toBeLessThanOrEqual(9);
+  fails = false;
+  await expectTags(page, account, ['Kitchen']);
+});
+
+test('nothing is sent for an account that is signing out as the server comes back', async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  test.slow();
+  const account = await signUp(page);
+  await openTags(page);
+  const reconnect = await disconnect(context);
+  await addTag(page, 'Kitchen');
+  // The outbox's own next try is far off.
+  await expect.poll(() => tries(page, account.user.id), { timeout: 60_000 }).toBe(5);
+  let finish = () => {};
+  const held = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  await context.route('**/api/auth/sign-out', async (route) => {
+    await held;
+    await route.fallback();
+  });
+  const signingOut = page.waitForRequest('**/api/auth/sign-out');
+  await page.evaluate(async () => {
+    const { signOutCurrentAccount } = await import(/* @vite-ignore */ '/src/lib/accounts.ts');
+    void signOutCurrentAccount();
+  });
+  await signingOut;
+  const writes = watchWrites(context);
+  await reconnect();
+  await page.evaluate(async () => {
+    const { checkCompatibility } = await import(/* @vite-ignore */ '/src/lib/compatibility.ts');
+    await checkCompatibility(true);
+  });
+  await page.waitForTimeout(1500);
+  finish();
+  await expect(page.getByLabel('Email')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  expect(writes).toEqual([]);
+  await expectTags(page, await newSession(page.request, account), []);
 });

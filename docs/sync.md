@@ -99,11 +99,15 @@ that hangs takes up to 10 seconds more. The outbox adds no request to a server t
 
 - The outbox is woken once for each return, not once for each table. A table that synced all along
   does not wake it, or a blocked change would be sent over and over while another table keeps failing.
-  While a change is blocked, only the check wakes it, as tables can also fail now and then.
+  While a change is blocked, only the check wakes it, as tables can also fail now and then. For a
+  change that the server itself fails on, tables wake it every 30 seconds at most. So when only
+  the database goes away twice within that time, its second return is noticed later.
 - It does not make the tables try again, for the same reason. The check does that itself, once.
 - It does not say that the device is online: a change or a table that gets through does.
 - Only the tab with the outbox sends, first what is first in the queue. A try under way as the server
-  comes back may have begun before that, so if it fails there is one more at once.
+  comes back may have begun before that, so if its request had left by then and fails, there is one
+  more at once.
+- A return wakes nothing while the account is signing out, which deletes what waits.
 
 A refused change stays first in the queue and holds up the ones after it, and it may never get
 through: a firewall can take its text for an attack. The sync indicator then says "Blocked", names
@@ -321,7 +325,8 @@ Import `lib/collections` only from components the router loads lazily, never fro
 - `takenWrites.test.ts` and `e2e/sync-taken.spec.ts` cover what the server has and the device does
   not, and that it never covers anything newer.
 - `e2e/sync-return.spec.ts` covers a server that is away for so long that the outbox waits, and comes
-  back without an `online` event.
+  back without an `online` event, also during a sign-out, and one that fails on a change while a table
+  fails now and then.
 - `e2e/blocked-changes.spec.ts` covers answers that are not the server's. A test that fakes one of the
   server's own refusals sends `OWN_ANSWER` (`e2e/helpers.ts`) with it.
 - `e2e/sync*.spec.ts` and `trackers.spec.ts` drive the development stack. It has no service worker,
