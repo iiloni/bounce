@@ -7,6 +7,7 @@ import {
   followAccountNumber,
   forgetAccount,
   getAccounts,
+  getAuthToken,
   getSignedInUser,
   pageAccountGone,
   removedKey,
@@ -102,21 +103,28 @@ export async function unsyncedChanges({ user }: Account) {
   return sharedTab ? queued + pending : Math.max(queued, pending);
 }
 
+const after = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** How long signing out waits for the server in all: for its notifications, then its session. */
+const SERVER_WAIT_MS = 5000;
+
 /**
- * While the session still stands, the server must stop sending this browser the account's
- * notifications. Not for long, though: a connection that never answers must not hold up
- * leaving, and then the browser drops its subscription instead, for the accounts that stay to
- * make again.
+ * Has the server let an account go, as far as it answers in time. While the session still stands,
+ * it must stop sending this browser the account's notifications. If it does not in that time, the
+ * browser drops its subscription instead, for the accounts that stay to make again. `endSession`
+ * is asked even with no time left, and has to outlive the page. Offline the server keeps the
+ * session until it expires; the device forgets it either way.
  */
-async function stopRinging(account: Account) {
-  const left = await Promise.race([
-    leavePush(account).then(
-      () => true,
-      () => false,
-    ),
-    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000)),
-  ]);
-  if (!left) await dropPushSubscription().catch(() => undefined);
+async function leaveServer(account: Account | undefined, endSession: () => Promise<unknown>) {
+  const timeUp = after(SERVER_WAIT_MS);
+  const quiet = account
+    ? leavePush(account).then(
+        () => true,
+        () => false,
+      )
+    : false;
+  if (!(await Promise.race([quiet, timeUp]))) await dropPushSubscription().catch(() => undefined);
+  await Promise.race([endSession().catch(() => undefined), timeUp]);
 }
 
 async function deleteData(userId: string) {
@@ -132,16 +140,16 @@ export async function signOutAccount(account: Account) {
   if (account.user.id === getSignedInUser()?.id) return signOutCurrentAccount();
   const { id } = account.user;
   localStorage.setItem(removedKey(id), 'true');
-  await stopRinging(account);
-  // Offline the server keeps the session until it expires; the device forgets it either way.
-  await fetch(`${getServerUrl()}/api/auth/sign-out`, {
-    method: 'POST',
-    // The browser's own cookie is another account's session.
-    credentials: 'omit',
-    headers: { Authorization: `Bearer ${account.token}`, 'Content-Type': 'application/json' },
-    body: '{}',
-    signal: AbortSignal.timeout(5000),
-  }).catch(() => undefined);
+  await leaveServer(account, () =>
+    fetch(`${getServerUrl()}/api/auth/sign-out`, {
+      method: 'POST',
+      // The browser's own cookie is another account's session.
+      credentials: 'omit',
+      headers: { Authorization: `Bearer ${account.token}`, 'Content-Type': 'application/json' },
+      body: '{}',
+      keepalive: true,
+    }),
+  );
   await withAccountStorage(id, async () => {
     // A fresh sign-in can finish while the old session is being revoked remotely.
     if (localStorage.getItem(removedKey(id)) !== 'true') return;
@@ -157,14 +165,13 @@ export async function signOutAccount(account: Account) {
 export async function signOutCurrentAccount() {
   const user = getSignedInUser();
   const account = getAccounts().find((other) => other.user.id === user?.id);
+  // Read now: this device can have forgotten it by the time a late request is sent.
+  const token = getAuthToken() ?? '';
   if (user) localStorage.setItem(removedKey(user.id), 'true');
   // The accounts that stay signed in go on ringing.
-  if (account) await stopRinging(account);
-  else await dropPushSubscription().catch(() => undefined);
-  // Offline the server keeps the session until it expires; the device forgets it either way.
-  await authClient
-    .signOut({ fetchOptions: { signal: AbortSignal.timeout(5000) } })
-    .catch(() => undefined);
+  await leaveServer(account, () =>
+    authClient.signOut({ fetchOptions: { auth: { type: 'Bearer', token }, keepalive: true } }),
+  );
   const clean = async () => {
     if (user) await deleteData(user.id);
     clearAuthToken();

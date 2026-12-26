@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 type SuccessContext = { response: Response; request: { url: string }; data: unknown };
 const mocks = vi.hoisted(() => ({
   success: undefined as ((context: SuccessContext) => void) | undefined,
-  serverSignOut: vi.fn(async () => ({})),
+  serverSignOut: vi.fn(async (_options: unknown): Promise<object> => ({})),
   clearLocalData: vi.fn(async (_userId: string) => {}),
   countQueuedWrites: vi.fn(async (_userId: string) => 0),
   assign: vi.fn((_url: string | URL) => {}),
@@ -218,6 +218,36 @@ describe('notifications when signing out', () => {
     }
   });
 
+  it('waits 5 seconds in all for a server that does not answer, and still asks it to end the session', async () => {
+    vi.useFakeTimers();
+    try {
+      await signInBoth();
+      const silent = () => new Promise<never>(() => {});
+      const [other, current] = auth.getAccounts();
+      if (!other || !current) throw new Error('Missing accounts');
+      const fetchMock = vi.fn(silent);
+      vi.stubGlobal('fetch', fetchMock);
+      mocks.leavePush.mockImplementation(silent);
+      mocks.serverSignOut.mockImplementationOnce(silent);
+      for (const [account, asked] of [
+        [other, fetchMock],
+        [current, mocks.serverSignOut],
+      ] as const) {
+        const left = vi.fn();
+        void accounts.signOutAccount(account).then(left);
+        await vi.advanceTimersByTimeAsync(4900);
+        expect(left).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(left).toHaveBeenCalledOnce();
+        expect(asked).toHaveBeenCalledOnce();
+      }
+      expect(auth.getAccounts()).toEqual([]);
+    } finally {
+      mocks.leavePush.mockImplementation(async () => {});
+      vi.useRealTimers();
+    }
+  });
+
   it('drops the browser subscription for a session that names no account', async () => {
     await accounts.signOutCurrentAccount();
     expect(mocks.leavePush).not.toHaveBeenCalled();
@@ -248,10 +278,11 @@ describe('changes a sign-out would delete', () => {
   });
 });
 
-it('gives a server that does not answer a limited time to end the session', async () => {
+it('ends the session of the account it signs out, also after the page has gone', async () => {
+  await signInBoth();
   await accounts.signOutCurrentAccount();
   expect(mocks.serverSignOut).toHaveBeenCalledWith({
-    fetchOptions: { signal: expect.any(AbortSignal) },
+    fetchOptions: { auth: { type: 'Bearer', token: 'second-token' }, keepalive: true },
   });
 });
 
