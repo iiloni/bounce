@@ -4,8 +4,9 @@
 # channel and build steps.
 #
 # Agents run this too, on a host where someone's own phone is often connected. So a device is
-# only ever picked for a person at a terminal: anyone else names one. And an emulator is never
-# picked for anybody, because it usually belongs to an agent that is using it.
+# only ever picked for a person at a terminal: anyone else names one, and so does an agent that
+# has a terminal. And an emulator is never picked for anybody, because it usually belongs to an
+# agent that is using it.
 
 # "<serial> (<model>)" for each serial, one per line, with what is wrong with those that are
 # not ready. Reads android_select_device's models and states.
@@ -56,7 +57,7 @@ android_pick_device() {
 # Exports ANDROID_SERIAL, which adb reads, as the device that $1 (--target) or else
 # ANDROID_SERIAL names: a serial, or else the only device with a serial that starts with it or
 # a model or device name that contains it. With neither set, a person at a terminal gets the
-# only physical device or is asked, and anyone else gets the list and an error.
+# only physical device or is asked, and anyone else, or an agent, gets the list and an error.
 android_select_device() {
     local target=${1:-${ANDROID_SERIAL:-}} wanted wanted_name listing serial state model name product
     local -a physical=() emulators=() waiting=() matches=() waiting_matches=()
@@ -77,7 +78,7 @@ android_select_device() {
         if [[ $state != device ]]; then
             waiting+=("$serial")
         # An emulator reached over the network has an address for a serial.
-        elif [[ $serial == emulator-* || ${model,,} == *android_sdk* || $product == *sdk_* || $name == @(emu|generic)* ]]; then
+        elif [[ $serial == emulator-* || ${model,,} == *android_sdk* || $product == *sdk_* || $name == emu* || $name == generic* ]]; then
             emulators+=("$serial")
         else
             physical+=("$serial")
@@ -139,8 +140,8 @@ android_select_device() {
         echo "No Android device is ready:" >&2
         android_describe "${waiting[@]}" >&2
         return 1
-    elif [[ ! -t 0 || ! -t 2 ]]; then
-        echo "Name the device to install on with --target or ANDROID_SERIAL. Without a terminal none is picked:" >&2
+    elif [[ ! -t 0 || ! -t 2 || -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${ANTIGRAVITY_AGENT:-} ]]; then
+        echo "Name the device to install on with --target or ANDROID_SERIAL. None is picked for an agent or without a terminal:" >&2
         android_describe "${ready[@]}" "${waiting[@]}" >&2
         return 1
     else
@@ -158,11 +159,19 @@ android_select_device() {
     export ANDROID_SERIAL=$target
 }
 
-# Prints what `cap run android --target` calls the chosen device. It knows a running emulator
-# only by the name of its virtual device, not by its serial.
+# Prints what `cap run android --target` calls the chosen device. It lists most emulators by
+# serial, but one with an older image only by the name of its virtual device.
 android_cap_target() {
-    local name
+    local listed name
     if [[ $ANDROID_SERIAL != emulator-* ]]; then
+        printf '%s\n' "$ANDROID_SERIAL"
+        return 0
+    fi
+    if ! listed=$(pnpm --dir "$(dirname "${BASH_SOURCE[0]}")/../apps/web" exec cap run android --list --json); then
+        printf '%s\n' "$listed" "Could not list the devices that live reload can use." >&2
+        return 1
+    fi
+    if [[ $listed == *"\"id\":\"$ANDROID_SERIAL\""* ]]; then
         printf '%s\n' "$ANDROID_SERIAL"
         return 0
     fi
@@ -173,6 +182,15 @@ android_cap_target() {
         echo "Could not read the name of the virtual device on $ANDROID_SERIAL." >&2
         return 1
     fi
+    if [[ $listed != *"\"id\":\"$name\""* ]]; then
+        echo "Live reload finds $ANDROID_SERIAL neither by serial nor by its name, $name. Use --static." >&2
+        return 1
+    fi
+    # Given a name, it takes the first emulator that has it.
+    if (($(adb devices | grep -c '^emulator-') > 1)); then
+        echo "Live reload knows $ANDROID_SERIAL only as $name, and another emulator may have that name. Stop the others, or use --static." >&2
+        return 1
+    fi
     printf '%s\n' "$name"
 }
 
@@ -180,6 +198,25 @@ android_cap_target() {
 android_forward_port() {
     adb reverse "tcp:$1" "tcp:$1" >/dev/null || return
     echo "Forwarding port $1 through adb until the device disconnects."
+}
+
+# Prints where the device keeps the dev app's APK, or fails when it has none or can't be asked.
+android_installed_apk() {
+    local path
+    path=$(adb shell pm path org.iloni.bounce.dev 2>/dev/null) || return
+    path=${path%$'\r'}
+    [[ $path == package:* ]] || return
+    printf '%s\n' "${path#package:}"
+}
+
+# Whether the dev app on the device is exactly this APK. Fails when that can't be told.
+android_has_apk() {
+    local path built installed
+    path=$(android_installed_apk) || return
+    # Both macOS and Android have cksum. It prints a checksum and the size.
+    built=$(cksum "$1" | awk '{ print $1, $2 }') || return
+    installed=$(adb shell cksum "$path" 2>/dev/null | awk '{ print $1, $2 }') || return
+    [[ -n $built && $installed == "$built" ]]
 }
 
 # Installs an APK over the app that is there, keeping its data. `cap run` sends the whole APK
@@ -192,20 +229,24 @@ android_install() {
     [[ $help != *--deprecated-fastdeploy* ]] || fast=--deprecated-fastdeploy
     output=$(adb install -r -t "$fast" "$apk" 2>&1) || status=$?
     printf '%s\n' "$output"
-    if ((status == 0)); then
+    # platform-tools 37.0.3 can succeed without a word although Android refused the app.
+    if ((status == 0)) && android_has_apk "$apk"; then
         # platform-tools 37.0.1 does this on Android 16 and 17, whose version it fails to read.
         [[ $output != *"Fast Deploy is only compatible"* ]] ||
             echo "This version of adb sent the whole app. Update platform-tools to send only what changed."
         return 0
     fi
-    # The package manager refused the APK itself (another signing key, no space, ...), so
-    # sending all of it would end the same way.
-    if [[ $output == *INSTALL_FAILED_* || $output == *INSTALL_PARSE_FAILED_* ]]; then
-        echo "The device refused the app. What was installed before is still there." >&2
-        return "$status"
+    # Whether Android refused the app or the changes arrived damaged, this settles it.
+    echo "Could not confirm the install that sends only the changes; sending the whole app." >&2
+    status=0
+    adb install -r -t "$apk" || status=$?
+    ((status != 0)) || return 0
+    if android_installed_apk >/dev/null; then
+        echo "The new version was NOT installed. The old version is still on the device, and its data is kept." >&2
+    else
+        echo "The app was NOT installed." >&2
     fi
-    echo "Could not send only the changes; sending the whole app." >&2
-    adb install -r -t "$apk"
+    return "$status"
 }
 
 # Opens the dev app, the only one dev.sh installs.

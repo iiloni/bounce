@@ -12,17 +12,32 @@ const library = join(import.meta.dirname, 'android-device.sh');
 const fakeAdb = `#!/usr/bin/env bash
 [[ $1 == help ]] || echo "\${ANDROID_SERIAL:-none} $*" >>"$FAKE_ADB/log"
 case "$1 $2" in
-  "devices -l") cat "$FAKE_ADB/devices" ;;
+  "devices -l" | "devices ") cat "$FAKE_ADB/devices" ;;
   "help ") cat "$FAKE_ADB/help" 2>/dev/null || echo "--fastdeploy: use fast deploy" ;;
   "emu avd") [[ ! -e "$FAKE_ADB/console" ]] || { cat "$FAKE_ADB/console"; exit 0; }; printf 'pixel_api36\\r\\nOK\\r\\n' ;;
   "install -r")
     [[ $* == *fastdeploy* ]] && kind=fast || kind=full
     [[ ! -e "$FAKE_ADB/$kind" ]] || { cat "$FAKE_ADB/$kind" >&2; exit 1; }
     cat "$FAKE_ADB/note" 2>/dev/null
+    # Fast deploy can say nothing and succeed when Android refused the app.
+    [[ $kind != fast || ! -e "$FAKE_ADB/silent" ]] || exit 0
+    cp "\${!#}" "$FAKE_ADB/installed.apk"
     echo Success
     ;;
+  "shell pm")
+    [[ -e "$FAKE_ADB/installed.apk" ]] || exit 1
+    echo "package:$FAKE_ADB/installed.apk"
+    ;;
+  "shell cksum") [[ ! -e "$FAKE_ADB/no-cksum" ]] || exit 127; cksum "$3" ;;
   "shell am") cat "$FAKE_ADB/launch" 2>/dev/null || echo Starting ;;
 esac
+`;
+
+// Stands in for `cap run android --list --json`.
+const fakePnpm = `#!/usr/bin/env bash
+[[ "$*" == "--dir "*"/apps/web exec cap run android --list --json" ]] || exit 64
+cat "$FAKE_ADB/targets"
+[[ ! -e "$FAKE_ADB/targets-fail" ]]
 `;
 
 const PHONE = 'PHONE1 device usb:1-1 product:one model:Slab_One device:granite transport_id:1';
@@ -36,18 +51,21 @@ const UNAUTHORIZED = 'LOCKED1 unauthorized usb:1-2 transport_id:5';
 const OFFLINE = 'GONE1 offline transport_id:6';
 
 type Options = { target?: string; serial?: string };
+const AGENT_VARIABLES = ['AI_AGENT', 'CLAUDECODE', 'CODEX_THREAD_ID', 'ANTIGRAVITY_AGENT'];
 
 function fixture(t: TestContext, devices: string[] = [PHONE]) {
   const dir = mkdtempSync(join(tmpdir(), 'bounce-android-device-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const write = (name: string, text: string) => writeFileSync(join(dir, name), text);
   write('adb', fakeAdb);
-  chmodSync(join(dir, 'adb'), 0o755);
+  write('pnpm', fakePnpm);
+  for (const name of ['adb', 'pnpm']) chmodSync(join(dir, name), 0o755);
   write('devices', `List of devices attached\n${devices.map((line) => `${line}\n`).join('')}\n`);
 
   const env = (serial?: string) => {
     const inherited: Record<string, string | undefined> = { ...process.env };
-    delete inherited.ANDROID_SERIAL;
+    // Agents often run these tests.
+    for (const name of ['ANDROID_SERIAL', ...AGENT_VARIABLES]) delete inherited[name];
     return {
       ...inherited,
       PATH: `${dir}${delimiter}${process.env.PATH}`,
@@ -75,14 +93,18 @@ function fixture(t: TestContext, devices: string[] = [PHONE]) {
       existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').trim().split('\n') : [],
     select: (options?: Options) => run(select, options),
     /** Runs on a terminal of its own, typing one of `keys` each time it asks. */
-    selectOnTerminal: async (t: TestContext, keys: Iterable<string> = '') => {
+    selectOnTerminal: async (
+      t: TestContext,
+      keys: Iterable<string> = '',
+      { target = '', agent = {} }: { target?: string; agent?: Record<string, string> } = {},
+    ) => {
       write('dev.sh', script(select));
-      const command = onTerminal(['bash', join(dir, 'dev.sh'), '']);
+      const command = onTerminal(['bash', join(dir, 'dev.sh'), target]);
       if (!command) {
         t.skip('requires script or python3 to open a terminal');
         return null;
       }
-      const child = spawn(command[0]!, command.slice(1), { env: env() });
+      const child = spawn(command[0]!, command.slice(1), { env: { ...env(), ...agent } });
       const pending = [...keys];
       let output = '';
       for (const stream of [child.stdout, child.stderr]) {
@@ -226,6 +248,27 @@ for (const [name, devices] of [
   });
 }
 
+for (const variable of AGENT_VARIABLES) {
+  test(`on a terminal, never picks or asks for an agent with ${variable}`, async (t) => {
+    const agent = { [variable]: '1' };
+    for (const devices of [[PHONE], [PHONE, TABLET], [EMULATOR]]) {
+      const adb = fixture(t, devices);
+      const result = await adb.selectOnTerminal(t, '', { agent });
+      if (!result) return;
+      assert.equal(result.status, 1, result.output);
+      assert.match(
+        result.output,
+        /^Name the device to install on .* for an agent or without a ter/,
+      );
+      for (const device of devices)
+        assert.ok(result.output.includes(`  ${device.split(' ')[0]} (`));
+      assert.deepEqual(adb.log(), [listing]);
+    }
+    const named = await fixture(t).selectOnTerminal(t, '', { agent, target: 'slab' });
+    assert.deepEqual(named, { status: 0, output: 'Using PHONE1 (Slab_One).\nselected=PHONE1\n' });
+  });
+}
+
 test('on a terminal, asks before using even the only emulator', async (t) => {
   const result = await fixture(t, [EMULATOR]).selectOnTerminal(t, '1');
   if (!result) return;
@@ -296,25 +339,41 @@ test('a device that is not ready is never used, and says why', async (t) => {
   );
 });
 
-const FAST = 'PHONE1 install -r -t --fastdeploy app.apk';
-const FULL = 'PHONE1 install -r -t app.apk';
-const install = (t: TestContext, failures: Record<string, string> = {}) => {
+const FAST = 'install -r -t --fastdeploy';
+const FULL = 'install -r -t';
+const REFUSED = 'adb: failed to install: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: why]\n';
+/** Installs a new version over an old one. `calls` leaves out the questions about what is there. */
+const install = (
+  t: TestContext,
+  files: Record<string, string> = {},
+  old: string | null = 'old version',
+) => {
   const adb = fixture(t);
-  for (const [name, text] of Object.entries(failures)) adb.write(name, text);
-  const result = adb.run('android_install app.apk\necho installed', { serial: 'PHONE1' });
-  return { ...result, calls: adb.log() };
+  adb.write('app.apk', 'new version');
+  if (old !== null) adb.write('installed.apk', old);
+  for (const [name, text] of Object.entries(files)) adb.write(name, text);
+  const result = adb.run('android_install "$FAKE_ADB/app.apk"\necho launched', {
+    serial: 'PHONE1',
+  });
+  const log = adb.log();
+  for (const call of log) assert.match(call, /^PHONE1 (install -r|shell (pm path|cksum)) /);
+  const calls = log.flatMap((call) => call.match(/install -r.*(?= \S+\/app\.apk$)/) ?? []);
+  return { ...result, calls };
 };
 
 test('installs with fast deploy alone when that works', (t) => {
-  const result = install(t);
-  assert.equal(result.stdout, 'Success\ninstalled\n');
-  assert.deepEqual(result.calls, [FAST]);
+  for (const old of ['old version', null]) {
+    const result = install(t, {}, old);
+    assert.equal(result.stdout, 'Success\nlaunched\n');
+    assert.equal(result.stderr, '');
+    assert.deepEqual(result.calls, [FAST]);
+  }
 });
 
 test('uses the name that newer versions of adb have for fast deploy', (t) => {
   const result = install(t, { help: '--deprecated-fastdeploy: use fast deploy (temporary)\n' });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.calls, ['PHONE1 install -r -t --deprecated-fastdeploy app.apk']);
+  assert.deepEqual(result.calls, ['install -r -t --deprecated-fastdeploy']);
 });
 
 test('says so when adb ignored fast deploy', (t) => {
@@ -326,43 +385,99 @@ test('says so when adb ignored fast deploy', (t) => {
   assert.deepEqual(result.calls, [FAST]);
 });
 
-test('sends the whole app when fast deploy fails', (t) => {
-  const result = install(t, { fast: 'Fast deploy is not supported\n' });
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /sending the whole app/);
-  assert.deepEqual(result.calls, [FAST, FULL]);
-});
-
-test('fails when neither install works', (t) => {
-  const result = install(t, { fast: 'error: closed\n', full: 'error: closed\n' });
-  assert.equal(result.status, 1);
-  assert.doesNotMatch(result.stdout, /installed/);
-  assert.deepEqual(result.calls, [FAST, FULL]);
-});
-
-for (const reason of ['INSTALL_FAILED_UPDATE_INCOMPATIBLE', 'INSTALL_PARSE_FAILED_NOT_APK']) {
-  test(`tries nothing else, uninstalling included, after ${reason}`, (t) => {
-    const result = install(t, { fast: `adb: failed to install: Failure [${reason}: why]\n` });
-    assert.equal(result.status, 1);
-    assert.match(result.stdout, new RegExp(reason));
-    assert.match(result.stderr, /The device refused the app/);
-    assert.deepEqual(result.calls, [FAST]);
+for (const [name, files] of [
+  ['fails', { fast: 'Fast deploy is not supported\n' }],
+  ['arrives damaged', { fast: 'Failure [INSTALL_PARSE_FAILED_NOT_APK: why]\n' }],
+  ['claims success but leaves the old version', { silent: '' }],
+  ['cannot be checked', { 'no-cksum': '' }],
+] as const) {
+  test(`sends the whole app when fast deploy ${name}`, (t) => {
+    const result = install(t, files);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /sending the whole app/);
+    assert.match(result.stdout, /launched/);
+    assert.deepEqual(result.calls, [FAST, FULL]);
   });
 }
 
-test('gives cap run the name of an emulator, and the serial of any other device', (t) => {
-  const adb = fixture(t);
-  const target = (serial: string) =>
+for (const [name, files] of [
+  ['with a silent fast deploy', { silent: '', full: REFUSED }],
+  ['with an error from both', { fast: REFUSED, full: REFUSED }],
+] as const) {
+  test(`fails when Android refuses the app, ${name}, and never uninstalls`, (t) => {
+    const result = install(t, files);
+    assert.equal(result.status, 1);
+    assert.doesNotMatch(result.stdout, /launched/);
+    assert.match(result.stderr, /INSTALL_FAILED_UPDATE_INCOMPATIBLE/);
+    assert.match(result.stderr, /NOT installed\. The old version is still .* data is kept/);
+    assert.deepEqual(result.calls, [FAST, FULL]);
+  });
+}
+
+test('mentions no old version when there was none', (t) => {
+  const result = install(t, { fast: 'error: closed\n', full: 'error: closed\n' }, null);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /The app was NOT installed\.\n$/);
+  assert.doesNotMatch(result.stderr, /old version/);
+});
+
+/** What `cap run` is told to use when it lists `ids`. The emulators are called pixel_api36. */
+function capTarget(t: TestContext, ids: string[], emulators = [EMULATOR]) {
+  const adb = fixture(t, [PHONE, ...emulators]);
+  adb.write(
+    'targets',
+    `${JSON.stringify(ids.map((id) => ({ name: 'Any', api: 'API 36', id })))}\n`,
+  );
+  const target = (serial = 'emulator-5554') =>
     adb.run('target=$(android_cap_target)\necho "$target"', { serial });
+  return { adb, target };
+}
+
+test('gives cap run the serial of any device but an emulator, without asking', (t) => {
+  const { adb, target } = capTarget(t, []);
   assert.equal(target('192.0.2.10:5555').stdout, '192.0.2.10:5555\n');
   assert.deepEqual(adb.log(), []);
-  assert.equal(target('emulator-5554').stdout, 'pixel_api36\n');
+});
+
+test('gives cap run the serial of an emulator it lists by serial, even if two share a name', (t) => {
+  const ids = ['PHONE1', 'emulator-5554', 'emulator-5556', 'pixel_api36'];
+  const { target } = capTarget(t, ids, [EMULATOR, EMULATOR_2]);
+  for (const serial of ['emulator-5554', 'emulator-5556']) {
+    assert.equal(target(serial).stdout, `${serial}\n`);
+  }
+});
+
+test('gives cap run the name of an emulator it lists only by name', (t) => {
+  const { adb, target } = capTarget(t, ['PHONE1', 'emulator-55541', 'pixel_api36']);
+  const result = target();
+  assert.equal(result.stdout, 'pixel_api36\n', result.stderr);
+
   for (const reply of ['', 'KO: unknown command\r\n']) {
     adb.write('console', reply);
-    const nameless = target('emulator-5554');
+    const nameless = target();
     assert.equal(nameless.status, 1);
     assert.match(nameless.stderr, /Could not read the name of the virtual device on emulator-5554/);
   }
+});
+
+test('stops when another emulator may have the only name cap run lists', (t) => {
+  const result = capTarget(t, ['pixel_api36'], [EMULATOR, EMULATOR_2]).target();
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /emulator-5554 only as pixel_api36, and another emulator may/);
+});
+
+test('stops when cap run lists neither the serial nor the name, or cannot list', (t) => {
+  const { adb, target } = capTarget(t, ['PHONE1', 'pixel_api36_two']);
+  const unlisted = target();
+  assert.equal(unlisted.status, 1);
+  assert.match(unlisted.stderr, /emulator-5554 neither by serial nor by its name, pixel_api36\./);
+
+  adb.write('targets', 'no SDK\n');
+  adb.write('targets-fail', '');
+  const failed = target();
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /^no SDK\nCould not list the devices/);
 });
 
 test('forwards a port and opens the dev app on the chosen device', (t) => {
