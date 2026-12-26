@@ -443,12 +443,41 @@ test('the gallery is one column on a phone and reflows on a desktop as the detai
   expect(await scrollsSideways(page)).toBe(false);
 });
 
-test('two hundred trackers show at once and stay quick to search and bounce', async ({
+/**
+ * The cards shown, each with the props React last drew it with. React keeps those on the element
+ * and replaces them whenever the card's component runs again, even if nothing on the page changes.
+ */
+const drawings = (page: Page) =>
+  page.evaluateHandle(() => {
+    const cards = document.querySelectorAll('[data-masonry]:not([data-exiting]) article');
+    return new Map(
+      [...cards].map((card) => {
+        const key = Object.keys(card).find((name) => name.startsWith('__reactProps$'));
+        if (!key) throw new Error("React no longer keeps an element's props in __reactProps$.");
+        return [card, (card as unknown as Record<string, unknown>)[key]];
+      }),
+    );
+  });
+
+/** The names of the cards shown that were drawn again, or anew, since `before`. */
+const redrawn = async (page: Page, before: Awaited<ReturnType<typeof drawings>>) =>
+  page.evaluate(
+    ([before, now]) =>
+      [...now]
+        .filter(([card, props]) => before.get(card) !== props)
+        .map(([card]) => card.getAttribute('aria-label')),
+    [before, await drawings(page)] as const,
+  );
+
+test('two hundred trackers show at once, and a search or a bounce redraws only what it changes', async ({
   page,
   isMobile,
 }) => {
   await signUp(page);
   await openTrackers(page);
+  // Offline, so only the search and the bounce can redraw a card: a tracker that comes back from
+  // the server redraws its own, and a tag redraws them all.
+  await disconnect(page.context());
   await page.evaluate(async () => {
     const { createTag } = await import(/* @vite-ignore */ '/src/lib/tags.ts');
     const { createTracker } = await import(/* @vite-ignore */ '/src/lib/trackers.ts');
@@ -470,13 +499,14 @@ test('two hundred trackers show at once and stay quick to search and bounce', as
   await expect(page.getByRole('article')).toHaveCount(200, { timeout: APP_LOAD_TIMEOUT });
 
   await openSearch(page, isMobile);
-  const started = Date.now();
+  // Counted rather than timed: a slow machine takes longer than a full redraw on a fast one.
+  const before = await drawings(page);
   await search(page).fill('Chore 1');
   await expect(page.getByRole('article')).toHaveCount(100);
+  expect(await redrawn(page, before)).toEqual([]);
   await bounceTracker(page, 'Chore 150');
   await expect(tracker(page, 'Chore 150')).not.toContainText('Not logged yet');
-  // Generous for a busy CI machine; a catalog that redrew everything would take seconds.
-  expect(Date.now() - started).toBeLessThan(3_000);
+  expect(await redrawn(page, before)).toEqual(['Chore 150']);
   await search(page).fill('');
   await expect(page.getByRole('article')).toHaveCount(200);
 });
