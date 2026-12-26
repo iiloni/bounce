@@ -1,4 +1,4 @@
-import { expect, type Page, test } from './fixtures';
+import { type BrowserContext, expect, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   addAccount,
@@ -6,6 +6,7 @@ import {
   createAccount,
   disconnect,
   endSession,
+  expectHomeOf,
   expectStored,
   expectTags,
   keptData,
@@ -41,7 +42,7 @@ const dataOf = ({ user }: TestAccount) => [
 const keptFor = async (page: Page, account: TestAccount) =>
   (await keptData(page)).filter((name) => name.includes(account.user.id));
 
-test('accounts on one device never see or send each other’s rows and queued writes', async ({
+test('accounts open side by side never see or send each other’s rows and queued writes', async ({
   page,
   context,
 }) => {
@@ -77,9 +78,29 @@ test('accounts on one device never see or send each other’s rows and queued wr
   ).toEqual(new Set(['POST First secret as first: true', 'POST Second secret as first: false']));
   await expect(tag(page, 'First secret')).toHaveCount(0);
   await expect(tag(tab, 'Second secret')).toHaveCount(0);
+});
 
-  // Nothing of it changes when a page is changed from one account to the other.
+test('a page changed from one account to the other shows only the rows of the one it is on', async ({
+  page,
+  context,
+}) => {
+  test.slow();
+  const first = await signUp(page, 'Europe/Lisbon');
+  const reconnect = await disconnect(context, WRITES);
+  await addTag(page, 'First secret');
+  const second = await addAccount(page, 'Asia/Seoul');
+  await addTag(page, 'Second secret');
+
+  // Another tab sends the first account's queue, and closes.
+  const tab = await context.newPage();
+  await tab.goto('/u/1/');
+  await expectHomeOf(tab, first);
+  await reconnect();
+  await expectTags(page, first, ['First secret']);
+  await expectTags(page, second, ['Second secret']);
+  for (const shown of [tab, page]) await expect(syncStatus(shown)).toHaveCount(0);
   await tab.close();
+
   await switchAccount(page, first);
   await openHomeOf(page, first);
   await expect(tag(page, 'First secret')).toBeVisible();
@@ -189,11 +210,11 @@ test('signing out warns about unsent changes, then deletes them and the account�
   await expectTags(page, await newSession(page.request, account), ['Kitchen']);
 });
 
-test('signing out where another tab keeps the queue clears both tabs, and only that account', async ({
-  page,
-  context,
-}) => {
-  test.slow();
+/**
+ * Two accounts with a synced tag each, and the second open in two tabs: `page` keeps its outbox,
+ * with a change that can't be sent until `reconnect`, and `tab` shows the same account.
+ */
+async function openWhereAnotherTabKeepsTheQueue(page: Page, context: BrowserContext) {
   const first = await signUp(page);
   await addTag(page, 'First kitchen');
   await expectTags(page, first, ['First kitchen']);
@@ -201,31 +222,62 @@ test('signing out where another tab keeps the queue clears both tabs, and only t
   await addTag(page, 'Second kitchen');
   await expectTags(page, second, ['Second kitchen']);
 
-  // This tab keeps the second account's outbox; the next one shows the same account.
   const writes = watchWrites(context);
   const reconnect = await disconnect(context, WRITES);
   await addTag(page, 'Unsent');
   const tab = await context.newPage();
   await tab.goto('/u/2/');
-  await openHomeOf(tab, second);
+  await expectHomeOf(tab, second);
+  return { first, second, tab, writes, reconnect };
+}
+
+/** Signs an account out in a tab that does not keep its queue, which must know of its change. */
+async function signOutWithUnsent(tab: Page, account: TestAccount) {
   const list = await openAccounts(tab);
-  await list.getByRole('button', { name: `Sign out ${second.email}`, exact: true }).click();
-  await expect(tab.getByRole('dialog', { name: `Sign out ${second.email}?` })).toContainText(
+  await list.getByRole('button', { name: `Sign out ${account.email}`, exact: true }).click();
+  const confirm = tab.getByRole('dialog', { name: `Sign out ${account.email}?` });
+  await expect(confirm).toContainText(
     'Signing out deletes 1 change that has not reached the server.',
   );
-  await tab
-    .getByRole('dialog', { name: `Sign out ${second.email}?` })
-    .getByRole('button', { name: 'Sign out', exact: true })
-    .click();
+  await confirm.getByRole('button', { name: 'Sign out', exact: true }).click();
+}
 
-  // Both go on as the account left, with its rows and none of the other's.
-  for (const shown of [tab, page]) {
-    await openHomeOf(shown, first);
-    await expect(tag(shown, 'First kitchen')).toBeVisible();
-    for (const name of ['Second kitchen', 'Unsent']) await expect(tag(shown, name)).toHaveCount(0);
-  }
+/** The page went on as the account left, with its rows and none of the other's. */
+async function expectOnlyFirst(page: Page, first: TestAccount) {
+  await openHomeOf(page, first);
+  await expect(tag(page, 'First kitchen')).toBeVisible();
+  for (const name of ['Second kitchen', 'Unsent']) await expect(tag(page, name)).toHaveCount(0);
+}
+
+test('signing out where another tab keeps the queue clears the tab and only that account’s data', async ({
+  page,
+  context,
+}) => {
+  test.slow();
+  const { first, second, tab } = await openWhereAnotherTabKeepsTheQueue(page, context);
+  await openHomeOf(tab, second);
+  await signOutWithUnsent(tab, second);
+
+  await expectOnlyFirst(tab, first);
+  await expectHomeOf(page, first);
   await expect.poll(() => keptFor(page, second)).toEqual([]);
   expect(await keptFor(page, first)).toEqual(dataOf(first).sort());
+});
+
+test('signing out in another tab clears the tab that keeps the queue, which never sends it', async ({
+  page,
+  context,
+}) => {
+  test.slow();
+  const { first, second, tab, writes, reconnect } = await openWhereAnotherTabKeepsTheQueue(
+    page,
+    context,
+  );
+  await signOutWithUnsent(tab, second);
+
+  await expectOnlyFirst(page, first);
+  await expectHomeOf(tab, first);
+  await expect.poll(() => keptFor(page, second)).toEqual([]);
 
   writes.length = 0;
   await reconnect();
