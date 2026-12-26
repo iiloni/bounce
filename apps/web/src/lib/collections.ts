@@ -40,7 +40,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { ApiError, api } from './api';
 import { getAuthToken, removedKey, resolveSignedInUser } from './auth';
-import { CompatibilityError, onServerBack } from './compatibility';
+import { CompatibilityError, isWriteUnderWay, onServerBack } from './compatibility';
 import { StayError } from './leavePage';
 import { registerLocalData } from './localData';
 import { trackLocalRows } from './localRows';
@@ -660,13 +660,15 @@ function reportUnsaved(reason: string) {
   toast.error('A change could not be saved', { description: reason });
 }
 
-// A try under way as the server comes back may have begun before that, and fail. Before the detector,
-// which starts one: that try needs no second.
+// A try under way as the server comes back may have begun before that, and fail. One whose own check
+// found the server back has yet to send anything, and needs no second. Nor does the one that the
+// detector starts, so this comes before it.
 onServerBack(() => {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of it.
-  if (executor['executor']?.getRunningCount()) sendAgain().catch(() => {});
+  const isTrying = Boolean(executor['executor']?.getRunningCount());
+  if (isTrying && isWriteUnderWay() && !isSigningOut()) sendAgain().catch(() => {});
 });
-const onlineDetector = createOnlineDetector();
+const onlineDetector = createOnlineDetector(isSigningOut);
 const leaderName = outboxName(user?.id ?? '');
 const leader =
   outbox.durable && OutboxLeader.isSupported() ? new OutboxLeader(leaderName) : undefined;

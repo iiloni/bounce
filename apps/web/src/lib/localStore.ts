@@ -787,7 +787,7 @@ async function openNativeDatabase(
  * Whether writes can be sent: the device has a connection, and the server and this app speak
  * one protocol. The Android app asks the OS rather than trusting the WebView's `navigator.onLine`.
  */
-export function createOnlineDetector(): OnlineDetector & {
+export function createOnlineDetector(isSigningOut = () => false): OnlineDetector & {
   isConnected: () => boolean;
   /** As `subscribe`, but not when it is only the server that is back. */
   onConnection: (listener: () => void) => () => void;
@@ -805,6 +805,8 @@ export function createOnlineDetector(): OnlineDetector & {
   let onlyServer = false;
   // The outbox would otherwise wait for its next try, by then up to 78 seconds away.
   const stopListening = onServerBack(() => {
+    // What is left is about to be deleted, as the user was told.
+    if (isSigningOut()) return;
     onlyServer = true;
     network.notifyOnline();
     onlyServer = false;

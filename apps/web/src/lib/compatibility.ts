@@ -41,16 +41,41 @@ let checking: Promise<void> | null = null;
 let unreachable = false;
 /** The tables whose last request failed, by path, unless the server has come back since. */
 const awayTables = new Set<string>();
+/**
+ * The least between two returns that a table tells of. A change that the server fails on would
+ * otherwise be sent again each time that one of the tables loses a request.
+ */
+const TABLE_RETURNS_APART_MS = 30_000;
+let tableReturnedAt = Number.NEGATIVE_INFINITY;
+/** The requests that change something and are on their way, past the check before them. */
+let writesUnderWay = 0;
 const backListeners = new Set<() => void>();
 
 /**
- * Calls `listener` once each time the server is back: it answers the check after it had not, or
- * else a table gets through that had failed, unless a change is blocked. One that synced all along
- * says nothing new, or it would keep saying so for as long as another fails.
+ * Calls `listener` once the server is back: it answers the check after it had not, or else a table
+ * gets through that had failed, unless a change is blocked. One that synced all along says nothing
+ * new, or it would keep saying so for as long as another fails.
  */
 export function onServerBack(listener: () => void) {
   backListeners.add(listener);
   return () => void backListeners.delete(listener);
+}
+
+/** Whether a change may have been sent before the server was back, and so fail. */
+export const isWriteUnderWay = () => writesUnderWay > 0;
+
+/**
+ * A table gets through. If it had failed, the server is back: the check can work while the database
+ * is away, so it does not always tell. A blocked change was refused by something that answers, and
+ * tables that fail now and then must not hurry it.
+ */
+function tableIsBack(table: string) {
+  if (getSyncStatus().blocked) awayTables.delete(table);
+  // Still counted as away, so that its next answer tells once the time is over.
+  if (!awayTables.has(table) || performance.now() < tableReturnedAt + TABLE_RETURNS_APART_MS)
+    return;
+  tableReturnedAt = performance.now();
+  serverIsBack();
 }
 
 function serverIsBack() {
@@ -160,7 +185,12 @@ export const compatibleFetch: typeof fetch = async (input, init) => {
   await ensureCompatible();
   const headers = headersOf(input, init);
   headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
-  const response = await fetch(input, { ...init, headers });
+  const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+  const underWay = method === 'GET' ? 0 : 1;
+  writesUnderWay += underWay;
+  const response = await fetch(input, { ...init, headers }).finally(() => {
+    writesUnderWay -= underWay;
+  });
   if (response.status === 401) noteRefusal(headers);
   // Something else answered, as a proxy does while the server restarts. The next request asks first
   // whether the server is there: if not, it is offline, and nothing blocks its changes.
@@ -235,9 +265,7 @@ async function shapeAnswer(response: Response, table: string) {
   // The server answers again. A write still waiting says so itself once it has tried, and an
   // event says when the device has a connection.
   if (navigator.onLine && getSyncStatus().pending === 0) updateSyncStatus({ offline: false });
-  // The check can work while the database is away, so it does not always tell. A blocked change was
-  // refused by something that answers, and tables that fail now and then must not hurry it.
-  if (awayTables.delete(table) && !getSyncStatus().blocked) serverIsBack();
+  tableIsBack(table);
   return new Response(body || null, response);
 }
 
