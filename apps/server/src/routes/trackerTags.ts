@@ -7,14 +7,21 @@ import { db } from '../db/client';
 import { tags, trackers, trackerTags } from '../db/schema';
 import type { HomeEnv } from '../lib/requireHome';
 import { trackerIn } from '../lib/trackers';
-import { currentTxid } from '../lib/txid';
+import { alreadyApplied, currentTxid } from '../lib/txid';
 
 const trackerParam = zValidator('param', z.object({ trackerId: idSchema }));
 const params = zValidator('param', z.object({ trackerId: idSchema, tagId: idSchema }));
 
+const assignmentIn = (homeId: string, trackerId: string, tagId: string) =>
+  and(
+    eq(trackerTags.homeId, homeId),
+    eq(trackerTags.trackerId, trackerId),
+    eq(trackerTags.tagId, tagId),
+  );
+
 /** A tracker's tags. Mounted under the tracker, which has checked the home. */
 export const trackerTagRoutes = new Hono<HomeEnv>()
-  /** Answers a null txid when the tracker has the tag already, and 404 without either. */
+  /** Answers `alreadyApplied` when the tracker has the tag already, and 404 without either. */
   .post('/', trackerParam, zValidator('json', addTrackerTagSchema), async (c) => {
     const homeId = c.get('homeId');
     const { trackerId } = c.req.valid('param');
@@ -38,7 +45,9 @@ export const trackerTagRoutes = new Hono<HomeEnv>()
         .values({ homeId, trackerId, tagId })
         .onConflictDoNothing()
         .returning({ tagId: trackerTags.tagId });
-      return { txid: added.length > 0 ? await currentTxid(tx) : null };
+      return added.length > 0
+        ? { txid: await currentTxid(tx) }
+        : alreadyApplied(tx, trackerTags, assignmentIn(homeId, trackerId, tagId));
     });
     if (typeof answer === 'string') return c.json({ error: answer }, 404);
     return c.json(answer satisfies TxidResponse, answer.txid === null ? 200 : 201);
@@ -49,13 +58,7 @@ export const trackerTagRoutes = new Hono<HomeEnv>()
     const txid = await db.transaction(async (tx) => {
       const removed = await tx
         .delete(trackerTags)
-        .where(
-          and(
-            eq(trackerTags.homeId, c.get('homeId')),
-            eq(trackerTags.trackerId, trackerId),
-            eq(trackerTags.tagId, tagId),
-          ),
-        )
+        .where(assignmentIn(c.get('homeId'), trackerId, tagId))
         .returning({ tagId: trackerTags.tagId });
       return removed.length > 0 ? currentTxid(tx) : null;
     });

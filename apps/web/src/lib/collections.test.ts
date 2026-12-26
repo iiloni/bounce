@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   /** How far along the log they are, which other tabs move too, and what the database waits for. */
   offset: '10_0',
   looking: Promise.resolve(),
+  /** What the device takes over its rows. */
+  loading: Promise.resolve(),
   /** Settles once the database has answered nothing for too long. */
   silence: new Promise<void>(() => {}),
   /** By shape, how to answer the request its stream is waiting on. */
@@ -68,11 +70,13 @@ vi.mock('./localStore', async (importOriginal) => {
       return {
         persistence: {
           adapter: {
-            loadSubset: async (collection: string) =>
-              (rows[collection] ?? []).map((value) => ({
+            loadSubset: async (collection: string) => {
+              await mocks.loading;
+              return (rows[collection] ?? []).map((value) => ({
                 key: 'id' in value ? value.id : value.userId,
                 value,
-              })),
+              }));
+            },
             loadCollectionMetadata: async (collection: string) => [
               {
                 key: 'electric:resume',
@@ -219,17 +223,23 @@ const ignore = (transaction: { isPersisted: { promise: Promise<unknown> } }) =>
   transaction.isPersisted.promise.catch(() => {});
 const sent = () => mocks.send.mock.calls.map(([what]) => what);
 const names = () => [...collections.tagsCollection.values()].map(({ name }) => name);
-type Streamed = { table: string; id: string; value: object; txids: number[] };
+type Streamed = {
+  table: string;
+  id: string;
+  value: object;
+  txids: number[];
+  operation?: 'insert' | 'delete';
+};
 let cursor = 0;
 /** Has the server's log of a shape go on with these updates. */
 async function streams(shape: string, offset: string, ...updates: Streamed[]) {
   await vi.waitFor(() => expect(mocks.streams.has(shape)).toBe(true));
   const answer = mocks.streams.get(shape);
   mocks.streams.delete(shape);
-  const messages = updates.map(({ table, id, value, txids }) => ({
+  const messages = updates.map(({ table, id, value, txids, operation = 'update' }) => ({
     key: `"public"."${table}"/"${id}"`,
     value,
-    headers: { operation: 'update', txids },
+    headers: { operation, txids },
   }));
   answer?.(
     new Response(JSON.stringify([...messages, { headers: { control: 'up-to-date' } }]), {
@@ -268,6 +278,7 @@ beforeEach(async () => {
   mocks.rows = null;
   mocks.offset = '10_0';
   mocks.looking = Promise.resolve();
+  mocks.loading = Promise.resolve();
   mocks.silence = new Promise(() => {});
   mocks.asked.mockReset();
   mocks.storing = Promise.resolve();
@@ -1831,6 +1842,224 @@ describe('what the server has taken and has not streamed back', () => {
     await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
     await load();
     expect(names()).toEqual(['Pantry']);
+  });
+});
+
+describe('a change that is sent again, which the server has already', () => {
+  const kitchen = sampleTag('1', 'Kitchen');
+  const garden = sampleTag('2', 'Garden');
+  const applied = { txid: null, appliedTxid: 7 };
+  const lose = () => mocks.send.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  const inserted = (...txids: number[]): Streamed => ({
+    table: 'tags',
+    id: garden.id,
+    value: garden,
+    txids,
+    operation: 'insert',
+  });
+  const deleted = (...txids: number[]): Streamed => ({
+    ...inserted(...txids),
+    value: { id: garden.id },
+    operation: 'delete',
+  });
+  const isTaken = () => vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+  const sentAt = () => [...mocks.taken.values()].map((value) => JSON.parse(value).sent);
+
+  /** Kitchen is on the device, and the answer to a new tag is lost. */
+  async function loseGarden() {
+    mocks.rows = { tags: [kitchen] };
+    await load();
+    mocks.send.mockReset();
+    lose();
+    ignore(create('2', 'Garden'));
+    await vi.waitFor(() =>
+      expect([...mocks.stored.values()].map((value) => JSON.parse(value).retryCount)).toEqual([1]),
+    );
+    mocks.send.mockResolvedValue(applied);
+  }
+  const sendAgain = async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+    await isTaken();
+  };
+
+  it('is shown until its own transaction streams, also after a reload', async () => {
+    await loseGarden();
+    await sendAgain();
+    expect(sentAt()).toEqual([[{ txid: 7, sentAt: { handle: 'log', offset: '10_0' } }]]);
+    expect(names()).toEqual(['Kitchen', 'Garden']);
+    await load();
+    expect(names()).toEqual(['Kitchen', 'Garden']);
+    await streams('tags', '12_0', renamed(kitchen.id, 'Pantry', 6));
+    expect(names()).toEqual(['Pantry', 'Garden']);
+    await streams('tags', '13_0', inserted(7));
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(0));
+    await streams('tags', '14_0', deleted(8));
+    expect(names()).toEqual(['Pantry']);
+  });
+
+  it('is sent and kept by the next page', async () => {
+    await loseGarden();
+    await load();
+    await isTaken();
+    expect(names()).toEqual(['Kitchen', 'Garden']);
+    expect(mocks.taken.size).toBe(1);
+  });
+
+  it('is not brought back when it streamed and was deleted before the answer came', async () => {
+    await loseGarden();
+    await streams('tags', '12_0', inserted(7));
+    await streams('tags', '13_0', deleted(8));
+    await sendAgain();
+    await vi.waitFor(() => expect(names()).toEqual(['Kitchen']));
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(0));
+  });
+
+  it('is left to the rows of a page that starts further along, which may have it', async () => {
+    await loseGarden();
+    // Another tab has saved it.
+    mocks.rows = { tags: [kitchen, garden] };
+    mocks.offset = '20_0';
+    await load();
+    await isTaken();
+    expect(mocks.taken.size).toBe(0);
+    expect(names()).toEqual(['Kitchen', 'Garden']);
+    // Its transaction is never heard of here, and must not be waited for.
+    await streams('tags', '21_0', deleted(30));
+    expect(names()).toEqual(['Kitchen']);
+  });
+
+  it('is left to the rows after the answer of an older server', async () => {
+    await loseGarden();
+    mocks.send.mockResolvedValue(done);
+    await sendAgain();
+    await vi.waitFor(() => expect(names()).toEqual(['Kitchen']));
+    expect(mocks.taken.size).toBe(0);
+  });
+
+  it('is sent as an older version queued it, and left to the rows', async () => {
+    await loseGarden();
+    const [[key, value] = ['', '']] = mocks.stored;
+    const queued = JSON.parse(value);
+    // The places are all that is new in it, so an older version reads what this one queues.
+    expect(queued.metadata).toEqual({ places: { tags: { handle: 'log', offset: '10_0' } } });
+    mocks.stored.set(key, JSON.stringify({ ...queued, metadata: {} }));
+    await load();
+    await isTaken();
+    expect(mocks.send.mock.calls[1]).toEqual(mocks.send.mock.calls[0]);
+    expect(mocks.taken.size).toBe(0);
+    expect(names()).toEqual(['Kitchen']);
+  });
+
+  it('does not hold up what is queued behind it', async () => {
+    await loseGarden();
+    ignore(create('3', 'Attic'));
+    await sendAgain();
+    expect(sent()).toEqual(['create Garden', 'create Garden', 'create Attic']);
+  });
+
+  it('is kept in every part of a write that one transaction changed again since', async () => {
+    mocks.rows = { tags: [kitchen] };
+    await load();
+    mocks.send.mockReset().mockResolvedValueOnce(applied);
+    lose();
+    mocks.send.mockResolvedValueOnce(applied).mockRejectedValue(new TypeError('Failed to fetch'));
+    ignore(
+      collections.write(() => {
+        for (const [id, name] of [
+          ['2', 'Garden'],
+          ['3', 'Attic'],
+          ['4', 'Cellar'],
+        ] as const)
+          collections.tagsCollection.insert(sampleTag(id, name));
+      }),
+    );
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(1));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.waitFor(() => expect(mocks.taken.size).toBe(2));
+    await load();
+    expect(names()).toEqual(['Kitchen', 'Garden', 'Attic', 'Cellar']);
+  });
+
+  const bounce = {
+    id: garden.id,
+    trackerId: sheets,
+    completedAt: '2026-11-01T09:00:00.000Z',
+    timeKnown: true,
+    completedOn: '2026-11-01',
+    zone: 'UTC',
+    dueOn: null,
+    outsideWindow: false,
+    initial: false,
+    kind: 'complete',
+    note: null,
+    completedBy: 'user-1',
+    createdAt: '2026-11-01T09:00:00.000Z',
+  } as const;
+
+  it('is not brought back when the phone had sent it before the device’s rows were read', async () => {
+    // They have it, so its transaction never streams to this page.
+    mocks.rows = { completions: [bounce] };
+    let read = () => {};
+    mocks.loading = new Promise((resolve) => {
+      read = resolve;
+    });
+    await load();
+    mocks.send.mockReset().mockResolvedValue(applied);
+    ignore(collections.write(() => collections.completionsCollection.insert(bounce)));
+    await vi.waitFor(() => expect(mocks.send).toHaveBeenCalled());
+    read();
+    await isTaken();
+    expect(mocks.taken.size).toBe(0);
+    await streams('completions', '12_0', {
+      table: 'completions',
+      id: bounce.id,
+      value: { id: bounce.id },
+      txids: [8],
+      operation: 'delete',
+    });
+    expect(collections.completionsCollection.size).toBe(0);
+  });
+
+  it.each([
+    // The named transaction can be a later one, which another change to the neighbor came before.
+    ['leaves a Bounce’s neighbor to the rows', 'insert', null],
+    // An undo is only ever named by its own.
+    ['keeps what an undo did to its neighbor', 'delete', '2026-11-15'],
+  ] as const)('%s', async (_, type, dueOn) => {
+    const neighbor = { ...bounce, id: kitchen.id };
+    mocks.rows = { completions: type === 'insert' ? [neighbor] : [neighbor, bounce] };
+    await load();
+    mocks.send.mockReset();
+    lose();
+    mocks.send.mockResolvedValue(applied);
+    ignore(
+      collections.write(() => {
+        if (type === 'insert') collections.completionsCollection.insert(bounce);
+        else collections.completionsCollection.delete(bounce.id);
+        collections.completionsCollection.update(neighbor.id, (draft) => {
+          draft.dueOn = '2026-11-15';
+        });
+      }),
+    );
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+    await sendAgain();
+    await load();
+    expect(collections.completionsCollection.has(bounce.id)).toBe(type === 'insert');
+    expect(collections.completionsCollection.get(neighbor.id)?.dueOn).toBe(dueOn);
+  });
+
+  it('stays undone after an undo, also after a reload', async () => {
+    mocks.rows = { completions: [bounce] };
+    await load();
+    mocks.send.mockReset();
+    lose();
+    mocks.send.mockResolvedValue(applied);
+    ignore(collections.write(() => collections.completionsCollection.delete(bounce.id)));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+    await sendAgain();
+    expect(collections.completionsCollection.size).toBe(0);
+    await load();
+    expect(collections.completionsCollection.size).toBe(0);
   });
 });
 

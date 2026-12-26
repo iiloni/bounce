@@ -366,3 +366,80 @@ describe('when the device’s rows cannot be read', () => {
     });
   });
 });
+
+describe('whether a page hears all that a log has after a place', () => {
+  const at = (offset: string, handle = 'log') => ({ handle, offset });
+  type Place = ReturnType<typeof at>;
+  /** Starts the stream of a page whose device saved its rows there. Returns how it reads on. */
+  function start(logs: ShapeLogs, saved?: Place, hydrated = Promise.resolve()) {
+    const state = (place?: Place) => place && { kind: 'resume', ...place };
+    type Params = { commit: () => true; metadata: { collection: { set: SetPlace } } };
+    type SetPlace = (key: string, value: unknown) => void;
+    let params: Params | undefined;
+    const { sync } = logs.follow({
+      id: 'tags',
+      sync: {
+        sync: (given: Params) => {
+          params = given;
+        },
+      },
+    });
+    sync.sync({
+      commit: () => true,
+      metadata: {
+        row: { whenHydrated: () => hydrated },
+        collection: { get: () => state(saved), set: () => {} },
+      },
+    } as never);
+    return (place: Place) => params?.metadata.collection.set('electric:resume', state(place));
+  }
+
+  it('does so from where its rows were on, and not before', () => {
+    const logs = new ShapeLogs();
+    const read = start(logs, at('10_0'));
+    read(at('20_0'));
+    expect(logs.of('tags').hasAllSince(at('10_0'))).toBe(true);
+    expect(logs.of('tags').hasAllSince(at('15_0'))).toBe(true);
+    expect(logs.of('tags').hasAllSince(at('9_0'))).toBe(false);
+    expect(logs.of('tags').hasAllSince(at('15_0', 'other'))).toBe(false);
+  });
+
+  it('cannot say before the device has told where its rows are', () => {
+    const logs = new ShapeLogs();
+    expect(logs.of('tags').hasAllSince(at('10_0'))).toBe(false);
+    start(logs, at('20_0'));
+    expect(logs.of('tags').hasAllSince(at('10_0'))).toBe(false);
+  });
+
+  it('does so for all of a log that it reads from the start', () => {
+    const logs = new ShapeLogs();
+    const read = start(logs);
+    read(at('5_0'));
+    expect(logs.of('tags').hasAllSince(at('1_0'))).toBe(true);
+    expect(logs.of('tags').hasAllSince(at('1_0', 'other'))).toBe(false);
+  });
+
+  it('does so in the log that took over from the one its rows were in', () => {
+    const logs = new ShapeLogs();
+    const read = start(logs, at('10_0'));
+    read(at('0_inf', 'next'));
+    read(at('3_0', 'next'));
+    expect(logs.of('tags').hasAllSince(at('1_0', 'next'))).toBe(true);
+    expect(logs.of('tags').hasAllSince(at('10_0'))).toBe(false);
+  });
+
+  it('gives a change no place before the rows of that place are in the collection', async () => {
+    const logs = new ShapeLogs();
+    let hydrate = () => {};
+    start(
+      logs,
+      at('10_0'),
+      new Promise<void>((resolve) => {
+        hydrate = resolve;
+      }),
+    );
+    expect(logs.of('tags').shownTo).toBeNull();
+    hydrate();
+    await vi.waitFor(() => expect(logs.of('tags').shownTo).toEqual(at('10_0')));
+  });
+});
