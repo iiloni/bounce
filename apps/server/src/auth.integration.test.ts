@@ -12,12 +12,10 @@ describe.skipIf(!testPostgres)('sessions against Postgres', { timeout: 30_000 },
 
   beforeAll(async () => {
     server = await startTestServer('auth');
-  }, 60_000);
-  afterAll(() => server?.stop());
-  beforeAll(async () => {
     other = await server.account('UTC');
     own = await server.account('UTC');
-  });
+  }, 60_000);
+  afterAll(() => server?.stop());
 
   const sessions = async ({ id }: TestAccount) =>
     (await server.sql`SELECT id FROM session WHERE user_id=${id}`).length;

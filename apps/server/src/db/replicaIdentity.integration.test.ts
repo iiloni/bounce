@@ -29,7 +29,7 @@ describe.skipIf(!base)('replica identities against Postgres', () => {
     url.pathname = name;
     sql = postgres(url.href, { max: 3, onnotice: () => {} });
     await migrate(drizzle(sql), { migrationsFolder });
-  });
+  }, 60_000);
 
   afterAll(async () => {
     await sql?.end();
@@ -83,6 +83,7 @@ describe.skipIf(!base)('replica identities against Postgres', () => {
 });
 
 // Electric follows the stack's own database, so this uses a schema of its own there.
+// Electric logs a warning about the shape once the schema is gone.
 describe.skipIf(!base || !electric)('the first shape on a table against Electric', () => {
   const schema = `replica_identity_${id}`;
   const table = `${schema}.things`;
