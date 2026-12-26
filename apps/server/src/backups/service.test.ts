@@ -10,9 +10,24 @@ import {
   runDueBackup,
   runRestore,
   saveSchedule,
+  startBackupSchedule,
 } from './service';
-import { destinationStatus, listBackups, readSchedule, writeSchedule } from './store';
+import {
+  clearStaleWork,
+  destinationStatus,
+  listBackups,
+  readSchedule,
+  writeSchedule,
+} from './store';
 
+vi.mock('../db/client', async (actual) => ({
+  ...(await actual<typeof import('../db/client')>()),
+  db: { $count: vi.fn(async () => 0) },
+}));
+vi.mock('./postgres', async (actual) => ({
+  ...(await actual<typeof import('./postgres')>()),
+  dropLeftScratch: vi.fn(async () => {}),
+}));
 vi.mock('./operations', () => ({ createBackup: vi.fn(), restoreBackup: vi.fn() }));
 vi.mock('./store', async (actual) => ({
   ...(await actual<typeof import('./store')>()),
@@ -20,6 +35,7 @@ vi.mock('./store', async (actual) => ({
   destinationStatus: vi.fn(),
   readSchedule: vi.fn(async () => ({ schedule: DEFAULT_BACKUP_SCHEDULE, lastRunDate: null })),
   writeSchedule: vi.fn(async () => {}),
+  clearStaleWork: vi.fn(async () => {}),
 }));
 
 function deferred<T>() {
@@ -154,4 +170,30 @@ describe('the daily schedule', () => {
     // The next day has its own turn.
     await expect(runDueBackup(new Date('2026-10-05T23:30:00Z'))).rejects.toThrow(/cannot write/);
   });
+});
+
+it('keeps looking for what a killed operation left, but not while one is at work', async () => {
+  vi.mocked(readSchedule).mockResolvedValue({
+    schedule: DEFAULT_BACKUP_SCHEDULE,
+    lastRunDate: null,
+  });
+  vi.useFakeTimers();
+  try {
+    startBackupSchedule();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    const looked = vi.mocked(clearStaleWork).mock.calls.length;
+    expect(looked).toBeGreaterThan(5);
+
+    const archive = deferred<string>();
+    vi.mocked(createBackup).mockReset();
+    vi.mocked(createBackup).mockReturnValueOnce(archive.promise);
+    const backup = runBackup('manual');
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(clearStaleWork).toHaveBeenCalledTimes(looked);
+    archive.resolve('bounce-backup-2026-10-01_03-04-05-manual.zip');
+    await backup;
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
 });

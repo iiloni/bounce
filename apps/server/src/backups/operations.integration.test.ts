@@ -1,11 +1,14 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { addDays, dateInZone } from '@bounce/shared';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { uuidv7 } from 'uuidv7';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,7 +28,13 @@ import {
 import { DATABASE, extractFile, openArchive, writeArchive } from './archive';
 import { backUpBeforeUpdate, finishUpdate } from './beforeUpdate';
 import { createBackup, restoreBackup } from './operations';
-import { connect as connectAs, dropLeftScratch, lockWait, restoreDatabase } from './postgres';
+import {
+  connect as connectAs,
+  databaseInfo,
+  dropLeftScratch,
+  lockWait,
+  restoreDatabase,
+} from './postgres';
 import { type BackupConfig, listBackups, readUpdateState } from './store';
 
 vi.mock('../lib/reminders', async (actual) => {
@@ -410,6 +419,39 @@ describe.skipIf(!available)(
       expect(await copies()).toEqual(kept);
     });
 
+    it('refuses a backup that would leave nobody in charge', async () => {
+      const copies = async () =>
+        (await listBackups(config)).filter((backup) => backup.kind === 'pre-restore').length;
+      const [before, kept] = [await everything(), await copies()];
+      await sql`UPDATE "user" SET role='user'`;
+      const name = await createBackup(config, { kind: 'manual' });
+      await sql`UPDATE "user" SET role='admin' WHERE id=${ada.id}`;
+      await expect(restoreBackup(config, join(config.backupsDir, name))).rejects.toThrow(
+        /no admin account/,
+      );
+      expect(await everything()).toEqual(before);
+      expect(await copies()).toBe(kept);
+    });
+
+    it('keeps no copy of a server without accounts, which could not be restored', async () => {
+      const name = await createBackup(config, { kind: 'manual' });
+      const empty = `bounce_backup_empty_${suffix}`;
+      await admin.unsafe(`CREATE DATABASE "${empty}"`);
+      const db = connect(urlOf(empty));
+      try {
+        await migrate(drizzle(db), { migrationsFolder });
+        const outcome = await restoreBackup(
+          { ...config, databaseUrl: urlOf(empty) },
+          join(config.backupsDir, name),
+        );
+        expect(outcome.safetyBackup).toBeNull();
+        expect(await count('user', db)).toBe(2);
+      } finally {
+        await db.end();
+        await admin.unsafe(`DROP DATABASE IF EXISTS "${empty}" WITH (FORCE)`);
+      }
+    });
+
     it('leaves the data alone when it is killed, and the next one clears up after it', async () => {
       const name = await createBackup(config, { kind: 'manual' });
       await change();
@@ -516,6 +558,11 @@ describe.skipIf(!available)(
         vi.mocked(statfs).mockResolvedValueOnce({ bavail: megabytes, bsize: 1024 * 1024 } as never);
       space(80);
       await expect(restoreBackup(config, path)).rejects.toThrow(/MB of free space/);
+      // Nor with room for the copies of the data alone, and none for what Postgres logs meanwhile.
+      const { size } = await databaseInfo(config.databaseUrl);
+      const free = 64 * 1024 * 1024 + 7.5 * size!;
+      vi.mocked(statfs).mockResolvedValueOnce({ bavail: free, bsize: 1 } as never);
+      await expect(restoreBackup(config, path)).rejects.toThrow(/MB of free space/);
       // Whoever knows that the database is on another disk may go ahead.
       vi.mocked(statfs).mockResolvedValue({ bavail: 80, bsize: 1024 * 1024 } as never);
       await restoreBackup(config, path, { checkSpace: false });
@@ -566,18 +613,20 @@ describe.skipIf(!available)(
       expect(await everything()).toEqual(before);
     });
 
-    it('says that a file to import is not there', async () => {
+    it('says that a file it is given is not there', async () => {
       // The restore that was killed above left its own.
       const work = () => readdir(join(config.backupsDir, '.tmp'));
       const before = await work();
-      const { status, stderr } = spawnSync(
-        join(import.meta.dirname, '../../node_modules/.bin/tsx'),
-        [join(import.meta.dirname, 'cli.ts'), 'import', join(dir, 'missing.zip')],
-        { encoding: 'utf8', env: { ...process.env, BOUNCE_BACKUPS_DIR: config.backupsDir } },
-      );
-      expect(status).toBe(1);
-      expect(stderr).toMatch(/ENOENT/);
-      expect(stderr).not.toMatch(/Unhandled/);
+      const missing = join(dir, 'missing.zip');
+      for (const command of ['import', 'inspect', 'restore']) {
+        const { status, stderr } = spawnSync(
+          join(import.meta.dirname, '../../node_modules/.bin/tsx'),
+          [join(import.meta.dirname, 'cli.ts'), command, missing, '--yes'],
+          { encoding: 'utf8', env: { ...process.env, BOUNCE_BACKUPS_DIR: config.backupsDir } },
+        );
+        expect(stderr, command).toBe(`There is no file at ${missing}.\n`);
+        expect(status, command).toBe(1);
+      }
       expect(await work()).toEqual(before);
     });
 
@@ -687,6 +736,47 @@ describe.skipIf(!available)(
           await sql`INSERT INTO drizzle.__drizzle_migrations (hash, created_at)
             VALUES (${latest!.hash}, ${latest!.created_at})`;
         }
+      });
+
+      it('knows of an update without a release or a backup of its own', async () => {
+        const unreleased = { ...updating, appVersion: null };
+        await finishUpdate(unreleased, new Date(Date.now() - DAY));
+        await createBackup(unreleased, { kind: 'update' });
+        // Update backups are off for this one, so nothing looks for its backup.
+        await finishUpdate(unreleased, new Date(Date.now() + 1000));
+        const [latest] = await sql`
+          DELETE FROM drizzle.__drizzle_migrations
+          WHERE created_at = (SELECT max(created_at) FROM drizzle.__drizzle_migrations)
+          RETURNING hash, created_at`;
+        try {
+          expect(await backUpBeforeUpdate(unreleased, 9)).toMatch(/-update/);
+        } finally {
+          await sql`INSERT INTO drizzle.__drizzle_migrations (hash, created_at)
+            VALUES (${latest!.hash}, ${latest!.created_at})`;
+        }
+      });
+
+      it('knows that a server which makes no such backups has started since', async () => {
+        await finishUpdate(updating);
+        const next = { ...updating, appVersion: '0.2.0' };
+        const first = await backUpBeforeUpdate(next, 9);
+        expect(first).not.toBeNull();
+        // It does not start, and the old version runs on without them for a while.
+        await promisify(execFile)(
+          join(import.meta.dirname, '../../node_modules/.bin/tsx'),
+          [join(import.meta.dirname, '../db/migrate.ts')],
+          {
+            env: {
+              ...process.env,
+              DATABASE_URL: updating.databaseUrl,
+              BOUNCE_BACKUPS_DIR: updating.backupsDir,
+              BOUNCE_VERSION: updating.appVersion!,
+              BOUNCE_UPDATE_BACKUPS: 'false',
+            },
+          },
+        );
+        expect(await backUpBeforeUpdate(next, 9)).not.toBeNull();
+        expect(await updateBackups()).toHaveLength(2);
       });
 
       it('knows the release that ran before it kept more than that', async () => {

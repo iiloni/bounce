@@ -115,7 +115,12 @@ describe.skipIf(!available)('server backups through the API', { timeout: 120_000
   });
 
   it('makes, downloads, uploads and deletes backups', async () => {
-    expect(await overview()).toMatchObject({ backups: [], running: null, lastBackup: null });
+    expect(await overview()).toMatchObject({
+      backups: [],
+      current: { users: 2, trackers: 0 },
+      running: null,
+      lastBackup: null,
+    });
     const started = await backups('', { body: {} });
     expect(started.status).toBe(202);
     const { startedAt } = backupStartedSchema.parse(await started.json());
@@ -265,5 +270,24 @@ describe.skipIf(!available)('server backups through the API', { timeout: 120_000
     // The admin who asked stays signed in; everyone else signs in again.
     expect((await server.request('home', { as: ada })).status).not.toBe(401);
     expect((await server.request('push/key', { as: bob })).status).toBe(401);
+  });
+
+  it('calls a restore done when the admin’s session cannot be put back', async () => {
+    expect((await backups('', { body: {} })).status).toBe(202);
+    const name = (await settled()).lastBackup!.name!;
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await sql`ALTER TABLE session ADD CONSTRAINT broken CHECK (false) NOT VALID`;
+    try {
+      const { backupOverview, isBusy } = await import('../backups/service');
+      expect((await backups(`/${name}/restore`, { method: 'POST' })).status).toBe(202);
+      await expect.poll(isBusy, { timeout: 60_000 }).toBe(false);
+      expect((await backupOverview()).lastRestore).toMatchObject({ name, error: null });
+    } finally {
+      await sql`ALTER TABLE session DROP CONSTRAINT broken`;
+      logged.mockRestore();
+    }
+    // Then nobody is signed in, and this admin signs in again like everyone else.
+    expect(await sql`SELECT id FROM session`).toEqual([]);
+    expect((await backups()).status).toBe(401);
   });
 });

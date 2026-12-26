@@ -1,4 +1,10 @@
-import type { BackupItem, BackupKind, BackupOverview, BackupSchedule } from '@bounce/shared';
+import {
+  type BackupItem,
+  type BackupKind,
+  type BackupOverview,
+  type BackupSchedule,
+  backupAge,
+} from '@bounce/shared';
 import {
   CalendarClock,
   Download,
@@ -49,13 +55,19 @@ function formatSize(bytes: number) {
 const count = (value: number, one: string, many: string) =>
   `${numbers.format(value)} ${value === 1 ? one : many}`;
 
+const accountsAndTrackers = ({ users, trackers }: { users: number; trackers: number }) =>
+  `${count(users, 'account', 'accounts')} and ${count(trackers, 'tracker', 'trackers')}`;
+
 const made = (backup: BackupItem) => formatMoment(backup.createdAt);
 
 function contents(backup: BackupItem) {
   return [
     KIND_LABELS[backup.kind],
     formatSize(backup.size),
-    count(backup.trackers, 'tracker', 'trackers'),
+    // What a file that cannot be read holds is not known.
+    ...(backup.problem && backup.users === 0
+      ? []
+      : [count(backup.trackers, 'tracker', 'trackers')]),
   ].join(' · ');
 }
 
@@ -75,7 +87,6 @@ export function ServerBackups({ onAccessDenied }: { onAccessDenied: () => void }
   );
   const [restoring, setRestoring] = useState<BackupItem | null>(null);
   const [deleting, setDeleting] = useState<BackupItem | null>(null);
-  const closeRestore = () => setRestoring(null);
   const closeDelete = () => setDeleting(null);
 
   const overview = state.status === 'ready' ? state.overview : null;
@@ -291,36 +302,12 @@ export function ServerBackups({ onAccessDenied }: { onAccessDenied: () => void }
 
       <Schedule schedule={overview.schedule} onSaved={refresh} />
 
-      <ManagementSurface
-        open={restoring !== null}
-        title="Restore this backup?"
-        onClose={closeRestore}
-      >
-        <p className="mb-3 text-muted-foreground text-sm">
-          The server goes back to {restoring && made(restoring)} for everyone: trackers, accounts
-          and passwords. Changes made since then are lost, on every device.
-        </p>
-        <ul className="mb-5 flex list-disc flex-col gap-1 pl-5 text-muted-foreground text-sm">
-          <li>Bounce is unavailable while it restores, then every device syncs again.</li>
-          <li>The database as it is now is kept as a backup, to undo this with.</li>
-          <li>
-            Everyone else has to sign in again, and so do you if this backup is from before your
-            account.
-          </li>
-        </ul>
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" className="rounded-full" onClick={closeRestore}>
-            Cancel
-          </Button>
-          <Button
-            variant="destructive"
-            className="rounded-full"
-            onClick={() => restoring && void restore(restoring)}
-          >
-            Restore
-          </Button>
-        </div>
-      </ManagementSurface>
+      <RestoreSurface
+        backup={restoring}
+        current={overview.current}
+        onClose={() => setRestoring(null)}
+        onRestore={(backup) => void restore(backup)}
+      />
 
       <ManagementSurface open={deleting !== null} title="Delete this backup?" onClose={closeDelete}>
         <p className="mb-5 text-muted-foreground text-sm">
@@ -341,6 +328,61 @@ export function ServerBackups({ onAccessDenied }: { onAccessDenied: () => void }
         </div>
       </ManagementSurface>
     </div>
+  );
+}
+
+/** Asks before a restore: how old the backup is, what goes, and what comes in its place. */
+function RestoreSurface({
+  backup,
+  current,
+  onClose,
+  onRestore,
+}: {
+  backup: BackupItem | null;
+  current: BackupOverview['current'];
+  onClose: () => void;
+  onRestore: (backup: BackupItem) => void;
+}) {
+  // The last one stays drawn while the surface closes.
+  const [shown, setShown] = useState(backup);
+  if (backup && backup !== shown) setShown(backup);
+  return (
+    <ManagementSurface open={backup !== null} title="Restore this backup?" onClose={onClose}>
+      {shown && (
+        <div className="mb-5 flex flex-col gap-3 text-muted-foreground text-sm">
+          <p className="font-medium text-foreground">
+            This backup was made {backupAge(shown.createdAt, new Date())}, on {made(shown)}.
+          </p>
+          <p>
+            Everything on this server is replaced, for everyone: accounts, passwords, trackers,
+            history, tags, reminders and settings.{' '}
+            {current &&
+              `The ${accountsAndTrackers(current)} here now make way for the backup’s ${accountsAndTrackers(shown)}. `}
+            What was added or changed since then is lost, on every device.
+          </p>
+          <ul className="flex list-disc flex-col gap-1 pl-5">
+            <li>The server as it is now is kept as a backup first, to go back to.</li>
+            <li>Bounce is unavailable while it restores. Then every device syncs again.</li>
+            <li>
+              Everyone else has to sign in again. So do you, if your account is not in the backup.
+            </li>
+            <li>Changes still waiting on a device are sent afterwards, to the restored data.</li>
+          </ul>
+        </div>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" className="rounded-full" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button
+          variant="destructive"
+          className="rounded-full"
+          onClick={() => backup && onRestore(backup)}
+        >
+          Restore
+        </Button>
+      </div>
+    </ManagementSurface>
   );
 }
 

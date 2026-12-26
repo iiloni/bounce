@@ -1,7 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { API_PROTOCOL_VERSION } from '../packages/shared/src/protocol.ts';
 import { type APIRequestContext, expect, type Page, test } from './fixtures';
-import { APP_LOAD_TIMEOUT, bearerToken, createAccount, origin, signUp } from './helpers';
+import {
+  APP_LOAD_TIMEOUT,
+  bearerToken,
+  createAccount,
+  OWN_ANSWER,
+  origin,
+  signUp,
+} from './helpers';
 
 // A restore replaces every account the other tests use, so restores are tested in the
 // production smoke test's own Compose project and in the server's Postgres tests instead.
@@ -111,6 +118,20 @@ test('admins make, download, upload and delete backups and change the daily sche
   const uploaded = ((await upload.json()) as Listed).name;
   await expect(backups.getByRole('listitem', { name: uploaded })).toContainText('Uploaded');
 
+  // Asked for and not confirmed: a restore would take the other tests' accounts.
+  const question = page.getByRole('dialog', { name: 'Restore this backup?' });
+  await expect(async () => {
+    if ((await page.getByRole('menu').count()) > 0) await page.keyboard.press('Escape');
+    await choose(uploaded, 'Restore', { timeout: 5_000 });
+    await expect(question).toBeVisible();
+  }).toPass({ timeout: 60_000 });
+  await expect(question).toContainText(/This backup was made (less than a|\d+) minutes? ago, on /);
+  await expect(question).toContainText(
+    /The [\d,]+ accounts? and [\d,]+ trackers? here now make way for the backup’s [\d,]+ accounts? and [\d,]+ trackers?\./,
+  );
+  await question.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(question).toHaveCount(0);
+
   for (const name of [uploaded, made]) {
     // The server deletes nothing while a backup runs, and another layout's test may be making one.
     await expect(async () => {
@@ -143,6 +164,30 @@ test('admins make, download, upload and delete backups and change the daily sche
   await expect(schedule.getByLabel('Backups to keep', { exact: true })).toHaveValue(keep);
   await enabled.click();
   await expect(schedule.getByLabel('Backup time', { exact: true })).toHaveCount(0);
+});
+
+test('the page opened during a restore waits until it is done', async ({ page }) => {
+  await signInAsAdmin(page);
+  // What the server answers meanwhile (`app.ts`), without replacing the other tests' data.
+  let restoring = true;
+  await page.route(/\/api\/(?!health$|compatibility$)/, (route) =>
+    restoring
+      ? route.fulfill({
+          status: 503,
+          headers: OWN_ANSWER,
+          json: { error: 'Bounce is restoring a backup.' },
+        })
+      : route.continue(),
+  );
+  await page.goto('/settings/admin/backups');
+  await expect(page.getByText('Connect to the server to open the admin pages.')).toBeVisible({
+    timeout: APP_LOAD_TIMEOUT,
+  });
+  restoring = false;
+  const section = page.getByRole('region', { name: 'Server backups' });
+  await expect(section.getByRole('button', { name: 'Back up now' })).toBeVisible({
+    timeout: 15_000,
+  });
 });
 
 test('regular accounts cannot see or call server backups', async ({ page }) => {

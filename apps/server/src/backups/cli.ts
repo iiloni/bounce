@@ -151,7 +151,14 @@ async function main() {
   }
 }
 
+/** A wrong path is the usual mistake here. Anything else unexpected keeps its stack. */
+function explain(error: unknown) {
+  if (error instanceof BackupError) return error.message;
+  const missing = error instanceof Error && 'code' in error && error.code === 'ENOENT';
+  return missing && 'path' in error ? `There is no file at ${error.path}.` : error;
+}
+
 main().catch((error: unknown) => {
-  console.error(error instanceof BackupError ? error.message : error);
+  console.error(explain(error));
   process.exitCode = 1;
 });

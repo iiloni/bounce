@@ -84,7 +84,12 @@ export async function runRestore(name: string, session: AuthSession['session'] |
   try {
     resume = await pauseReminders();
     const outcome = await restoreBackup(backupConfig, backupPath(backupConfig.backupsDir, name));
-    if (session) await keepSession(session);
+    // The data is in: failing to sign the admin in again does not make that a failure.
+    if (session) {
+      await keepSession(session).catch((error: unknown) =>
+        console.error('Could not keep the session after the restore', error),
+      );
+    }
     lastRestore = {
       finishedAt: new Date().toISOString(),
       name,
@@ -123,6 +128,10 @@ export async function backupOverview(): Promise<BackupOverview> {
   const status = { running, lastBackup, lastRestore };
   return {
     backups: await listBackups(backupConfig),
+    current: {
+      users: await db.$count(schema.user),
+      trackers: await db.$count(schema.trackers),
+    },
     destination: await destinationStatus(backupConfig),
     schedule: (await readSchedule(backupConfig.backupsDir)).schedule,
     ...status,
@@ -178,9 +187,14 @@ export async function runDueBackup(now = new Date()) {
 
 /** Checks the schedule each minute. A missed day is caught up when the server next runs. */
 export function startBackupSchedule() {
-  const tick = () =>
-    runDueBackup().catch((error: unknown) => console.error('Scheduled backup failed', error));
-  clearStaleWork(backupConfig.backupsDir).catch(() => {});
+  const tick = () => {
+    // What a restart cut short is too new to clear away at this start. Work under way is not old
+    // before it has taken hours, and then is not to be cleared either.
+    if (!isBusy()) clearStaleWork(backupConfig.backupsDir).catch(() => {});
+    return runDueBackup().catch((error: unknown) =>
+      console.error('Scheduled backup failed', error),
+    );
+  };
   dropLeftScratch(backupConfig.databaseUrl).catch((error: unknown) =>
     console.error('Could not remove what an interrupted restore left', error),
   );

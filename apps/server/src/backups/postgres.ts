@@ -218,6 +218,14 @@ export async function dropLeftScratch(url: string) {
   }
 }
 
+/** A restore that left nobody in charge could not be undone from the app. */
+async function requireAdminAccount(scratch: ReturnType<typeof connect>) {
+  const [admin] = await scratch`SELECT 1 FROM public."user" WHERE role = 'admin' LIMIT 1`;
+  if (!admin) {
+    throw new BackupError('This backup has no admin account, so nobody could manage the server.');
+  }
+}
+
 /**
  * Replaces the database's rows with a dump's, in three steps:
  *
@@ -310,6 +318,7 @@ export async function restoreDatabase(
     try {
       await migrate(drizzle(scratch), { migrationsFolder });
       restored = await publicTables(scratch);
+      await requireAdminAccount(scratch);
       await prepare?.(scratch);
     } finally {
       await scratch.end();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  backupAge,
   backupDay,
   backupDueDate,
   backupFileName,
@@ -125,5 +126,22 @@ describe('backupDay', () => {
       date: '2026-10-02',
       reached: true,
     });
+  });
+});
+
+describe('backupAge', () => {
+  it('says how long ago in the largest whole unit', () => {
+    const now = new Date('2026-10-10T12:00:00Z');
+    for (const [at, age] of [
+      ['2026-10-10T11:59:30Z', 'less than a minute ago'],
+      // A device whose clock is behind the server's.
+      ['2026-10-10T12:05:00Z', 'less than a minute ago'],
+      ['2026-10-10T11:59:00Z', '1 minute ago'],
+      ['2026-10-10T09:10:00Z', '2 hours ago'],
+      ['2026-10-09T12:00:00Z', '1 day ago'],
+      ['2025-10-10T12:00:00Z', '365 days ago'],
+    ] as const) {
+      expect(backupAge(at, now), at).toBe(age);
+    }
   });
 });
