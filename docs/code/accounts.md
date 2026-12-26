@@ -10,7 +10,8 @@ Decisions: ADR 0002 (homes) and ADR 0001 (what is Throw's). Which collections sy
 
 The server has Better Auth with bearer tokens, registration (`open` or `closed`), invite links,
 user administration, the protocol gate and the hidden home: signup makes the account, its `homes`
-row and its membership in one transaction (`auth.ts`).
+row and its membership in one transaction (`auth.ts`). A session is read only from the token, never
+from the browser's cookie.
 
 ## Accounts and Settings on the web
 
