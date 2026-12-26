@@ -328,7 +328,8 @@ test slot, shared with Catch and Throw: one slot, or up to four on hosts with at
 12 logical CPUs and 24 GiB RAM. Set BOUNCE_TEST_SLOTS or DEV_TEST_SLOTS to override.
 
 They also wait for free memory first (DEV_RUN_MEMORY_MB overrides how much, 0 for none).
-check, test, build, e2e and android each have a memory limit: see scripts/memory-limit.sh.
+check, test, build, e2e and the native part of android each have a memory limit: see
+scripts/memory-limit.sh.
 USAGE
         ;;
     *)

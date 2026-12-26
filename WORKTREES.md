@@ -26,7 +26,7 @@ says what it waits for and gives up after 30 minutes. `DEV_RUN_MEMORY_MB` overri
 
 [`scripts/memory-limit.sh`](scripts/memory-limit.sh) holds the memory limits: one for each of the
 stack's containers, where `check`, `test` and `build` run, and one each for the browsers of `e2e`
-and for `android`. A run that reaches its limit is ended and says so. A stack that was already up
+and for Capacitor and Gradle in `android`. A run that reaches its limit is ended and says so. A stack that was already up
 gets its limits at the next `up`. On GitHub nothing waits for memory and nothing is limited.
 
 Only the app is published to the host, on one port per worktree, from 16080 to 20000. Throw
