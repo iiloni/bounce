@@ -9,6 +9,8 @@ tests run on approval.
 | PR changes, ignoring [documentation](#documentation-only-changes) | Package tests and builds | Native Android | Docker tests on approval |
 | --- | --- | --- | --- |
 | Documentation alone | All | No | None |
+| [Other files that only `check` tests](#documentation-only-changes) | All | No | None |
+| Browser test helpers that at most 8 specs use, also beside specs, scripts and guides | None | No | Those specs across applicable projects on one runner |
 | Only added or modified `e2e/*.spec.ts` files | None | No | Changed files across applicable projects on one runner |
 | `apps/web/src/` (TS, TSX, CSS or SVG) | Web | Yes | Desktop and mobile, plus API if specs also changed |
 | `apps/server/src/` (TS) | Server | No | Desktop, mobile, API and Postgres |
@@ -16,9 +18,9 @@ tests run on approval.
 | Everything else | All | Yes | Desktop, mobile, API and Postgres |
 
 Web or server changes can include specs. Spec names must use only letters, digits, underscores
-and hyphens before `.spec.ts`. Shared code, dependencies, migrations, `bounce-brand/`, scripts,
-workflows, E2E helpers, mixed application areas, code deletions and renames, unknown paths and
-unreadable diffs all trigger full CI.
+and hyphens before `.spec.ts`. Shared code, dependencies, migrations, `bounce-brand/`, other
+scripts, workflows, E2E helpers that more specs use, mixed application areas, code deletions and
+renames, unknown paths and unreadable diffs all trigger full CI.
 
 Ordinary unit tests run once in `check`. Each of the two desktop and two mobile shards uses
 its own stack and three Playwright workers. Mobile E2E emulates Android in Chromium. The first
@@ -385,6 +387,11 @@ two is code. A renamed file counts under both its old and its new path, and a ch
 workflow cannot read counts as code. Add a path to the list only when nothing that runs
 reads it.
 
+On a PR, some other files need only `check` too: `.claude/`, `foundation.json`, unit tests, and the
+release and gate scripts that `change-scope.ts` lists. Unit tests that need Postgres, lie among the
+routes or are used by anything but unit tests keep the larger plan, and so does a PR with one other
+file. The [scheduled full run](#full-runs-on-main) on `main` is the safety net for this.
+
 A documentation-only PR still runs the full `pnpm check` and needs `merge on pass` to
 pass `validation`. It skips Android builds and E2E unless `run e2e` requests full CI, which agents
 do not add to such a PR.
@@ -435,7 +442,8 @@ or the tests that need Postgres. Its `validation` then says that it is not a ful
 
 Every 4 hours, CI runs the full suite on the newest commit instead, unless that commit already
 passed or failed one. GitHub can start it hours late. The `schedule` in `ci.yml` is the only switch:
-without it, every merge runs the full suite again and the rules below stop applying.
+without it, every merge runs the full suite again, PRs lose the
+[smaller plans](#documentation-only-changes) and the rules below stop applying.
 
 **When a full run fails**, whether the schedule, a tag or a person started it, the job
 `repeat failures` repeats each failed test 10 times by itself on the same commit, and stops at

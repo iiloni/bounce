@@ -27,8 +27,8 @@ paths:
   `env` instead, as `release.yml` does.
 - A shard count in `ci.yml` can change freely. Each E2E project's result is reported by its
   `e2e (<project>)` job, whose name the CI reuse scripts look for.
-- The `schedule` in `ci.yml` is a switch: with it, a merge runs only `check`, and a red full run on
-  `main` blocks older releases (`docs/ci.md`, "Full runs on `main`").
+- The `schedule` in `ci.yml` is a switch: with it, a merge runs only `check`, some PRs run less, and
+  a red full run on `main` blocks older releases (`docs/ci.md`, "Full runs on `main`").
 - Several of these scripts are shared with the other apps (`shared-files.md` here).
 
 Map of the code: `docs/code/updates.md`.

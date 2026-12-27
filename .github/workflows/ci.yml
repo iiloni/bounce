@@ -11,9 +11,10 @@ on:
     types: [checks_requested]
   workflow_dispatch:
   workflow_call:
-  # The full suite on `main`. This is also the switch that makes a merge run only `check`, and
-  # releases stop while a full run is red (scripts/change-scope.ts, docs/ci.md). Throw, Dial and
-  # Catch start in the hours between, because all four share GitHub's limit on machines.
+  # The full suite on `main`. This is also the switch that makes a merge run only `check`, gives
+  # some PRs a smaller plan, and stops releases while a full run is red (scripts/change-scope.ts,
+  # docs/ci.md). Throw, Dial and Catch start in the hours between, because all four share GitHub's
+  # limit on machines.
   schedule:
     - cron: '23 1,5,9,13,17,21 * * *'
 
