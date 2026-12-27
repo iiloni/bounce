@@ -309,15 +309,35 @@ export const deleteLocalDatabase = (userId: string) =>
 
 const databaseFile = (name: string) => `${name}.sqlite`;
 
-/** The VFS keeps a database and its journals as files named after it. */
+/**
+ * The VFS keeps a database and its journals as files named after it. Rejects if any is left, as one
+ * that a tab still has open is, once it has deleted what it can.
+ */
 async function removeBrowserDatabase(name: string) {
   // Only offered to secure origins; without it there was never a database.
   const root = await navigator.storage?.getDirectory?.();
   if (!root) return;
-  for await (const entry of root.keys()) {
-    if (entry.startsWith(databaseFile(name))) await root.removeEntry(entry, { recursive: true });
+  const file = databaseFile(name);
+  const files: string[] = [];
+  // With the extension, or an account whose id starts with this one's would lose its database.
+  for await (const entry of root.keys()) if (entry.startsWith(file)) files.push(entry);
+  const errors: unknown[] = [];
+  // The database sorts before its journals. While it is there they stay too: its account may sign
+  // in again and open it, and one cut off in the middle of a save is broken without its journal.
+  for (const entry of files.sort()) {
+    try {
+      await root.removeEntry(entry, { recursive: true });
+    } catch (error) {
+      if (entry === file) throw error;
+      errors.push(error);
+    }
   }
+  if (errors.length > 0) throw errors[0];
 }
+
+/** Whether a database was not deleted because a tab, maybe one that is closing, has it open. */
+export const isInUse = (error: unknown) =>
+  error instanceof DOMException && error.name === 'NoModificationAllowedError';
 
 /** Runs a collection's saves one at a time, in every page that has the database open. */
 type SaveQueue = (collectionId: string, save: () => Promise<void>) => Promise<void>;

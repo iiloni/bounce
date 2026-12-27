@@ -14,8 +14,8 @@ import {
   SWITCHED_KEY,
   withAccountStorage,
 } from './auth';
-import { clearLocalData } from './localData';
-import { countQueuedWrites } from './localStore';
+import { clearLocalData, deleteOnceFree } from './localData';
+import { countQueuedWrites, isInUse } from './localStore';
 import { loadPage, reloadPage } from './pageLoad';
 import { dropPushSubscription, leavePush, syncPush } from './push';
 import { getServerUrl } from './serverUrl';
@@ -71,7 +71,11 @@ const signOutLock = (userId: string) => `${removedKey(userId)}:running`;
 async function leaveDevice(
   { user }: Pick<Account, 'user'>,
   agreed: number | null,
-  { leaveServer, forget }: { leaveServer: () => Promise<void>; forget: () => void },
+  {
+    leaveServer,
+    forget,
+    onInUse,
+  }: { leaveServer: () => Promise<void>; forget: () => void; onInUse?: () => void },
 ): Promise<Unsent | null> {
   const userId = user.id;
   const leave = async () => {
@@ -96,7 +100,7 @@ async function leaveDevice(
     await withAccountStorage(userId, async () => {
       // A fresh sign-in can finish while the old session is being revoked remotely.
       if (!isLeaving(userId)) return;
-      await deleteData(userId);
+      await deleteData(userId, onInUse);
       forget();
     });
     return null;
@@ -255,8 +259,9 @@ async function leaveServer(account: Account | undefined, endSession: () => Promi
   await Promise.race([endSession().catch(() => undefined), timeUp]);
 }
 
-async function deleteData(userId: string) {
+async function deleteData(userId: string, onInUse = () => {}) {
   await clearLocalData(userId).catch((error: unknown) => {
+    if (isInUse(error)) onInUse();
     // A tab that has it open deletes it as it leaves (`followAccountChanges`). What is left
     // after that goes with the next page to load (`finishSignOuts`).
     console.warn("Some of a signed-out account's data is still on this device.", error);
@@ -271,6 +276,7 @@ async function deleteData(userId: string) {
 export async function signOutAccount(account: Account, agreed: number | null) {
   if (account.user.id === getSignedInUser()?.id) return signOutCurrentAccount(agreed);
   const { id } = account.user;
+  let inUse = false;
   const unsent = await leaveDevice(account, agreed, {
     leaveServer: () =>
       leaveServer(account, () =>
@@ -284,8 +290,13 @@ export async function signOutAccount(account: Account, agreed: number | null) {
         }),
       ),
     forget: () => forgetAccount(id),
+    onInUse: () => {
+      inUse = true;
+    },
   });
   if (unsent) return unsent;
+  // This page stays, so no start follows to do it.
+  if (inUse) void deleteOnceFree([id]);
   // The browser's subscription was dropped if the server could not be told; this makes one
   // again for the accounts that stay.
   void syncPush();

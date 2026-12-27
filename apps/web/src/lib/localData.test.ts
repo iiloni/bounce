@@ -1,10 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   deleteLocalDatabase: vi.fn(async (_userId: string) => {}),
   deleteOutbox: vi.fn(async (_userId: string) => {}),
   forgetAccount: vi.fn(),
   lock: vi.fn(async (_userId: string) => {}),
+  /** The last to ask for each account's lock. */
+  turns: new Map<string, Promise<unknown>>(),
+  shown: undefined as string | undefined,
+  syncPush: vi.fn(async () => {}),
   dropLeftSubscription: vi.fn(async () => {}),
   accounts: [] as { user: { id: string } }[],
   native: false,
@@ -15,20 +19,30 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./localStore', () => ({
   deleteLocalDatabase: mocks.deleteLocalDatabase,
   deleteOutbox: mocks.deleteOutbox,
+  isInUse: (error: unknown) => error instanceof DOMException,
 }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
 vi.mock('./nativeReminders', () => ({ nativeReminders: { clear: mocks.clearPhone } }));
 vi.mock('./push', () => ({
   dropLeftSubscription: mocks.dropLeftSubscription,
   pushEnabledKey: (userId: string) => `bounce-push:${userId}`,
+  syncPush: mocks.syncPush,
 }));
 vi.mock('./auth', () => ({
   forgetAccount: mocks.forgetAccount,
   getAccounts: () => mocks.accounts,
   removedKey: (userId: string) => `bounce-account-removed${mocks.server}:${userId}`,
-  withAccountStorage: async (userId: string, operation: () => unknown) => {
-    await mocks.lock(userId);
-    return operation();
+  getSignedInUser: () => (mocks.shown ? { id: mocks.shown } : null),
+  withAccountStorage: (userId: string, operation: () => unknown) => {
+    const turn = (mocks.turns.get(userId) ?? Promise.resolve()).then(async () => {
+      await mocks.lock(userId);
+      return operation();
+    });
+    mocks.turns.set(
+      userId,
+      turn.catch(() => {}),
+    );
+    return turn;
   },
 }));
 
@@ -38,6 +52,9 @@ beforeEach(async () => {
   vi.clearAllMocks();
   mocks.server = '';
   mocks.accounts = [];
+  mocks.shown = undefined;
+  mocks.turns.clear();
+  mocks.lock.mockReset().mockImplementation(async () => {});
   mocks.native = false;
   vi.resetModules();
   localData = await import('./localData');
@@ -156,5 +173,144 @@ describe('sign-outs left half done', () => {
     // Tried again at the next load, and still listed until it works.
     expect(mocks.forgetAccount).not.toHaveBeenCalled();
     expect(mocks.dropLeftSubscription).not.toHaveBeenCalled();
+  });
+});
+
+describe('a database still in use by a tab that is closing', () => {
+  const inUse = () => new DOMException('In use', 'NoModificationAllowedError');
+  const mark = (userId: string) => `bounce-account-removed:${userId}`;
+  const deleted = () => mocks.deleteLocalDatabase.mock.calls.map(([userId]) => userId);
+  /** Signs an account in as `auth.ts` does: once nothing is deleting its data. */
+  const signIn = (userId: string) =>
+    import('./auth').then(({ withAccountStorage }) =>
+      withAccountStorage(userId, () => {
+        localStorage.removeItem(mark(userId));
+        mocks.accounts = [{ user: { id: userId } } as (typeof mocks.accounts)[number]];
+      }),
+    );
+
+  beforeEach(() => {
+    localStorage.setItem(mark('ada'), 'true');
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    mocks.deleteLocalDatabase.mockReset().mockImplementation(async () => {});
+  });
+
+  it('is deleted a moment later, which the page does not wait for', async () => {
+    mocks.deleteLocalDatabase.mockRejectedValueOnce(inUse()).mockRejectedValueOnce(inUse());
+    // No timer has run.
+    await localData.finishSignOuts();
+    expect(deleted()).toEqual(['ada']);
+    expect(mocks.forgetAccount).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(99);
+    expect(deleted()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(deleted()).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(deleted()).toHaveLength(3);
+    expect(mocks.forgetAccount.mock.calls).toEqual([['ada']]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(deleted()).toHaveLength(3);
+  });
+
+  it('is left to the next start if it is never free, and holds up no other', async () => {
+    localStorage.setItem(mark('bob'), 'true');
+    mocks.deleteLocalDatabase.mockImplementation(async (userId) => {
+      if (userId === 'ada') throw inUse();
+    });
+    await localData.finishSignOuts();
+    expect(mocks.forgetAccount.mock.calls).toEqual([['bob']]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(deleted()).toEqual(['ada', 'bob', 'ada', 'ada', 'ada']);
+    expect(localStorage.getItem(mark('ada'))).toBe('true');
+  });
+
+  it('is not tried again for any other failure, such as on Android', async () => {
+    mocks.deleteLocalDatabase.mockRejectedValue(new Error('The database did not answer.'));
+    await localData.finishSignOuts();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(deleted()).toEqual(['ada']);
+  });
+
+  it('is kept once its account has signed in again between two tries', async () => {
+    mocks.deleteLocalDatabase.mockRejectedValue(inUse());
+    await localData.finishSignOuts();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(deleted()).toHaveLength(2);
+    // Nothing holds it up between tries.
+    await signIn('ada');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(deleted()).toHaveLength(2);
+    expect(mocks.deleteOutbox).toHaveBeenCalledTimes(2);
+    expect(mocks.forgetAccount).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['works', () => {}],
+    [
+      'fails',
+      () => {
+        throw inUse();
+      },
+    ],
+  ])('lets a sign-in during a try wait, and then keeps its data, if the try %s', async (_, end) => {
+    mocks.deleteLocalDatabase.mockRejectedValueOnce(inUse());
+    await localData.finishSignOuts();
+    let finish = () => {};
+    mocks.deleteLocalDatabase.mockImplementationOnce(() =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }).then(end),
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    const signedIn = vi.fn();
+    void signIn('ada').then(signedIn);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(signedIn).not.toHaveBeenCalled();
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signedIn).toHaveBeenCalled();
+    const forgotten = mocks.forgetAccount.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(deleted()).toHaveLength(2);
+    expect(mocks.forgetAccount).toHaveBeenCalledTimes(forgotten);
+  });
+
+  it('is kept while the account is only being counted', async () => {
+    mocks.deleteLocalDatabase.mockRejectedValue(inUse());
+    await localData.finishSignOuts();
+    await signIn('ada');
+    localStorage.setItem(mark('ada'), 'counting 1');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(deleted()).toHaveLength(1);
+    expect(localStorage.getItem(mark('ada'))).toBe('counting 1');
+  });
+
+  it('is left to the page if that shows the account, whose sign-out was cut short', async () => {
+    mocks.accounts = [{ user: { id: 'ada' } }];
+    mocks.shown = 'ada';
+    mocks.deleteLocalDatabase.mockRejectedValueOnce(inUse());
+    await localData.finishSignOuts();
+    const clear = vi.fn(async () => {});
+    localData.registerLocalData('ada', clear);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(clear).not.toHaveBeenCalled();
+    expect(deleted()).toHaveLength(1);
+    expect(mocks.forgetAccount).not.toHaveBeenCalled();
+  });
+
+  it('takes along another account whose sign-out was cut short, and keeps the rest ringing', async () => {
+    mocks.accounts = [{ user: { id: 'ada' } }, { user: { id: 'bob' } }];
+    mocks.shown = 'bob';
+    mocks.deleteLocalDatabase.mockRejectedValueOnce(inUse());
+    await localData.finishSignOuts();
+    expect(mocks.dropLeftSubscription).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(mocks.forgetAccount.mock.calls).toEqual([['ada']]);
+    // The page renewed the subscription as it started, which this has dropped since.
+    expect(mocks.dropLeftSubscription).toHaveBeenCalledOnce();
+    expect(mocks.syncPush).toHaveBeenCalledOnce();
   });
 });
