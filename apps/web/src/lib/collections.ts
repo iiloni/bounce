@@ -40,7 +40,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { ApiError, api } from './api';
 import { getAuthToken, removedKey, resolveSignedInUser } from './auth';
-import { CompatibilityError, onServerBack, watchChangesSent } from './compatibility';
+import { CompatibilityError, noteFirstTry, onServerBack, watchChangesSent } from './compatibility';
 import { StayError } from './leavePage';
 import { registerLocalData } from './localData';
 import { trackLocalRows } from './localRows';
@@ -404,6 +404,10 @@ async function pushWrites({
   /** The change being sent. */
   let current: PendingMutation | undefined;
   if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
+  else if (lastTried !== transaction.id) {
+    lastTried = transaction.id;
+    noteFirstTry();
+  }
   try {
     if (discarded.has(transaction.id)) throw new NonRetriableError('Discarded');
     const branch: unknown = transaction.metadata?.deleteTagBranch;
@@ -680,10 +684,14 @@ export async function discardBlockedWrite(id: string) {
 async function sendAgain() {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to send before the wait is over.
   const sender = executor['executor'];
-  await sender?.executeAll();
+  // One that the device could not store as failed has set no time for its next try either.
+  await sender?.executeAll().catch(() => {});
   sender?.resetRetryDelays();
   await sender?.executeAll();
 }
+
+/** The write that the outbox tried last. */
+let lastTried: string | undefined;
 
 /** Whether the last try has sent the change it is at. */
 let hasSent = () => false;
@@ -695,7 +703,7 @@ async function tryOnceMore() {
   // biome-ignore lint/complexity/useLiteralKeys: private.
   const first = () => executor['scheduler'].getAllPendingTransactions()[0]?.id;
   const trying = first();
-  // One that the device could not store as failed has set no time for its next try either.
+  // Also after one that the device could not store as failed, as above.
   await sender?.executeAll().catch(() => {});
   // The ones after it are first sent once it is through, to a server that is back.
   if (first() !== trying) return;

@@ -39,8 +39,11 @@ let checkedUntil = 0;
 let checking: Promise<void> | null = null;
 /** The last check got no answer it could use. */
 let unreachable = false;
-/** The tables whose last request failed, by path, unless the server has come back since. */
-const awayTables = new Set<string>();
+/**
+ * The tables whose last request failed, by path, unless the server has come back since. True for one
+ * that got through too soon after another return, and is yet to tell of its own.
+ */
+const awayTables = new Map<string, boolean>();
 /**
  * The least between two returns that tables tell of, and between two that the check does. A change
  * that cannot get through would otherwise be sent again each time that a server which comes and goes
@@ -50,15 +53,8 @@ const RETURNS_APART_MS = 30_000;
 /** When each last told of one while changes waited. Without any, nothing was sent again. */
 let tableReturnedAt = Number.NEGATIVE_INFINITY;
 let checkReturnedAt = Number.NEGATIVE_INFINITY;
-/** Whether a return by the check came too soon after the last, and waits to be told of. */
-let isHeldBack = false;
-let pending = 0;
-// Once a change is through, those after it have not been sent again yet, and wait for no time.
-subscribeToSyncStatus(() => {
-  const before = pending;
-  pending = getSyncStatus().pending;
-  if (pending < before) tableReturnedAt = checkReturnedAt = Number.NEGATIVE_INFINITY;
-});
+/** Tells of a return by the check that came too soon after the last. */
+let heldBack: ReturnType<typeof setTimeout> | undefined;
 /** The changes that have left, past the check before them. */
 let changesSent = 0;
 const backListeners = new Set<() => void>();
@@ -80,14 +76,29 @@ export function watchChangesSent() {
 }
 
 /**
+ * The outbox gets to another change, which has not been sent again yet and waits for no time. What
+ * came back before this is of no more use to it. Not told as the one before it is done, since the
+ * outbox can stop there, and what waits then needs a return that was held back.
+ */
+export function noteFirstTry() {
+  clearTimeout(heldBack);
+  tableReturnedAt = checkReturnedAt = Number.NEGATIVE_INFINITY;
+  for (const [table, isBack] of awayTables) if (isBack) awayTables.delete(table);
+}
+
+/**
  * A table gets through. If it had failed, the server is back: the check can work while the database
  * is away, so it does not always tell. A blocked change was refused by something that answers, and
  * tables that fail now and then must not hurry it.
  */
 function tableIsBack(table: string) {
   if (getSyncStatus().blocked) awayTables.delete(table);
-  // Still counted as away, so that its next answer tells once the time is over.
-  if (!awayTables.has(table) || performance.now() < tableReturnedAt + RETURNS_APART_MS) return;
+  if (!awayTables.has(table)) return;
+  if (performance.now() < tableReturnedAt + RETURNS_APART_MS) {
+    // Its next answer tells, once the time is over.
+    awayTables.set(table, true);
+    return;
+  }
   if (getSyncStatus().pending > 0) tableReturnedAt = performance.now();
   awayTables.clear();
   serverIsBack();
@@ -95,12 +106,10 @@ function tableIsBack(table: string) {
 
 /** The check works after it had not. It may never fail again, so one too soon is told of later. */
 function checkIsBack() {
+  clearTimeout(heldBack);
   const wait = checkReturnedAt + RETURNS_APART_MS - performance.now();
   if (wait > 0) {
-    if (isHeldBack) return;
-    isHeldBack = true;
-    setTimeout(() => {
-      isHeldBack = false;
+    heldBack = setTimeout(() => {
       // Away again, the next return tells.
       if (!unreachable) checkIsBack();
     }, wait);
@@ -119,7 +128,7 @@ export function checkCompatibility(force = false): Promise<void> {
   if (!force && Date.now() < checkedUntil) return Promise.resolve();
   checking ??= (async () => {
     // Not one that fails while this is asked: the server can answer before its database is back.
-    const awayBefore = [...awayTables];
+    const awayBefore = [...awayTables.keys()];
     const response = await fetch(`${getServerUrl()}/api/compatibility`, {
       cache: 'no-store',
       signal: AbortSignal.timeout(10_000),
@@ -338,7 +347,7 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         await pause(1000, signal);
         continue;
       }
-      if (response.status >= 500) awayTables.add(table);
+      if (response.status >= 500) awayTables.set(table, false);
       if (response.status >= 500 && !saysWhen(response)) checkedUntil = 0;
       return await shapeAnswer(response, table);
     } catch (error) {
@@ -349,7 +358,7 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         // The server could not be reached, or something else answered for it. Writes cannot say
         // so while the one ahead of them waits for this stream to bring it back (`pushWrites`).
         if (!signal?.aborted) {
-          awayTables.add(table);
+          awayTables.set(table, false);
           updateSyncStatus({ offline: true });
           checkedUntil = 0;
         }
