@@ -26,9 +26,9 @@ class CheckError extends Error {
 
 /**
  * Whether the server marks its answers, going by whether that of the last check arrived marked. A
- * server from before the mark does not, and a proxy may take it off.
+ * server from before the mark does not, and a proxy may take it off. Null before the first check.
  */
-let marksAnswers = false;
+let marksAnswers: boolean | null = null;
 
 /** Whether Bounce's server may have given this answer, rather than something in front of it. */
 export function mayBeOwnAnswer(response: Response) {
@@ -225,13 +225,67 @@ function headersOf(input: Parameters<typeof fetch>[0], init?: RequestInit) {
   return headers;
 }
 
+/** Something in front of the server asked for a sign-in, so the request never reached it. */
+class ProxySignInError extends TypeError {}
+
+/** The sessions the server is being asked about, by the credential of each. */
+const sessionQuestions = new Map<string | null, Promise<boolean>>();
+
 /**
- * A 401 to a request that went around `compatibleFetch`, as version discovery does: an app the
- * server has outgrown hears of an ended session from nothing else, since the protocol gate
- * answers its other requests first.
+ * Whether the server says that a session has ended. It answers this question with a 200 either way,
+ * so a proxy that puts a page of its own in place of the server's 401s lets the answer through.
  */
-export function noteSessionRefused(headers: HeadersInit) {
-  noteRefusal(new Headers(headers));
+function hasSessionEnded(authorization: string | null) {
+  let question = sessionQuestions.get(authorization);
+  if (!question) {
+    question = fetch(`${getServerUrl()}/api/auth/get-session`, {
+      cache: 'no-store',
+      // The cookie can be another account's.
+      credentials: 'omit',
+      headers: new Headers(authorization ? { Authorization: authorization } : undefined),
+      signal: AbortSignal.timeout(10_000),
+    })
+      .then(async (response) => response.ok && (await response.json()) === null)
+      .catch(() => false)
+      .finally(() => sessionQuestions.delete(authorization));
+    sessionQuestions.set(authorization, question);
+  }
+  return question;
+}
+
+/** The answer, unless the request that waits for it is called off first. */
+function unlessCalledOff<T>(answer: Promise<T>, signal?: AbortSignal | null) {
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal?.reason);
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
+    answer.then(resolve, reject).finally(() => signal?.removeEventListener('abort', abort));
+  });
+}
+
+/**
+ * Notices that the session a request went with has ended, by its 401. Something in front of the
+ * server can answer one too, which says nothing about the session (docs/sync.md, "Whose answer it
+ * is"): that rejects as `fetch` does when the server cannot be reached. For every request, also one
+ * that goes around `compatibleFetch`: an app the server has outgrown hears of an ended session only
+ * from version discovery, since the protocol gate answers its other requests first.
+ */
+export async function observeSignedOut(
+  response: Response,
+  headers: Headers,
+  signal?: AbortSignal | null,
+) {
+  if (response.status !== 401) return;
+  // Asked too before the first check has told whose it can be: any server answers the question.
+  const isOwn = marksAnswers === false || response.headers.has(API_PROTOCOL_HEADER);
+  if (!isOwn && !(await unlessCalledOff(hasSessionEnded(headers.get('authorization')), signal))) {
+    // The next request asks first whether the server is there.
+    checkedUntil = 0;
+    // Left unread, it could keep one of the browser's few connections to the server busy.
+    await response.body?.cancel();
+    throw new ProxySignInError('Something in front of the server asks for a sign-in');
+  }
+  noteRefusal(headers);
 }
 
 export const compatibleFetch: typeof fetch = (input, init) => gatedFetch(input, init);
@@ -254,7 +308,8 @@ async function gatedFetch(
   headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
   onLeaving();
   const response = await fetch(input, { ...init, headers });
-  if (response.status === 401) noteRefusal(headers);
+  const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  await observeSignedOut(response, headers, signal);
   // Something else answered, as a proxy does while the server restarts. The next request asks first
   // whether the server is there: if not, it is offline, and nothing blocks its changes.
   if (!response.ok && !mayBeOwnAnswer(response)) checkedUntil = 0;

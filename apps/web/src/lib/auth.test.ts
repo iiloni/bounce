@@ -1,19 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type SuccessContext = { response: Response; request: { url: string }; data: unknown };
+type ResponseContext = { response: Response; request: { url: string } };
 const mocks = vi.hoisted(() => ({
   native: vi.fn(() => false),
   server: vi.fn(() => 'http://server'),
   updateUser: vi.fn(),
   success: undefined as ((context: SuccessContext) => void) | undefined,
+  response: undefined as ((context: ResponseContext) => Response) | undefined,
 }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: mocks.native } }));
 vi.mock('./serverUrl', () => ({ getServerUrl: mocks.server }));
 vi.mock('better-auth/react', () => ({
   createAuthClient: (options: {
-    fetchOptions: { onSuccess: (context: SuccessContext) => void };
+    fetchOptions: {
+      onSuccess: (context: SuccessContext) => void;
+      onResponse: (context: ResponseContext) => Response;
+    };
   }) => {
     mocks.success = options.fetchOptions.onSuccess;
+    mocks.response = options.fetchOptions.onResponse;
     return { updateUser: mocks.updateUser };
   },
 }));
@@ -579,5 +585,23 @@ describe('several accounts on one device', () => {
     signIn('first-token');
     expect(auth.activateAccount('nobody')).toBe(false);
     expect(auth.getAuthToken()).toBe('first-token');
+  });
+});
+
+describe('a 401 to the question whether the session stands', () => {
+  const passedOn = (path: string, headers: Record<string, string> = {}) =>
+    mocks.response?.({
+      request: { url: `${mocks.server()}/api/auth/${path}` },
+      response: new Response(null, { status: 401, headers }),
+    }).status;
+
+  it('is no answer when a proxy gave it, so the user is kept', () => {
+    expect(passedOn('get-session')).toBe(503);
+    expect(passedOn('get-session?disableCookieCache=true')).toBe(503);
+  });
+
+  it('counts when the server gave it, and so does one to anything else', () => {
+    expect(passedOn('get-session', { 'X-Bounce-Protocol': '4' })).toBe(401);
+    expect(passedOn('sign-in/email')).toBe(401);
   });
 });

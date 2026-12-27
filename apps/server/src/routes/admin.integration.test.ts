@@ -6,6 +6,7 @@ import {
   INVITE_HEADER,
   invitesResponseSchema,
   resetUserPasswordResponseSchema,
+  SUPPORTED_API_PROTOCOLS,
   usersResponseSchema,
 } from '@bounce/shared';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
@@ -267,8 +268,13 @@ describe.skipIf(!testPostgres)('admin API against Postgres', { timeout: 30_000 }
     const { temporaryPassword } = resetUserPasswordResponseSchema.parse(await reset.json());
     for (const token of [target.token, second.headers.get('set-auth-token')!]) {
       expect(await hasSession(token)).toBe(false);
+      // What a device asks when something in front of the server put its own page over that 401.
+      const session = await request('auth/get-session', 'GET', undefined, token);
+      expect([session.status, await session.json()]).toEqual([200, null]);
     }
-    expect((await login('password123')).status).toBe(401);
+    const refused = await login('password123');
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get(API_PROTOCOL_HEADER)).toBe(String(SUPPORTED_API_PROTOCOLS.max));
     expect((await login(temporaryPassword)).status).toBe(200);
     const [own] = await sql`SELECT home_id FROM home_members WHERE user_id=${target.id}`;
     const others = await sql`SELECT id FROM homes WHERE id<>${own!.home_id} ORDER BY id`;
