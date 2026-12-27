@@ -177,6 +177,30 @@ and sends the rest. A proxy whose server is away can refuse a change too, so the
 is made again before the next try: when that fails as well, the device is offline. A tab without the outbox does not try again, so it undoes the change at once and
 says that something refused it on the way.
 
+**When the device cannot store how a try went**, as when it is full, the outbox goes on. By itself the
+library would stop there with no time for its next try, and all that waits would stay until something
+else woke it. `keepTrying` (`lib/outboxLeader.ts`) has a failed try repeated after the usual wait, and
+the next change sent after one that is done. That one may still be stored, and the next page sends it
+again, since only this page knows that it is done. So `FinishedWrites` (`lib/finishedWrites.ts`) takes
+changes out in the order they were done, wherever that happens:
+
+- While an older one that is done is still stored, no newer one is taken out or stored in part. The next
+  page, or a tab that takes the outbox over, then sends both in order, and the newer one stands. Were
+  only the older left, it would undo the newer one on the server.
+- A queued change that has changed itself, because the server took a part of it or an older one was undone,
+  is stored as it is now once that works again, also without a connection.
+- What is left is tried again before each later change of the outbox, and by a timer after 1 second, then
+  2 and so on, up to a minute. The timer ends when nothing is left, and does nothing while the account is
+  signing out or being counted for that. It never sends anything.
+- What is done is not unsent. The page holds a Web Lock named after each one that is left, by which a
+  count in any tab leaves it out (`countQueuedWrites`). The browser lets go of it with the page, as the
+  next one does send it. Without Web Locks another tab still counts it.
+- The console gets one warning until the device can store again.
+
+A blocked change that the user discards leaves the store before anything else, in the same order, and is
+then undone at once. If the device cannot take it out, it is not discarded, and the user is told to try
+again.
+
 A change leaves the outbox when the server has it. Its optimistic row stays until Electric
 streams the transaction the server named, and the changes after it wait meanwhile, for up to 30
 seconds. So the stream also says when the server cannot be reached: a shape request that gets no
@@ -408,7 +432,9 @@ Known limits:
   ([ADR 0004](decisions/0004-completions-and-conflicts.md)). For notes that is the whole text, and
   no history keeps it.
 - A page that closes after the server took a change, but before it could move it out of the outbox,
-  leaves it to be sent again.
+  leaves it to be sent again. So does one on a device whose storage fails until the page closes. That
+  puts an edit over what another device, or a tab without the outbox, saved since, and brings back a new
+  row that one deleted. This device's own later changes are sent again after it.
 - A delete that was sent again and that the server had already names no transaction to wait for, as no
   row is left to tell it: that of a tag, a tag on a tracker, a reminder or, for good, a tracker. It is
   not kept as taken, so what was deleted shows again if the page opens offline before it has synced.
