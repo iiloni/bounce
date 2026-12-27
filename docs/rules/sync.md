@@ -44,6 +44,9 @@ and edits travel, the steps to add or change a collection, the known limits and 
 - Every transaction on the outbox's IndexedDB, a read too, is committed as it is made (`commitNow` in
   `lib/localStore.ts`), or a page that closes just after a change could lose it. One that writes after
   a read is committed in that read's `onsuccess`, since nothing can be added after a commit.
+- Take a change that is done out of the outbox only through `finished` (`lib/finishedWrites.ts`), and ask
+  its `clear()` before changing a stored one. On a device whose storage fails, an older one could
+  otherwise stay behind alone, and the next page would send it over the newer one.
 - The outbox gives up on errors whose message names a 4xx. Retried errors keep their fixed
   messages (`classifyWriteError`).
 - `onServerBack` (`lib/compatibility.ts`) ends the outbox's wait. Call it only for a return: the check

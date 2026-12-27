@@ -3,6 +3,7 @@ import type {
   OfflineExecutor,
   OfflineTransaction,
 } from '@tanstack/offline-transactions';
+import type { FinishedWrites } from './finishedWrites';
 
 /** How long a tab that kept the outbox has to come back to it, as it does after a reload. */
 export const RELOAD_MS = 10_000;
@@ -152,10 +153,12 @@ export class OutboxLeader implements LeaderElection {
  * would otherwise stop there and set no time for the next try, so that this write, or those behind it,
  * wait until something else has the outbox send. A page that opens then finds the write as it was stored
  * before, and sends that. Call it as soon as the executor is made: a write that an earlier page left is
- * sent while the app still starts. It does not ask whether the account is signing out: whatever the
- * outbox tries then is kept by `sendUnlessHeld`.
+ * sent while the app still starts.
+ *
+ * It does not ask whether the account is signing out: whatever the outbox tries then is kept by
+ * `sendUnlessHeld`.
  */
-export function keepTrying(executor: OfflineExecutor) {
+export function keepTrying(executor: OfflineExecutor, finished: FinishedWrites) {
   // biome-ignore lint/complexity/useLiteralKeys: private.
   const load = executor['loadAndReplayTransactions'].bind(executor);
   let isWrapped = false;
@@ -170,7 +173,7 @@ export function keepTrying(executor: OfflineExecutor) {
       isWrapped = true;
       // Only as the sender sees it: others that remove a write need to know if that failed.
       // biome-ignore lint/complexity/useLiteralKeys: private.
-      sender['outbox'] = goingOn(outbox);
+      sender['outbox'] = goingOn(outbox, finished);
     }
     return load();
   };
@@ -179,30 +182,26 @@ export function keepTrying(executor: OfflineExecutor) {
 type Outbox = NonNullable<OfflineExecutor['outbox']>;
 
 /** The outbox's store for the part of the library that sends, which stops at any error of it. */
-function goingOn(outbox: Outbox): Outbox {
+function goingOn(outbox: Outbox, finished: FinishedWrites): Outbox {
   return Object.assign(Object.create(outbox), {
-    removeMany: outbox.removeMany.bind(outbox),
     /** Notes that a try failed. */
     update: async (id: string, changes: Partial<OfflineTransaction>) => {
+      // Stored without what the server has of it, it would no longer undo an older one sent again.
+      if (!(await finished.clear())) return;
       try {
         await outbox.update(id, changes);
+        finished.noteStored();
       } catch (error) {
-        // One that is gone was deleted by a sign-out, and is not sent on.
+        // One that is gone was deleted by a sign-out, or discarded, and is not sent on.
         const isGone = await outbox.get(id).then(
           (kept: OfflineTransaction | null) => !kept,
           () => false,
         );
         if (isGone) throw error;
-        console.warn('The device could not store that a change was not sent.', error);
+        finished.noteTrouble('The device could not store that a change was not sent.', error);
       }
     },
     /** Takes out a write that is done, also one that `pushWrites` has taken out already. */
-    remove: async (id: string) => {
-      try {
-        await outbox.remove(id);
-      } catch (error) {
-        console.warn('The device could not remove a change that is done.', error);
-      }
-    },
+    remove: (id: string) => finished.finish(id),
   });
 }

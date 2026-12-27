@@ -570,11 +570,40 @@ it('rejects an outbox count when its transactions store cannot be read', async (
   vi.stubGlobal('indexedDB', { open: () => request });
   try {
     const count = countQueuedWrites('unreadable');
+    // It asks first which of them are done.
+    await new Promise((resolve) => setTimeout(resolve));
     request.onsuccess();
     await expect(count).rejects.toBe(failure);
     expect(close).toHaveBeenCalledOnce();
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it('counts what waits in an outbox, and not what its page is done with', async () => {
+  const held = [
+    { name: 'bounce-outbox-user-1:finished:1' },
+    { name: 'bounce-outbox-2:finished:2' },
+  ];
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: { query: async () => ({ held }) },
+  });
+  const answer = (result: unknown) => {
+    const request = { result, onsuccess: () => {} };
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  };
+  const store = { transaction: {}, getAllKeys: () => answer(['tx:1', 'tx:2', 'tx:3']) };
+  vi.stubGlobal('IDBKeyRange', { bound: () => ({}) });
+  vi.stubGlobal('indexedDB', {
+    open: () => answer({ close: () => {}, transaction: () => ({ objectStore: () => store }) }),
+  });
+  try {
+    expect(await countQueuedWrites('user-1')).toBe(2);
+  } finally {
+    vi.unstubAllGlobals();
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
   }
 });
 

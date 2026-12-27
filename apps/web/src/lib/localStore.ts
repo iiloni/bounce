@@ -13,6 +13,7 @@ import {
   WebOnlineDetector,
 } from '@tanstack/offline-transactions';
 import { checkCompatibility, onServerBack } from './compatibility';
+import { finishedWrites } from './finishedWrites';
 import { isPast, type LogPosition, logPosition, resumeState } from './shapeLog';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
 import { dropCategoryCache, migrateTagWrites } from './tagMigration';
@@ -271,8 +272,10 @@ export function deleteOutbox(userId: string) {
  * an account this page has not opened, or whose outbox another tab keeps, when signing out
  * would delete them.
  */
-export function countQueuedWrites(userId: string): Promise<number> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(0);
+export async function countQueuedWrites(userId: string): Promise<number> {
+  if (typeof indexedDB === 'undefined') return 0;
+  // Before the outbox is read, or one that leaves it in between would count.
+  const finished = await finishedWrites(outboxName(userId));
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(outboxName(userId));
     let missing = false;
@@ -286,11 +289,14 @@ export function countQueuedWrites(userId: string): Promise<number> {
       try {
         // Not those the server has taken.
         const store = outbox.transaction(OUTBOX_STORE).objectStore(OUTBOX_STORE);
-        const count = store.count(keysOf(QUEUED));
+        const queued = store.getAllKeys(keysOf(QUEUED));
         // The tab that keeps the outbox may be waiting to store a change.
         commitNow(store);
-        count.onsuccess = () => resolve(count.result);
-        count.onerror = () => reject(count.error);
+        queued.onsuccess = () =>
+          resolve(
+            queued.result.filter((key) => !finished.has(String(key).slice(QUEUED.length))).length,
+          );
+        queued.onerror = () => reject(queued.error);
       } catch (error) {
         reject(error);
       } finally {
