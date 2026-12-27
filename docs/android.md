@@ -63,7 +63,8 @@ Sync a channel before building it: the web build and the native source set must 
 builds need no signing secrets. A stable or preview release build refuses to start without its
 version, a version code in Bounce's range and the signing inputs, and dev has none
 ([releases.md](releases.md#workflow-and-recovery)). `pnpm --filter @bounce/web android:open`
-opens the project in Android Studio. CI compiles and unit-tests all three debug builds
+opens the project in Android Studio. CI compiles and unit-tests all three debug builds in the full
+runs on `main` and on PRs that change what the builds use
 ([ci.md](ci.md#native-android-build)); `AppUpdatesTest` checks each flavor's application ID and
 the updater's checks.
 
