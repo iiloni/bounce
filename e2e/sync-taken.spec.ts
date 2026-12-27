@@ -96,6 +96,36 @@ test('a change the server took is shown after an offline restart, and not sent a
   expect(writes).toEqual([]);
 });
 
+test('a change made before the first sync is shown after an offline restart, until it streams', async ({
+  page,
+  context,
+}) => {
+  // The tags have not been read once when the server takes the change, as right after signing in.
+  const tags = '**/api/shapes/tags**';
+  await context.route(tags, (route) => route.abort('connectionrefused'));
+  const account = await signUp(page);
+  // Then nothing streams. If another table did, the page would think it is online and go on waiting
+  // for the tags, with New tag disabled.
+  const shapes = '**/api/shapes/**';
+  await context.route(shapes, (route) => route.abort('connectionrefused'));
+  await addTag(page, 'Kitchen');
+  await expect.poll(() => takenCount(page, account)).toBe(1);
+
+  const reopened = await reopenOffline(page);
+  await expect(tag(reopened.page, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  // And on the page after that one.
+  await reopened.page.reload();
+  await expect(tag(reopened.page, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  const writes = watchWrites(context);
+  await context.unroute(tags);
+  await context.unroute(shapes);
+  await reopened.reconnect();
+  await expect.poll(() => takenCount(reopened.page, account), { timeout: SYNC_TIMEOUT }).toBe(0);
+  await expectAgreement(reopened.page, account, ['tags']);
+  expect(await names(reopened.page)).toEqual(['Kitchen']);
+  expect(writes).toEqual([]);
+});
+
 test('one whose row streamed while a later change waited is shown after a restart too', async ({
   page,
   context,

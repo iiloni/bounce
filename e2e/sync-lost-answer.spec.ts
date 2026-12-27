@@ -385,3 +385,35 @@ test('what the server names for a change it has already always streams', async (
     expect(await streamed, collection).toBe(true);
   }
 });
+
+test('a new tag from before the first sync whose answer was lost is there after a restart offline', async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(isMobile, NOT_LAYOUT);
+  const tags = '**/api/shapes/tags**';
+  await context.route(tags, (route) => route.abort('connectionrefused'));
+  const account = await signUp(page);
+  // Then nothing streams. If another table did, the page would think it is online and go on waiting
+  // for the tags, with New tag disabled.
+  const shapes = '**/api/shapes/**';
+  await context.route(shapes, (route) => route.abort('connectionrefused'));
+  const answers = await loseAnswer(context, 'POST', /\/api\/tags$/);
+  await addTag(page, 'Kitchen');
+  await expect.poll(() => answers.length, { timeout: SYNC_TIMEOUT }).toBe(2);
+  expect(answers[1]).toEqual({ txid: null, appliedTxid: answers[0]?.txid });
+  await expect.poll(() => kept(page, account, 'tx:')).toBe(0);
+  expect(await kept(page, account, 'taken:')).toBe(1);
+
+  const reopened = await reopenOffline(page);
+  const shown = async () => (await shownRows(reopened.page, 'tags')).map(({ name }) => name);
+  await expect.poll(shown, { timeout: APP_LOAD_TIMEOUT }).toEqual(['Kitchen']);
+  await context.unroute(tags);
+  await context.unroute(shapes);
+  await reopened.reconnect();
+  await expect
+    .poll(() => kept(reopened.page, account, 'taken:'), { timeout: SYNC_TIMEOUT })
+    .toBe(0);
+  await expectAgreement(reopened.page, account, ['tags']);
+});

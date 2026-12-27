@@ -35,6 +35,9 @@ and edits travel, the steps to add or change a collection, the known limits and 
 - A change is dropped only over an answer that is the server's own and gives a reason
   (`isRefusal` in `lib/api.ts`). Anything else keeps it, first in the queue (`docs/sync.md`, "Whose
   answer it is").
+- While an account is marked as signing out (`removedKey`) nothing is queued for it, and a sign-out
+  that was cut short is finished, never dropped. So finishing one deletes only what its user agreed to
+  lose. Keep both, or neither (`docs/sync.md`, "Accounts").
 - Every transaction on the outbox's IndexedDB, a read too, is committed as it is made (`commitNow` in
   `lib/localStore.ts`), or a page that closes just after a change could lose it. One that writes after
   a read is committed in that read's `onsuccess`, since nothing can be added after a commit.
