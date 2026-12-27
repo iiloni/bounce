@@ -1,4 +1,5 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { API_PROTOCOL_HEADER, SUPPORTED_API_PROTOCOLS } from '@bounce/shared';
 import type { PersistedTx } from '@tanstack/db-sqlite-persistence-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -720,6 +721,46 @@ it('holds the outbox back while the server and the app disagree on a protocol', 
   expect(detector.isOnline()).toBe(true);
   expect(changed).toHaveBeenCalledTimes(2);
   detector.dispose();
+});
+
+it('waits for a silent database while a proxy turns the tables away, though the check works', async () => {
+  const { checkCompatibility, compatibleShapeFetch } = await import('./compatibility');
+  const mark = { [API_PROTOCOL_HEADER]: '4' };
+  let table = () => new Response(null, { status: 401 });
+  vi.stubGlobal('fetch', async (input: string) => {
+    if (input.includes('/api/shapes/')) return table();
+    const answer = input.endsWith('/api/compatibility') ? SUPPORTED_API_PROTOCOLS : { user: {} };
+    return Response.json(answer, { headers: mark });
+  });
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  useSqlite();
+  const local = await openLocalDatabase('silent-test');
+  const { adapter } =
+    local?.persistence.resolvePersistenceForCollection?.({
+      collectionId: 'tags',
+      mode: 'sync-present',
+    }) ?? expect.unreachable();
+  const silent = () => new Promise<never>(() => {});
+  vi.spyOn(DatabaseSync.prototype, 'prepare').mockReturnValue({ all: silent } as never);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    await checkCompatibility(true);
+    const ask = () => compatibleShapeFetch('https://bounce.example/api/shapes/tags');
+    await expect(ask()).rejects.toBeInstanceOf(TypeError);
+    const givenUp = vi.fn();
+    // Without the device's rows it starts as on a new one, and takes them from the server.
+    void adapter.getStreamPosition?.('tags').then(givenUp);
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(givenUp).not.toHaveBeenCalled();
+    table = () => new Response('[]', { headers: { ...mark, 'electric-handle': '1' } });
+    await ask();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(givenUp).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    updateSyncStatus({ offline: false });
+  }
 });
 
 describe('once the server is back', () => {

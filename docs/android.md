@@ -160,8 +160,11 @@ still stands.
   opens the tracker's detail as that account, loading `/?account=<id>&tracker=<id>` when another is showing. A reminder that leaves
   the list takes its notification with it. Turning the Reminders channel off in Android's settings
   reads as blocked, and Settings opens that channel's page.
-- **Accounts.** Signing an account out, or its session ending, takes its alarms, token and
-  notifications. The last account to sign out also turns notifications off, for whoever signs in
+- **An ended session.** Only the server's own 401 ends it here ([sync.md](sync.md), "Whose answer it
+  is"). The phone then forgets the token: its alarms ring on as they are, unchecked, and nothing is
+  refreshed or sent until the app is opened. A proxy's 401 is no answer, and the next hour tries again.
+- **Accounts.** Signing an account out, or going to sign in again once its session has ended, takes its
+  alarms, token and notifications. The last account to sign out also turns notifications off, for whoever signs in
   next. At launch the phone forgets any account no longer signed in.
 - **Settings.** Settings › Notifications turns them on and off for every account on the phone, asks
   for `POST_NOTIFICATIONS` on Android 13 and later, opens Android's settings where they are
