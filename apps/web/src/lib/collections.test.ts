@@ -128,6 +128,12 @@ vi.mock('./localStore', async (importOriginal) => {
           await mocks.readingTaken;
           return [...mocks.taken].map(([id, value]) => ({ id, value }));
         },
+        revise: async (id: string, revise: (value: string) => string | null) => {
+          const value = mocks.taken.get(id);
+          const next = value === undefined ? null : revise(value);
+          if (next === null) mocks.taken.delete(id);
+          else mocks.taken.set(id, next);
+        },
         forget: async (id: string, value?: string) => {
           if (value === undefined || mocks.taken.get(id) === value) mocks.taken.delete(id);
         },
