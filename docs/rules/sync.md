@@ -42,8 +42,10 @@ and edits travel, the steps to add or change a collection, the known limits and 
 - Every place that signs out passes the number its user agreed to lose to `signOutAccount`, and asks
   again if that returns another. `null` is for a user who was told that any may be lost.
 - Every transaction on the outbox's IndexedDB, a read too, is committed as it is made (`commitNow` in
-  `lib/localStore.ts`), or a page that closes just after a change could lose it. One that writes after
-  a read is committed in that read's `onsuccess`, since nothing can be added after a commit.
+  `lib/localStore.ts`), or a page that closes just after a change could lose it, in another tab too. So
+  none may write what depends on its own read. Tabs share the record of a taken write: once it is
+  stored, change it only through `revise`, which reads and writes apart, under a Web Lock. No change
+  the user makes may wait for that lock.
 - The outbox gives up on errors whose message names a 4xx. Retried errors keep their fixed
   messages (`classifyWriteError`).
 - `onServerBack` (`lib/compatibility.ts`) ends the outbox's wait. Call it only for a return: the check
