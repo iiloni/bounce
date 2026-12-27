@@ -199,8 +199,11 @@ export function checkCompatibility(force = false): Promise<void> {
   return checking;
 }
 
-export async function ensureCompatible() {
-  await checkCompatibility();
+/** Rejects unless the server answers and speaks this protocol. `now` asks it, however recent the last check. */
+export async function ensureCompatible(now = false) {
+  // Without an answer the next request asks again, before it sends anything.
+  if (now) checkedUntil = 0;
+  await checkCompatibility(now);
   const { incompatibility } = getSyncStatus();
   if (incompatibility) throw new CompatibilityError(incompatibility);
 }
@@ -425,9 +428,10 @@ async function shapeAnswer(response: Response, table: string) {
   }
   if (!response.headers.has('electric-handle')) throw new Error('Not an answer from Electric');
   const body = await response.text();
-  // The server answers again. A write still waiting says so itself once it has tried, and an
-  // event says when the device has a connection.
-  if (navigator.onLine && getSyncStatus().pending === 0) updateSyncStatus({ offline: false });
+  // The server answers again. A write still waiting says so itself once it has tried, unless it is
+  // known to be blocked, and an event says when the device has a connection.
+  const { pending, blocked } = getSyncStatus();
+  if (navigator.onLine && (pending === 0 || blocked)) updateSyncStatus({ offline: false });
   tableIsBack(table);
   return new Response(body || null, response);
 }

@@ -71,12 +71,12 @@ export class FinishedWrites {
     await this.clear();
   }
 
-  /** Takes a write out that is not done, or rejects and leaves it as it is. */
-  takeOut(id: string): Promise<void> {
+  /** Has `remove` take writes out that are not done. Rejects, and leaves them, if it cannot. */
+  takeOut(ids: readonly string[], remove: () => Promise<void>): Promise<void> {
     const taken = this.last.then(async () => {
       if (!(await this.removeLeft())) throw new Error('An older change is still in the outbox.');
-      await this.device.remove(id);
-      this.outdated.delete(id);
+      await remove();
+      for (const id of ids) this.outdated.delete(id);
     });
     this.last = taken.catch(() => {});
     return taken;

@@ -101,15 +101,20 @@ it('stores what waits once the device can, after what is done is out', async () 
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it('takes out one that is not done only after those that are, or not at all', async () => {
+it('takes out some that are not done only after those that are, or not at all', async () => {
   const { device, finished } = open('mine');
+  const remove = vi.fn(async () => {
+    for (const id of ['2', '3']) await device.remove(id);
+  });
+  const takeOut = () => finished.takeOut(['2', '3'], remove);
   await finished.finish('1');
-  await expect(finished.takeOut('2')).rejects.toThrow('older');
+  await expect(takeOut()).rejects.toThrow('older');
+  expect(remove).not.toHaveBeenCalled();
   device.works = true;
   await vi.advanceTimersByTimeAsync(10_000);
   expect(device.removed).toEqual(['1']);
-  await finished.takeOut('2');
-  expect(device.removed).toEqual(['1', '2']);
+  await takeOut();
+  expect(device.removed).toEqual(['1', '2', '3']);
 });
 
 it('has one timer at a time, also after a sign-out that is called off', async () => {

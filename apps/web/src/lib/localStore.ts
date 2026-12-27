@@ -68,6 +68,14 @@ export type Outbox = {
   durable: boolean;
   /** The writes the server has taken, kept in the same database. Null where nothing is. */
   taken: TakenStore | null;
+  /**
+   * Takes writes out and stores others anew, all or nothing: a page that closes meanwhile must not
+   * leave a write without the one it needs.
+   */
+  rewrite: (
+    gone: readonly string[],
+    kept: readonly { id: string; value: string }[],
+  ) => Promise<void>;
   /** Whether a sign-out has deleted it, also in another tab. What this page still has of it is gone. */
   isDeleted: () => boolean;
   /** Deletes it, for good: a send still under way cannot bring it back. */
@@ -87,6 +95,7 @@ export async function openOutbox(userId: string | null): Promise<Outbox> {
         storage,
         durable: true,
         taken: storage,
+        rewrite: storage.rewrite,
         isDeleted: () => storage.isClosed,
         destroy: () => {
           storage.close();
@@ -105,6 +114,7 @@ export async function openOutbox(userId: string | null): Promise<Outbox> {
     storage,
     durable: false,
     taken: null,
+    rewrite: storage.rewrite,
     isDeleted: () => false,
     destroy: storage.clear,
   };
@@ -151,6 +161,11 @@ class OutboxDatabase implements StorageAdapter, TakenStore {
   set = (key: string, value: string) => this.change((store) => store.put(value, key));
   delete = (key: string) => this.change((store) => store.delete(key));
   clear = () => this.change((store) => store.clear());
+  rewrite: Outbox['rewrite'] = (gone, kept) =>
+    this.change((store) => {
+      for (const id of gone) store.delete(`${QUEUED}${id}`);
+      for (const { id, value } of kept) store.put(value, `${QUEUED}${id}`);
+    });
 
   take = async (id: string, value: string) => {
     await this.change((store) => {
@@ -253,6 +268,10 @@ class MemoryStorage implements StorageAdapter {
   delete = async (key: string) => void this.entries.delete(key);
   keys = async () => [...this.entries.keys()];
   clear = async () => this.entries.clear();
+  rewrite: Outbox['rewrite'] = async (gone, kept) => {
+    for (const id of gone) this.entries.delete(`${QUEUED}${id}`);
+    for (const { id, value } of kept) this.entries.set(`${QUEUED}${id}`, value);
+  };
 }
 
 /** Deletes an account's outbox. Waits for other tabs to let go of it, but not for long. */

@@ -1,5 +1,6 @@
 import {
   type AddTrackerTag,
+  API_PROTOCOL_HEADER,
   type CreateCompletion,
   type CreateReminder,
   type CreateTag,
@@ -33,6 +34,8 @@ export class ApiError extends Error {
      * in front of it, or a server without the route, says nothing about the request.
      */
     readonly refused = false,
+    /** Whether the answer has the server's mark, so that it is there, also if this is no refusal. */
+    readonly isMarked = false,
   ) {
     super(message);
   }
@@ -51,6 +54,8 @@ const refusal = z.object({ error: z.union([z.string(), z.looseObject({})]) });
 
 const isRefusal = (response: Response, body: string) =>
   mayBeOwnAnswer(response) && refusal.safeParse(parseJson(body)).success;
+
+const isMarked = ({ headers }: Response) => headers.has(API_PROTOCOL_HEADER);
 
 /** A connection that hangs would otherwise hold up every write queued behind it. */
 const WRITE_TIMEOUT_MS = 30_000;
@@ -71,12 +76,13 @@ async function write(method: string, path: string, body?: object): Promise<TxidR
   });
   if (!response.ok) {
     const text = await response.text();
-    throw new ApiError(response.status, text, isRefusal(response, text));
+    throw new ApiError(response.status, text, isRefusal(response, text), isMarked(response));
   }
   // Something other than the server can answer, such as a proxy's sign-in page. That is no word
   // on the write, so it is an error to retry rather than a Zod one, which would drop it.
   const answer = txidResponseSchema.safeParse(await response.json());
-  if (!answer.success) throw new ApiError(response.status, 'Unexpected answer to a write');
+  if (!answer.success)
+    throw new ApiError(response.status, 'Unexpected answer to a write', false, isMarked(response));
   return answer.data;
 }
 

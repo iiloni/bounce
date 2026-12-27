@@ -29,6 +29,14 @@ export type BlockedChange = {
   label: string;
 };
 
+/** The changes that go with a blocked one if it is discarded, since the server refuses them without. */
+export type Needing = {
+  /** Which they are, to tell whether there are more by the time it is discarded. */
+  ids: readonly string[];
+  /** What they are, as the end of a sentence. Empty when nothing goes with it. */
+  text: string;
+};
+
 const status = createStore<SyncStatus>({
   pending: 0,
   offline: false,

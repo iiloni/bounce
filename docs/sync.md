@@ -92,7 +92,7 @@ at a time, in the order they were made:
 | What happens | What the outbox does |
 | --- | --- |
 | No connection, a server error, a timeout | Retries, for as long as it takes. |
-| An answer of something in front of the server, such as a proxy's 403 or 404 | The same, and says that the change is blocked. |
+| An answer of something in front of the server, such as a proxy's 403 or 404 | The same, and says that the change is blocked if the server itself is there. |
 | A proxy's 401 | The same as with no connection. |
 | The server's own 401, or a protocol it no longer speaks (426) | Waits for a sign-in, or an update. |
 | Bounce's own 4xx | Drops that change, undoes it, says so and sends the rest. |
@@ -170,12 +170,42 @@ that hangs takes up to 10 seconds more. The outbox adds no request to a server t
   when the device could not store that it failed. That goes to the same change, not to the next one,
   and no other request causes it (`sendChange` in `lib/compatibility.ts`).
 
-A refused change stays first in the queue and holds up the ones after it, and it may never get
-through: a firewall can take its text for an attack. The sync indicator then says "Blocked", names
-the change and lets the user discard it (`discardBlockedWrite`), which undoes it as a refusal does
-and sends the rest. A proxy whose server is away can refuse a change too, so the compatibility check
-is made again before the next try: when that fails as well, the device is offline. A tab without the outbox does not try again, so it undoes the change at once and
-says that something refused it on the way.
+**Blocked changes.** A change that something in front of the server refuses stays first in the queue and
+holds up the ones after it, and it may never get through: a firewall can take its text for an attack.
+The sync indicator then says "Blocked", names the change and lets the user discard it
+(`discardBlockedWrite`), which undoes it as a refusal does and sends the rest.
+
+- A proxy whose server is away can refuse a change too, and that change only has to wait. So right after
+  such an answer the device makes the compatibility check (`sinceServerIsAway`), and says "Blocked" only if
+  that gets through. If it does not, the device is offline. Until it is known, up to ten seconds, the
+  indicator goes on as it was. An answer with the server's mark needs no check.
+- A tab without the outbox does not try again, so it undoes the change at once and says why.
+- Discard goes by the outbox, not by what the indicator says when it is pressed: the change can have been
+  sent meanwhile, or wait as offline again. It is discarded if it is still there. A failure is shown in the
+  question, or as a toast if the question is gone.
+
+What needs the discarded change goes with it, since the server would refuse it, or would do something
+else than its user saw. `planDiscard` (`lib/blockedWrites.ts`) goes through the later changes in order, over
+what the server has, with the discarded change and without it. It follows the server's routes:
+
+| Discarded | Goes too | Stays |
+| --- | --- | --- |
+| A new tracker | Its Bounces, tags and reminders, later edits of any of them, its deletion | Changes to other trackers |
+| A new tag | Tags made under it, at any depth, with their edits; its place on trackers; its own deletion | A new tracker that names it, without it. An edited tracker, with the tag it had and the rest of the edit. A tag moved under it, where it was and as it looked. The deletion of its parent |
+| A Bounce | Its edits and its Undo | Later Bounces, without what it did to their due dates |
+| The Undo or removal of a Bounce | An Undo of that, or the entry would be there twice | Everything else |
+| The deletion of a tracker | Its removal for good, unless it was deleted once more | Its edits |
+| The edit, move or deletion of a tag | The color of a later tag that is still taken, or that only a top-level tag has. A move that would put a tag under itself. The deletion of a branch that it was moved out of | The rest of those changes |
+| Any other edit | Nothing | Later edits of the row, over the value from before |
+
+- The question names what goes, up to four changes, before Discard can be pressed. If more needs it by the
+  time it is pressed, nothing is discarded and it asks again. What the user did not do themselves, such as
+  the due date of another Bounce, is not named.
+- A later change goes in part where only a part of it needs the discarded one.
+- If the server has the discarded row after all, as when its answer was lost, nothing goes with it.
+- What the server would refuse in any case, over what another device did, is left to it, and is reported.
+- The device stores all of it in one transaction (`Outbox.rewrite`), so a page that closes in the middle
+  leaves all of it or none.
 
 **When the device cannot store how a try went**, as when it is full, the outbox goes on. By itself the
 library would stop there with no time for its next try, and all that waits would stay until something
@@ -197,9 +227,9 @@ changes out in the order they were done, wherever that happens:
   next one does send it. Without Web Locks another tab still counts it.
 - The console gets one warning until the device can store again.
 
-A blocked change that the user discards leaves the store before anything else, in the same order, and is
-then undone at once. If the device cannot take it out, it is not discarded, and the user is told to try
-again.
+A blocked change that the user discards leaves the store before anything else, in the same order and with
+what needs it, and is then undone at once. If the device cannot take it out, nothing is discarded, and the
+user is told to try again.
 
 A change leaves the outbox when the server has it. Its optimistic row stays until Electric
 streams the transaction the server named, and the changes after it wait meanwhile, for up to 30
@@ -427,7 +457,8 @@ Known limits:
   completion whose tracker was. Each shape streams on its own, too. Readers take it for none.
 - A page in the background streams nothing, so it does not notice that the server is back. If it has the
   outbox, what waits there goes out at the outbox's own next try, or when the page is shown.
-- A second tab's changes are not ordered with those the first has queued.
+- A second tab's changes are not ordered with those the first has queued. What needs a discarded change
+  is looked for in this tab's queue alone: the other tab sent its own already.
 - A change can overwrite what another device saved since this one last synced: the last write wins
   ([ADR 0004](decisions/0004-completions-and-conflicts.md)). For notes that is the whole text, and
   no history keeps it.
@@ -483,7 +514,8 @@ Known limits:
 5. **Collection.** In `lib/collections.ts`, add it with `schemaVersion` 1, its key in
    `writableCollections` and its requests in `writers`. Build requests in `lib/writeRequests.ts`
    from the mutation's fields alone: the outbox keeps nothing else of it, so what a request needs
-   besides the row's own columns is an optional field of the device's row (`restores`).
+   besides the row's own columns is an optional field of the device's row (`restores`). If a row names
+   one of another collection, say in `lib/blockedWrites.ts` what becomes of it when that one is discarded.
 6. **Operations.** Add `lib/<name>.ts` with functions that call `write()`, as `lib/tags.ts`
    does, with ids from `uuidv7()`. Make one change per `write()` where you can: changes in one
    `write()` are sent as separate requests, and when one is refused the device undoes it and those
@@ -527,7 +559,9 @@ Import `lib/collections` only from components the router loads lazily, never fro
   signs out, and that it is sent if the account stays.
 - `e2e/sync-accounts.spec.ts` covers signing out with several tabs and accounts: what it warns of and
   deletes, a change that another tab saves meanwhile, and a tab that closes midway.
-- `e2e/blocked-changes.spec.ts` covers answers that are not the server's. A test that fakes one of the
+- `blockedWrites.test.ts` has a test for each row of the table of what goes with a discarded change.
+- `e2e/blocked-changes.spec.ts` covers answers that are not the server's, with the server there and away,
+  and discarding, also with a reload in the middle and a second tab. A test that fakes one of the
   server's own refusals sends `OWN_ANSWER` (`e2e/helpers.ts`) with it.
 - `e2e/sync*.spec.ts` and `trackers.spec.ts` drive the development stack. It has no service worker,
   so they cut off `/api` and leave the app's files reachable. `disconnect` keeps its route once

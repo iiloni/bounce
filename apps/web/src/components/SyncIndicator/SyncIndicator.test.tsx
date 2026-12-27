@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { act } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StayError } from '@/lib/leavePage';
 import { updateSyncStatus } from '@/lib/syncStatus';
 import { SyncIndicator } from './SyncIndicator';
@@ -8,9 +8,15 @@ import { SyncIndicator } from './SyncIndicator';
 const mocks = vi.hoisted(() => ({
   prepare: vi.fn<() => Promise<void>>(),
   endExpiredSession: vi.fn(),
-  discard: vi.fn(async () => {}),
+  needs: vi.fn(),
+  discard: vi.fn(),
+  toast: vi.fn(),
 }));
-vi.mock('@/lib/collections', () => ({ discardBlockedWrite: mocks.discard }));
+vi.mock('sonner', () => ({ toast: { error: mocks.toast } }));
+vi.mock('@/lib/collections', () => ({
+  discardBlockedWrite: mocks.discard,
+  whatNeeds: mocks.needs,
+}));
 vi.mock('@/lib/leavePage', async (original) => ({
   ...(await original<typeof import('@/lib/leavePage')>()),
   prepareToLeavePage: mocks.prepare,
@@ -81,30 +87,62 @@ it('has no way to sign in while the session stands', () => {
 
 describe('a change that something in front of the server refuses', () => {
   const blocked = { id: 'write-1', label: 'Tracker “Bed sheets”' };
+  const nothing = { ids: [], text: '' };
+  beforeEach(() => {
+    mocks.needs.mockReset().mockReturnValue(nothing);
+    mocks.discard.mockReset().mockResolvedValue(null);
+  });
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  /** Opens the question, which waits for what goes with the change. */
+  async function ask() {
+    press('Discard change…');
+    await screen.findByRole('button', { name: 'Keep it' });
+  }
 
   it('says which, and discards it only once confirmed', async () => {
     updateSyncStatus({ blocked, pending: 3 });
     render(<SyncIndicator />);
     expect(screen.getByRole('status')).toHaveTextContent('Blocked · 3 unsaved');
-    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
-    expect(screen.getByRole('dialog', { name: 'Blocked change' })).toHaveTextContent(
-      'Tracker “Bed sheets”',
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Discard change…' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Discard change…' }));
+    press('Details');
+    const details = screen.getByRole('dialog', { name: 'Blocked change' });
+    expect(details).toHaveTextContent('Tracker “Bed sheets”');
+    await ask();
+    expect(details).toHaveTextContent('The changes after it are then sent.');
+    expect(details).not.toHaveTextContent('What needs it');
+    press('Keep it');
+    await ask();
     expect(mocks.discard).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-    await waitFor(() => expect(mocks.discard).toHaveBeenCalledExactlyOnceWith('write-1'));
+    press('Discard');
+    await waitFor(() => expect(mocks.discard).toHaveBeenCalledExactlyOnceWith('write-1', []));
   });
 
-  it('keeps the focus on its buttons when they change', () => {
+  it('says what goes with it before it can be discarded, and asks again if that is more by then', async () => {
+    mocks.needs.mockReturnValue({ ids: ['a'], text: 'Bounce of “Bed sheets”' });
+    mocks.discard.mockResolvedValueOnce({
+      ids: ['a', 'b'],
+      text: 'Bounce of “Bed sheets” and later changes to it',
+    });
+    updateSyncStatus({ blocked, pending: 3 });
+    render(<SyncIndicator />);
+    press('Details');
+    await ask();
+    const details = screen.getByRole('dialog', { name: 'Blocked change' });
+    expect(details).toHaveTextContent('What needs it goes too: Bounce of “Bed sheets”.');
+    expect(details).toHaveTextContent('The other changes after it are then sent.');
+    press('Discard');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing is discarded yet.');
+    expect(details).toHaveTextContent('Bounce of “Bed sheets” and later changes to it.');
+    press('Discard');
+    await waitFor(() => expect(mocks.discard).toHaveBeenLastCalledWith('write-1', ['a', 'b']));
+  });
+
+  it('keeps the focus on its buttons when they change', async () => {
     updateSyncStatus({ blocked, pending: 1 });
     render(<SyncIndicator />);
-    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Discard change…' }));
+    press('Details');
+    await ask();
     expect(screen.getByRole('button', { name: 'Keep it' })).toHaveFocus();
-    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    press('Keep it');
     expect(screen.getByRole('button', { name: 'Discard change…' })).toHaveFocus();
   });
 
@@ -113,13 +151,38 @@ describe('a change that something in front of the server refuses', () => {
     mocks.discard.mockRejectedValueOnce(new Error('The outbox is closed'));
     updateSyncStatus({ blocked, pending: 1 });
     render(<SyncIndicator />);
-    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Discard change…' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    press('Details');
+    await ask();
+    press('Discard');
     expect(await screen.findByRole('alert')).toHaveTextContent('could not be discarded');
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    press('Discard');
     await waitFor(() => expect(mocks.discard).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('says so too when the question went away with “Blocked” meanwhile', async () => {
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+    let fail = () => {};
+    mocks.discard.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = () => reject(new Error('The outbox is closed'));
+      }),
+    );
+    updateSyncStatus({ blocked, pending: 1 });
+    render(<SyncIndicator />);
+    press('Details');
+    await ask();
+    press('Discard');
+    await waitFor(() => expect(mocks.discard).toHaveBeenCalled());
+    act(() => updateSyncStatus({ blocked: null, offline: true }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fail();
+    await waitFor(() =>
+      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change was not discarded', {
+        description: 'Try again in a moment.',
+      }),
+    );
   });
 
   it('gives way to being offline, which is why nothing is sent then', () => {

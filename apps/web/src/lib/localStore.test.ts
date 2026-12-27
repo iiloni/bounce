@@ -708,13 +708,14 @@ describe('leaving the page right after a change', () => {
         return request;
       },
     });
-    const { storage, taken } = await openOutbox('user-1');
+    const { storage, taken, rewrite } = await openOutbox('user-1');
     if (!taken) throw new Error('The outbox did not open.');
     transactions.length = 0;
     answers = false;
     return {
       storage,
       taken,
+      rewrite,
       transactions,
       hear: () => {
         answers = true;
@@ -749,6 +750,14 @@ describe('leaving the page right after a change', () => {
     expect(kept()).toEqual(['taken:0', 'tx:1']);
   });
 
+  it('takes some out and stores others anew at once, or none of it', async () => {
+    const { rewrite, transactions } = await leavingPage();
+    void rewrite(['1', '2'], [{ id: '3', value: 'write' }]);
+    expect(transactions).toMatchObject([
+      { committed: true, deleted: ['tx:1', 'tx:2'], entries: ['tx:3'] },
+    ]);
+  });
+
   it('commits a deletion that depends on a read once that is answered', async () => {
     const { taken, transactions, hear } = await leavingPage();
     hear();
@@ -778,6 +787,8 @@ it('keeps writes in memory where there is no IndexedDB', async () => {
     await outbox.storage.set('tx:1', 'write');
     expect(await outbox.storage.keys()).toEqual(['tx:1']);
     expect(await outbox.storage.get('tx:1')).toBe('write');
+    await outbox.rewrite(['1'], [{ id: '2', value: 'later' }]);
+    expect(await outbox.storage.keys()).toEqual(['tx:2']);
     expect(outbox.isDeleted()).toBe(false);
     await outbox.destroy();
     expect(await outbox.storage.keys()).toEqual([]);

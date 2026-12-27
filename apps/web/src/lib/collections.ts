@@ -1,10 +1,12 @@
 import {
   type Completion,
   completionSchema,
+  DEFAULT_USER_SETTINGS,
   homeSchema,
   parseTimestamptz,
   reminderSchema,
   TAG_COLOR_CONFLICT,
+  type Tag,
   type Tracker,
   type TrackerTag,
   type TxidResponse,
@@ -12,7 +14,6 @@ import {
   trackerSchema,
   trackerTagSchema,
   type UserSettings,
-  updateCompletionSchema,
   userSettingsSchema,
 } from '@bounce/shared';
 import { BackoffDefaults, type Row, snakeCamelMapper } from '@electric-sql/client';
@@ -40,9 +41,11 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { ApiError, api } from './api';
 import { getAuthToken, resolveSignedInUser } from './auth';
+import { type DiscardPlan, isRequested, type Need, planDiscard } from './blockedWrites';
 import {
   ChangeHeldError,
   CompatibilityError,
+  ensureCompatible,
   holdChangesWhile,
   noteFirstTry,
   onServerBack,
@@ -63,6 +66,7 @@ import {
   addPendingWrite,
   getPendingWriteIds,
   getSyncStatus,
+  type Needing,
   settlePendingWrite,
   updateSyncStatus,
 } from './syncStatus';
@@ -560,13 +564,14 @@ async function pushWrites({
       }
     }
   } catch (error) {
-    const classified = classifyWriteError(error);
+    // First, since asking whether the server is there can take ten seconds.
+    await splitTaken(transaction, withImplied(taken, implied, madeEarlier));
+    const classified = classifyWriteError(await sinceServerIsAway(error));
     const refused = classified instanceof NonRetriableError;
     // What was sent directly is undone rather than tried again, so it holds nothing up.
     if (current && classified instanceof BlockedError && !sentDirectly.has(transaction.id))
       noteBlocked(transaction, current);
     else updateSyncStatus({ blocked: null });
-    await splitTaken(transaction, withImplied(taken, implied, madeEarlier));
     // Before it leaves the outbox: a page that closes in between finds both, and sends it again.
     if (refused || sentDirectly.has(transaction.id))
       await undo(transaction.mutations.filter((mutation) => !accepted.has(mutation)));
@@ -677,6 +682,22 @@ function writableOf(mutation: PendingMutation) {
   return found;
 }
 
+/** Whether something in front of the server kept a write, rather than being unable to pass it on. */
+const isKeptFromServer = ({ refused, status }: ApiError) =>
+  !refused && status < 500 && ![401, 408, 429].includes(status);
+
+/**
+ * Why a write failed, by whether the server is there right after. A proxy whose server is away, or a
+ * network that asks for a sign-in first, keeps everything from it, and the write only has to wait.
+ */
+async function sinceServerIsAway(error: unknown): Promise<unknown> {
+  if (!(error instanceof ApiError) || !isKeptFromServer(error) || error.isMarked) return error;
+  return ensureCompatible(true).then(
+    () => error,
+    (reason: unknown) => reason,
+  );
+}
+
 /**
  * Sorts a failed write into one to retry (the connection or the server may come back, or
  * the user may sign in again) and one that will never succeed. Retried errors get fixed
@@ -694,7 +715,7 @@ function classifyWriteError(error: unknown): Error {
     if (error.status < 500 && error.status !== 408 && error.status !== 429) {
       updateSyncStatus({ offline: false });
       // Only the server itself can say a write will never succeed.
-      if (!error.refused) return new BlockedError();
+      if (isKeptFromServer(error)) return new BlockedError();
       // A 404 is an edit to something deleted on another device before it arrived.
       return reject(
         error.status === 404 ? 'It was deleted on another device.' : 'The server turned it down.',
@@ -747,12 +768,6 @@ function changeLabel(mutation: PendingMutation) {
   }
 }
 
-/** Whether a change has a request of its own, rather than being what another did to a completion. */
-const isRequested = ({ collection, type, changes }: PendingMutation) =>
-  collection.id !== completionsCollection.id ||
-  type !== 'update' ||
-  Object.keys(changes).some((field) => field in updateCompletionSchema.shape);
-
 /** Notes the write that is held up, by the change that was refused and how many are left after it. */
 function noteBlocked(
   { id, mutations, metadata }: Pick<OfflineTransaction, 'id' | 'mutations' | 'metadata'>,
@@ -766,41 +781,166 @@ function noteBlocked(
   if (blocked?.id !== id || blocked.label !== label) updateSyncStatus({ blocked: { id, label } });
 }
 
+/** The tags as the server has them, before what is queued. */
+function sentTags() {
+  const { _state: state } = tagsCollection;
+  const rows = new Map<string, object>();
+  const streamed = state.pendingSyncedTransactions.flatMap(({ operations }) =>
+    operations.map(({ key }) => key),
+  );
+  for (const key of new Set([...state.syncedData.keys(), ...streamed])) {
+    const row = streamedRow(tagsCollection as unknown as PendingMutation['collection'], key);
+    if (row) rows.set(String(key), row);
+  }
+  // What it has taken and has not streamed yet.
+  const queued = new Set(queuedWrites().map(({ id }) => id));
+  for (const transaction of state.transactions.values()) {
+    if (queued.has(transaction.id) || !isActive(transaction)) continue;
+    for (const mutation of transaction.mutations) {
+      if (mutation.collection.id !== tagsCollection.id) continue;
+      const key = String(mutation.key);
+      if (mutation.type === 'delete') rows.delete(key);
+      else rows.set(key, { ...(rows.get(key) ?? mutation.modified), ...mutation.changes });
+    }
+  }
+  return [...rows.values()] as Tag[];
+}
+
+/** What discarding a write does, while it is still to be sent. */
+function planFor(id: string) {
+  const unsent = new Set(getPendingWriteIds());
+  const queue = queuedWrites().filter((each) => unsent.has(each.id));
+  const place = queue.findIndex((each) => each.id === id);
+  const discarding = queue[place];
+  if (!discarding) return null;
+  const later = queue.slice(place + 1);
+  const has = (collectionId: string, key: string) => {
+    const collection = Object.values(writableCollections).find((each) => each.id === collectionId);
+    return Boolean(
+      collection && streamedRow(collection as unknown as PendingMutation['collection'], key),
+    );
+  };
+  const plan = planDiscard(discarding, later, { tags: sentTags(), has });
+  return { ...plan, write: discarding, later };
+}
+
+/** What a change that goes with a discarded one is called, among the others that do. */
+function needLabel({ mutation, part }: Need) {
+  const [name] = writableOf(mutation);
+  const row = mutation.type === 'delete' ? mutation.original : mutation.modified;
+  const tagOf = (tagId: unknown) => `“${tagsCollection.get(String(tagId))?.name ?? ''}”`;
+  if (name === 'trackerTags' || part === 'tag') {
+    const { trackerId = keyOf(mutation), tagId = undefined } = trackerTagSchema
+      .partial()
+      .parse(row);
+    const tracker = trackersCollection.get(trackerId)?.name ?? '';
+    return `Tag ${tagOf(tagId ?? ('primaryTagId' in row && row.primaryTagId))} on “${tracker}”`;
+  }
+  if (part === 'place') return `Move of tag ${tagOf(mutation.key)}`;
+  if (part === 'look') return `Color of tag ${tagOf(mutation.key)}`;
+  if (name === 'tags' && mutation.type === 'delete')
+    return `Deletion of tag ${tagOf(mutation.key)}`;
+  return changeLabel(mutation);
+}
+
+/** How many of the changes that go with a discarded one are named to the user. */
+const NAMED = 3;
+
+/** What goes with a write if it is discarded: which changes, and in words. */
+export function whatNeeds(id: string): Needing {
+  const plan = planFor(id);
+  if (!plan) return NOTHING;
+  const own = new Set(plan.write.mutations.map(({ globalKey }) => globalKey));
+  const rows = new Set<string>();
+  const labels = new Map<string, number>();
+  for (const need of plan.needs) {
+    const { globalKey } = need.mutation;
+    // One of a row is enough: what was made and changed since is one thing to its user.
+    if (rows.has(globalKey)) continue;
+    rows.add(globalKey);
+    const label = own.has(globalKey) ? 'later changes to it' : needLabel(need);
+    labels.set(label, (labels.get(label) ?? 0) + 1);
+  }
+  const all = [...labels].map(([label, count]) => (count > 1 ? `${label} (${count})` : label));
+  const named = all.length > NAMED + 1 ? all.slice(0, NAMED) : all;
+  const others = [...labels.values()].slice(named.length).reduce((sum, count) => sum + count, 0);
+  const parts = others > 0 ? [...named, `${others} more`] : named;
+  const last = parts.length > 1 ? ` and ${parts.pop()}` : '';
+  return { ids: needIds(plan), text: `${parts.join(', ')}${last}` };
+}
+
+const NOTHING: Needing = { ids: [], text: '' };
+const needIds = ({ needs }: DiscardPlan) =>
+  needs.map(({ writeId, mutation, part }) => `${writeId}:${mutation.globalKey}:${part}`);
+
+/** The later writes as a plan leaves them, for the outbox to store. */
+function rewritten({ later, lost, revised }: DiscardPlan & { later: OfflineTransaction[] }) {
+  return later.flatMap((write) => {
+    const out = lost.get(write.id);
+    const mutations = write.mutations
+      .filter((mutation) => !out?.has(mutation))
+      .map((mutation) => ({ ...mutation, ...revised.get(mutation) }));
+    const isChanged = out || write.mutations.some((mutation) => revised.has(mutation));
+    if (!isChanged || mutations.length === 0) return [];
+    // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to store several at once.
+    const value = executor['outbox']?.['serializer'].serialize({ ...write, mutations });
+    return value === undefined ? [] : [{ id: write.id, value }];
+  });
+}
+
 /**
- * Drops a change that something in front of the server keeps refusing, and undoes it here, so that
- * the ones after it are sent. One that gets through after all before then stays. Rejects when the
- * device cannot take it out of the outbox, where the next page would find it: then nothing changes.
+ * Drops a change that something in front of the server keeps refusing, and undoes it here with what
+ * needs it (`planDiscard`), so that the others are sent. One that gets through after all before then
+ * stays. Returns what needs it, and changes nothing, if that is more than the user has `agreed` to lose
+ * (`whatNeeds`). Rejects when the device cannot take it out of the outbox, where the next page would
+ * find it: then nothing changes either.
  */
-export async function discardBlockedWrite(id: string) {
-  if (getSyncStatus().blocked?.id !== id) return;
+export async function discardBlockedWrite(
+  id: string,
+  agreed: readonly string[] = [],
+): Promise<Needing | null> {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to send before the wait is over.
   const sender = executor['executor'];
   // A try that is under way can still get it through.
   await sender?.executeAll().catch(() => {});
-  const queued = queuedWrites().find((each) => each.id === id);
-  if (!queued || !getPendingWriteIds().includes(id)) return;
-  const removing = finished.takeOut(id);
-  discarded.set(
-    id,
-    removing.then(
-      () => true,
-      () => false,
-    ),
+  // By the outbox and not by what is shown: that try may have ended in another way.
+  const plan = planFor(id);
+  if (!plan) return null;
+  if (needIds(plan).some((each) => !agreed.includes(each))) return whatNeeds(id);
+  const { write: queued, later, lost, revised } = plan;
+  const emptied = later.filter((each) => lost.get(each.id)?.size === each.mutations.length);
+  const gone = [id, ...emptied.map((each) => each.id)];
+  const removing = finished.takeOut(gone, () => outbox.rewrite(gone, rewritten(plan)));
+  const isRemoved = removing.then(
+    () => true,
+    () => false,
   );
+  for (const each of gone) discarded.set(each, isRemoved);
   try {
     await removing;
   } catch (error) {
-    discarded.delete(id);
+    for (const each of gone) discarded.delete(each);
     throw error;
   }
-  // Undoing it must not store it again (`storeAgain`), and does not wait for a connection.
-  settlePendingWrite(id);
-  await undo(queued.mutations);
+  // Undoing them must not store them again (`storeAgain`), and does not wait for a connection.
+  for (const each of gone) settlePendingWrite(each);
+  for (const [mutation, left] of revised) Object.assign(mutation, left);
+  const undoing = undo([...queued.mutations, ...[...lost.values()].flatMap((each) => [...each])]);
+  for (const { id: writeId, mutations } of later) {
+    const out = lost.get(writeId);
+    // Taken out only now, so that what they did comes out of the rows of the others.
+    if (out && !gone.includes(writeId))
+      takeOut(writeId, mutations, new Set([...out].map(({ globalKey }) => globalKey)));
+  }
+  for (const state of new Set([...revised.keys()].map(({ collection }) => collection._state)))
+    state.recomputeOptimisticState(true);
+  await undoing;
   if (getSyncStatus().blocked?.id === id) updateSyncStatus({ blocked: null });
   // A try that began meanwhile finds it gone, which ends that in an error.
   await sender?.executeAll().catch(() => {});
   sender?.resetRetryDelays();
   await sender?.executeAll();
+  return null;
 }
 
 /** The write that the outbox tried last. */
@@ -1017,8 +1157,14 @@ function showThroughNewer() {
         if (type === 'insert') {
           if (!failed) older.set(globalKey, { fields: mutation.modified, deleted: false });
           // There is no row to edit then.
-          else if (!before && !streamedRow(mutation.collection, mutation.key))
-            older.set(globalKey, { fields: {}, deleted: true });
+          else if (!before && !streamedRow(mutation.collection, mutation.key)) {
+            // The first of the user's settings makes their row, and so does any after it.
+            const isSettings = mutation.collection.id === userSettingsCollection.id;
+            older.set(globalKey, {
+              fields: isSettings ? DEFAULT_USER_SETTINGS : {},
+              deleted: !isSettings,
+            });
+          }
         } else if (type === 'delete') {
           older.set(globalKey, { fields: before?.fields ?? {}, deleted: !failed });
         } else {

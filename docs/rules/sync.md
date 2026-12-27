@@ -34,7 +34,10 @@ and edits travel, the steps to add or change a collection, the known limits and 
   rows are saved on the device. It must never cover a newer row: the rule is in `docs/sync.md`.
 - A change is dropped only over an answer that is the server's own and gives a reason
   (`isRefusal` in `lib/api.ts`). Anything else keeps it, first in the queue (`docs/sync.md`, "Whose
-  answer it is").
+  answer it is"). Such an answer reads as "Blocked" only if the server is there right after it.
+- What needs a discarded change goes with it, and the user is told before. A new way for one row to need
+  another, or a new refusal in a route, needs its rule in `planDiscard` (`lib/blockedWrites.ts`), a test
+  there and its place in the table of `docs/sync.md`, "Blocked changes".
 - While an account is marked as signing out (`lib/signOutMark.ts`) nothing is queued for it, and a
   sign-out that was cut short is finished, never dropped. So finishing one deletes only what its user
   agreed to lose. Keep both, or neither (`docs/sync.md`, "Accounts"). While the changes are counted again
