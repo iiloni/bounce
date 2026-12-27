@@ -313,7 +313,8 @@ describe('a page that opens after a write was taken', () => {
     await first.take('nothing', 'one', 7);
     await first.take('later', 'two', 8);
     // Neither is forgotten before the page closes.
-    kept.store.forget = async () => {};
+    const { revise } = kept.store;
+    kept.store.revise = (id, change) => revise(id, (value) => change(value) ?? value);
     first.stream(at('12_0'), { id: 'a', text: 'two' }, 8);
     await settle();
     const next = kept.open();
@@ -949,6 +950,16 @@ describe('a write that two open tabs follow', () => {
     expect(places(kept)).toEqual([at('4_0', 'new')]);
   });
 
+  it('is forgotten by a tab that has its rows, though another kept a place in another log', async () => {
+    const { kept, tabs } = await twoTabs();
+    tabs[1].stream(at('3_0', 'new'), theirs, 6);
+    await settle();
+    expect(places(kept)).toEqual([at('3_0', 'new')]);
+    tabs[0].stream(at('13_0'), { id: 'a', text: 'mine' }, 7);
+    await settle();
+    expect(kept.taken.size).toBe(0);
+  });
+
   it('does not come back once a tab has forgotten it', async () => {
     const { kept, tabs } = await twoTabs();
     tabs[0].stream(at('13_0'), { id: 'a', text: 'theirs, after' }, 7, 8);
@@ -960,6 +971,48 @@ describe('a write that two open tabs follow', () => {
     await settle();
     expect(kept.taken.size).toBe(0);
     expect(await textOffline(kept)).toBe('theirs, after');
+  });
+
+  it('does not put back a place in a log that another tab has moved on from meanwhile', async () => {
+    const { kept, tabs } = await twoTabs();
+    const { revise } = kept.store;
+    let comparisons = 0;
+    kept.store.revise = async (...asked) => {
+      comparisons += 1;
+      // The first tab has heard which log the saved rows are in, and then another log takes over.
+      if (comparisons === 2) {
+        const value = JSON.parse(kept.taken.get('w') ?? '');
+        value.sent[0].sentAt = at('1_0', 'newest');
+        kept.taken.set('w', JSON.stringify(value));
+        kept.saved.position = at('1_0', 'newest');
+      }
+      return revise(...asked);
+    };
+    tabs[0].stream(at('3_0', 'new'), theirs, 6);
+    await settle();
+    expect(comparisons).toBeGreaterThan(1);
+    expect(places(kept)).toEqual([at('1_0', 'newest')]);
+    expect(await textOffline(kept)).toBe('mine');
+  });
+
+  it.each([
+    ['further along', at('14_0')],
+    ['in another log', at('3_0', 'new')],
+  ])('is not forgotten by a tab that lost track of it while another is %s', async (_, place) => {
+    const { kept, tabs } = await twoTabs();
+    tabs[1].stream(place, theirs, 6);
+    await settle();
+    expect(places(kept)).toEqual([place]);
+    // It goes on from the rows that the other tab saved, and cannot tell whether they have it.
+    await tabs[0].restart();
+    tabs[0].stream(place, theirs);
+    await settle();
+    expect(tabs[0].text()).toBe('theirs, before');
+    expect(places(kept)).toEqual([place]);
+    expect(await textOffline(kept)).toBe('mine');
+    tabs[1].stream(at('20_0', place.handle), { id: 'a', text: 'mine' }, 7);
+    await settle();
+    expect(kept.taken.size).toBe(0);
   });
 
   it('leaves what it cannot read as it is', async () => {

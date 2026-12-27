@@ -168,7 +168,9 @@ with no clock:
   cannot be compared: there the place in the log of the saved rows wins, as a page that opens can use no
   other. If it is in neither, or the device does not say which log that is, what is kept stays. Any place
   wins over none. All of them are right, so the choice cannot put the change over something newer.
-- A record that another tab has dropped does not come back.
+- A record that another tab has dropped does not come back. So a tab that only lost track of a change,
+  as one that goes on from rows another tab saved, leaves the record if another tab has kept a place in
+  it that its own does not reach (`isFurther`).
 - Only the fields the change set are shown, over the row as it is then. Another device may have
   changed the others. A first settings change shows so too over a row that another device made, as
   the server merges it.

@@ -63,7 +63,13 @@ export interface SavedRows {
 
 type Streamed = { utils: { awaitTxId: (txid: number, timeout: number) => Promise<boolean> } };
 
-type Held = TakenMutation & { shown: boolean; over: boolean; onEnd: () => void };
+type Held = TakenMutation & {
+  shown: boolean;
+  over: boolean;
+  /** It is over because it streamed, or a later change to its row did. */
+  streamed: boolean;
+  onEnd: () => void;
+};
 type Entry = { held: Held[]; kept: Promise<void>; keepingAgain?: boolean };
 /** What is drawn over a row, and what it was made from. */
 type Overlay = { transaction: Transaction; row: object | undefined; from: Held[] };
@@ -233,6 +239,7 @@ export class TakenWrites {
       ...mutation,
       shown: false,
       over: !isNewest(index),
+      streamed: false,
       onEnd: () => {},
     }));
     const entry: Entry = { held, kept };
@@ -250,7 +257,11 @@ export class TakenWrites {
     );
     if (this.entries.get(id) === entry) this.entries.delete(id);
     if (!done.every(Boolean)) return;
-    await entry.kept.then(() => this.device?.store.forget(id, found)).catch(() => {});
+    const forget = () =>
+      found === undefined
+        ? this.device?.store.revise(id, (value) => (isFurther(value, entry.held) ? value : null))
+        : this.device?.store.forget(id, found);
+    await entry.kept.then(forget).catch(() => {});
   }
 
   /**
@@ -271,19 +282,30 @@ export class TakenWrites {
   private async keepPlaces(id: string, held: readonly Held[]) {
     const { device } = this;
     if (!device) return;
-    const undecided = new Set<string>();
-    await device.store.revise(id, (value) => withPlaces(value, held, new Map(), undecided));
-    if (undecided.size === 0) return;
-    // Read before the comparison, and not in it: the rows are in another database. A tab that saves
-    // those of another log in between keeps its own place after that, and so comes here itself.
-    const logs = await Promise.all(
-      [...undecided].map(async (each) => {
-        // One collection whose rows the device does not give must not keep the others from this.
-        const saved = await device.rows.savedPosition(each).catch(() => null);
-        return [each, saved?.handle] as const;
-      }),
-    );
-    await device.store.revise(id, (value) => withPlaces(value, held, new Map(logs)));
+    let compared: string | undefined;
+    let savedLogs = new Map<string, string | undefined>();
+    for (;;) {
+      const undecided = new Set<string>();
+      let isDecided = false;
+      await device.store.revise(id, (value) => {
+        // Another tab that kept its place since may have saved the rows of yet another log before it.
+        isDecided = value === compared;
+        compared = withPlaces(value, held, isDecided ? savedLogs : new Map(), undecided);
+        return compared;
+      });
+      if (isDecided || undecided.size === 0) return;
+      // Read before the comparison, and not in it: the rows are in another database. A tab that has
+      // saved those of another log, but not kept its place yet, puts that right as it does.
+      savedLogs = new Map(
+        await Promise.all(
+          [...undecided].map(async (each) => {
+            // One collection whose rows the device does not give must not keep the others from this.
+            const saved = await device.rows.savedPosition(each).catch(() => null);
+            return [each, saved?.handle] as const;
+          }),
+        ),
+      );
+    }
   }
 
   /**
@@ -302,6 +324,7 @@ export class TakenWrites {
         utils.awaitTxId(held.txid, FOREVER).then(
           () => {
             streamed = true;
+            held.streamed = true;
             this.endBefore(held);
             resolve();
           },
@@ -378,7 +401,10 @@ export class TakenWrites {
   private endBefore({ txid, mutation: { globalKey } }: Held) {
     for (const { held } of this.entries.values())
       for (const each of held)
-        if (each.mutation.globalKey === globalKey && each.txid < txid) this.end(each);
+        if (each.mutation.globalKey === globalKey && each.txid < txid) {
+          each.streamed = true;
+          this.end(each);
+        }
   }
 
   /** Leaves it to the synced rows. */
@@ -512,18 +538,38 @@ function withPlaces(
     undecided.add(id);
     return kept;
   };
+  const read = readKept(value);
+  // The next page says so, and forgets it (`parse`).
+  if (!read) return value;
+  const { write, sent } = read;
+  const revised = sent.map((each, index) => {
+    const ours = held[index];
+    return ours?.txid === each.txid ? { ...each, sentAt: betterOf(each.sentAt, ours) } : each;
+  });
+  if (revised.every(({ sentAt }, index) => sentAt === sent[index]?.sentAt)) return value;
+  return JSON.stringify({ write, sent: revised });
+}
+
+/** Null for what cannot be read. */
+function readKept(value: string) {
   try {
-    const { write, sent } = keptSchema.parse(JSON.parse(value));
-    const revised = sent.map((each, index) => {
-      const ours = held[index];
-      return ours?.txid === each.txid ? { ...each, sentAt: betterOf(each.sentAt, ours) } : each;
-    });
-    if (revised.every(({ sentAt }, index) => sentAt === sent[index]?.sentAt)) return value;
-    return JSON.stringify({ write, sent: revised });
+    return keptSchema.parse(JSON.parse(value));
   } catch {
-    // The next page says so, and forgets it (`parse`).
-    return value;
+    return null;
   }
+}
+
+/**
+ * Whether another tab has kept a place for a change that this one has only lost track of, and that
+ * this one's does not reach. That tab still knows the change to be newer than those rows.
+ */
+function isFurther(value: string, held: readonly Held[]) {
+  const kept = readKept(value)?.sent;
+  return held.some(({ streamed, txid, sentAt }, index) => {
+    const place = kept?.[index];
+    if (streamed || place?.txid !== txid || !place.sentAt) return false;
+    return place.sentAt.handle !== sentAt?.handle || isPast(place.sentAt.offset, sentAt.offset);
+  });
 }
 
 const collectionId = ({ mutation }: TakenMutation) => mutation.collection.id;
