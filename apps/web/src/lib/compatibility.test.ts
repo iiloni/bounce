@@ -365,12 +365,12 @@ describe('client compatibility transport', () => {
       }
     });
 
-    it('once, not again later, when a change got through while a return was held back', async () => {
+    it('once, not again later, when the outbox got to another change while a return was held back', async () => {
       vi.useFakeTimers();
       try {
         const { answers, back } = await listen();
         const { addPendingWrite } = await import('./syncStatus');
-        const { checkCompatibility, noteWriteDone } = await import('./compatibility');
+        const { checkCompatibility, noteFirstTry } = await import('./compatibility');
         const comeBack = async () => {
           answers.check = noAnswer;
           await checkCompatibility(true).catch(() => {});
@@ -382,7 +382,7 @@ describe('client compatibility transport', () => {
         await comeBack();
         await comeBack();
         expect(back).toHaveBeenCalledOnce();
-        noteWriteDone();
+        noteFirstTry();
         await vi.advanceTimersByTimeAsync(60_000);
         expect(back).toHaveBeenCalledOnce();
         // Nor does it delay the next, and one too soon after that is held back again.
