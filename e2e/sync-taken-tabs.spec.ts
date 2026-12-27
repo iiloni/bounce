@@ -187,8 +187,17 @@ test('a change made while another tab compares what is kept outlives the page', 
   await other.goto('/');
   await openHomeOf(other, account);
   await disconnect(context);
+  let endBusy = () => {};
+  const busy = new Promise<void>((resolve) => {
+    endBusy = resolve;
+  });
+  await other.route('**/busy', async (route) => {
+    await busy;
+    await route.fulfill({ body: '' });
+  });
 
-  // The other tab asks what is kept of a change, and is then too busy to hear it for a while.
+  // The other tab asks what is kept of a change, and is too busy to hear it until the test says so.
+  const isBusy = other.waitForRequest('**/busy');
   await other.evaluate(async (userId) => {
     const { openOutbox } = await import(/* @vite-ignore */ '/src/lib/localStore.ts');
     const { taken } = await openOutbox(userId);
@@ -199,8 +208,10 @@ test('a change made while another tab compares what is kept outlives the page', 
         if (key === 'taken:compared') {
           IDBObjectStore.prototype.get = get;
           setTimeout(() => {
-            const end = performance.now() + 8000;
-            while (performance.now() < end);
+            // Nothing else runs in the tab until this is answered.
+            const request = new XMLHttpRequest();
+            request.open('GET', '/busy', false);
+            request.send();
           });
           resolve();
         }
@@ -211,6 +222,7 @@ test('a change made while another tab compares what is kept outlives the page', 
         .then(() => Date.now());
     });
   }, account.user.id);
+  await isBusy;
   // The page would ask first if it had not heard yet that the change is stored. One that is killed
   // cannot.
   page.on('dialog', (dialog) => dialog.accept());
@@ -219,9 +231,10 @@ test('a change made while another tab compares what is kept outlives the page', 
   const queued = Object.entries(await kept(page, account.user.id))
     .filter(([key]) => key.startsWith('tx:'))
     .map(([, value]) => value);
+  const left = await page.evaluate(() => performance.timeOrigin);
+  endBusy();
   expect(queued).toEqual([expect.stringContaining('Pantry')]);
   // The other tab was still at it as the first one left the page. Otherwise this shows nothing.
-  const left = await page.evaluate(() => performance.timeOrigin);
   const compared = await other.evaluate(() => (window as unknown as Comparing).comparison);
   expect(compared).toBeGreaterThan(left);
 });
