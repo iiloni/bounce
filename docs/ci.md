@@ -442,13 +442,20 @@ without it, every merge runs the full suite again and the rules below stop apply
 the first failure. Its result says what to do. Nothing watches these runs or reruns them, so the
 maintainer looks at them, or has an agent do it:
 
-- **It is red, so something failed again:** treat it as a real fault. The run's summary names it. If
-  the summary names nothing, the job's own setup broke: rerun the failed jobs as below.
+- **It is red, so something failed again:** treat it as a real fault. The run's summary names it, but
+  tests that share a line in a loop are repeated together, so the log says which of them failed. If
+  the summary names nothing, the job's setup broke or its 60 minutes ran out. The log says which.
+  Rerun the failed jobs as below after broken setup, and treat running out of time as a real fault.
 - **It is green, so nothing did:** rerun the failed jobs once they have all ended, with
   `gh run rerun <run id> --failed`. If they fail again, treat it as a real fault. The repeats run
   one at a time and the full run three, so a test that fails only on a busy machine can pass here.
+  A failed `android build` is never repeated, so a green result says nothing about it.
 - **It was skipped**, for example because a job was cancelled: rerun the failed jobs as well.
-- **No full run started:** start one with `gh workflow run ci.yml --ref main`.
+- **The run stopped in `reuse`** because an earlier full run of the same commit failed: go by that
+  run, which the log links. This happens every 4 hours until something merges or that run passes.
+- **No full run started:** start one with `gh workflow run ci.yml --ref main`. After 60 days without
+  activity, GitHub turns a workflow with a schedule off, and with it all of CI. Turn it on again
+  with `gh workflow enable ci.yml`.
 
 **No release while a full run on `main` is red.** That includes promoting an older preview. It
 starts as soon as one of the run's jobs has failed or was cancelled, also while other jobs or the
