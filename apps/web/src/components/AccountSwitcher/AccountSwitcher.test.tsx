@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from '@/lib/auth';
+import { leftLate } from '@/lib/localData';
 
 const ada: Account = { user: { id: 'ada', name: 'Ada', email: 'ada@example.com' }, token: 'a' };
 const bob: Account = { user: { id: 'bob', name: '', email: 'bob@example.com' }, token: 'b' };
@@ -71,6 +72,15 @@ const avatar = () => screen.getByRole('button', { name: 'Account: Ada' });
 const openList = () => fireEvent.click(avatar());
 
 describe('AccountSwitcher', () => {
+  it('drops an account whose cut-short sign-out this page finished after it had started', () => {
+    renderSwitcher();
+    openList();
+    expect(screen.getByRole('button', { name: 'bob@example.com' })).toBeInTheDocument();
+    mocks.accounts = [ada];
+    act(() => leftLate.set(leftLate.get() + 1));
+    expect(screen.queryByRole('button', { name: 'bob@example.com' })).toBeNull();
+  });
+
   it('lists the signed-in accounts and marks the one in use', () => {
     renderSwitcher();
     openList();
