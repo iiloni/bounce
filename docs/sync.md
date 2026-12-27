@@ -63,6 +63,23 @@ So a stream that has caught up asks for nothing more until those rows are there
 (`ShapeLogs.fetchFor` in `lib/shapeLog.ts`). It holds the request outside `retryingShape`, where
 Electric can still call it off.
 
+**A start asks only for what has changed.** Electric gives each row of a shape whose filter has a
+subquery "tags", which say what let it in, and names those when rows move out, as when the user no longer
+belongs to a home. Its collection does not save them, so by itself it takes a new snapshot of all but
+`userSettings` on every start: the whole home is downloaded, saved and drawn again. A page here goes on
+from the saved offset without them (`Stream` in `lib/shapeLog.ts`). It takes a snapshot when the log says
+that rows have moved out, or changes a row that the device does not have. So the rows of a home that the
+user has left go at the next start, or at once on an open page.
+
+- The device's rows stay on the screen until the snapshot is in. A page keeps the place it began from until
+  then, and has heard of everything from there on (`hasAllSince`).
+- A snapshot tells which transactions it has, and saved rows do not. So a page that went on from them knows
+  only by a change's place whether they may have it (`isNewer`, and "Taken" below).
+- The saved state goes on saying that the rows had tags. An older build on the same device then still takes
+  its snapshot, as it does not look for rows that move out.
+- The first snapshot counts only once all of it is saved, which can take ten seconds and more for a home
+  with thousands of completions. If the page closes before that, the next one takes it again.
+
 If the device's rows cannot be read, or its database has answered nothing for ten seconds while the
 server answers, the collection starts over without the device: that page takes all its rows from the
 server and saves none, and the next page tries the device again. Without a connection it waits on,
@@ -471,6 +488,9 @@ Import `lib/collections` only from components the router loads lazily, never fro
 
 - `shapeLog.test.ts` and `sharedDatabase.test.ts` cover that no offset is saved ahead of its rows,
   with the real persistence package on one SQLite database.
+- `shapeLog.test.ts` and `e2e/start-from-saved.spec.ts` cover that a start asks only for what has changed,
+  and that the rows of a home go once its user no longer belongs to it. The second takes the user out in
+  the database, since nothing in the app does.
 - `takenWrites.test.ts` and `e2e/sync-taken.spec.ts` cover what the server has and the device does
   not, and that it never covers anything newer.
 - `replays.integration.test.ts` and `e2e/sync-lost-answer.spec.ts` cover changes whose answer was

@@ -60,6 +60,13 @@ and edits travel, the steps to add or change a collection, the known limits and 
 
 - An offset is never saved ahead of its rows, or Electric does not send them again. Every collection
   syncs eagerly and fetches through `shapeLogs.fetchFor`, which `shapeOptions` does.
+- A page goes on from the device's rows and asks only for what has changed since. Electric's collection
+  would take a snapshot of every shape with a subquery on each start, as it does not save which filter
+  values let a row in (its "tags"), so `Stream.watch` (`lib/shapeLog.ts`) tells it that none are needed.
+  Only rows that move out need them, as when a user leaves a home: `fetchFor` looks for that and has the
+  collection take a snapshot. So does an update to a row that the device does not have. An upgrade of
+  Electric or `@tanstack/electric-db-collection` must pass `lib/shapeLog.test.ts` and
+  `e2e/start-from-saved.spec.ts`.
 - Electric names the rows of a shape by its key columns, so `home_id` is synced with every
   collection but `homes`; devices drop it.
 - An edit that changes nothing must still write its row and answer that `txid`, or a device that sent
