@@ -17,6 +17,8 @@ import {
 // A host script may back up (`create --kind update`) just before it replaces the server, which
 // should not add a second backup of the same data.
 const FRESH_MS = 15 * 60 * 1000;
+/** What an image without a release notes, so that a release that runs after it is seen to have. */
+const UNRELEASED = 'unreleased';
 
 /**
  * What ran here last. `earlierRan` is true after a release that notes only its version, and so
@@ -35,9 +37,11 @@ async function pendingUpdate(config: BackupConfig) {
   const { latestMigration } = await databaseInfo(config.databaseUrl);
   const known = await latestKnownMigration(config.migrationsFolder);
   const { version } = await lastRun(config);
-  const isNewRelease = Boolean(config.appVersion && version && version !== config.appVersion);
+  const isNewRelease = Boolean(
+    config.appVersion && version !== null && version !== config.appVersion,
+  );
   if ((latestMigration ?? 0) >= known && !isNewRelease) return null;
-  return `${latestMigration ?? 0} to ${known}, ${version ?? 'no release'} to ${config.appVersion ?? 'no release'}`;
+  return `${latestMigration ?? 0} to ${known}, ${version || 'no release'} to ${config.appVersion ?? 'no release'}`;
 }
 
 /** The backup this data has already, so that a server restarted over and over makes one. */
@@ -91,8 +95,8 @@ export async function backUpBeforeUpdate(config: BackupConfig, keep: number, now
  */
 export async function finishUpdate(config: BackupConfig, now = new Date()) {
   const last = await readLastVersion(config.backupsDir);
-  const version = config.appVersion ?? (await lastRun(config)).version;
-  if (version && version !== last.version) {
+  const version = config.appVersion ?? UNRELEASED;
+  if (version !== last.version) {
     await writeLastVersion(config.backupsDir, version).catch(() => {});
   }
   const finished = { version, made: null, finishedAt: now.toISOString() };
