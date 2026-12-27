@@ -39,8 +39,15 @@ import { useMemo } from 'react';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { ApiError, api } from './api';
-import { getAuthToken, removedKey, resolveSignedInUser } from './auth';
-import { CompatibilityError, noteFirstTry, onServerBack, watchChangesSent } from './compatibility';
+import { getAuthToken, resolveSignedInUser } from './auth';
+import {
+  ChangeHeldError,
+  CompatibilityError,
+  holdChangesWhile,
+  noteFirstTry,
+  onServerBack,
+  watchChangesSent,
+} from './compatibility';
 import { StayError } from './leavePage';
 import { registerLocalData } from './localData';
 import { trackLocalRows } from './localRows';
@@ -50,6 +57,7 @@ import { getServerUrl } from './serverUrl';
 import { shapeFetch } from './shapeFetch';
 import { type LogPosition, logPositionSchema, ShapeLogs } from './shapeLog';
 import { MAX_WAIT_MS, retryingShape, tryAgainSoon } from './shapeRetry';
+import { isHeld, isLeaving, onSignOutMark, tellWhenHeld, untilSignOutMark } from './signOutMark';
 import {
   addPendingWrite,
   getPendingWriteIds,
@@ -339,8 +347,16 @@ const writers: Record<keyof typeof writableCollections, Writer> = {
 /** How long to wait for Electric to stream a write back before letting it settle anyway. */
 const SYNC_WAIT_MS = 30_000;
 
-/** Writes that would be lost with the page: nothing has stored them yet. */
-const unstoredWrites = new Set<string>();
+/**
+ * Writes that would be lost with the page: nothing has stored them yet. Each with whether the
+ * outbox was already deleted as it was made (`isGivenUp`).
+ */
+const unstoredWrites = new Map<string, boolean>();
+let onAllStored = () => {};
+function noteStored(id: string) {
+  unstoredWrites.delete(id);
+  if (unstoredWrites.size === 0) onAllStored();
+}
 /** Writes this device could not keep, which were rolled back unsent. */
 const lostWrites = new Set<string>();
 /** Writes this tab sent without the outbox, which nothing sends again. */
@@ -368,7 +384,53 @@ function sendNotificationSnooze(mutation: PendingMutation, ringAt: string) {
   return api.snoozeFromNotification(keyOf(mutation), { until: snoozedUntil, snoozedFor, ringAt });
 }
 
-async function sendLegacyColor(send: NonNullable<Writer['insert']>, mutation: PendingMutation) {
+/**
+ * Whether no change may leave now. Its user agreed to lose what waits when the account signs out,
+ * and what waits here was lost if that deleted the outbox, though the account is back since. A tab
+ * without the outbox goes on while the changes are counted again: its own are not among them.
+ */
+const mayNotSend = () =>
+  executor.isOfflineEnabled ? mayNotSave() || outbox.isDeleted() : isSigningOut();
+holdChangesWhile(mayNotSend);
+
+/**
+ * Whether a write was given up with the outbox, though the account is back since. A tab without the
+ * outbox can still send those made after that.
+ */
+const isGivenUp = (madeAfter: boolean) => outbox.isDeleted() && !madeAfter;
+
+/**
+ * Sends a change once it may leave. This is the one place that keeps the changes of an account that
+ * is signing out, whatever woke the outbox. Such a change waits here rather than fail, so it is sent
+ * as if nothing had happened if the account stays. One that has left cannot be called back.
+ */
+async function sendUnlessHeld<T>(
+  id: string,
+  madeAfter: boolean,
+  send: () => T | Promise<T>,
+): Promise<T> {
+  for (;;) {
+    await untilSignOutMark(() => !mayNotSend() && !isGivenUp(madeAfter));
+    const triedBefore = lastTried;
+    // Not while it is held: a return in that time would delay the change once it may leave.
+    if (executor.isOfflineEnabled && lastTried !== id) {
+      lastTried = id;
+      noteFirstTry();
+    }
+    try {
+      return await send();
+    } catch (error) {
+      // Held only as it was about to leave. From the start again: the account may have a new token.
+      if (!(error instanceof ChangeHeldError)) throw error;
+      lastTried = triedBefore;
+    }
+  }
+}
+
+async function sendLegacyColor(
+  send: (mutation: PendingMutation) => Promise<TxidResponse | null>,
+  mutation: PendingMutation,
+) {
   try {
     return { sent: mutation, answer: await send(mutation) };
   } catch (error) {
@@ -404,10 +466,7 @@ async function pushWrites({
   /** The change being sent. */
   let current: PendingMutation | undefined;
   if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
-  else if (lastTried !== transaction.id) {
-    lastTried = transaction.id;
-    noteFirstTry();
-  }
+  const madeAfter = unstoredWrites.get(transaction.id) ?? false;
   try {
     if (discarded.has(transaction.id)) throw new NonRetriableError('Discarded');
     const branch: unknown = transaction.metadata?.deleteTagBranch;
@@ -428,12 +487,17 @@ async function pushWrites({
         implied.push(mutation);
         continue;
       }
-      const send =
+      const writer =
         name === 'reminders' && mutation.type === 'update' && notification.success
           ? (snoozed: PendingMutation) => sendNotificationSnooze(snoozed, notification.data.ringAt)
           : writers[name][mutation.type];
-      if (!send) throw reject('Nothing sends this change.');
-      const sentAt = await takenWrites.placeOf(collection.id);
+      if (!writer) throw reject('Nothing sends this change.');
+      let sentAt: LogPosition | null = null;
+      const send = (change: PendingMutation) =>
+        sendUnlessHeld(transaction.id, madeAfter, async () => {
+          sentAt = await takenWrites.placeOf(collection.id);
+          return writer(change);
+        });
       const { sent, answer } =
         name === 'tags' && Array.isArray(legacyColors) && legacyColors.includes(mutation.globalKey)
           ? await sendLegacyColor(send, mutation)
@@ -483,7 +547,7 @@ async function pushWrites({
     throw classified;
   }
   updateSyncStatus({ offline: false, signedOut: false, blocked: null });
-  unstoredWrites.delete(transaction.id);
+  noteStored(transaction.id);
   settlePendingWrite(transaction.id);
   // Out of the outbox now rather than once it streams back: a page that closed in between would
   // send it again at its next start, over anything newer. That page shows it instead. What cannot
@@ -574,7 +638,9 @@ async function keepTaken(id: string, taken: readonly TakenMutation[]) {
   return takenWrites.take(id, taken);
 }
 
-const isSigningOut = () => user !== null && localStorage.getItem(removedKey(user.id)) === 'true';
+const isSigningOut = () => user !== null && isLeaving(user.id);
+/** Also while a sign-out counts the unsent changes again, which may call it off. */
+const mayNotSave = () => user !== null && isHeld(user.id);
 
 function writableOf(mutation: PendingMutation) {
   const found = (
@@ -726,9 +792,16 @@ function reportUnsaved(reason: string) {
 onServerBack(() => {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of it.
   const isTrying = Boolean(executor['executor']?.getRunningCount());
-  if (isTrying && hasSent() && !isSigningOut()) tryOnceMore().catch(() => {});
+  if (isTrying && hasSent()) tryOnceMore().catch(() => {});
 });
-const onlineDetector = createOnlineDetector(isSigningOut);
+const onlineDetector = createOnlineDetector();
+// The account stays after all, or its sign-out failed: what was held back goes at once.
+let wasHeld = mayNotSave();
+onSignOutMark(() => {
+  const before = wasHeld;
+  wasHeld = mayNotSave();
+  if (before && !wasHeld) onlineDetector.wakeOutbox();
+});
 const leaderName = outboxName(user?.id ?? '');
 const leader =
   outbox.durable && OutboxLeader.isSupported() ? new OutboxLeader(leaderName) : undefined;
@@ -1039,7 +1112,7 @@ function createWrite(metadata: WriteMetadata) {
         throw error;
       }
       if (correctedUnstored.delete(queued.id)) await storeAgain(new Set([queued.id]));
-      if (outbox.durable) unstoredWrites.delete(queued.id);
+      if (outbox.durable) noteStored(queued.id);
     },
     executor,
   );
@@ -1079,7 +1152,7 @@ function placesOf({ mutations }: Transaction) {
  * them, which offline can be much later.
  */
 export function write(mutate: () => void, metadata: WriteMetadata = {}): Transaction {
-  if (isSigningOut()) {
+  if (mayNotSave()) {
     const reason = 'This account is signing out. Changes cannot be saved.';
     reportUnsaved(reason);
     throw new Error(reason);
@@ -1090,9 +1163,9 @@ export function write(mutate: () => void, metadata: WriteMetadata = {}): Transac
   const transaction = offline.mutate(mutate);
   kept.places = placesOf(transaction);
   addPendingWrite(transaction.id);
-  unstoredWrites.add(transaction.id);
+  unstoredWrites.set(transaction.id, outbox.isDeleted());
   const settle = () => {
-    unstoredWrites.delete(transaction.id);
+    noteStored(transaction.id);
     settlePendingWrite(transaction.id);
   };
   offline.commit().then(settle, (error: unknown) => {
@@ -1105,8 +1178,19 @@ export function write(mutate: () => void, metadata: WriteMetadata = {}): Transac
   return transaction;
 }
 
+// A sign-out counts what waits once each tab has stored what it was saving. An outbox in memory is
+// this page's alone, and only this page can count it.
+if (user)
+  void tellWhenHeld(user.id, async () => {
+    if (!outbox.durable || unstoredWrites.size === 0) return;
+    await new Promise<void>((resolve) => {
+      onAllStored = resolve;
+    });
+  }).catch(() => {});
+
 window.addEventListener('beforeunload', (event) => {
-  if (unstoredWrites.size > 0) event.preventDefault();
+  // What its user agreed to lose needs no question.
+  if (!isSigningOut() && ![...unstoredWrites.values()].every(isGivenUp)) event.preventDefault();
 });
 
 async function clearOutbox() {

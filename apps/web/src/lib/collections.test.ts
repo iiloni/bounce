@@ -1,5 +1,5 @@
 import { API_PROTOCOL_VERSION, TAG_COLOR_CONFLICT, type TxidResponse } from '@bounce/shared';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RELOAD_MS } from './outboxLeader';
 import { migrateTagWrites } from './tagMigration';
@@ -7,6 +7,10 @@ import { migrateTagWrites } from './tagMigration';
 const mocks = vi.hoisted(() => ({
   user: { id: 'user-1', name: 'Ada', email: 'ada@example.com' } as { id: string } | null,
   durable: true,
+  /** Whether another tab has deleted the outbox, as it signed the account out. */
+  deleted: false,
+  /** Whether the open page says that it may still save changes. */
+  saving: false,
   // Outlives a page load, as IndexedDB does.
   stored: new Map<string, string>(),
   taken: new Map<string, string>(),
@@ -60,9 +64,9 @@ vi.mock('./localStore', async (importOriginal) => {
   const original = await importOriginal<typeof import('./localStore')>();
   return {
     ...original,
-    createOnlineDetector: (isSigningOut: () => boolean) => {
+    createOnlineDetector: () => {
       const create = mocks.createOnlineDetector ?? original.createOnlineDetector;
-      const detector = create(isSigningOut);
+      const detector = create();
       mocks.leave = detector.dispose;
       return detector;
     },
@@ -114,6 +118,7 @@ vi.mock('./localStore', async (importOriginal) => {
     },
     openOutbox: async () => ({
       durable: mocks.durable,
+      isDeleted: () => mocks.deleted,
       taken: {
         take: async (id: string, value: string) => {
           mocks.taken.set(id, value);
@@ -169,15 +174,26 @@ vi.mock('./api', async (original) => ({
   },
 }));
 
-/** The lock of the tab that keeps the outbox: granted at once, unless another tab has it. */
+const SAVING_LOCK = 'bounce-account-removed:user-1:saving';
+/**
+ * The lock of the tab that keeps the outbox: granted at once, unless another tab has it. And the one
+ * by which a page says that it may save changes.
+ */
 Object.defineProperty(navigator, 'locks', {
   configurable: true,
   value: {
     request: async (
-      _name: string,
+      name: string,
       options: LockOptions,
       callback: (lock: object | null) => unknown,
     ) => {
+      if (name === SAVING_LOCK) {
+        const held = callback({});
+        mocks.saving = true;
+        return Promise.resolve(held).finally(() => {
+          mocks.saving = false;
+        });
+      }
       if (!mocks.follows) return callback({});
       if (options.ifAvailable) return callback(null);
       await new Promise<void>((resolve) => {
@@ -197,11 +213,25 @@ let status: typeof import('./syncStatus');
 let errors: typeof import('./api');
 let compatibility: typeof import('./compatibility');
 
+/** What the open page hears other tabs with, and what may ask before it closes. */
+const pageListeners: [type: string, listener: EventListenerOrEventListenerObject][] = [];
+const listen = window.addEventListener.bind(window);
+window.addEventListener = (
+  type: string,
+  listener: EventListenerOrEventListenerObject,
+  options?: boolean | AddEventListenerOptions,
+) => {
+  if (type === 'storage' || type === 'beforeunload') pageListeners.push([type, listener]);
+  listen(type, listener, options);
+};
+
 /** Loads the page: what the outbox stored is all that is left of the last one. */
 async function load() {
   // The last page's retries end with it.
   vi.clearAllTimers();
   mocks.leave();
+  for (const [type, listener] of pageListeners.splice(0))
+    window.removeEventListener(type, listener);
   mocks.streams.clear();
   vi.resetModules();
   status = await import('./syncStatus');
@@ -269,6 +299,21 @@ const renamed = (id: string, name: string, ...txids: number[]): Streamed => ({
   value: { id, name },
   txids,
 });
+const SIGN_OUT_MARK = 'bounce-account-removed:user-1';
+const markChanged = () =>
+  window.dispatchEvent(
+    new StorageEvent('storage', { key: SIGN_OUT_MARK, storageArea: localStorage }),
+  );
+/** Another tab begins to sign the account out. */
+function signOut() {
+  localStorage.setItem(SIGN_OUT_MARK, 'true');
+  markChanged();
+}
+/** The account signs in again in another tab, which calls its sign-out off. */
+function signInAgain() {
+  localStorage.removeItem(SIGN_OUT_MARK);
+  markChanged();
+}
 /** The device fails to store the next write that it is asked to, and only that. */
 function failToStoreOnce() {
   mocks.storing = Promise.reject(new DOMException('Full', 'QuotaExceededError'));
@@ -305,13 +350,17 @@ beforeEach(async () => {
   mocks.read.mockReset();
   mocks.follows = false;
   mocks.durable = true;
+  mocks.deleted = false;
   mocks.toast.mockReset();
   mocks.send.mockReset().mockResolvedValue(done);
   await load();
 });
 afterEach(() => {
-  vi.useRealTimers();
   vi.restoreAllMocks();
+});
+// Not after each: what a page still does as its test ends would set a timer that no load clears.
+afterAll(() => {
+  vi.useRealTimers();
 });
 
 describe('what the outbox keeps', () => {
@@ -679,6 +728,19 @@ describe('taking the outbox over from a tab that closed', () => {
     );
     await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
     await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+  });
+
+  it('sends nothing that tab left while the account is signing out', async () => {
+    await follow();
+    signOut();
+    await takeOver();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sent()).toEqual([]);
+    expect(names()).toEqual(['Kitchen']);
+    signInAgain();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent()).toEqual(['create Kitchen']);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
   });
 
   /** The first tab closes. A page that only reloads would still have time to come back. */
@@ -1206,6 +1268,56 @@ describe('a server that comes back while the device keeps its connection', () =>
     expect(sent()).toEqual(['create Kitchen', 'create Garden']);
   });
 
+  it.each([
+    ['before', () => signOut()],
+    [
+      'as',
+      () =>
+        mocks.send.mockImplementationOnce(() => {
+          signOut();
+          return Promise.reject(new compatibility.ChangeHeldError());
+        }),
+    ],
+  ])(
+    'gets a change at once although it returned while that was held for a sign-out, %s its first try',
+    async (_, hold) => {
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      let answer = (_: TxidResponse) => {};
+      mocks.send.mockImplementation(lost).mockReturnValueOnce(
+        new Promise<TxidResponse>((resolve) => {
+          answer = resolve;
+        }),
+      );
+      ignore(create('1', 'Kitchen'));
+      ignore(create('2', 'Garden'));
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+      hold();
+      answer(done);
+      await vi.advanceTimersByTimeAsync(100);
+      await comeBack();
+      mocks.send.mockClear();
+      signInAgain();
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(new Set(sent())).toEqual(new Set(['create Garden']));
+      mocks.send.mockReset().mockResolvedValue(done);
+      await comeBack();
+      expect(sent()).toEqual(['create Garden']);
+    },
+  );
+
+  it('does not hold back what a sign-out did, once that is called off', async () => {
+    await waitLong();
+    await comeBack();
+    await comeBack();
+    signOut();
+    mocks.send.mockReset().mockResolvedValue(done);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual([]);
+    signInAgain();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent()).toEqual(['create Kitchen', 'create Garden']);
+  });
+
   it('gets no second try of a write whose first change was through before it was back', async () => {
     mocks.send.mockImplementation(lost);
     ignore(
@@ -1316,6 +1428,18 @@ describe('a server that comes back while the device keeps its connection', () =>
     expect(sent()).toEqual(['create Kitchen']);
   });
 
+  it('gets no second try that was due already when its account began to sign out', async () => {
+    const hang = await hangTry();
+    await check();
+    signOut();
+    hang();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent()).toEqual(['create Kitchen']);
+    signInAgain();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent()).toEqual(['create Kitchen', 'create Kitchen', 'create Garden']);
+  });
+
   it.each([
     ['always', () => true],
     ['now and then', (second: number) => second % 2 === 0],
@@ -1346,6 +1470,272 @@ describe('a server that comes back while the device keeps its connection', () =>
     await vi.advanceTimersByTimeAsync(1000);
     expect(sent()).toEqual([]);
     expect(mocks.stored.size).toBe(2);
+  });
+});
+
+describe('while its account is signing out, the outbox', () => {
+  const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+  const online = () => window.dispatchEvent(new Event('online'));
+  const retries = () =>
+    [...mocks.stored.values()].map((value) => Number(JSON.parse(value).retryCount));
+  /** Two changes, the first of which has failed so often that the next try is far off. */
+  async function waitLong() {
+    mocks.send.mockImplementation(lost);
+    ignore(create('1', 'Kitchen'));
+    ignore(create('2', 'Garden'));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    await vi.advanceTimersByTimeAsync(90_000);
+    const tries = sent().length;
+    while (sent().length === tries) await vi.advanceTimersByTimeAsync(1000);
+    mocks.send.mockReset().mockResolvedValue(done);
+  }
+
+  /** What waited is as it was: on the screen, in the outbox, and neither failed nor reported. */
+  function expectUnharmed(failures: number[]) {
+    expect(names().sort()).toEqual(['Garden', 'Kitchen']);
+    expect(retries()).toEqual(failures);
+    expect(status.getSyncStatus()).toMatchObject({ pending: 2, blocked: null });
+    expect(mocks.toast).not.toHaveBeenCalled();
+  }
+
+  async function expectSentAtOnce() {
+    signInAgain();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent()).toEqual(['create Kitchen', 'create Garden']);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(mocks.toast).not.toHaveBeenCalled();
+  }
+
+  it('does not send at its own next try, and does so at once if the account stays', async () => {
+    await waitLong();
+    const failures = retries();
+    signOut();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(sent()).toEqual([]);
+    expectUnharmed(failures);
+    await expectSentAtOnce();
+  });
+
+  it('does not wait for its next try if the account stays', async () => {
+    await waitLong();
+    signOut();
+    await vi.advanceTimersByTimeAsync(100);
+    await expectSentAtOnce();
+  });
+
+  it('does not send as the device has a connection again', async () => {
+    await waitLong();
+    const failures = retries();
+    signOut();
+    online();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual([]);
+    expectUnharmed(failures);
+    await expectSentAtOnce();
+  });
+
+  it('does not send the next change once the one on its way is through', async () => {
+    let answer = (_: TxidResponse) => {};
+    mocks.send.mockReturnValueOnce(
+      new Promise<TxidResponse>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    ignore(create('1', 'Kitchen'));
+    ignore(create('2', 'Garden'));
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen']));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    signOut();
+    answer(done);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual(['create Kitchen']);
+    expect(retries()).toEqual([0]);
+    await expectSentAtOnce();
+  });
+
+  it('does not send the rest of a write once its first change is through', async () => {
+    let answer = (_: TxidResponse) => {};
+    mocks.send.mockReturnValueOnce(
+      new Promise<TxidResponse>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    ignore(
+      collections.write(() => {
+        collections.tagsCollection.insert(sampleTag('1', 'Kitchen'));
+        collections.tagsCollection.insert(sampleTag('2', 'Garden'));
+      }),
+    );
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen']));
+    signOut();
+    answer(done);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual(['create Kitchen']);
+    expect(retries()).toEqual([0]);
+    // And not the first again, which could go over something newer by now.
+    await expectSentAtOnce();
+  });
+
+  describe('with a server that is slow to say whether it is compatible', () => {
+    let checked = () => {};
+    const left = vi.fn();
+    beforeEach(() => {
+      left.mockReset();
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        if (!url.endsWith('/compatibility')) {
+          init.signal?.throwIfAborted();
+          left();
+          return new Response('{}');
+        }
+        await new Promise<void>((resolve) => {
+          checked = resolve;
+        });
+        return new Response(
+          JSON.stringify({ min: API_PROTOCOL_VERSION, max: API_PROTOCOL_VERSION }),
+        );
+      });
+      mocks.send.mockImplementation(async () => {
+        await compatibility.sendChange('https://bounce.example/api/home', {
+          method: 'PATCH',
+          signal: AbortSignal.timeout(30_000),
+        });
+        return done;
+      });
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('does not send a change that was waiting for that', async () => {
+      ignore(create('1', 'Kitchen'));
+      await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen']));
+      signOut();
+      checked();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(left).not.toHaveBeenCalled();
+      expect(retries()).toEqual([0]);
+      signInAgain();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(left).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      expect(mocks.toast).not.toHaveBeenCalled();
+    });
+  });
+
+  it('waits too while the changes are counted again, and goes on if that stops it', async () => {
+    await waitLong();
+    localStorage.setItem(SIGN_OUT_MARK, 'counting 1');
+    markChanged();
+    online();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sent()).toEqual([]);
+    expect(() => create('3', 'Attic')).toThrow('signing out');
+    mocks.toast.mockClear();
+    await expectSentAtOnce();
+  });
+
+  it('says when this tab can save no more, once what it was saving is stored', async () => {
+    expect(mocks.saving).toBe(true);
+    let store = () => {};
+    mocks.storing = new Promise<void>((resolve) => {
+      store = resolve;
+    });
+    mocks.send.mockImplementation(lost);
+    ignore(create('1', 'Kitchen'));
+    localStorage.setItem(SIGN_OUT_MARK, 'counting 1');
+    markChanged();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(mocks.saving).toBe(true);
+    store();
+    await vi.waitFor(() => expect(mocks.saving).toBe(false));
+    expect(mocks.stored.size).toBe(1);
+    signInAgain();
+    await vi.waitFor(() => expect(mocks.saving).toBe(true));
+  });
+
+  it('lets a tab without it send the change it is at, for the count, but not once it leaves', async () => {
+    mocks.follows = true;
+    await load();
+    let answer = (_: TxidResponse) => {};
+    mocks.send.mockReturnValueOnce(
+      new Promise<TxidResponse>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    ignore(
+      collections.write(() => {
+        collections.tagsCollection.insert(sampleTag('1', 'Kitchen'));
+        collections.tagsCollection.insert(sampleTag('2', 'Garden'));
+        collections.tagsCollection.insert(sampleTag('3', 'Attic'));
+      }),
+    );
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen']));
+    localStorage.setItem(SIGN_OUT_MARK, 'counting 1');
+    markChanged();
+    let answerNext = (_: TxidResponse) => {};
+    mocks.send.mockReturnValueOnce(
+      new Promise<TxidResponse>((resolve) => {
+        answerNext = resolve;
+      }),
+    );
+    answer(done);
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen', 'create Garden']));
+    expect(mocks.saving).toBe(true);
+    signOut();
+    answerNext(done);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual(['create Kitchen', 'create Garden']);
+    signInAgain();
+    await vi.waitFor(() =>
+      expect(sent()).toEqual(['create Kitchen', 'create Garden', 'create Attic']),
+    );
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('never sends what a tab without it held back, but does send its next change', async () => {
+    mocks.follows = true;
+    await load();
+    let answer = (_: TxidResponse) => {};
+    mocks.send.mockReturnValueOnce(
+      new Promise<TxidResponse>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    ignore(
+      collections.write(() => {
+        collections.tagsCollection.insert(sampleTag('1', 'Kitchen'));
+        collections.tagsCollection.insert(sampleTag('2', 'Garden'));
+      }),
+    );
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen']));
+    const closing = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(closing()).toBe(true);
+    signOut();
+    answer(done);
+    await vi.advanceTimersByTimeAsync(100);
+    // Nothing is left to save, so the page may go without a question.
+    expect(closing()).toBe(false);
+    mocks.deleted = true;
+    signInAgain();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual(['create Kitchen']);
+    expect(closing()).toBe(false);
+    ignore(create('3', 'Attic'));
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen', 'create Attic']));
+  });
+
+  it('never sends what the sign-out deleted, also if the account signs in again', async () => {
+    await waitLong();
+    signOut();
+    mocks.stored.clear();
+    mocks.deleted = true;
+    signInAgain();
+    online();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(sent()).toEqual([]);
   });
 });
 
@@ -2300,8 +2690,8 @@ describe('a change that is sent again, which the server has already', () => {
     await load();
     await isTaken();
     expect(mocks.send.mock.calls[1]).toEqual(mocks.send.mock.calls[0]);
+    await vi.waitFor(() => expect(names()).toEqual(['Kitchen']));
     expect(mocks.taken.size).toBe(0);
-    expect(names()).toEqual(['Kitchen']);
   });
 
   it('does not hold up what is queued behind it', async () => {

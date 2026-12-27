@@ -126,6 +126,15 @@ describe('sign-outs left half done', () => {
     expect(mocks.dropLeftSubscription).not.toHaveBeenCalled();
   });
 
+  it('leave out one that was still counting what it would delete', async () => {
+    localStorage.setItem('bounce-account-removed:ada', 'counting 1');
+    mocks.accounts = [{ user: { id: 'ada' } }];
+    await localData.finishSignOuts();
+    expect(mocks.deleteOutbox).not.toHaveBeenCalled();
+    expect(mocks.deleteLocalDatabase).not.toHaveBeenCalled();
+    expect(mocks.forgetAccount).not.toHaveBeenCalled();
+  });
+
   it('are only those of this server', async () => {
     mocks.server = ':http://localhost:17903';
     localStorage.setItem('bounce-account-removed:http://devbox:17080:ada', 'true');

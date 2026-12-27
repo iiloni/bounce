@@ -141,18 +141,29 @@ test('a page whose account signed out elsewhere does nothing as another', async 
   await expectHomeOf(tab, second);
   await signOutAccount(tab, first);
 
+  let changes = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'PATCH') changes += 1;
+  });
   const outcome = await page.evaluate(async () => {
     const { api } = await import(/* @vite-ignore */ '/src/lib/api.ts');
     const { authClient } = await import(/* @vite-ignore */ '/src/lib/auth.ts');
+    const { ChangeHeldError } = await import(/* @vite-ignore */ '/src/lib/compatibility.ts');
     const written = await api.updateHome({ timeZone: 'Asia/Tokyo' }).then(
       () => 'changed a home',
+      (error: unknown) => (error instanceof ChangeHeldError ? 'kept' : String(error)),
+    );
+    // Nothing keeps another request back, so the server has to refuse it.
+    const asked = await api.pushKey().then(
+      () => 'answered as another',
       (error: { status?: number }) => error.status,
     );
     const { data } = await authClient.getSession();
     await authClient.signOut();
-    return { written, session: data };
+    return { written, asked, session: data };
   });
-  expect(outcome).toEqual({ written: 401, session: null });
+  expect(outcome).toEqual({ written: 'kept', asked: 401, session: null });
+  expect(changes).toBe(0);
   const homes = await shapeRows(page.request, 'homes', second);
   expect(homes).toMatchObject([{ time_zone: second.timeZone }]);
   await tab.close();

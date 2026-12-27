@@ -35,9 +35,12 @@ and edits travel, the steps to add or change a collection, the known limits and 
 - A change is dropped only over an answer that is the server's own and gives a reason
   (`isRefusal` in `lib/api.ts`). Anything else keeps it, first in the queue (`docs/sync.md`, "Whose
   answer it is").
-- While an account is marked as signing out (`removedKey`) nothing is queued for it, and a sign-out
-  that was cut short is finished, never dropped. So finishing one deletes only what its user agreed to
-  lose. Keep both, or neither (`docs/sync.md`, "Accounts").
+- While an account is marked as signing out (`lib/signOutMark.ts`) nothing is queued for it, and a
+  sign-out that was cut short is finished, never dropped. So finishing one deletes only what its user
+  agreed to lose. Keep both, or neither (`docs/sync.md`, "Accounts"). While the changes are counted again
+  (`isHeld`, but not `isLeaving`) nobody has agreed yet, so nothing may finish or delete then.
+- Every place that signs out passes the number its user agreed to lose to `signOutAccount`, and asks
+  again if that returns another. `null` is for a user who was told that any may be lost.
 - Every transaction on the outbox's IndexedDB, a read too, is committed as it is made (`commitNow` in
   `lib/localStore.ts`), or a page that closes just after a change could lose it. One that writes after
   a read is committed in that read's `onsuccess`, since nothing can be added after a commit.
@@ -47,8 +50,11 @@ and edits travel, the steps to add or change a collection, the known limits and 
   works after it had not, or a table that had itself failed gets through, and for each of the two every
   30 seconds at most. Anything more would have a change that cannot get through sent in a loop. Send
   the outbox's changes, and nothing else, with `sendChange`. A return must not lead to `tryAgainSoon`
-  or to `offline: false`: listen with `onConnection` (`lib/localStore.ts`) for those. A listener that
-  sends checks `isSigningOut` first. `e2e/sync-return.spec.ts` checks it.
+  or to `offline: false`: listen with `onConnection` (`lib/localStore.ts`) for those.
+  `e2e/sync-return.spec.ts` checks it.
+- Every request of a change goes through `sendUnlessHeld` (`lib/collections.ts`), which keeps it while
+  its account is signing out. So whatever wakes the outbox needs no check of its own. Keep it waiting
+  there: an error would count as a failed try, and split or undo the write.
 
 ## Shapes and storage
 

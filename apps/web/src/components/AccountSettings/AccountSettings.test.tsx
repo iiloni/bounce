@@ -117,6 +117,16 @@ it('signs out once, and says so when it could not', async () => {
   expect(button).toBeDisabled();
 });
 
+it('asks after all when a change was saved as it signed out', async () => {
+  auth.signOut.mockResolvedValueOnce({ pending: 1 });
+  render(<SignOut />);
+  const button = screen.getByRole('button', { name: 'Sign out' });
+  fireEvent.click(button);
+  await waitFor(() => expect(signOutRequest.get()).toEqual({ account, pending: 1 }));
+  expect(auth.signOut).toHaveBeenCalledExactlyOnceWith(0);
+  await waitFor(() => expect(button).toBeEnabled());
+});
+
 it.each([2, null])(
   'asks first when signing out would delete unsent changes (%s)',
   async (pending) => {

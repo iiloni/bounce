@@ -365,6 +365,77 @@ test('a sign-out that was cut short is finished before anything opens', async ({
   expect(await page.evaluate(() => localStorage.getItem('bounce-auth-token'))).toBeNull();
 });
 
+/** Asks to sign the account out in `tab`, and saves one more change in `page` meanwhile. */
+async function askWhileAnotherTabSaves(tab: Page, page: Page, account: TestAccount) {
+  const list = await openAccounts(tab);
+  await list.getByRole('button', { name: `Sign out ${account.email}`, exact: true }).click();
+  const confirm = tab.getByRole('dialog', { name: `Sign out ${account.email}?` });
+  await expect(confirm).toContainText(
+    'Signing out deletes 1 change that has not reached the server.',
+  );
+  await addTag(page, 'Late');
+  const signOut = confirm.getByRole('button', { name: 'Sign out', exact: true });
+  await signOut.click();
+  await expect(confirm).toContainText(
+    'There are new changes. Signing out deletes 2 changes that have not reached the server.',
+  );
+  return { confirm, signOut };
+}
+
+for (const shown of ['showing', 'not showing'])
+  test(`signing out an account that is ${shown} asks again about a change saved meanwhile`, async ({
+    page,
+    context,
+  }) => {
+    test.slow();
+    const { first, second, tab } = await openWhereAnotherTabKeepsTheQueue(page, context);
+    if (shown === 'not showing') {
+      await tab.goto('/u/1/');
+      await expectHomeOf(tab, first);
+    }
+    const { confirm, signOut } = await askWhileAnotherTabSaves(tab, page, second);
+    await signOut.click();
+    await expect(confirm).toBeHidden({ timeout: APP_LOAD_TIMEOUT });
+    await expectHomeOf(tab, first);
+    await expectOnlyFirst(page, first);
+    await expect.poll(() => keptFor(page, second)).toEqual([]);
+  });
+
+for (const end of ['cancelled', 'closed with its tab'])
+  test(`a sign-out that asks again and is ${end} deletes nothing, and the rest is sent`, async ({
+    page,
+    context,
+  }) => {
+    test.slow();
+    const { second, tab, writes, reconnect } = await openWhereAnotherTabKeepsTheQueue(
+      page,
+      context,
+    );
+    const { confirm } = await askWhileAnotherTabSaves(tab, page, second);
+    // Another tab can save while it asks.
+    await addTag(page, 'Later');
+    if (end === 'cancelled') {
+      await confirm.getByRole('button', { name: 'Cancel' }).click();
+      await expect(confirm).toBeHidden();
+    } else await tab.close();
+    // Longer than an open tab takes to finish a sign-out that was cut short.
+    await page.waitForTimeout(QUIET_MS);
+    for (const name of ['Second kitchen', 'Unsent', 'Late', 'Later'])
+      await expect(tag(page, name)).toBeVisible();
+    writes.length = 0;
+    await reconnect();
+    await expectTags(page, second, ['Late', 'Later', 'Second kitchen', 'Unsent']);
+    expect([...new Set(writes.map(({ what }) => what))]).toEqual([
+      'POST Unsent',
+      'POST Late',
+      'POST Later',
+    ]);
+    // Nor does the next page finish it.
+    await page.reload();
+    await openHomeOf(page, second);
+    await expect(tag(page, 'Later')).toBeVisible();
+  });
+
 test('a sign-out whose tab closed midway is finished by a tab that is still open', async ({
   page,
   context,
@@ -393,6 +464,39 @@ test('a sign-out whose tab closed midway is finished by a tab that is still open
   await page.waitForTimeout(QUIET_MS);
   expect(writes).toEqual([]);
   await expectTags(page, await newSession(page.request, second), ['Second kitchen']);
+});
+
+test('a page with an open form loads again after its account left and came back', async ({
+  page,
+  context,
+}) => {
+  test.slow();
+  const account = await signUp(page);
+  await openTags(page);
+  await tagsSection(page).getByRole('button', { name: 'New tag', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'New tag' });
+  await form.getByLabel('Name', { exact: true }).fill('Half done');
+  let loads = 0;
+  page.on('load', () => {
+    loads += 1;
+  });
+
+  const tab = await context.newPage();
+  await tab.goto('/');
+  await expectHomeOf(tab, account);
+  await signOutAccount(tab, account);
+  await signIn(tab, account);
+  await expectHomeOf(tab, account);
+  await page.waitForTimeout(QUIET_MS);
+  await expect(form.getByLabel('Name', { exact: true })).toHaveValue('Half done');
+  expect(loads).toBe(0);
+
+  // Emptied, it holds nothing that a load would drop.
+  await form.getByLabel('Name', { exact: true }).fill('');
+  await expect.poll(() => loads, { timeout: APP_LOAD_TIMEOUT }).toBe(1);
+  await tab.close();
+  await addTag(page, 'Kept');
+  await expectTags(page, await newSession(page.request, account), ['Kept']);
 });
 
 test('a slow sign-out is left to the tab that runs it', async ({ page, context, isMobile }) => {

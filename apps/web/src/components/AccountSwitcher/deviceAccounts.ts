@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { switchAccount, unsyncedChanges } from '@/lib/accounts';
 import { type Account, getAccounts, getSignedInUser } from '@/lib/auth';
 import { haptics } from '@/lib/haptics';
+import type { Unsent } from '@/lib/signOutMark';
 import { createStore } from '@/lib/store';
 import { isUpdateReloadBlocked } from '@/lib/useUpdateReloadBlocked';
 
@@ -44,9 +45,10 @@ export function switchTo(account: Account) {
 
 /**
  * The sign-out waiting to be confirmed; `SignOutAccountHost` asks. `pending` is how many unsent
- * changes it would delete, or null when that could not be read.
+ * changes it would delete, or null when that could not be read. `again` is set when it was confirmed
+ * with fewer.
  */
-export const signOutRequest = createStore<{ account: Account; pending: number | null } | null>(
+export const signOutRequest = createStore<({ account: Account; again?: boolean } & Unsent) | null>(
   null,
 );
 

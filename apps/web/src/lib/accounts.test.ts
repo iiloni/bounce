@@ -85,7 +85,7 @@ describe('signing out', () => {
     if (!account) throw new Error('First account is not listed');
     // Another tab most recently selected the account being removed.
     auth.activateAccount(first.id);
-    await accounts.signOutAccount(account);
+    await accounts.signOutAccount(account, 0);
 
     expect(fetchMock).toHaveBeenCalledWith(
       'http://server/api/auth/sign-out',
@@ -115,13 +115,42 @@ describe('signing out', () => {
       'fetch',
       vi.fn(() => response),
     );
-    const leaving = accounts.signOutAccount(account);
+    const leaving = accounts.signOutAccount(account, 0);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
     signIn('fresh-token', first);
     finish();
     await leaving;
     expect(auth.getAccounts()).toContainEqual({ user: first, token: 'fresh-token' });
     expect(mocks.clearLocalData).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['in use', 1],
+    ['not in use', 0],
+  ])(
+    'leaves an account %s as it was when it fails, for its changes to be sent',
+    async (_, index) => {
+      await signInBoth();
+      const account = auth.getAccounts()[index];
+      if (!account) throw new Error('Missing account');
+      const mark = `bounce-account-removed:${account.user.id}`;
+      const seen: (string | null)[] = [];
+      const { onSignOutMark } = await import('./signOutMark');
+      const stop = onSignOutMark(() => seen.push(localStorage.getItem(mark)));
+      const broken = () => {
+        throw new Error('Broken');
+      };
+      if (index === 1) mocks.serverSignOut.mockImplementationOnce(broken);
+      else vi.stubGlobal('fetch', vi.fn(broken));
+      await expect(accounts.signOutAccount(account, null)).rejects.toThrow('Broken');
+      stop();
+      // This tab hears of both, which the browser would not tell it.
+      expect(seen).toEqual(['true', null]);
+      expect(mocks.clearLocalData).not.toHaveBeenCalled();
+      expect(auth.getAccounts()).toHaveLength(2);
+      expect(assign).not.toHaveBeenCalled();
+    },
+  );
 
   it('carries on as the account left after signing out the one in use', async () => {
     await signInBoth();
@@ -170,7 +199,7 @@ describe('notifications when signing out', () => {
     );
     const account = auth.getAccounts().find(({ user }) => user.id === first.id);
     if (!account) throw new Error('First account is not listed');
-    const leaving = accounts.signOutAccount(account);
+    const leaving = accounts.signOutAccount(account, 0);
     await vi.waitFor(() => expect(mocks.leavePush).toHaveBeenCalled());
     // The session it tells the server with ends only once the server has been told.
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -234,7 +263,7 @@ describe('notifications when signing out', () => {
         [current, mocks.serverSignOut],
       ] as const) {
         const left = vi.fn();
-        void accounts.signOutAccount(account).then(left);
+        void accounts.signOutAccount(account, 0).then(left);
         await vi.advanceTimersByTimeAsync(4900);
         expect(left).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(200);
@@ -291,6 +320,109 @@ describe('changes a sign-out would delete', () => {
     expect(await accounts.unsyncedChanges(current)).toBe(12);
     mocks.countQueuedWrites.mockRejectedValueOnce(new Error('Locked'));
     await expect(accounts.unsyncedChanges(current)).rejects.toThrow('Locked');
+  });
+});
+
+describe.each([
+  ['in use', 1],
+  ['not in use', 0],
+])('the changes of an account %s, counted again as its sign-out is confirmed', (_, index) => {
+  async function open() {
+    await signInBoth();
+    const account = auth.getAccounts()[index];
+    if (!account) throw new Error('Missing account');
+    const mark = `bounce-account-removed:${account.user.id}`;
+    return { account, marked: () => localStorage.getItem(mark) };
+  }
+  function expectNothingDone() {
+    expect(mocks.leavePush).not.toHaveBeenCalled();
+    expect(mocks.serverSignOut).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mocks.clearLocalData).not.toHaveBeenCalled();
+    expect(auth.getAccounts()).toHaveLength(2);
+    expect(assign).not.toHaveBeenCalled();
+  }
+
+  it('stop it when there are more, and the account stays as it was', async () => {
+    const { account, marked } = await open();
+    const { isHeld, isLeaving } = await import('./signOutMark');
+    mocks.countQueuedWrites.mockImplementationOnce(async (userId) => {
+      // No tab saves any now, and none takes it for a sign-out if this one closes.
+      expect([isHeld(userId), isLeaving(userId)]).toEqual([true, false]);
+      return 3;
+    });
+    expect(await accounts.signOutAccount(account, 2)).toEqual({ pending: 3 });
+    expect(marked()).toBeNull();
+    expectNothingDone();
+  });
+
+  it('stop it when they cannot be counted', async () => {
+    const { account, marked } = await open();
+    mocks.countQueuedWrites.mockRejectedValueOnce(new Error('Locked'));
+    expect(await accounts.signOutAccount(account, 2)).toEqual({ pending: null });
+    expect(marked()).toBeNull();
+    expectNothingDone();
+  });
+
+  it.each([
+    ['as many', 2],
+    ['fewer', 1],
+  ])('do not stop it when there are %s', async (_, count) => {
+    const { account, marked } = await open();
+    mocks.countQueuedWrites.mockResolvedValueOnce(count);
+    expect(await accounts.signOutAccount(account, 2)).toBeNull();
+    expect(marked()).toBe('true');
+    expect(mocks.clearLocalData.mock.calls).toEqual([[account.user.id]]);
+    expect(auth.getAccounts()).toHaveLength(1);
+  });
+
+  it('are not let go by one tab when another has confirmed, whatever it counts', async () => {
+    const { account, marked } = await open();
+    // As the browser grants them: one after the other.
+    const lines = new Map<string, Promise<unknown>>();
+    const request = (name: string, ...args: unknown[]) => {
+      const act = args.at(-1) as () => unknown;
+      if (!name.endsWith(account.user.id)) return Promise.resolve(act());
+      const turn = (lines.get(name) ?? Promise.resolve()).then(act);
+      lines.set(name, turn);
+      return turn;
+    };
+    vi.stubGlobal('navigator', { locks: { request } });
+    let counted = (_: number) => {};
+    mocks.countQueuedWrites.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          counted = resolve;
+        }),
+    );
+    const { countHeld } = await import('./signOutMark');
+    const other = auth.withAccountStorage(account.user.id, () =>
+      countHeld(account.user.id, 1, () => mocks.countQueuedWrites(account.user.id)),
+    );
+    await vi.waitFor(() => expect(mocks.countQueuedWrites).toHaveBeenCalled());
+    const leaving = accounts.signOutAccount(account, null);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    counted(2);
+    expect(await other).toEqual({ pending: 2 });
+    expect(await leaving).toBeNull();
+    expect(marked()).toBe('true');
+    expect(mocks.clearLocalData.mock.calls).toEqual([[account.user.id]]);
+  });
+
+  it('are not counted when any number may be lost', async () => {
+    const { account } = await open();
+    expect(await accounts.signOutAccount(account, null)).toBeNull();
+    expect(mocks.countQueuedWrites).not.toHaveBeenCalled();
+    expect(mocks.clearLocalData.mock.calls).toEqual([[account.user.id]]);
+  });
+
+  it('do not stop it when another tab is signing it out', async () => {
+    const { account, marked } = await open();
+    localStorage.setItem(`bounce-account-removed:${account.user.id}`, 'true');
+    expect(await accounts.signOutAccount(account, 0)).toBeNull();
+    expect(mocks.countQueuedWrites).not.toHaveBeenCalled();
+    expect(marked()).toBe('true');
+    expect(mocks.clearLocalData.mock.calls).toEqual([[account.user.id]]);
   });
 });
 
@@ -450,6 +582,37 @@ describe('following other tabs', () => {
       expect(assign).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['with Web Locks', true],
+      ['without them', false],
+    ])('is dropped, not finished, if it was still counting, %s', async (_, withLocks) => {
+      await begin(withLocks);
+      localStorage.setItem(mark, 'counting 1');
+      storageChanged();
+      const { isHeld } = await import('./signOutMark');
+      close();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(isHeld(second.id)).toBe(false);
+      expect(mocks.serverSignOut).not.toHaveBeenCalled();
+      expect(mocks.clearLocalData).not.toHaveBeenCalled();
+      expect(assign).not.toHaveBeenCalled();
+    });
+
+    it('is left alone while it counts, and while it counts again', async () => {
+      await begin();
+      localStorage.setItem(mark, 'counting 1');
+      storageChanged();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(localStorage.getItem(mark)).toBe('counting 1');
+      close();
+      await vi.advanceTimersByTimeAsync(1200);
+      localStorage.setItem(mark, 'counting 2');
+      storageChanged();
+      await vi.advanceTimersByTimeAsync(900);
+      expect(localStorage.getItem(mark)).toBe('counting 2');
+      expect(mocks.clearLocalData).not.toHaveBeenCalled();
+    });
+
     it('does not hold up a sign-out that is asked for here', async () => {
       await begin();
       await vi.advanceTimersByTimeAsync(3000);
@@ -513,6 +676,29 @@ describe('following other tabs', () => {
       await vi.advanceTimersByTimeAsync(2000);
       expect(mocks.clearLocalData.mock.calls).toEqual([[second.id]]);
     });
+  });
+
+  it('loads again once no draft is open when the account has left and is back', async () => {
+    await signInBoth();
+    const stop = accounts.followAccountChanges();
+    const release = reloads.holdUpdateReload();
+    const listed = localStorage.getItem('bounce-accounts');
+    const storageChanged = () =>
+      window.dispatchEvent(new StorageEvent('storage', { storageArea: localStorage }));
+    localStorage.setItem(`bounce-account-removed:${second.id}`, 'true');
+    auth.forgetAccount(second.id);
+    storageChanged();
+    // It signs in again there. What this page has open was deleted all the same.
+    localStorage.removeItem(`bounce-account-removed:${second.id}`);
+    localStorage.setItem('bounce-accounts', listed ?? '');
+    storageChanged();
+    await vi.dynamicImportSettled();
+    expect(reload).not.toHaveBeenCalled();
+    release();
+    expect(reload).toHaveBeenCalledOnce();
+    expect(mocks.clearLocalData).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+    stop();
   });
 
   it('stays when another tab only switches account', async () => {

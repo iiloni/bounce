@@ -24,9 +24,10 @@ Backups (`lib/settings.ts` lists the pages). A desktop lists the pages beside th
 phone's dock picks between them (`SettingsTabPicker`).
 
 Signing out is in `lib/accounts.ts`, for the account showing and for another one, and
-`lib/localData.ts` deletes what the device keeps for it. A sign-out that was cut short is finished by
-a tab still open on the account (`followAccountChanges`) or by the next page to load
-(`finishSignOuts`): "Accounts" in [sync.md](../sync.md) has the rules.
+`lib/localData.ts` deletes what the device keeps for it. `lib/signOutMark.ts` is how the tabs know of
+it. `SignOutAccountHost` asks before it, and again if there are more unsent changes by then. A sign-out
+that was cut short is finished by a tab still open on the account (`followAccountChanges`) or by the
+next page to load (`finishSignOuts`): "Accounts" in [sync.md](../sync.md) has the rules.
 
 ## Synced data and user settings
 
