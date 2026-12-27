@@ -117,11 +117,17 @@ it keeps the session and its changes, says that it is offline and tries again (`
   whether the server marks its answers. An older server answers the question the same way.
 
 All requests that are refused at once share one question, which is given 10 seconds, and none of them waits
-longer than its own time limit. The proxy can let the check through and refuse the tables: the app stays
-offline until a table is answered. Better Auth's client forgets the session's user over any 401, so one
+longer than its own time limit. Better Auth's client forgets the session's user over any 401, so one
 without the mark is handed to it as a 503 (`lib/auth.ts`), and the admin pages stay open. Android's
 reminder requests do not know whether the server marks its answers, so they ask about every 401 without
 the mark (`ReminderServer.java`).
+
+The proxy can let the check through and refuse the tables (`refusedTables` in `lib/compatibility.ts`).
+Then the server gives no rows, so a page goes on waiting for a slow device's own
+(`areTablesTurnedAway`), and the app stays offline until a table is answered. The server answers a table
+in which nothing changes only after 20 seconds, so a request that is held for two counts as let through
+as well. That ends "Offline" once no table is refused any more, unless one fails for another reason, a
+change waits or the device has no connection. It is no return of the server, as described next.
 
 **When the server is back.** After each failed try the outbox waits twice as long, up to 78 seconds,
 and keeps that count over a reload. The connection returning or the app coming back ends the wait. So

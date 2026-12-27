@@ -1,5 +1,5 @@
 import { API_PROTOCOL_HEADER, API_PROTOCOL_VERSION } from '@bounce/shared';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./serverUrl', () => ({ getServerUrl: () => 'https://bounce.example' }));
 const auth = vi.hoisted(() => ({ token: 'token' }));
@@ -10,14 +10,14 @@ const mark = { [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION) };
 const range = { min: API_PROTOCOL_VERSION, max: API_PROTOCOL_VERSION };
 
 /** What answers each kind of request. */
-let checked: () => Response;
+let checked: () => Response | Promise<Response>;
 let session: () => Response | Promise<Response>;
-let data: () => Response;
+let data: (path: string) => Response | Promise<Response>;
 const fetcher = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
   const { pathname } = new URL(input instanceof Request ? input.url : input);
   if (pathname === '/api/compatibility') return checked();
   if (pathname === '/api/auth/get-session') return session();
-  return data();
+  return data(pathname);
 });
 const requestsTo = (path: string) =>
   fetcher.mock.calls.filter(([input]) => String(input).endsWith(path));
@@ -36,7 +36,7 @@ class FakeUpload {
     return this.headers.get(name);
   }
   async send() {
-    const response = data();
+    const response = await data('/api/admin/backups/upload');
     this.status = response.status;
     this.responseText = await response.text();
     this.headers = response.headers;
@@ -61,7 +61,11 @@ beforeEach(() => {
   session = standing;
   data = proxys;
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 async function app() {
   const { api, ApiError } = await import('./api');
@@ -164,6 +168,133 @@ it('stays offline while a proxy refuses the tables but lets the check through', 
   data = () => new Response('[]', { headers: { ...mark, 'electric-handle': '1' } });
   expect((await compatibleShapeFetch(SHAPE)).status).toBe(200);
   expect(getSyncStatus()).toMatchObject({ offline: false, signedOut: false });
+});
+
+describe('once the server holds the request of a table that was refused, as while nothing changes', () => {
+  const held = () => new Promise<Response>(() => {});
+  const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+  const OTHER = 'https://bounce.example/api/shapes/homes';
+
+  /** Two tables, the first of which a proxy has refused. */
+  async function refused() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const { compatibleShapeFetch, getSyncStatus } = await app();
+    const { areTablesTurnedAway } = await import('./compatibility');
+    const stop = new AbortController();
+    const ask = (url = SHAPE) => {
+      const answer = compatibleShapeFetch(url, { signal: stop.signal });
+      answer.catch(() => {});
+      return answer;
+    };
+    await expect(ask()).rejects.toBeInstanceOf(TypeError);
+    expect(getSyncStatus().offline).toBe(true);
+    expect(areTablesTurnedAway()).toBe(true);
+    return { ask, stop, getSyncStatus, areTablesTurnedAway };
+  }
+
+  it('is no longer offline', async () => {
+    const { ask, getSyncStatus, areTablesTurnedAway } = await refused();
+    data = held;
+    void ask();
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(getSyncStatus().offline).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(getSyncStatus().offline).toBe(false);
+    expect(areTablesTurnedAway()).toBe(false);
+  });
+
+  it('stays offline until the last table that was refused is let through', async () => {
+    const { ask, getSyncStatus, areTablesTurnedAway } = await refused();
+    await expect(ask(OTHER)).rejects.toBeInstanceOf(TypeError);
+    data = (path) => (path.endsWith('/tags') ? held() : proxys());
+    void ask();
+    await vi.advanceTimersByTimeAsync(3000);
+    await expect(ask(OTHER)).rejects.toBeInstanceOf(TypeError);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(getSyncStatus().offline).toBe(true);
+    expect(areTablesTurnedAway()).toBe(true);
+    data = held;
+    void ask(OTHER);
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(getSyncStatus().offline).toBe(false);
+    expect(areTablesTurnedAway()).toBe(false);
+  });
+
+  it('leaves it to a change that waits to say that the app is online', async () => {
+    const { ask, getSyncStatus } = await refused();
+    const { addPendingWrite } = await import('./syncStatus');
+    const { onServerBack } = await import('./compatibility');
+    const back = vi.fn();
+    onServerBack(back);
+    addPendingWrite('queued');
+    data = held;
+    void ask();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(getSyncStatus().offline).toBe(true);
+    // Nor is this a return, which would have the outbox send that change.
+    expect(back).not.toHaveBeenCalled();
+  });
+
+  it('stays offline without a connection', async () => {
+    const { ask, getSyncStatus } = await refused();
+    data = held;
+    void ask();
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(getSyncStatus().offline).toBe(true);
+  });
+
+  it('stays offline while the server is slow to say whether the session stands', async () => {
+    const { ask, stop, getSyncStatus, areTablesTurnedAway } = await refused();
+    session = held;
+    const again = ask();
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(getSyncStatus().offline).toBe(true);
+    expect(areTablesTurnedAway()).toBe(true);
+    stop.abort(new Error('Called off'));
+    await expect(again).rejects.toThrow('Called off');
+  });
+
+  it('stays offline until an answer when a table failed for another reason', async () => {
+    const { ask, getSyncStatus, areTablesTurnedAway } = await refused();
+    data = lost;
+    await expect(ask(OTHER)).rejects.toBeInstanceOf(TypeError);
+    data = held;
+    void ask();
+    void ask(OTHER);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(getSyncStatus().offline).toBe(true);
+    expect(areTablesTurnedAway()).toBe(false);
+  });
+
+  it('stays offline until an answer when the same table failed for another reason since', async () => {
+    const { ask, getSyncStatus, areTablesTurnedAway } = await refused();
+    data = lost;
+    await expect(ask()).rejects.toBeInstanceOf(TypeError);
+    expect(areTablesTurnedAway()).toBe(false);
+    data = held;
+    void ask();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(getSyncStatus().offline).toBe(true);
+  });
+
+  it('does not count the time that the check before the request takes', async () => {
+    const { ask, getSyncStatus } = await refused();
+    let answerCheck = () => {};
+    checked = () =>
+      new Promise((resolve) => {
+        answerCheck = () => resolve(Response.json(range, { headers: mark }));
+      });
+    data = held;
+    void ask();
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(getSyncStatus().offline).toBe(true);
+    answerCheck();
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(getSyncStatus().offline).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(getSyncStatus().offline).toBe(false);
+  });
 });
 
 it('tells the outbox once when a table that a proxy refused gets through', async () => {

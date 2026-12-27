@@ -45,6 +45,16 @@ let unreachable = false;
  */
 const awayTables = new Map<string, boolean>();
 /**
+ * The tables whose last request a proxy answered with a 401, by path. True for one that is let
+ * through again, and is yet to be answered.
+ */
+const refusedTables = new Map<string, boolean>();
+/**
+ * How long a table's request may go unanswered before it counts as let through. A proxy refuses one
+ * at once, and the server holds a live one for some 20 seconds while nothing changes.
+ */
+const LET_THROUGH_MS = 2000;
+/**
  * The least between two returns that tables tell of, and between two that the check does. A change
  * that cannot get through would otherwise be sent again each time that a server which comes and goes
  * is back, or that one of the tables loses a request.
@@ -131,6 +141,26 @@ function checkIsBack() {
 
 function serverIsBack() {
   for (const listener of backListeners) listener();
+}
+
+/** Whether a proxy turns tables away with a 401, so the server gives no rows of theirs. */
+export function areTablesTurnedAway() {
+  return [...refusedTables.values()].includes(false);
+}
+
+/**
+ * The server holds the request of a table that a proxy had refused, which ends "Offline" unless there
+ * is more to it than that. It is no return (`onServerBack`): the table's answer tells of that.
+ */
+function noteLetThrough(table: string) {
+  // It may have been refused again, and the server be slow to say whether the session stands.
+  if (sessionQuestions.size > 0) return;
+  refusedTables.set(table, true);
+  const failsOtherwise = [...awayTables].some(
+    ([other, isBack]) => !isBack && !refusedTables.has(other),
+  );
+  if (areTablesTurnedAway() || failsOtherwise) return;
+  if (navigator.onLine && getSyncStatus().pending === 0) updateSyncStatus({ offline: false });
 }
 
 /** The bootstrap endpoint is stable and public, including when data requests are blocked. */
@@ -364,6 +394,19 @@ function waitForSync(ready: () => boolean, signal?: AbortSignal | null) {
   });
 }
 
+/** Sends a table's request, and notices one that is held after a proxy had refused the last. */
+async function tableFetch(table: string, input: Parameters<typeof fetch>[0], init: RequestInit) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await gatedFetch(input, init, () => {
+      // Only here: the check before this can take ten seconds.
+      if (refusedTables.has(table)) timer = setTimeout(() => noteLetThrough(table), LET_THROUGH_MS);
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** An error that says when to come back, as the server's own does while it restores a backup. */
 const saysWhen = ({ status, headers }: Response) =>
   (status === 429 || status >= 500) && headers.has('retry-after');
@@ -407,10 +450,11 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
     try {
       // Never from the HTTP cache, whatever headers a server or proxy sent: a cached snapshot
       // counts as caught up and shows old rows as current (see `routes/shapes.ts`).
-      const response = await compatibleFetch(input, {
+      const response = await tableFetch(table, input, {
         ...asThisAccount(input, init),
         cache: 'no-store',
       });
+      refusedTables.delete(table);
       // Electric makes a 401 terminal. Keep its local collection alive until reauthentication:
       // a refused current token waits for sign-in above, and a token replaced meanwhile is
       // retried with the new one after a breath.
@@ -430,6 +474,8 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
         // so while the one ahead of them waits for this stream to bring it back (`pushWrites`).
         if (!signal?.aborted) {
           awayTables.set(table, false);
+          if (error instanceof ProxySignInError) refusedTables.set(table, false);
+          else refusedTables.delete(table);
           updateSyncStatus({ offline: true });
           checkedUntil = 0;
         }
