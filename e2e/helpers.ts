@@ -365,20 +365,61 @@ export const pulseSection = (page: Page, name: keyof typeof PULSE_GROUPS) =>
 export const tracker = (page: Page, name: string) =>
   page.getByRole('article', { name, exact: true });
 
-/** Chooses one of a form's pill options, as a tap on its label does. */
-export const choose = (scope: Locator, name: string) =>
-  scope
-    .locator('label')
-    .filter({ has: scope.page().getByRole('radio', { name, exact: true }) })
-    .click();
+/**
+ * Taps something that a choice before it may still be unfolding. Until it is in sight, Playwright
+ * scrolls the box that unfolds to reach it, which no person can. It then slides along as the box
+ * grows, and on a busy machine it can leave the pointer between the press and the release: the
+ * browser gives that click to neither place, and the choice is lost.
+ */
+async function tapUnfolded(target: Locator) {
+  await expect
+    .poll(
+      () =>
+        target.evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          for (let outer = element.parentElement; outer; outer = outer.parentElement) {
+            const { overflowY } = getComputedStyle(outer);
+            // What is out of sight in there can be scrolled to.
+            if (overflowY === 'auto' || overflowY === 'scroll') break;
+            if (overflowY === 'visible') continue;
+            const { top, bottom } = outer.getBoundingClientRect();
+            if (box.top < top - 1 || box.bottom > bottom + 1) return false;
+          }
+          return true;
+        }),
+      { message: `${target} stayed cut off by the box around it`, intervals: [30] },
+    )
+    .toBe(true);
+  await target.click();
+}
 
-/** Picks a date on or before today in a date picker, turning back through the months. */
+/**
+ * Chooses one of a form's pill options, as a tap on its label does. A choice that didn't take
+ * fails here. It is never tapped again, which would hide a form that loses one.
+ */
+export async function choose(scope: Locator, name: string) {
+  const radio = scope.page().getByRole('radio', { name, exact: true });
+  await tapUnfolded(scope.locator('label').filter({ has: radio }));
+  await expect(
+    scope.getByRole('radio', { name, exact: true }),
+    `"${name}" was tapped, but the form did not take it`,
+  ).toBeChecked();
+}
+
+/**
+ * Picks a date on or before today in a date picker, turning back through the months. As with
+ * `choose`, a date that didn't take fails here.
+ */
 export async function pickDate(scope: Locator, date: string) {
   const day = scope.locator(`[data-date="${date}"]`);
   for (let turns = 0; turns < 24 && !(await day.isVisible()); turns += 1) {
-    await scope.getByRole('button', { name: 'Previous month' }).click();
+    await tapUnfolded(scope.getByRole('button', { name: 'Previous month' }));
   }
-  await day.click();
+  await tapUnfolded(day);
+  await expect(day, `${date} was tapped, but the date picker did not take it`).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
 }
 
 /**
@@ -411,9 +452,23 @@ export async function addTracker(page: Page, name: string, days: number, lastDon
   }
   await createTracker(page);
   await expect(form).toBeHidden();
+  // What was saved is what was chosen, or a test would fail much later on a card in another place.
   await expect
-    .poll(async () => (await shownRows(page, 'trackers')).map((row) => row.name))
-    .toContain(name);
+    .poll(() => shownRows(page, 'trackers'), `"${name}" was not saved with the schedule chosen`)
+    .toContainEqual(
+      expect.objectContaining({
+        name,
+        scheduleType: 'relative',
+        schedule: { every: days, unit: 'day' },
+      }),
+    );
+  const ids = (await shownRows(page, 'trackers')).filter((row) => row.name === name);
+  const done = (await shownRows(page, 'completions'))
+    .filter((row) => ids.some(({ id }) => id === row.trackerId))
+    .map((row) => row.completedOn);
+  if (lastDone)
+    expect(done, `"${name}" was not saved with the last date chosen`).toContain(lastDone);
+  else expect(done, `"${name}" was saved as done, not as never done`).toEqual([]);
 }
 
 /** One-tap Bounce on a tracker's card, in Pulse or Trackers. */
