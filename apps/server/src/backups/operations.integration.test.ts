@@ -633,7 +633,7 @@ describe.skipIf(!available)(
         vi.mocked(rescheduleEverything).mockImplementationOnce(async (database) => {
           setTimeout(() => cut(), 200);
           // Postgres sleeps on after the cut. Longer would keep later tests from freeing their rows.
-          await database.execute('SELECT pg_sleep(2)');
+          await database.transaction((tx) => tx.execute('SELECT pg_sleep(2)'));
         });
         const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
         try {
@@ -647,6 +647,43 @@ describe.skipIf(!available)(
         }
         await restoreBackup(config, join(config.backupsDir, name));
       });
+    });
+
+    it('ends a restore that is cut off as it clears up, by a proxy that then has no Postgres', async () => {
+      const name = await createBackup(config, { kind: 'manual' });
+      const workDir = await mkdtemp(join(dir, 'work-'));
+      const dumpFile = join(workDir, DATABASE);
+      await extractFile(await openArchive(join(config.backupsDir, name)), DATABASE, dumpFile);
+      const others = await scratch();
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const usual = answerWait.ms;
+      answerWait.ms = 3000;
+      const { url, cut } = await proxied((data) => {
+        if (/DROP DATABASE/.test(data.toString('latin1'))) cut({ listens: true });
+      });
+      try {
+        const restoring = restoreDatabase(url, dumpFile, {
+          workDir,
+          migrationsFolder,
+          migrated: true,
+        }).then(() => 'done', String);
+        expect(await Promise.race([restoring, sleep(30_000, 'still running')])).toBe('done');
+        // Neither the database nor its role could be dropped.
+        expect(logged).toHaveBeenCalledTimes(2);
+      } finally {
+        answerWait.ms = usual;
+        cut();
+        logged.mockRestore();
+      }
+      await expect
+        .poll(
+          async () => {
+            await dropLeftScratch(config.databaseUrl);
+            return (await scratch()).filter((name) => !others.includes(name));
+          },
+          { timeout: 30_000 },
+        )
+        .toEqual([]);
     });
 
     it('leaves no error uncaught when it is cut off just as it connects again', async () => {

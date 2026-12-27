@@ -4,6 +4,7 @@ import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SHAPES } from '../routes/shapes';
+import { connect } from './connect';
 import { migrationsFolder } from './migrations';
 import { setReplicaIdentities, syncedTables } from './replicaIdentity';
 
@@ -27,8 +28,8 @@ describe.skipIf(!base)('replica identities against Postgres', () => {
     await control`CREATE DATABASE ${control(name)}`;
     const url = new URL(base!);
     url.pathname = name;
-    // Without the types of arrays, like the server's own (db/client.ts).
-    sql = postgres(url.href, { max: 3, fetch_types: false, onnotice: () => {} });
+    // Like the server's own, which knows no arrays.
+    sql = connect(url.href, { max: 3, onnotice: () => {} });
     await migrate(drizzle(sql), { migrationsFolder });
   }, 60_000);
 
@@ -76,7 +77,7 @@ describe.skipIf(!base)('replica identities against Postgres', () => {
 
   it('does not keep the server from starting when Postgres fails it', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const closed = postgres(base!, { max: 1 });
+    const closed = connect(base!, { max: 1 });
     await closed.end();
     await setReplicaIdentities(closed);
     expect(log).toHaveBeenCalledOnce();
@@ -91,7 +92,7 @@ describe.skipIf(!base || !electric)('the first shape on a table against Electric
   let sql: postgres.Sql;
 
   beforeAll(async () => {
-    sql = postgres(base!, { max: 3, fetch_types: false, onnotice: () => {} });
+    sql = connect(base!, { max: 3, onnotice: () => {} });
     await sql`CREATE SCHEMA ${sql(schema)}`;
     await sql`CREATE TABLE ${sql(table)} (id int PRIMARY KEY, value int)`;
     await sql`INSERT INTO ${sql(table)} VALUES (1, 0)`;

@@ -2,6 +2,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { describe, expect, it } from 'vitest';
+import { connect } from './connect';
 import { migrationsFolder } from './migrations';
 
 // Set inside a worktree stack (docker-compose.dev.yml), where there is a Postgres to use.
@@ -13,7 +14,7 @@ describe.skipIf(!url)('migrations', { timeout: 30_000 }, () => {
     const name = `bounce_migrations_${crypto.randomUUID().replaceAll('-', '')}`;
     await admin`CREATE DATABASE ${admin(name)}`;
     try {
-      const sql = postgres(url ?? '', { database: name, fetch_types: false, onnotice: () => {} });
+      const sql = connect(url ?? '', { database: name, onnotice: () => {} });
       try {
         await migrate(drizzle(sql), { migrationsFolder });
         const applied = () => sql`SELECT hash FROM drizzle.__drizzle_migrations ORDER BY id`;
