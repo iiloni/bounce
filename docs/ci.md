@@ -26,6 +26,11 @@ mobile shard runs the API project and the server's `*.integration.test.ts` files
 Postgres when required. The API project and a run of only changed specs use one worker.
 Playwright logs each test's result and duration.
 
+A failed download from Docker Hub is tried again up to three times, after 10, 20 and 40 seconds,
+in both `ci.yml` and `e2e.yml`. [The script](../scripts/retry-docker-hub.sh) goes by the error the
+command ended with, so a broken `Dockerfile`, a failed install or a server that doesn't start
+still fails at once, and no test is ever repeated. Each repeat leaves a warning on the run.
+
 The required **`validation`** check enforces the selected jobs and verifies that the PR is
 still open with `merge on pass` on the tested head. Until a PR has that label, it reports
 [`checks before approval`](#before-approval) instead. `run e2e` forces the full plan, including
