@@ -49,7 +49,7 @@ test('actions, the browser cache and the image cache are those of CI', () => {
     [...text.matchAll(/uses: ([\w-]+\/[\w-]+)\S*@(\S+ # \S+)/g)].map((m) => `${m[1]}@${m[2]}`);
   assert.ok(pins(workflow).length >= 8);
   for (const pin of pins(workflow)) assert.ok(pins(ci).includes(pin), pin);
-  for (const cache of [/key: playwright-.*/, /cache-from: .*/]) {
+  for (const cache of [/key: playwright-.*/, /--cache-from [\w=,-]+/]) {
     const own = workflow.match(cache)?.[0];
     assert.ok(own && ci.includes(own), String(cache));
   }
