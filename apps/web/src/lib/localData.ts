@@ -9,8 +9,9 @@ import {
 import { catalogViewKey } from './catalog';
 import { deleteLocalDatabase, deleteOutbox, isInUse } from './localStore';
 import { clearNoteDrafts } from './noteDrafts';
-import { dropLeftSubscription, pushEnabledKey, syncPush } from './push';
+import { dropLeftSubscription, pushEnabledKey } from './push';
 import { isLeaving } from './signOutMark';
+import { createStore } from './store';
 
 let open: { userId: string; clear: () => Promise<void> } | null = null;
 
@@ -44,8 +45,9 @@ export async function clearLocalData(userId: string) {
   if (open?.userId === userId) return open.clear();
   // Both are tried: what cannot be deleted must not keep the rest.
   const results = await Promise.allSettled([deleteOutbox(userId), deleteLocalDatabase(userId)]);
-  const failed = results.find((result) => result.status === 'rejected');
-  if (failed) throw failed.reason;
+  const errors = results.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
+  // The one that is worth another try comes first (`deleteOnceFree`).
+  if (errors.length > 0) throw errors.find(isInUse) ?? errors[0];
 }
 
 /**
@@ -80,6 +82,9 @@ async function deleteLeftData(userIds: string[]) {
   return { finished, inUse };
 }
 
+/** How many accounts that were still listed have left since the page started, for its list of them. */
+export const leftLate = createStore(0);
+
 /**
  * Tries again to delete the databases of signed-out accounts that were in use, for two seconds in
  * all. After that they are left to the next page to load.
@@ -93,12 +98,12 @@ export async function deleteOnceFree(userIds: string[]) {
     await new Promise((resolve) => setTimeout(resolve, wait));
     const tried = await deleteLeftData(inUse);
     inUse = tried.inUse;
-    // The page may have renewed the subscription already, for the accounts that stay.
-    if (tried.finished)
-      void dropLeftSubscription()
-        .then(syncPush)
-        .catch(() => undefined);
+    // Its notifications are not dropped here: by now the launch's `syncPush` has renewed the
+    // subscription without this account, and dropping that would silence those that stay.
+    if (tried.finished) leftLate.set(leftLate.get() + 1);
   }
+  if (inUse.length > 0)
+    console.warn("Some of a signed-out account's data is still on this device, in use.");
 }
 
 /**

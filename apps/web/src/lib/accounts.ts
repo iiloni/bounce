@@ -259,11 +259,12 @@ async function leaveServer(account: Account | undefined, endSession: () => Promi
   await Promise.race([endSession().catch(() => undefined), timeUp]);
 }
 
-async function deleteData(userId: string, onInUse = () => {}) {
+async function deleteData(userId: string, onInUse?: () => void) {
   await clearLocalData(userId).catch((error: unknown) => {
-    if (isInUse(error)) onInUse();
-    // A tab that has it open deletes it as it leaves (`followAccountChanges`). What is left
-    // after that goes with the next page to load (`finishSignOuts`).
+    // A tab that has it open deletes it as it leaves (`followAccountChanges`), or this page once it
+    // is free, if it stays. What is left after that goes with the next page to load
+    // (`finishSignOuts`).
+    if (onInUse && isInUse(error)) return onInUse();
     console.warn("Some of a signed-out account's data is still on this device.", error);
   });
 }

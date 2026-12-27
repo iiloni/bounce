@@ -375,7 +375,14 @@ async function holdUntilRefused(tab: Page, page: Page, file: string, signsIn?: s
       const code = `(async () => {
         const root = await navigator.storage.getDirectory();
         const file = await root.getFileHandle('${file}', { create: true });
-        const handle = await file.createSyncAccessHandle();
+        let handle;
+        // The page that had it open may have left just now.
+        while (!handle) {
+          handle = await file.createSyncAccessHandle().catch((error) => {
+            if (error.name !== 'NoModificationAllowedError') throw error;
+            return new Promise((resolve) => setTimeout(resolve, 50));
+          });
+        }
         onmessage = () => handle.close();
         postMessage('open');
       })()`;

@@ -332,7 +332,7 @@ async function removeBrowserDatabase(name: string) {
       errors.push(error);
     }
   }
-  if (errors.length > 0) throw errors[0];
+  if (errors.length > 0) throw errors.find(isInUse) ?? errors[0];
 }
 
 /** Whether a database was not deleted because a tab, maybe one that is closing, has it open. */
