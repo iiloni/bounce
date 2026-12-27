@@ -220,6 +220,274 @@ it('saves all that streamed while the device was read again, in a page that stay
   await vi.waitFor(() => expect(saved()).toEqual({ text: 'new', offset: '20_0' }));
 });
 
+describe('rows that a subquery let into the shape', () => {
+  const PLACE = 'home-1';
+  /** Electric's answer to a shape whose filter has a subquery: each row says what let it in. */
+  const tagged = (
+    offset: string,
+    rows: Row[],
+    operation: 'insert' | 'update',
+    events: object[] = [],
+    txid = 1,
+  ) => {
+    const messages = [
+      ...rows.map((value) => ({
+        key: `"public"."tags"/"${value.id}"`,
+        value,
+        headers: { operation, tags: [PLACE], active_conditions: [true], txids: [txid] },
+      })),
+      ...events,
+      { headers: { control: 'up-to-date' } },
+    ];
+    return new Response(JSON.stringify(messages), answer(offset, [], operation));
+  };
+  const left = {
+    headers: { event: 'move-out', patterns: [{ pos: 0, value: PLACE }] },
+  };
+  const resume = () =>
+    JSON.parse(
+      String(
+        sqlite.prepare("SELECT value FROM collection_metadata WHERE key = 'electric:resume'").get()
+          ?.value,
+      ),
+    );
+
+  /** A device with two tags at an offset of its own, whose page has closed. */
+  async function visited() {
+    const rows = [
+      { id: 'a', text: 'old' },
+      { id: 'b', text: 'other' },
+    ];
+    const page = await openPage([tagged('10_0', rows, 'insert')]);
+    await vi.waitFor(() => expect(saved()).toEqual({ text: 'old', offset: '10_0' }));
+    await page.collection.cleanup();
+  }
+
+  it('are kept by the next pages, which ask only for what has changed', async () => {
+    await visited();
+    const page = await openPage([tagged('20_0', [{ id: 'a', text: 'new' }], 'update')]);
+    await vi.waitFor(() => expect(page.collection.get('a')?.text).toBe('new'));
+    expect(page.asked[0]).toBe('10_0');
+    expect(page.collection.get('b')?.text).toBe('other');
+    await vi.waitFor(() => expect(saved()).toEqual({ text: 'new', offset: '20_0' }));
+    await page.collection.cleanup();
+
+    // Nothing has changed this time, so Electric's collection has seen no tags.
+    const second = await openPage([tagged('30_0', [], 'update')]);
+    await vi.waitFor(() => expect(saved().offset).toBe('30_0'));
+    expect(second.asked[0]).toBe('20_0');
+    // A build that does not look for rows that move out would miss them.
+    expect(resume().requiresTagState).toBe(true);
+    await second.collection.cleanup();
+    const third = await openPage([]);
+    await vi.waitFor(() => expect(third.asked[0]).toBe('30_0'));
+  });
+
+  it.each([
+    ['as the page opens', []],
+    ['later', [tagged('15_0', [{ id: 'a', text: 'new' }], 'update')]],
+  ])('are taken from the server again once some have moved out %s', async (_, before) => {
+    await visited();
+    const page = await openPage([
+      ...before,
+      tagged('20_0', [], 'update', [left]),
+      tagged('20_0', [{ id: 'c', text: 'kept' }], 'insert'),
+    ]);
+    await vi.waitFor(() => expect(page.collection.get('c')?.text).toBe('kept'));
+    expect(page.asked).toContain('-1');
+    expect([...page.collection.keys()]).toEqual(['c']);
+    await vi.waitFor(() => expect(saved()).toEqual({ text: 'kept', offset: '20_0' }));
+    // From here on its collection knows the tags itself.
+    expect(page.logs.of('tags').resumed).toBe(false);
+  });
+
+  it('are taken once, with nothing left over, when the part of an answer before was taken', async () => {
+    await visited();
+    const part = JSON.stringify([
+      {
+        key: '"public"."tags"/"a"',
+        value: { id: 'a', text: 'new' },
+        headers: { operation: 'update', tags: [PLACE], active_conditions: [true] },
+      },
+    ]);
+    const { headers } = answer('15_0', [], 'update');
+    headers.delete('electric-up-to-date');
+    const page = await openPage([
+      // By the time this is in, the device's rows are too.
+      tagged('12_0', [{ id: 'b', text: 'newer' }], 'update'),
+      new Response(part, { headers }),
+      tagged('20_0', [], 'update', [left]),
+      tagged('20_0', [{ id: 'c', text: 'kept' }], 'insert'),
+    ]);
+    await vi.waitFor(() => expect(page.collection.get('c')?.text).toBe('kept'));
+    expect(page.asked.filter((offset) => offset === '-1')).toHaveLength(1);
+    expect([...page.collection.keys()]).toEqual(['c']);
+    expect(page.collection._state.pendingSyncedTransactions).toEqual([]);
+  });
+
+  it('are asked for once, though Electric asks for the same part again before the next start', async () => {
+    const stream = new ShapeLogs();
+    const position = { kind: 'resume', offset: '10_0', handle: 'log', shapeId: 'tags' };
+    const startOver = vi.fn();
+    stream.of('tags').watch({
+      commit: () => true,
+      metadata: {
+        row: {},
+        collection: { get: () => ({ ...position, updatedAt: 1 }), set: () => {} },
+      },
+    });
+    stream.of('tags').startOver = startOver;
+    const fetch = stream.fetchFor('tags', async () => tagged('20_0', [], 'update', [left]));
+    const url = 'https://bounce.example/api/shapes/tags?offset=10_0';
+    await expect(fetch(url)).rejects.toThrow('moved out');
+    await expect(fetch(url)).resolves.toBeInstanceOf(Response);
+    expect(startOver).toHaveBeenCalledTimes(1);
+  });
+
+  it('stay when a tag only quotes such an event', async () => {
+    await visited();
+    const text = JSON.stringify(left);
+    const page = await openPage([tagged('20_0', [{ id: 'a', text }], 'update')]);
+    await vi.waitFor(() => expect(page.collection.get('a')?.text).toBe(text));
+    expect(page.asked).not.toContain('-1');
+  });
+
+  it('are taken from the server again when one that has changed is not on the device', async () => {
+    await visited();
+    const all = [
+      { id: 'a', text: 'old' },
+      { id: 'missing', text: 'changed' },
+    ];
+    const page = await openPage([
+      tagged('20_0', [{ id: 'missing', text: 'changed' }], 'update'),
+      tagged('30_0', all, 'insert'),
+    ]);
+    await vi.waitFor(() => expect(page.collection.get('missing')?.text).toBe('changed'));
+    expect(page.collection.status).toBe('ready');
+    expect(page.asked[0]).toBe('10_0');
+    expect(page.asked).toContain('-1');
+    await vi.waitFor(() => expect(saved().offset).toBe('30_0'));
+  });
+
+  it('are heard of from the start once a snapshot has taken their place, and not before', async () => {
+    await visited();
+    const first = later(tagged('20_0', [], 'update', [left]));
+    const page = await openPage([
+      first.waiting,
+      tagged('20_0', [{ id: 'c', text: 'kept' }], 'insert'),
+    ]);
+    const stream = page.logs.of('tags');
+    const before = { handle: 'log', offset: '5_0' };
+    await vi.waitFor(() => expect(page.asked).toEqual(['10_0']));
+    // The device's rows may have what came before them, and Electric does not say so again.
+    expect(stream.hasAllSince(before)).toBe(false);
+    expect(stream.hasAllSince({ handle: 'log', offset: '10_0' })).toBe(true);
+    first.arrive();
+    await vi.waitFor(() => expect(page.collection.get('c')?.text).toBe('kept'));
+    expect(stream.hasAllSince(before)).toBe(true);
+    expect(stream.shownTo).toEqual({ handle: 'log', offset: '20_0' });
+  });
+
+  it('go on the device too when another tab has gone on from the same rows', async () => {
+    await visited();
+    const open = () =>
+      openPage([
+        tagged('20_0', [], 'update', [left]),
+        tagged('20_0', [{ id: 'c', text: 'kept' }], 'insert'),
+      ]);
+    const tabs = [await open(), await open()];
+    for (const { collection } of tabs)
+      await vi.waitFor(() => expect([...collection.keys()]).toEqual(['c']));
+    await vi.waitFor(() => expect(saved()).toEqual({ text: 'kept', offset: '20_0' }));
+    for (const { collection } of tabs) await collection.cleanup();
+    const next = await openPage([]);
+    await vi.waitFor(() => expect([...next.collection.keys()]).toEqual(['c']));
+    expect(next.asked[0]).toBe('20_0');
+  });
+
+  describe('with a change that the server took', () => {
+    /** The page that made it closed before it streamed. */
+    async function closedAfterTaking() {
+      await visited();
+      const writes = keptWrites();
+      const page = await openPage([tagged('12_0', [], 'update')]);
+      await vi.waitFor(() => expect(saved().offset).toBe('12_0'));
+      await writes.on(page).take('mine', 7);
+      expect(page.collection.get('a')?.text).toBe('mine');
+      await page.collection.cleanup();
+      return writes;
+    }
+    /** All that the row shows from here on, one after another. */
+    const watchRow = ({ collection }: Awaited<ReturnType<typeof openPage>>) => {
+      const shown = [collection.get('a')?.text];
+      collection.subscribeChanges(() => {
+        const text = collection.get('a')?.text;
+        if (text !== shown.at(-1)) shown.push(text);
+      });
+      return shown;
+    };
+
+    it('show it until it streams, and never what was there before', async () => {
+      const { kept, on } = await closedAfterTaking();
+      const news = later(tagged('20_0', [{ id: 'a', text: 'mine' }], 'update', [], 7));
+      const page = await openPage([news.waiting]);
+      await vi.waitFor(() => expect(page.collection.get('a')?.text).toBe('old'));
+      await on(page).writes.restore();
+      const shown = watchRow(page);
+      news.arrive();
+      await vi.waitFor(() => expect(kept.size).toBe(0));
+      expect(page.asked).not.toContain('-1');
+      expect(shown).toEqual(['mine']);
+      expect(page.collection.size).toBe(2);
+      expect(saved().offset).toBe('20_0');
+    });
+
+    it('do not show it again over newer ones that another tab saved meanwhile', async () => {
+      const { kept, on } = await closedAfterTaking();
+      const tab = await openPage([tagged('20_0', [{ id: 'a', text: 'newer' }], 'update', [], 8)]);
+      await vi.waitFor(() => expect(saved()).toEqual({ text: 'newer', offset: '20_0' }));
+      await tab.collection.cleanup();
+      const page = await openPage([]);
+      await vi.waitFor(() => expect(page.collection.get('a')?.text).toBe('newer'));
+      const shown = watchRow(page);
+      await on(page).writes.restore();
+      await vi.waitFor(() => expect(kept.size).toBe(0));
+      expect(page.asked[0]).toBe('20_0');
+      expect(shown).toEqual(['newer']);
+    });
+
+    it.each([
+      ['has it', '8', { id: 'a', text: 'mine' }, 0],
+      ['is from before it', '7', { id: 'a', text: 'old' }, 1],
+    ])(
+      'keep it on screen while a snapshot that %s takes their place',
+      async (_, next, row, keeps) => {
+        const { kept, on } = await closedAfterTaking();
+        const news = later(tagged('20_0', [], 'update', [left]));
+        const end = { control: 'snapshot-end', xmin: next, xmax: next, xip_list: [] };
+        const page = await openPage([
+          news.waiting,
+          tagged('20_0', [row], 'insert', [{ headers: end }]),
+        ]);
+        await vi.waitFor(() => expect(page.collection.get('a')?.text).toBe('old'));
+        await on(page).writes.restore();
+        const shown = watchRow(page);
+        news.arrive();
+        await vi.waitFor(() => expect(page.collection.has('b')).toBe(false));
+        await vi.waitFor(() => expect(kept.size).toBe(keeps));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(kept.size).toBe(keeps);
+        expect(shown).toEqual(['mine']);
+        if (keeps)
+          expect(JSON.parse(kept.get('w') ?? '').sent[0].sentAt).toEqual({
+            handle: 'log',
+            offset: '20_0',
+          });
+      },
+    );
+  });
+});
+
 /** The taken writes of this device, which outlive its pages. */
 function keptWrites() {
   const kept = new Map<string, string>();
