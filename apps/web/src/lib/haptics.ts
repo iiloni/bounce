@@ -56,3 +56,5 @@ export const haptics = {
   /** An Undo takes a Bounce back: the lightest tick, twice, in step with its sound. */
   undo: () => performTwice(['tick', 'tick'], SECOND_STRIKE_S.undo, [4, 4]),
 };
+
+// Throwaway change for BOU-151.
