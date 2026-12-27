@@ -329,6 +329,27 @@ describe.skipIf(!testPostgres)(
         (await next.stop())();
         expect(titles()).toEqual(['First', 'Second']);
       });
+
+      it('has the next start schedule what a restore that was cut off left silent', async () => {
+        const at = tomorrow();
+        const ahead = await once(at, ada, 'Ahead');
+        const waiting = await once(at, bob, 'Waiting');
+        const rung = await once(at, ada, 'Rung');
+        await makeDue(rung.id, 5);
+        await sql`UPDATE reminders SET fired_at=now() WHERE id=${rung.id}`;
+        // How a restore brings them in, before it works them out.
+        await sql`UPDATE reminders SET fire_at=NULL WHERE home_id=${ada.homeId}`;
+        const before = await row(waiting.id, bob);
+        const fetch = pushServices();
+        const schedule = scheduler.startReminderSchedule();
+        await vi.waitFor(async () =>
+          expect(time((await row(ahead.id)).fire_at)).toBe(at.toISOString()),
+        );
+        (await schedule.stop())();
+        expect((await row(rung.id)).fire_at).toBeNull();
+        expect(await row(waiting.id, bob)).toEqual(before);
+        expect(fetch).not.toHaveBeenCalled();
+      });
     });
   },
 );

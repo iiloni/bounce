@@ -67,7 +67,9 @@ finished, and starts again when the restore is done. Every reminder is then work
 the present: one whose time passed between the backup and the restore does not ring, because
 the live server may have rung it already. A restore loses a ring rather than repeating one. If
 working them out fails, the restore still stands and says so: every reminder then stays quiet
-until its tracker next changes, since the rings it brought back are cleared on the way in.
+until its tracker next changes or the server starts again, since the rings it brought back are
+cleared on the way in. A start works out every reminder that waits for nothing, so it also mends a
+restore that was cut off just after the data was in.
 
 ## Updating and recovery
 
@@ -135,7 +137,7 @@ A server that is stopped, as by an update, waits up to 8 seconds for a backup or
 when it is killed, a backup leaves no archive, only files in `.tmp/`, and a scheduled one is not made
 again before the next day. One that was not yet noted as made is made at the next start. A restore that
 is cut off leaves the data as it was before, or all of the backup's. In the second case nobody stays
-signed in. So let a restore finish before you update.
+signed in, and the next start works out the reminders. So let a restore finish before you update.
 
 If Postgres goes away during a backup or restore, that ends within about a minute with an error, and a
 server that was restoring answers again. A backup or restore gives up after a minute on a table that another
