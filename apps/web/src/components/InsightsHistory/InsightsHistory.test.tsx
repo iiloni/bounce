@@ -52,14 +52,17 @@ function show(trackers: Tracker[], rows: Completion[]) {
 }
 
 const log = () => screen.getByRole('list', { name: 'Log' });
+// Finding something by role works out the name of every button or list on the page, which took
+// most of the time with a full page of entries. So this and `filterBy` look only where it can be.
 const shownEntries = () =>
-  Array.from(log().querySelectorAll('[data-entry]')).map((entry) =>
+  Array.from(document.querySelectorAll('ol[aria-label="Log"] [data-entry]')).map((entry) =>
     entry.getAttribute('data-entry'),
   );
 
 function filterBy(trigger: RegExp, option: string) {
-  fireEvent.click(screen.getByRole('button', { name: trigger }));
-  fireEvent.click(screen.getByRole('button', { name: option }));
+  const filters = within(screen.getByRole('group', { name: 'Filters' }));
+  fireEvent.click(filters.getByRole('button', { name: trigger }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: option }));
 }
 
 const rows = [
@@ -158,7 +161,7 @@ it('draws years of history a page at a time', () => {
   expect(screen.getByText(`${many.length} entries`)).toBeInTheDocument();
   expect(shownEntries()).toHaveLength(LOG_PAGE);
   fireEvent.click(
-    screen.getByRole('button', { name: `Show ${LOG_PAGE} more of ${many.length - LOG_PAGE}` }),
+    screen.getByText(`Show ${LOG_PAGE} more of ${many.length - LOG_PAGE}`, { selector: 'button' }),
   );
   expect(shownEntries()).toHaveLength(LOG_PAGE * 2);
 

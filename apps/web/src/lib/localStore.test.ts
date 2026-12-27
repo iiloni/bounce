@@ -1,9 +1,12 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { API_PROTOCOL_HEADER, SUPPORTED_API_PROTOCOLS } from '@bounce/shared';
 import type { PersistedTx } from '@tanstack/db-sqlite-persistence-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   countQueuedWrites,
   createOnlineDetector,
+  deleteLocalDatabase,
+  isInUse,
   openLocalDatabase,
   openOutbox,
 } from './localStore';
@@ -448,6 +451,53 @@ it('does not hold up a sign-out when the database never closes', async () => {
   }
 });
 
+describe('deleting a database whose files are partly in use', () => {
+  const inUse = new DOMException('In use', 'NoModificationAllowedError');
+
+  function storeFiles(names: string[], held?: string) {
+    const files = new Set(names);
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: {
+        getDirectory: async () => ({
+          async *keys() {
+            yield* [...files];
+          },
+          removeEntry: async (name: string) => {
+            if (name === held) throw inUse;
+            files.delete(name);
+          },
+        }),
+      },
+    });
+    return files;
+  }
+
+  it('deletes the others, and says that one is left', async () => {
+    const files = storeFiles(
+      ['bounce-ada.sqlite-journal', 'bounce-ada.sqlite-wal', 'bounce-ada.sqlite'],
+      'bounce-ada.sqlite-journal',
+    );
+    const error = await deleteLocalDatabase('ada').catch((reason: unknown) => reason);
+    expect(isInUse(error)).toBe(true);
+    expect([...files]).toEqual(['bounce-ada.sqlite-journal']);
+  });
+
+  it('keeps the journals of a database that stays, which may need them', async () => {
+    const names = ['bounce-ada.sqlite-wal', 'bounce-ada.sqlite-journal', 'bounce-ada.sqlite'];
+    const files = storeFiles(names, 'bounce-ada.sqlite');
+    await expect(deleteLocalDatabase('ada')).rejects.toBe(inUse);
+    expect([...files]).toEqual(names);
+  });
+
+  it('leaves alone an account whose name starts the same', async () => {
+    const others = ['bounce-ada2.sqlite', 'bounce-ada2.sqlite-journal', 'bounce-ad.sqlite'];
+    const files = storeFiles(['bounce-ada.sqlite', ...others]);
+    await deleteLocalDatabase('ada');
+    expect([...files]).toEqual(others);
+  });
+});
+
 describe('starting several tabs at once', () => {
   function useLocks(
     request: (
@@ -749,6 +799,46 @@ it('holds the outbox back while the server and the app disagree on a protocol', 
   expect(detector.isOnline()).toBe(true);
   expect(changed).toHaveBeenCalledTimes(2);
   detector.dispose();
+});
+
+it('waits for a silent database while a proxy turns the tables away, though the check works', async () => {
+  const { checkCompatibility, compatibleShapeFetch } = await import('./compatibility');
+  const mark = { [API_PROTOCOL_HEADER]: '4' };
+  let table = () => new Response(null, { status: 401 });
+  vi.stubGlobal('fetch', async (input: string) => {
+    if (input.includes('/api/shapes/')) return table();
+    const answer = input.endsWith('/api/compatibility') ? SUPPORTED_API_PROTOCOLS : { user: {} };
+    return Response.json(answer, { headers: mark });
+  });
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  useSqlite();
+  const local = await openLocalDatabase('silent-test');
+  const { adapter } =
+    local?.persistence.resolvePersistenceForCollection?.({
+      collectionId: 'tags',
+      mode: 'sync-present',
+    }) ?? expect.unreachable();
+  const silent = () => new Promise<never>(() => {});
+  vi.spyOn(DatabaseSync.prototype, 'prepare').mockReturnValue({ all: silent } as never);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    await checkCompatibility(true);
+    const ask = () => compatibleShapeFetch('https://bounce.example/api/shapes/tags');
+    await expect(ask()).rejects.toBeInstanceOf(TypeError);
+    const givenUp = vi.fn();
+    // Without the device's rows it starts as on a new one, and takes them from the server.
+    void adapter.getStreamPosition?.('tags').then(givenUp);
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(givenUp).not.toHaveBeenCalled();
+    table = () => new Response('[]', { headers: { ...mark, 'electric-handle': '1' } });
+    await ask();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(givenUp).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    updateSyncStatus({ offline: false });
+  }
 });
 
 describe('once the server is back', () => {

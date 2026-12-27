@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -104,6 +105,8 @@ try {
     "default-src 'none'; frame-ancestors 'none'",
   );
   assert.equal((await get('/assets/missing.js')).status, 404);
+  // Only the development stack's does without (docker-compose.dev.yml).
+  assert.equal(sql('SHOW fsync'), 'on');
   // Set before any device opens a shape, which could otherwise fail a write to the table.
   assert.equal(
     sql(
@@ -264,8 +267,36 @@ try {
   assert.match(cli(['inspect', backup]), /Every file matches its checksum/);
   assert.ok(Number(sql('SELECT count(*) FROM session')) > 0);
   sql("UPDATE homes SET time_zone = 'Pacific/Auckland'; DELETE FROM push_keys;");
-  // Nothing may write while the tables are replaced, so the app is stopped first.
+  // Nothing may write while the tables are replaced, so the app is stopped first. It stops by itself
+  // while an app waits for changes and a browser holds a connection. Docker kills a server that does
+  // not stop after 10 s, with exit code 137.
+  const readShape = (query) => api(`shapes/tags?${query}`, { token: admin });
+  let resume = 'offset=-1';
+  for (;;) {
+    const shape = await readShape(resume);
+    assert.equal(shape.status, 200, await shape.clone().text());
+    await shape.text();
+    const at = (name) => shape.headers.get(`electric-${name}`) ?? '';
+    resume = `offset=${at('offset')}&handle=${at('handle')}`;
+    if (shape.headers.has('electric-up-to-date')) break;
+  }
+  let polling = true;
+  const poll = readShape(`${resume}&live=true`)
+    .catch(() => null)
+    .finally(() => {
+      polling = false;
+    });
+  const silent = connect(Number(new URL(base).port), '127.0.0.1').on('error', () => {});
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.ok(polling, 'The app waits for changes');
+  const exitCode = () => dc(['ps', '-a', '--format', '{{.ExitCode}}', 'app'], { capture: true });
+  const stopping = Date.now();
   dc(['stop', 'app']);
+  const took = Date.now() - stopping;
+  assert.equal(exitCode(), '0');
+  assert.ok(took < 5000, `Stopping took ${took} ms`);
+  await poll;
+  silent.destroy();
   assert.match(cli(['restore', backup, '--yes'], 'run'), /Restored the backup made at/);
   dc(['up', '-d', '--no-deps', '--wait', '--wait-timeout', '180', 'app']);
   // A new container publishes its port anew.
@@ -282,13 +313,12 @@ try {
 
   // Docker's stop signal reaches the server, which exits by itself instead of being killed.
   dc(['stop', 'app']);
-  const stopped = dc(['ps', '-a', '--format', '{{.ExitCode}}', 'app'], { capture: true });
-  assert.equal(stopped, '0');
+  assert.equal(exitCode(), '0');
   // Signals are delivered between Docker commands, which block this process.
   await new Promise((settled) => setImmediate(settled));
   interruption.signal.throwIfAborted();
   console.log(
-    'PASS: production build, boot, migrations, health, accounts, invites, the protocol gate, sync, web app, offline use, updates, security headers, backup and restore, and shutdown.',
+    'PASS: production build, boot, migrations, health, accounts, invites, the protocol gate, sync, web app, offline use, updates, security headers, backup and restore, and a clean stop with an app connected.',
   );
 } catch (error) {
   if (!interruption.signal.aborted) dc(['logs', '--tail', '80'], { allowFailure: true });

@@ -12,7 +12,7 @@ import {
   type StorageAdapter,
   WebOnlineDetector,
 } from '@tanstack/offline-transactions';
-import { checkCompatibility, onServerBack } from './compatibility';
+import { areTablesTurnedAway, checkCompatibility, onServerBack } from './compatibility';
 import { finishedWrites } from './finishedWrites';
 import { isPast, type LogPosition, logPosition, resumeState } from './shapeLog';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
@@ -315,15 +315,35 @@ export const deleteLocalDatabase = (userId: string) =>
 
 const databaseFile = (name: string) => `${name}.sqlite`;
 
-/** The VFS keeps a database and its journals as files named after it. */
+/**
+ * The VFS keeps a database and its journals as files named after it. Rejects if any is left, as one
+ * that a tab still has open is, once it has deleted what it can.
+ */
 async function removeBrowserDatabase(name: string) {
   // Only offered to secure origins; without it there was never a database.
   const root = await navigator.storage?.getDirectory?.();
   if (!root) return;
-  for await (const entry of root.keys()) {
-    if (entry.startsWith(databaseFile(name))) await root.removeEntry(entry, { recursive: true });
+  const file = databaseFile(name);
+  const files: string[] = [];
+  // With the extension, or an account whose id starts with this one's would lose its database.
+  for await (const entry of root.keys()) if (entry.startsWith(file)) files.push(entry);
+  const errors: unknown[] = [];
+  // The database sorts before its journals. While it is there they stay too: its account may sign
+  // in again and open it, and one cut off in the middle of a save is broken without its journal.
+  for (const entry of files.sort()) {
+    try {
+      await root.removeEntry(entry, { recursive: true });
+    } catch (error) {
+      if (entry === file) throw error;
+      errors.push(error);
+    }
   }
+  if (errors.length > 0) throw errors.find(isInUse) ?? errors[0];
 }
+
+/** Whether a database was not deleted because a tab, maybe one that is closing, has it open. */
+export const isInUse = (error: unknown) =>
+  error instanceof DOMException && error.name === 'NoModificationAllowedError';
 
 /** Runs a collection's saves one at a time, in every page that has the database open. */
 type SaveQueue = (collectionId: string, save: () => Promise<void>) => Promise<void>;
@@ -362,7 +382,10 @@ function onSilence(unsaved: Unsaved, onSilent: (goOn: () => void) => void) {
 /** Whether the server would give this app its rows now. */
 const serverAnswers = () =>
   checkCompatibility(true).then(
-    () => !getSyncStatus().incompatibility && !getSyncStatus().signedOut,
+    () => {
+      const { incompatibility, signedOut } = getSyncStatus();
+      return !incompatibility && !signedOut && !areTablesTurnedAway();
+    },
     () => false,
   );
 
@@ -414,9 +437,10 @@ function saveInOrder(
   async function save(id: string, transaction: PersistedTx) {
     const next = resumeState(transaction.collectionMetadataMutations);
     const saved = next && resumeState(await load?.(id));
-    // A page that starts over from a snapshot says so before it has one. Of rows with tags no
-    // page ever resumes, so nothing is gained by saving that, and the tab that kept them up to
-    // date could not go on if this page closed first.
+    // A page that starts over from a snapshot says so before it has one. The saved rows are still
+    // those of their offset, so the next page can go on from there if this one closes first, as
+    // can the tab that kept them up to date. If it cannot, it finds out as this one did
+    // (`Stream.takeSnapshot`).
     if (
       next?.kind === 'reset' &&
       saved?.kind === 'resume' &&

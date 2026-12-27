@@ -11,7 +11,8 @@ Decisions: ADR 0002 (homes) and ADR 0001 (what is Throw's). Which collections sy
 The server has Better Auth with bearer tokens, registration (`open` or `closed`), invite links,
 user administration, the protocol gate and the hidden home: signup makes the account, its `homes`
 row and its membership in one transaction (`auth.ts`). A session is read only from the token, never
-from the browser's cookie.
+from the browser's cookie. The app takes only the server's own 401 for the end of it
+(`observeSignedOut` in `lib/compatibility.ts`; "Whose answer it is" in [sync.md](../sync.md)).
 
 ## Accounts and Settings on the web
 
@@ -27,7 +28,8 @@ Signing out is in `lib/accounts.ts`, for the account showing and for another one
 `lib/localData.ts` deletes what the device keeps for it. `lib/signOutMark.ts` is how the tabs know of
 it. `SignOutAccountHost` asks before it, and again if there are more unsent changes by then. A sign-out
 that was cut short is finished by a tab still open on the account (`followAccountChanges`) or by the
-next page to load (`finishSignOuts`): "Accounts" in [sync.md](../sync.md) has the rules.
+next page to load (`finishSignOuts`), which tries again for files still in use
+(`deleteOnceFree`): "Accounts" in [sync.md](../sync.md) has the rules.
 
 ## Synced data and user settings
 

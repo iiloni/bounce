@@ -6,12 +6,12 @@ vi.mock('./auth', () => ({ getAuthToken: () => auth.token }));
 const compatibleFetch = vi.hoisted(() => vi.fn());
 /** What the outbox's changes go through, and nothing else. */
 const sendChange = vi.hoisted(() => vi.fn());
-const noteSessionRefused = vi.hoisted(() => vi.fn());
+const observeSignedOut = vi.hoisted(() => vi.fn());
 const mayBeOwnAnswer = vi.hoisted(() => vi.fn());
 vi.mock('./compatibility', () => ({
   compatibleFetch,
   mayBeOwnAnswer,
-  noteSessionRefused,
+  observeSignedOut,
   sendChange,
 }));
 
@@ -30,7 +30,7 @@ beforeEach(() => {
   auth.token = 'token';
   compatibleFetch.mockReset();
   sendChange.mockReset();
-  noteSessionRefused.mockReset();
+  observeSignedOut.mockReset();
   mayBeOwnAnswer.mockReset().mockReturnValue(true);
 });
 afterEach(() => {
@@ -47,11 +47,16 @@ it('finds the server’s version without the protocol header, and hears a 401 as
     expect.objectContaining({ credentials: 'omit', headers: { Authorization: 'Bearer token' } }),
   );
   expect(compatibleFetch).not.toHaveBeenCalled();
-  expect(noteSessionRefused).not.toHaveBeenCalled();
 
   fetcher.mockResolvedValueOnce(json({ error: 'Unauthorized' }, 401));
   await expect(api.versionInfo()).rejects.toMatchObject({ status: 401 });
-  expect(noteSessionRefused).toHaveBeenCalledExactlyOnceWith({ Authorization: 'Bearer token' });
+  const [answer, headers] = observeSignedOut.mock.lastCall ?? [];
+  expect(answer.status).toBe(401);
+  expect(headers.get('Authorization')).toBe('Bearer token');
+
+  observeSignedOut.mockRejectedValueOnce(new TypeError('A proxy’s'));
+  fetcher.mockResolvedValueOnce(json('<html>Sign in</html>', 401));
+  await expect(api.versionInfo()).rejects.toThrow('A proxy’s');
 });
 
 it('sends a write as this page’s account alone and returns its transaction', async () => {

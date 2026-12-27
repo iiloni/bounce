@@ -2,7 +2,13 @@ import { dateInZone, moveOn } from '@bounce/shared';
 import { and, asc, lte, sql } from 'drizzle-orm';
 import { db, type Transaction } from '../db/client';
 import { reminders, trackers } from '../db/schema';
-import { engineReminder, reminderContext, reminderIn, ringOf } from '../lib/reminders';
+import {
+  engineReminder,
+  reminderContext,
+  reminderIn,
+  rescheduleSilent,
+  ringOf,
+} from '../lib/reminders';
 import { lockTracker, trackerIn } from '../lib/trackers';
 import { notifyUser } from '../push';
 import { reminderMessage } from './message';
@@ -118,10 +124,16 @@ export async function fireDueReminders(now = new Date()) {
   }
 }
 
+/** The first pass after a start, which also mends what a restore left (`rescheduleSilent`). */
+async function firstPass(now = new Date()) {
+  await fireDueReminders(now);
+  await rescheduleSilent(db, new Date(), () => pauses > 0);
+}
+
 /** One pass, unless one is under way or ringing is paused. A pause waits for it. */
-export async function checkReminders(now = new Date()) {
+export async function checkReminders(now = new Date(), run = fireDueReminders) {
   if (pass || pauses > 0) return;
-  pass = fireDueReminders(now)
+  pass = run(now)
     .catch((error: unknown) => console.error('Could not check reminders', error))
     .finally(() => {
       pass = null;
@@ -131,6 +143,16 @@ export async function checkReminders(now = new Date()) {
 
 /** Checks for due reminders every few seconds while the server runs. */
 export function startReminderSchedule() {
-  setInterval(() => void checkReminders(), TICK_MS).unref();
-  void checkReminders();
+  const timer = setInterval(() => void checkReminders(), TICK_MS).unref();
+  void checkReminders(new Date(), firstPass);
+  return {
+    /**
+     * Rings no more, and waits for those moved on already: only their notifications can still ring
+     * them. The rest ring at the next start. Like a pause, it gives what lets ringing go on.
+     */
+    stop() {
+      clearInterval(timer);
+      return pauseReminders();
+    },
+  };
 }

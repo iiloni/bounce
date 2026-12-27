@@ -171,8 +171,17 @@ it('searches by name, and says so with a way back when nothing matches', () => {
   expect(groups()).toHaveLength(3);
 });
 
-it('groups and filters from the card above its search, remembers both, and clears them', () => {
-  const { unmount } = show();
+/** The view of short trackers in the kitchen by priority, as the catalog keeps it. */
+const SHORT_IN_KITCHEN = {
+  groupBy: 'priority',
+  tagIds: ['kitchen'],
+  match: 'all',
+  energy: [],
+  duration: ['short'],
+};
+
+it('groups and filters from the card above its search, and keeps both', () => {
+  show();
   const trigger = screen.getByRole('button', { name: 'Group and filter' });
   fireEvent.click(trigger);
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
@@ -207,15 +216,13 @@ it('groups and filters from the card above its search, remembers both, and clear
     'aria-expanded',
     'false',
   );
-  expect(JSON.parse(localStorage.getItem(catalogViewKey('user-1')) ?? '{}')).toEqual({
-    groupBy: 'priority',
-    tagIds: ['kitchen'],
-    match: 'all',
-    energy: [],
-    duration: ['short'],
-  });
+  expect(JSON.parse(localStorage.getItem(catalogViewKey('user-1')) ?? '{}')).toEqual(
+    SHORT_IN_KITCHEN,
+  );
+});
 
-  unmount();
+it('remembers its groups and filters, and clears them', () => {
+  localStorage.setItem(catalogViewKey('user-1'), JSON.stringify(SHORT_IN_KITCHEN));
   show();
   expect(groups()).toEqual([['High priority1', ['Cartridge']]]);
   const active = screen.getByRole('group', { name: 'Active filters' });

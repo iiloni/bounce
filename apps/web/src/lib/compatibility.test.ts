@@ -24,15 +24,20 @@ afterEach(() => vi.unstubAllGlobals());
 describe('client compatibility transport', () => {
   it('hears of an ended session from version discovery, but not of an old token’s', async () => {
     auth.token = 'token';
-    const { noteSessionRefused } = await import('./compatibility');
+    const { observeSignedOut } = await import('./compatibility');
     const { getSyncStatus, updateSyncStatus } = await import('./syncStatus');
+    const refused = (headers: HeadersInit) =>
+      observeSignedOut(
+        new Response(null, { status: 401, headers: { [API_PROTOCOL_HEADER]: '1' } }),
+        new Headers(headers),
+      );
     updateSyncStatus({ signedOut: false });
-    noteSessionRefused({ Authorization: 'Bearer replaced' });
+    await refused({ Authorization: 'Bearer replaced' });
     expect(getSyncStatus().signedOut).toBe(false);
     // Sent before this sign-in, without a session, and answered after it.
-    noteSessionRefused({});
+    await refused({});
     expect(getSyncStatus().signedOut).toBe(false);
-    noteSessionRefused({ Authorization: 'Bearer token' });
+    await refused({ Authorization: 'Bearer token' });
     expect(getSyncStatus().signedOut).toBe(true);
   });
 

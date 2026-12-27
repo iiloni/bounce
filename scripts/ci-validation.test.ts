@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { changeScope, hasSchedule, needsAndroid } from './change-scope.ts';
 
 const passing = {
   EVENT_NAME: 'pull_request',
@@ -632,12 +633,12 @@ test('the check runner only tests and builds affected packages', (t) => {
       env: { PATH: `${path}:${process.env.PATH}` },
     });
   const common = ['brand:check', 'lint', 'typecheck', '--test scripts/*.test.ts'];
-  for (const scope of ['full', 'docs', 'web', 'server', 'specs', 'native']) {
+  for (const scope of ['full', 'docs', 'merged', 'web', 'server', 'specs', 'native']) {
     const result = run(scope);
     assert.equal(result.status, 0);
     const [shared, ...commands] = result.stdout.trim().split('\n');
     assert.equal(shared, 'scripts/foundation.ts check --remote');
-    if (scope === 'full' || scope === 'docs') assert.deepEqual(commands, ['check']);
+    if (['full', 'docs', 'merged'].includes(scope)) assert.deepEqual(commands, ['check']);
     else if (scope === 'specs' || scope === 'native') assert.deepEqual(commands, common);
     else
       assert.deepEqual(commands, [
@@ -657,4 +658,331 @@ test('all Postgres-dependent tests are included by the Docker filter', () => {
       assert.ok(path.endsWith('.integration.test.ts'), path);
     }
   }
+});
+
+test('the full suite runs on main on a schedule, which is what lets a merge run only check', (t) => {
+  assert.ok(hasSchedule(workflow));
+  const cron = workflow.match(/- cron: '(\d+) ([\d,]+) \* \* \*'/);
+  assert.ok(cron);
+  const hours = cron[2].split(',').map(Number);
+  assert.deepEqual(
+    hours.map((hour) => hour - hours[0]),
+    [0, 4, 8, 12, 16, 20],
+  );
+  assert.match(workflow, /id: exact\n +if: .*github\.event_name == 'schedule'\n/);
+
+  const e2e = expression(/^\s+E2E_REQUESTED: \$\{\{ (steps\..+) \}\}$/m);
+  const requested = (event_name: string, scope: string) =>
+    runInNewContext(e2e, {
+      github: { event_name },
+      steps: { scope: { outputs: { scope } } },
+      labels: [],
+      contains: () => false,
+    });
+  assert.equal(requested('push', 'merged'), false);
+  assert.equal(requested('schedule', 'full'), true);
+  const android = expression(/android-build:\n(?: {4}.*\n)*? {4}if: (.+)\n/);
+  const builds = (scope: string) =>
+    runInNewContext(android, {
+      needs: { reuse: { outputs: { run_checks: 'true', scope } } },
+      contains: (values: string[], value: string) => values.includes(value),
+      fromJSON: JSON.parse,
+    });
+  assert.deepEqual([builds('merged'), builds('full')], [false, true]);
+
+  // A merge still looks for the PR's result first, and never does so for a full run.
+  const script = workflow.match(/id: ci\n[\s\S]*?run: \|\n((?: {10}.*\n)+)/)?.[1];
+  assert.ok(script);
+  const cwd = mkdtempSync(join(tmpdir(), 'ci-decide-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, 'node'), '#!/bin/sh\necho reuse=asked >> "$GITHUB_OUTPUT"\n', {
+    mode: 0o755,
+  });
+  const decide = (env: Record<string, string>) => {
+    const output = join(cwd, 'output');
+    writeFileSync(output, '');
+    const { status, stderr } = spawnSync('bash', ['-e', '-c', script], {
+      encoding: 'utf8',
+      // With a socket as its input, bash would read the user's own startup files.
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        PATH: `${cwd}:${process.env.PATH}`,
+        GITHUB_OUTPUT: output,
+        GITHUB_RUN_ATTEMPT: '1',
+        ...env,
+      },
+    });
+    assert.equal(status, 0, stderr);
+    return readFileSync(output, 'utf8').trim().split('\n')[1];
+  };
+  const merge = { SCOPE: 'merged', E2E_REQUESTED: 'false', SINGLE_PUSH: 'true' };
+  assert.equal(decide(merge), 'reuse=asked');
+  assert.equal(decide({ ...merge, SINGLE_PUSH: 'false' }), 'run_checks=true');
+  assert.equal(decide({ ...merge, GITHUB_RUN_ATTEMPT: '2' }), 'run_checks=true');
+  assert.equal(decide({ ...merge, NEEDS_CHECKS: 'false' }), 'run_checks=false');
+  const scheduled = { SCOPE: 'full', E2E_REQUESTED: 'true', SINGLE_PUSH: 'false' };
+  assert.equal(decide(scheduled), 'run_checks=true');
+});
+
+test('a merge passes `validation` on check alone, and nothing else gets that plan', () => {
+  const scheduled = hasSchedule(workflow);
+  const web = 'M\0apps/web/src/main.tsx\0';
+  assert.equal(changeScope(web, 'push', false, scheduled).scope, 'merged');
+  assert.equal(changeScope('', 'push', false, scheduled).scope, 'merged');
+  assert.equal(changeScope('M\0docs/ci.md\0', 'push', false, scheduled).scope, 'docs');
+  assert.equal(changeScope(web, 'pull_request', false, scheduled).scope, 'web');
+  assert.equal(changeScope('M\0package.json\0', 'pull_request', false, scheduled).scope, 'full');
+  for (const event of ['schedule', 'workflow_dispatch', 'merge_group']) {
+    assert.equal(changeScope(web, event, false, scheduled).scope, 'full');
+  }
+
+  const skipped = {
+    MERGE_APPROVED: 'false',
+    NATIVE_RESULT: 'skipped',
+    DESKTOP_RESULT: 'skipped',
+    ANDROID_RESULT: 'skipped',
+  };
+  const merge = { ...skipped, EVENT_NAME: 'push', SCOPE: 'merged', E2E_REQUESTED: 'false' };
+  const result = validate(merge);
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /not a full pass/);
+  assert.equal(validate({ ...merge, CHECK_RESULT: 'failure' }).status, 1);
+  assert.equal(validate({ ...merge, EVENT_NAME: 'pull_request' }).status, 1);
+  assert.equal(validate({ ...merge, EVENT_NAME: 'schedule' }).status, 1);
+  assert.equal(validate({ ...skipped, EVENT_NAME: 'schedule' }).status, 1);
+
+  for (const event_name of ['push', 'schedule']) {
+    const name = runInNewContext(gateName, {
+      github: { event_name, run_attempt: '1' },
+      needs: { reuse: { result: 'success', outputs: {} }, waiting: { outputs: {} } },
+    });
+    assert.equal(name, 'validation');
+  }
+});
+
+test('failures are repeated only once, on the first attempt of a full run on main', () => {
+  const guard = expression(/ {2}repeat-failures:\n(?: {4}.*\n)*? {4}if: \$\{\{ (.+) \}\}\n/);
+  // docs/ci.md and foundation's tools/watch-full-runs.ts go by this name.
+  assert.match(workflow, / {2}repeat-failures:\n {4}name: repeat failures\n/);
+  const repeats = (overrides: {
+    event_name?: string;
+    run_attempt?: string;
+    outputs?: object;
+    result?: string;
+    isCancelled?: boolean;
+  }) =>
+    runInNewContext(guard.replace('needs.*.result', 'results'), {
+      cancelled: () => overrides.isCancelled ?? false,
+      contains: (values: string[], value: string) => values.includes(value),
+      results: ['success', overrides.result ?? 'failure'],
+      github: {
+        event_name: overrides.event_name ?? 'schedule',
+        run_attempt: overrides.run_attempt ?? '1',
+      },
+      needs: { reuse: { outputs: { run_checks: 'true', scope: 'full', ...overrides.outputs } } },
+    });
+  assert.equal(repeats({}), true);
+  assert.equal(repeats({ event_name: 'workflow_dispatch', outputs: { on_main: 'true' } }), true);
+  assert.equal(repeats({ event_name: 'workflow_dispatch' }), false);
+  for (const event_name of ['pull_request', 'push', 'merge_group']) {
+    assert.equal(repeats({ event_name }), false);
+  }
+  assert.equal(repeats({ run_attempt: '2' }), false);
+  assert.equal(repeats({ isCancelled: true }), false);
+  assert.equal(repeats({ outputs: { run_checks: 'false' } }), false);
+  for (const result of ['success', 'skipped', 'cancelled']) {
+    assert.equal(repeats({ result }), false);
+  }
+});
+
+/** What a step of ci.yml gets as this variable, given what the jobs and steps before it wrote. */
+function stepEnv(step: string, name: string, context: object): string {
+  const text = workflow.match(new RegExp(` {6}- ${step}\\n(?: {8}.*\\n)+`))?.[0];
+  const source = text?.match(new RegExp(`^ {10}${name}: \\$\\{\\{ (.+) \\}\\}$`, 'm'))?.[1];
+  assert.ok(source, `${name} in ${step}`);
+  return runInNewContext(source, context) ?? '';
+}
+const decideStep = 'name: Decide whether to reuse CI';
+const gateStep = 'name: Require completed validation';
+
+/** What becomes of `android=false`, or of no answer, from the step that runs change-scope.ts. */
+function androidPlan(answer?: string, scope = 'full', run_checks = 'true') {
+  const output = expression(/^ {6}android: \$\{\{ (steps\..+) \}\}$/m);
+  const android = runInNewContext(output, { steps: { scope: { outputs: { android: answer } } } });
+  const needs = { reuse: { outputs: { run_checks, scope, android: android ?? '' } } };
+  const guard = expression(/android-build:\n(?: {4}.*\n)*? {4}if: (.+)\n/);
+  const builds = runInNewContext(guard, {
+    needs,
+    contains: (values: string[], value: string) => values.includes(value),
+    fromJSON: JSON.parse,
+  });
+  return { builds, BUILD_ANDROID: stepEnv(gateStep, 'BUILD_ANDROID', { needs }) };
+}
+
+test('only a plan that says so leaves out the Android build, and the gate hears of it', () => {
+  for (const scope of ['full', 'web', 'native']) {
+    assert.deepEqual(androidPlan('false', scope), { builds: false, BUILD_ANDROID: 'false' });
+    // change-scope.ts writes nothing when the build is needed, and nothing if it breaks.
+    for (const answer of [undefined, '', 'true']) {
+      const plan = androidPlan(answer, scope);
+      assert.equal(plan.builds, true, `${scope} ${answer}`);
+      assert.notEqual(plan.BUILD_ANDROID, 'false');
+    }
+    assert.equal(androidPlan(undefined, scope, 'false').builds, false);
+  }
+  // The label has to reach the step that plans, not only the gate.
+  assert.match(workflow, / {6}- id: scope\n {8}env:\n(?: {10}.*\n)*? {10}FORCE_FULL: .*'run e2e'/);
+});
+
+test('validation accepts a skipped Android build only on a PR whose plan leaves it out', () => {
+  const { BUILD_ANDROID } = androidPlan('false');
+  const waiting = { BEFORE_APPROVAL: 'true', MERGE_APPROVED: 'false', PR_APPROVED_NOW: '' };
+  for (const SCOPE of ['full', 'web']) {
+    const plan = { SCOPE, BUILD_ANDROID, NATIVE_RESULT: 'skipped' };
+    const result = validate(plan);
+    assert.equal(result.status, 0, SCOPE);
+    assert.match(result.stdout, /No Android build: this PR changes nothing that it uses/);
+    assert.equal(validate({ ...plan, ...waiting }).status, 0, SCOPE);
+    // Everything else is still required, and so is a build that ran after all.
+    for (const key of ['CHECK_RESULT', 'DESKTOP_RESULT', 'ANDROID_RESULT', 'NATIVE_RESULT']) {
+      for (const value of ['failure', 'cancelled', '']) {
+        assert.equal(validate({ ...plan, [key]: value }).status, 1, `${SCOPE} ${key}=${value}`);
+      }
+    }
+    // The plan expects the build.
+    for (const answer of [undefined, '', 'true']) {
+      const expected = { ...plan, BUILD_ANDROID: androidPlan(answer, SCOPE).BUILD_ANDROID };
+      for (const NATIVE_RESULT of ['skipped', 'cancelled', 'failure', '']) {
+        assert.equal(validate({ ...expected, NATIVE_RESULT }).status, 1, NATIVE_RESULT);
+        assert.equal(validate({ ...expected, ...waiting, NATIVE_RESULT }).status, 1);
+      }
+      assert.equal(validate({ ...expected, NATIVE_RESULT: 'success' }).status, 0);
+    }
+  }
+  const skipped = { BUILD_ANDROID, NATIVE_RESULT: 'skipped' };
+  assert.equal(validate({ ...skipped, FORCE_FULL: 'true' }).status, 1);
+  assert.equal(validate({ ...skipped, SCOPE: 'native', E2E_REQUESTED: 'false' }).status, 1);
+  for (const EVENT_NAME of ['push', 'schedule', 'workflow_dispatch', 'merge_group']) {
+    assert.equal(validate({ ...skipped, EVENT_NAME }).status, 1, EVENT_NAME);
+  }
+});
+
+test('a merge reuses a PR without an Android build only if it needs none itself', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'ci-android-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const [commit, head, parent, tree] = ['a', 'b', 'c', 'd'].map((digit) => digit.repeat(40));
+  const done = (name: string, conclusion = 'success', steps: object[] = []) => ({
+    name,
+    status: 'completed',
+    conclusion,
+    steps,
+  });
+  const marker = `Validated PR 7 on ${parent} with tree ${tree} using full at ${head}`;
+  const answers = {
+    pulls: [
+      {
+        number: 7,
+        merged_at: 'now',
+        merge_commit_sha: commit,
+        base: { ref: 'main' },
+        head: { sha: head },
+      },
+    ],
+    runs: {
+      workflow_runs: [
+        { id: 1, head_sha: head, path: '.github/workflows/ci.yml', event: 'pull_request' },
+      ].map((run) => ({ ...run, status: 'completed', conclusion: 'success' })),
+    },
+    jobs: {
+      jobs: [
+        done('check', 'success', [done(`Full CI for PR 7 at ${head}`)]),
+        done('android build', 'skipped'),
+        done('e2e (desktop)'),
+        done('e2e (android)'),
+        done('validation', 'success', [done(marker)]),
+      ],
+    },
+  };
+  for (const [name, answer] of Object.entries(answers)) {
+    writeFileSync(join(cwd, name), JSON.stringify(answer));
+  }
+  // Stands in for GitHub, whose addresses end in /pulls, /runs?… and /jobs?….
+  const gh = '#!/bin/sh\nexec cat "$(dirname "$0")/$(basename "$2" | cut -d "?" -f 1)"\n';
+  writeFileSync(join(cwd, 'gh'), gh, { mode: 0o755 });
+  const reuses = (expected_android?: string) => {
+    const output = join(cwd, 'output');
+    writeFileSync(output, '');
+    const steps = { scope: { outputs: { expected_android } } };
+    const { status, stderr } = spawnSync(
+      process.execPath,
+      [new URL('./pr-ci-reuse.ts', import.meta.url).pathname],
+      {
+        encoding: 'utf8',
+        env: {
+          PATH: `${cwd}:${process.env.PATH}`,
+          GITHUB_OUTPUT: output,
+          GITHUB_REPOSITORY: 'example/bounce',
+          GITHUB_EVENT_NAME: 'push',
+          GITHUB_SHA: commit,
+          BEFORE: parent,
+          TREE: tree,
+          EXPECTED_SCOPE: 'full',
+          EXPECTED_ANDROID: stepEnv(decideStep, 'EXPECTED_ANDROID', { steps }),
+        },
+      },
+    );
+    assert.equal(status, 0, stderr);
+    return readFileSync(output, 'utf8');
+  };
+  assert.equal(reuses('false'), 'run_checks=false\npr_ci_source=1\n');
+  for (const answer of [undefined, '', 'true']) assert.equal(reuses(answer), 'run_checks=true\n');
+});
+
+test('the rules know what the Android build of this app starts from', () => {
+  // A script named here would also have to be named in change-scope.ts, which is shared.
+  const job = workflow.match(/ {2}android-build:\n(?: {4}.*\n|\n)+/)?.[0].replace(/^ *#.*$/gm, '');
+  assert.ok(job);
+  assert.match(job, /@bounce\/web android:sync/);
+  assert.doesNotMatch(job, /scripts\/|\.(ts|mjs|sh)\b/);
+
+  const setup = [
+    ...globSync('apps/web/{package.json,*.config.ts,android/**/*.gradle}'),
+    ...['scripts/build-channel.ts', 'scripts/dev-server.ts'],
+  ];
+  assert.ok(setup.includes('apps/web/vite.config.ts') && setup.length >= 8);
+  // Only what these files name counts, and reading them here needs no Git checkout.
+  const find = (pattern: string) => {
+    const rule = new RegExp(pattern.replaceAll('[:alnum:]', 'A-Za-z0-9'), 'm');
+    return setup.filter((path) => rule.test(readFileSync(path, 'utf8')));
+  };
+  const builds = (path: string) =>
+    needsAndroid(`M\0${path}\0`, 'pull_request', false, hasSchedule(workflow), find);
+  for (const path of [
+    'apps/web/android/app/src/main/java/org/iloni/bounce/ReminderAlarms.java',
+    'apps/web/public/preview/favicon.ico',
+    'bounce-brand/wordmarks/bounce-wordmark-tokens.json',
+    'packages/shared/src/releases.ts',
+    'scripts/build-channel.ts',
+    'patches/@tanstack__db-sqlite-persistence-core@0.2.23.patch',
+  ]) {
+    assert.equal(builds(path), true, path);
+  }
+  for (const path of [
+    'apps/web/src/lib/nativeReminders.ts',
+    'apps/server/src/index.ts',
+    'packages/shared/src/engine/reminders.ts',
+    'scripts/dev.sh',
+  ]) {
+    assert.equal(builds(path), false, path);
+  }
+
+  // The rules look no further than the files the setup names. If one of those imported another,
+  // a PR that changes only that other file would go without the build.
+  const imports = (path: string) =>
+    [...readFileSync(path, 'utf8').matchAll(/(?:from|import) '(\.[^']+)'/g)].map(([, file]) =>
+      normalize(join(path, '..', file)),
+    );
+  const named = setup.flatMap(imports).filter((path) => !setup.includes(path));
+  assert.deepEqual(named, ['packages/shared/src/releases.ts']);
+  for (const path of named) assert.deepEqual(imports(path), [], path);
 });

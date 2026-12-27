@@ -39,7 +39,10 @@ times (`reminderTimes`, `ReminderSettings`), which go with the account through
 
 The server keeps when each rings next as `fire_at`, never synced, and recomputes it
 (`lib/reminders.ts`) in the transaction of every write it depends on, under the tracker's lock.
-`apps/server/src/reminders` is the scheduler, which rings them through Web Push.
+`apps/server/src/reminders` is the scheduler, which rings them through Web Push. When the server
+stops, it moves no more of them on and waits for the notifications already on their way
+(`lib/shutdown.ts`, `index.ts`). Its first pass after a start also works out every reminder that waits
+for nothing (`rescheduleSilent`), which a restore that was cut off leaves behind.
 
 ## On Android
 

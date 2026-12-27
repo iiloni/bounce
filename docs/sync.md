@@ -46,8 +46,8 @@ a held shape request is not. A try brought forward comes no sooner than a second
 one. A 429 or an answer with a `Retry-After` is left to Electric's client, which waits at least as
 long as the server asks. Any answer to the compatibility check but Bounce's own counts as a server
 that is away, a 404 too: a proxy gives one while the server restarts. When Electric refuses the
-server's own secret, the shape proxy answers 502, because a device takes a 401 for the end of its
-session.
+server's own secret, the shape proxy answers 502, because a device takes the server's own 401 for the
+end of its session.
 
 **Saved rows are those of the offset saved with them.** Electric sends a device only what comes
 after its offset, so a row that is missing from before it stays missing. `saveInOrder`
@@ -63,6 +63,23 @@ So a stream that has caught up asks for nothing more until those rows are there
 (`ShapeLogs.fetchFor` in `lib/shapeLog.ts`). It holds the request outside `retryingShape`, where
 Electric can still call it off.
 
+**A start asks only for what has changed.** Electric gives each row of a shape whose filter has a
+subquery "tags", which say what let it in, and names those when rows move out, as when the user no longer
+belongs to a home. Its collection does not save them, so by itself it takes a new snapshot of all but
+`userSettings` on every start: the whole home is downloaded, saved and drawn again. A page here goes on
+from the saved offset without them (`Stream` in `lib/shapeLog.ts`). It takes a snapshot when the log says
+that rows have moved out, or changes a row that the device does not have. So the rows of a home that the
+user has left go at the next start, or at once on an open page.
+
+- The device's rows stay on the screen until the snapshot is in. A page keeps the place it began from until
+  then, and has heard of everything from there on (`hasAllSince`).
+- A snapshot tells which transactions it has, and saved rows do not. So a page that went on from them knows
+  only by a change's place whether they may have it (`isNewer`, and "Taken" below).
+- The saved state goes on saying that the rows had tags. An older build on the same device then still takes
+  its snapshot, as it does not look for rows that move out.
+- The first snapshot counts only once all of it is saved, which can take ten seconds and more for a home
+  with thousands of completions. If the page closes before that, the next one takes it again.
+
 If the device's rows cannot be read, or its database has answered nothing for ten seconds while the
 server answers, the collection starts over without the device: that page takes all its rows from the
 server and saves none, and the next page tries the device again. Without a connection it waits on,
@@ -76,7 +93,8 @@ at a time, in the order they were made:
 | --- | --- |
 | No connection, a server error, a timeout | Retries, for as long as it takes. |
 | An answer of something in front of the server, such as a proxy's 403 or 404 | The same, and says that the change is blocked. |
-| 401, or a protocol the server no longer speaks (426) | Waits for a sign-in, or an update. |
+| A proxy's 401 | The same as with no connection. |
+| The server's own 401, or a protocol it no longer speaks (426) | Waits for a sign-in, or an update. |
 | Bounce's own 4xx | Drops that change, undoes it, says so and sends the rest. |
 | The change was applied already | Takes `{ txid: null }` for an answer, with the `appliedTxid` that made it where the server can tell. |
 
@@ -98,6 +116,35 @@ too, which says nothing about the change in it. So the server marks each answer 
 answers. One that does not, or whose mark a proxy takes off, is believed by the reason alone. A 2xx whose
 JSON names no transaction is not the server's either. A 404 without a reason is a route the server
 does not have yet, and the change waits for its update.
+
+**Only the server's own 401 ends the session.** Something in front of the server, such as a proxy or the
+network's sign-in page, can answer 401 too. The device then behaves as when the server cannot be reached:
+it keeps the session and its changes, says that it is offline and tries again (`observeSignedOut` in
+`lib/compatibility.ts`, Throw's ADR 0003).
+
+- A 401 with the mark ends the session at once.
+- So does any 401 when the last check came without the mark. The device cannot tell whose it is, and one
+  sign-in too many is better than going on with a session that has ended.
+- A 401 without the mark from a server that has it is a proxy's, or the server's under a page that the
+  proxy put in its place. So the device asks `/api/auth/get-session`, which answers 200 for an ended
+  session too, with `null`, and a proxy that replaces errors lets that through. Only `null` ends the
+  session. The compatibility check also runs before the next request, so a server that was put back to an
+  older version is believed on the next try.
+- Version discovery does not wait for the first check, so it asks too while the device does not know yet
+  whether the server marks its answers. An older server answers the question the same way.
+
+All requests that are refused at once share one question, which is given 10 seconds, and none of them waits
+longer than its own time limit. Better Auth's client forgets the session's user over any 401, so one
+without the mark is handed to it as a 503 (`lib/auth.ts`), and the admin pages stay open. Android's
+reminder requests do not know whether the server marks its answers, so they ask about every 401 without
+the mark (`ReminderServer.java`).
+
+The proxy can let the check through and refuse the tables (`refusedTables` in `lib/compatibility.ts`).
+Then the server gives no rows, so a page goes on waiting for a slow device's own
+(`areTablesTurnedAway`), and the app stays offline until a table is answered. The server answers a table
+in which nothing changes only after 20 seconds, so a request that is held for two counts as let through
+as well. That ends "Offline" once no table is refused any more, unless one fails for another reason, a
+change waits or the device has no connection. It is no return of the server, as described next.
 
 **When the server is back.** After each failed try the outbox waits twice as long, up to 78 seconds,
 and keeps that count over a reload. The connection returning or the app coming back ends the wait. So
@@ -357,6 +404,14 @@ came later is queued, and nothing is deleted that the user was not asked about.
   meanwhile calls it off.
 - A tab that still holds an unsaved form when the account is signed out and in again elsewhere loads
   again once the form is closed: its outbox was deleted, so it could keep no more changes.
+- The browser can take a moment to let go of a closed tab's files, and nothing can delete them until
+  then. So a page that starts tries again after 0.1, 0.4 and 1.5 seconds (`deleteOnceFree` in
+  `lib/localData.ts`), only for a database that is in use, and without holding up the start. Signing
+  out an account that is not showing does the same, as no page loads after it. Each try takes the
+  account's lock and checks that it has not signed in again. After the last one, the next page to load
+  deletes what is left.
+- While a database file cannot be deleted, its journals stay too: the account may sign in again and
+  need them. A journal that is stuck by itself holds up nothing else.
 
 **The service worker** (`src/sw.ts`) caches the app's files, never an answer of the API. Requests to
 `/api` and `/build.json` go past it (`addRoutes`). To let a new build take over, Chromium stops the
@@ -459,6 +514,9 @@ Import `lib/collections` only from components the router loads lazily, never fro
 
 - `shapeLog.test.ts` and `sharedDatabase.test.ts` cover that no offset is saved ahead of its rows,
   with the real persistence package on one SQLite database.
+- `shapeLog.test.ts` and `e2e/start-from-saved.spec.ts` cover that a start asks only for what has changed,
+  and that the rows of a home go once its user no longer belongs to it. The second takes the user out in
+  the database, since nothing in the app does.
 - `takenWrites.test.ts` and `e2e/sync-taken.spec.ts` cover what the server has and the device does
   not, and that it never covers anything newer.
 - `replays.integration.test.ts` and `e2e/sync-lost-answer.spec.ts` cover changes whose answer was
