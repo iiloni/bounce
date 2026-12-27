@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, test/bou-151-base]
     types: [opened, synchronize, reopened, labeled, unlabeled]
   merge_group:
     branches: [main]
