@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { switchAccount, unsyncedChanges } from '@/lib/accounts';
 import { type Account, getAccounts, getSignedInUser } from '@/lib/auth';
 import { haptics } from '@/lib/haptics';
+import { leftLate } from '@/lib/localData';
 import type { Unsent } from '@/lib/signOutMark';
 import { createStore } from '@/lib/store';
 import { isUpdateReloadBlocked } from '@/lib/useUpdateReloadBlocked';
@@ -14,9 +15,10 @@ export const refreshAccounts = () => accountsChanged.set(accountsChanged.get() +
 /** The accounts signed in on this device (Throw's ADR 0016), kept current as any tab changes them. */
 export function useDeviceAccounts() {
   const version = accountsChanged.use();
+  const left = leftLate.use();
   const [accounts, setAccounts] = useState(getAccounts);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-reads when this tab changes them.
-  useEffect(() => setAccounts(getAccounts()), [version]);
+  useEffect(() => setAccounts(getAccounts()), [version, left]);
   useEffect(() => {
     const refresh = (event: StorageEvent) => {
       if (event.storageArea === localStorage) setAccounts(getAccounts());

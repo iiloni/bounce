@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   countQueuedWrites,
   createOnlineDetector,
+  deleteLocalDatabase,
+  isInUse,
   openLocalDatabase,
   openOutbox,
 } from './localStore';
@@ -447,6 +449,53 @@ it('does not hold up a sign-out when the database never closes', async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe('deleting a database whose files are partly in use', () => {
+  const inUse = new DOMException('In use', 'NoModificationAllowedError');
+
+  function storeFiles(names: string[], held?: string) {
+    const files = new Set(names);
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: {
+        getDirectory: async () => ({
+          async *keys() {
+            yield* [...files];
+          },
+          removeEntry: async (name: string) => {
+            if (name === held) throw inUse;
+            files.delete(name);
+          },
+        }),
+      },
+    });
+    return files;
+  }
+
+  it('deletes the others, and says that one is left', async () => {
+    const files = storeFiles(
+      ['bounce-ada.sqlite-journal', 'bounce-ada.sqlite-wal', 'bounce-ada.sqlite'],
+      'bounce-ada.sqlite-journal',
+    );
+    const error = await deleteLocalDatabase('ada').catch((reason: unknown) => reason);
+    expect(isInUse(error)).toBe(true);
+    expect([...files]).toEqual(['bounce-ada.sqlite-journal']);
+  });
+
+  it('keeps the journals of a database that stays, which may need them', async () => {
+    const names = ['bounce-ada.sqlite-wal', 'bounce-ada.sqlite-journal', 'bounce-ada.sqlite'];
+    const files = storeFiles(names, 'bounce-ada.sqlite');
+    await expect(deleteLocalDatabase('ada')).rejects.toBe(inUse);
+    expect([...files]).toEqual(names);
+  });
+
+  it('leaves alone an account whose name starts the same', async () => {
+    const others = ['bounce-ada2.sqlite', 'bounce-ada2.sqlite-journal', 'bounce-ad.sqlite'];
+    const files = storeFiles(['bounce-ada.sqlite', ...others]);
+    await deleteLocalDatabase('ada');
+    expect([...files]).toEqual(others);
+  });
 });
 
 describe('starting several tabs at once', () => {

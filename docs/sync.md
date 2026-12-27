@@ -380,6 +380,14 @@ came later is queued, and nothing is deleted that the user was not asked about.
   meanwhile calls it off.
 - A tab that still holds an unsaved form when the account is signed out and in again elsewhere loads
   again once the form is closed: its outbox was deleted, so it could keep no more changes.
+- The browser can take a moment to let go of a closed tab's files, and nothing can delete them until
+  then. So a page that starts tries again after 0.1, 0.4 and 1.5 seconds (`deleteOnceFree` in
+  `lib/localData.ts`), only for a database that is in use, and without holding up the start. Signing
+  out an account that is not showing does the same, as no page loads after it. Each try takes the
+  account's lock and checks that it has not signed in again. After the last one, the next page to load
+  deletes what is left.
+- While a database file cannot be deleted, its journals stay too: the account may sign in again and
+  need them. A journal that is stuck by itself holds up nothing else.
 
 **The service worker** (`src/sw.ts`) caches the app's files, never an answer of the API. Requests to
 `/api` and `/build.json` go past it (`addRoutes`). To let a new build take over, Chromium stops the
