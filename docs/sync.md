@@ -121,7 +121,6 @@ that hangs takes up to 10 seconds more. The outbox adds no request to a server t
   server comes back may have left before that, so if the try fails, there is one more at once, also
   when the device could not store that it failed. That goes to the same change, not to the next one,
   and no other request causes it (`sendChange` in `lib/compatibility.ts`).
-- A return wakes nothing while the account is signing out, which deletes what waits.
 
 A refused change stays first in the queue and holds up the ones after it, and it may never get
 through: a firewall can take its text for an attack. The sync indicator then says "Blocked", names
@@ -286,6 +285,17 @@ seconds in all to stop the account's notifications and end its session. The requ
 is sent all the same, and outlives the page. If the first did not work, the browser gets up to a second
 more to drop its subscription.
 
+While the account is marked, no change of it leaves the device either, as its user agreed to lose
+those. Many things wake the outbox: its own next try, the connection or the server returning, the tab
+that had it closing, the change before getting through. So it is one place that keeps them:
+`sendUnlessHeld` (`lib/collections.ts`), before each request, and once more after the compatibility
+check, which can take ten seconds. A change that is kept waits there. It has not failed, so it stays on
+the screen and in its place in the queue. It goes at once when the mark is gone, because the account
+signed in again or its sign-out failed before anything was deleted (`lib/signOutMark.ts`). If another tab's
+sign-out did delete the outbox, what this page still has from before that is never sent, also when the
+account is back, and it does not ask before it closes. A request that has already left cannot be called back: the server may still take that one
+change.
+
 A sign-out that was cut short, as when its tab was closed midway, is finished rather than dropped: its
 user asked for it, and agreed to lose what was not sent. The mark stays until then, so nothing that
 came later is queued, and nothing is deleted that the user was not asked about.
@@ -405,7 +415,8 @@ Import `lib/collections` only from components the router loads lazily, never fro
   lost, and that what the server names for them streams.
 - `e2e/sync-return.spec.ts` covers a server that is away for so long that the outbox waits, and comes
   back without an `online` event, also during a sign-out, and one that fails on a change while a table
-  fails now and then, or while it comes and goes itself.
+  fails now and then, or while it comes and goes itself. It also covers what waits while an account
+  signs out, and that it is sent if the account stays.
 - `e2e/blocked-changes.spec.ts` covers answers that are not the server's. A test that fakes one of the
   server's own refusals sends `OWN_ANSWER` (`e2e/helpers.ts`) with it.
 - `e2e/sync*.spec.ts` and `trackers.spec.ts` drive the development stack. It has no service worker,

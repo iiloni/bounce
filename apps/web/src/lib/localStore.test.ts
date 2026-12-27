@@ -699,6 +699,7 @@ it('keeps writes in memory where there is no IndexedDB', async () => {
     await outbox.storage.set('tx:1', 'write');
     expect(await outbox.storage.keys()).toEqual(['tx:1']);
     expect(await outbox.storage.get('tx:1')).toBe('write');
+    expect(outbox.isDeleted()).toBe(false);
     await outbox.destroy();
     expect(await outbox.storage.keys()).toEqual([]);
   } finally {
@@ -740,19 +741,6 @@ describe('once the server is back', () => {
     detector.dispose();
     mocks.back();
     expect(changed).toHaveBeenCalledTimes(3);
-  });
-
-  it('leaves alone what a sign-out is about to delete', () => {
-    let isSigningOut = true;
-    const detector = createOnlineDetector(() => isSigningOut);
-    const changed = vi.fn();
-    detector.subscribe(changed);
-    mocks.back();
-    expect(changed).not.toHaveBeenCalled();
-    isSigningOut = false;
-    mocks.back();
-    expect(changed).toHaveBeenCalledOnce();
-    detector.dispose();
   });
 
   it('goes on after a listener that fails, in the middle of an answer', () => {

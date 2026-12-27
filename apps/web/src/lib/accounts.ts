@@ -19,6 +19,7 @@ import { countQueuedWrites } from './localStore';
 import { loadPage, reloadPage } from './pageLoad';
 import { dropPushSubscription, leavePush, syncPush } from './push';
 import { getServerUrl } from './serverUrl';
+import { callOffSignOut, isLeaving, markLeaving } from './signOutMark';
 import { getSyncStatus } from './syncStatus';
 import { isUpdateReloadBlocked, watchUpdateReloadBlocked } from './useUpdateReloadBlocked';
 
@@ -47,14 +48,35 @@ const pageUser = getSignedInUser();
 
 const after = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-const isLeaving = (userId: string) => localStorage.getItem(removedKey(userId)) === 'true';
-
 /** Held by a tab that is signing the account out, so the browser lets go of it with the tab. */
 const signOutLock = (userId: string) => `${removedKey(userId)}:running`;
 
-/** Runs a sign-out. From here on no tab saves a change for the account. */
-async function whileSigningOut(userId: string, leave: () => Promise<void>) {
-  localStorage.setItem(removedKey(userId), 'true');
+/**
+ * Signs an account out of this device: has the server let it go, then deletes what the device has of
+ * it, its session last. From here on no tab saves or sends a change for it.
+ */
+async function leaveDevice(
+  userId: string,
+  { leaveServer, forget }: { leaveServer: () => Promise<void>; forget: () => void },
+) {
+  const leave = async () => {
+    // Whether it was cut short before, and is finished here.
+    const wasLeaving = isLeaving(userId);
+    markLeaving(userId);
+    try {
+      await leaveServer();
+    } catch (error) {
+      // The user is told that it failed, so all is as it was: nothing has been deleted yet.
+      if (!wasLeaving) callOffSignOut(userId);
+      throw error;
+    }
+    await withAccountStorage(userId, async () => {
+      // A fresh sign-in can finish while the old session is being revoked remotely.
+      if (!isLeaving(userId)) return;
+      await deleteData(userId);
+      forget();
+    });
+  };
   // Shared: two tabs that sign the same account out do not wait for each other.
   if (navigator.locks)
     await navigator.locks.request(signOutLock(userId), { mode: 'shared' }, leave);
@@ -206,23 +228,19 @@ async function deleteData(userId: string) {
 export async function signOutAccount(account: Account) {
   if (account.user.id === getSignedInUser()?.id) return signOutCurrentAccount();
   const { id } = account.user;
-  await whileSigningOut(id, async () => {
-    await leaveServer(account, () =>
-      fetch(`${getServerUrl()}/api/auth/sign-out`, {
-        method: 'POST',
-        // The browser's own cookie is another account's session.
-        credentials: 'omit',
-        headers: { Authorization: `Bearer ${account.token}`, 'Content-Type': 'application/json' },
-        body: '{}',
-        keepalive: true,
-      }),
-    );
-    await withAccountStorage(id, async () => {
-      // A fresh sign-in can finish while the old session is being revoked remotely.
-      if (!isLeaving(id)) return;
-      await deleteData(id);
-      forgetAccount(id);
-    });
+  await leaveDevice(id, {
+    leaveServer: () =>
+      leaveServer(account, () =>
+        fetch(`${getServerUrl()}/api/auth/sign-out`, {
+          method: 'POST',
+          // The browser's own cookie is another account's session.
+          credentials: 'omit',
+          headers: { Authorization: `Bearer ${account.token}`, 'Content-Type': 'application/json' },
+          body: '{}',
+          keepalive: true,
+        }),
+      ),
+    forget: () => forgetAccount(id),
   });
   // The browser's subscription was dropped if the server could not be told; this makes one
   // again for the accounts that stay.
@@ -235,19 +253,16 @@ export async function signOutCurrentAccount() {
   const account = getAccounts().find((other) => other.user.id === user?.id);
   // Read now: this device can have forgotten it by the time a late request is sent.
   const token = getAuthToken() ?? '';
-  const leave = async () => {
-    // The accounts that stay signed in go on ringing.
-    await leaveServer(account, () =>
+  // The accounts that stay signed in go on ringing.
+  const leave = () =>
+    leaveServer(account, () =>
       authClient.signOut({ fetchOptions: { auth: { type: 'Bearer', token }, keepalive: true } }),
     );
-    if (!user) return clearAuthToken();
-    await withAccountStorage(user.id, async () => {
-      if (!isLeaving(user.id)) return;
-      await deleteData(user.id);
-      clearAuthToken();
-    });
-  };
-  await (user ? whileSigningOut(user.id, leave) : leave());
+  if (user) await leaveDevice(user.id, { leaveServer: leave, forget: clearAuthToken });
+  else {
+    await leave();
+    clearAuthToken();
+  }
   // It signed in again meanwhile, in another tab, and this page goes on with that session.
   if (user && !pageAccountGone()) return loadPage(accountPath(user.id));
   const next = getAccounts()[0];

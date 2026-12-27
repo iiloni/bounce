@@ -73,6 +73,16 @@ export function onServerBack(listener: () => void) {
   return () => void backListeners.delete(listener);
 }
 
+/** A change was about to leave, and may not now. It has not been sent, and has not failed. */
+export class ChangeHeldError extends Error {}
+
+let isHeldNow = () => false;
+
+/** Has a change that is about to leave throw `ChangeHeldError` instead for as long as this is true. */
+export function holdChangesWhile(isHeld: () => boolean) {
+  isHeldNow = isHeld;
+}
+
 /** Tells whether a change has left since, also one that is answered by now. */
 export function watchChangesSent() {
   const before = changesSent;
@@ -220,6 +230,8 @@ export const compatibleFetch: typeof fetch = (input, init) => gatedFetch(input, 
 /** Sends a change of the user's, which the outbox may have to send again (`watchChangesSent`). */
 export const sendChange: typeof fetch = (input, init) =>
   gatedFetch(input, init, () => {
+    // Only here: the check before this can take ten seconds.
+    if (isHeldNow()) throw new ChangeHeldError();
     changesSent += 1;
   });
 

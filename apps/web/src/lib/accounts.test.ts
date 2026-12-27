@@ -123,6 +123,34 @@ describe('signing out', () => {
     expect(mocks.clearLocalData).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['in use', 1],
+    ['not in use', 0],
+  ])(
+    'leaves an account %s as it was when it fails, for its changes to be sent',
+    async (_, index) => {
+      await signInBoth();
+      const account = auth.getAccounts()[index];
+      if (!account) throw new Error('Missing account');
+      const mark = `bounce-account-removed:${account.user.id}`;
+      const seen: (string | null)[] = [];
+      const { onSignOutMark } = await import('./signOutMark');
+      const stop = onSignOutMark(() => seen.push(localStorage.getItem(mark)));
+      const broken = () => {
+        throw new Error('Broken');
+      };
+      if (index === 1) mocks.serverSignOut.mockImplementationOnce(broken);
+      else vi.stubGlobal('fetch', vi.fn(broken));
+      await expect(accounts.signOutAccount(account)).rejects.toThrow('Broken');
+      stop();
+      // This tab hears of both, which the browser would not tell it.
+      expect(seen).toEqual(['true', null]);
+      expect(mocks.clearLocalData).not.toHaveBeenCalled();
+      expect(auth.getAccounts()).toHaveLength(2);
+      expect(assign).not.toHaveBeenCalled();
+    },
+  );
+
   it('carries on as the account left after signing out the one in use', async () => {
     await signInBoth();
     await accounts.signOutCurrentAccount();

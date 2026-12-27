@@ -47,8 +47,11 @@ and edits travel, the steps to add or change a collection, the known limits and 
   works after it had not, or a table that had itself failed gets through, and for each of the two every
   30 seconds at most. Anything more would have a change that cannot get through sent in a loop. Send
   the outbox's changes, and nothing else, with `sendChange`. A return must not lead to `tryAgainSoon`
-  or to `offline: false`: listen with `onConnection` (`lib/localStore.ts`) for those. A listener that
-  sends checks `isSigningOut` first. `e2e/sync-return.spec.ts` checks it.
+  or to `offline: false`: listen with `onConnection` (`lib/localStore.ts`) for those.
+  `e2e/sync-return.spec.ts` checks it.
+- Every request of a change goes through `sendUnlessHeld` (`lib/collections.ts`), which keeps it while
+  its account is signing out. So whatever wakes the outbox needs no check of its own. Keep it waiting
+  there: an error would count as a failed try, and split or undo the write.
 
 ## Shapes and storage
 

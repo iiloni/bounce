@@ -67,6 +67,8 @@ export type Outbox = {
   durable: boolean;
   /** The writes the server has taken, kept in the same database. Null where nothing is. */
   taken: TakenStore | null;
+  /** Whether a sign-out has deleted it, also in another tab. What this page still has of it is gone. */
+  isDeleted: () => boolean;
   /** Deletes it, for good: a send still under way cannot bring it back. */
   destroy: () => Promise<void>;
 };
@@ -84,6 +86,7 @@ export async function openOutbox(userId: string | null): Promise<Outbox> {
         storage,
         durable: true,
         taken: storage,
+        isDeleted: () => storage.isClosed,
         destroy: () => {
           storage.close();
           return deleteOutbox(userId);
@@ -97,7 +100,13 @@ export async function openOutbox(userId: string | null): Promise<Outbox> {
     }
   }
   const storage = new MemoryStorage();
-  return { storage, durable: false, taken: null, destroy: storage.clear };
+  return {
+    storage,
+    durable: false,
+    taken: null,
+    isDeleted: () => false,
+    destroy: storage.clear,
+  };
 }
 
 const OUTBOX_STORE = 'transactions';
@@ -127,6 +136,10 @@ class OutboxDatabase implements StorageAdapter, TakenStore {
   private closed = false;
 
   constructor(private readonly name: string) {}
+
+  get isClosed() {
+    return this.closed;
+  }
 
   get = (key: string) =>
     this.read((store) => store.get(key)).then((value): string | null =>
@@ -798,10 +811,12 @@ async function openNativeDatabase(
  * Whether writes can be sent: the device has a connection, and the server and this app speak
  * one protocol. The Android app asks the OS rather than trusting the WebView's `navigator.onLine`.
  */
-export function createOnlineDetector(isSigningOut = () => false): OnlineDetector & {
+export function createOnlineDetector(): OnlineDetector & {
   isConnected: () => boolean;
-  /** As `subscribe`, but not when it is only the server that is back. */
+  /** As `subscribe`, but not when only the outbox is woken, as it is when the server is back. */
   onConnection: (listener: () => void) => () => void;
+  /** Has the outbox send at once what waits for its next try, by then up to 78 seconds away. */
+  wakeOutbox: () => void;
 } {
   const network = Capacitor.isNativePlatform()
     ? new NativeOnlineDetector()
@@ -813,23 +828,22 @@ export function createOnlineDetector(isSigningOut = () => false): OnlineDetector
     blocked = next;
     network.notifyOnline();
   });
-  let onlyServer = false;
-  // The outbox would otherwise wait for its next try, by then up to 78 seconds away.
-  const stopListening = onServerBack(() => {
-    // What is left is about to be deleted, as the user was told.
-    if (isSigningOut()) return;
-    onlyServer = true;
+  let onlyOutbox = false;
+  const wakeOutbox = () => {
+    onlyOutbox = true;
     network.notifyOnline();
-    onlyServer = false;
-  });
+    onlyOutbox = false;
+  };
+  const stopListening = onServerBack(wakeOutbox);
   return {
     isOnline: () => network.isOnline() && !blocked,
     isConnected: () => network.isOnline(),
     subscribe: (listener) => network.subscribe(listener),
     onConnection: (listener) =>
       network.subscribe(() => {
-        if (!onlyServer) listener();
+        if (!onlyOutbox) listener();
       }),
+    wakeOutbox,
     notifyOnline: () => network.notifyOnline(),
     dispose: () => {
       unsubscribe();
