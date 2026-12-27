@@ -7,7 +7,12 @@ import { createApp } from './app';
 import { startBackupSchedule } from './backups/service';
 import { env } from './env';
 import { appContentSecurityPolicy, securityHeaders } from './lib/securityHeaders';
+import { onStopSignal, requestStopper } from './lib/shutdown';
 import { startReminderSchedule } from './reminders/scheduler';
+
+// Until any work starts there is nothing to wait for.
+let stop = async () => {};
+onStopSignal(() => stop());
 
 const webDist = env.WEB_DIST_DIR;
 const indexHtml = webDist ? await readFile(join(webDist, 'index.html'), 'utf8') : null;
@@ -37,6 +42,8 @@ if (webDist && indexHtml !== null) {
   );
 }
 
+// Nothing below waits, so that no signal comes between the start of any work and the `stop` that
+// ends it.
 const server = serve(
   {
     fetch: app.fetch,
@@ -49,13 +56,18 @@ const server = serve(
     console.log(`Bounce server listening on http://localhost:${info.port}`);
   },
 );
-startReminderSchedule();
-startBackupSchedule();
+const reminderSchedule = startReminderSchedule();
+const backupSchedule = startBackupSchedule();
 
-for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.once(signal, () => {
-    server.close(() => process.exit(0));
-    // A request that will not finish must not hold up a restart.
-    setTimeout(() => process.exit(0), 5000).unref();
-  });
-}
+// A device asks for its changes again, and such a request stays open for up to 20 seconds.
+const stopRequests = requestStopper(server, { cut: (path) => path.startsWith('/api/shapes/') });
+
+stop = async () => {
+  backupSchedule.startNoMore();
+  await Promise.allSettled([
+    // No request hands it anything, so a slow push service has all of the time.
+    reminderSchedule.stop(),
+    // One of the last requests can still start a backup or restore.
+    stopRequests().then(() => backupSchedule.stop()),
+  ]);
+};

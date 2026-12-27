@@ -131,6 +131,16 @@ export async function checkReminders(now = new Date()) {
 
 /** Checks for due reminders every few seconds while the server runs. */
 export function startReminderSchedule() {
-  setInterval(() => void checkReminders(), TICK_MS).unref();
+  const timer = setInterval(() => void checkReminders(), TICK_MS).unref();
   void checkReminders();
+  return {
+    /**
+     * Rings no more, and waits for those moved on already: only their notifications can still ring
+     * them. The rest ring at the next start. Like a pause, it gives what lets ringing go on.
+     */
+    stop() {
+      clearInterval(timer);
+      return pauseReminders();
+    },
+  };
 }

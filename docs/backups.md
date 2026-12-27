@@ -131,6 +131,12 @@ The space is measured where
 the backups are, so with `BOUNCE_BACKUPS_MOUNT` or a remote Postgres, check the database's own disk yourself. If that
 one has the room and the backups' disk does not, `backup.sh restore` takes `--skip-space-check`.
 
+A server that is stopped, as by an update, waits up to 8 seconds for a backup or restore. After that, or
+when it is killed, a backup leaves no archive, only files in `.tmp/`, and a scheduled one is not made
+again before the next day. One that was not yet noted as made is made at the next start. A restore that
+is cut off leaves the data as it was before, or all of the backup's. In the second case nobody stays
+signed in. So let a restore finish before you update.
+
 If Postgres goes away during a backup or restore, that ends within about a minute with an error, and a
 server that was restoring answers again. A backup or restore gives up after a minute on a table that another
 session keeps locked. A restore
