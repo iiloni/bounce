@@ -280,5 +280,76 @@ describe.skipIf(!testPostgres)(
         expect(received(fetch, phone).map(({ title }) => title)).toEqual(['First', 'Second']);
       });
     });
+
+    describe('a stop of the server', () => {
+      /** Late by a minute or two, as the scheduler reads the real clock here. */
+      const makeDue = async (id: string, minutes: number) => {
+        const at = new Date(Math.floor(Date.now() / 60_000 - minutes) * 60_000).toISOString();
+        await sql`UPDATE reminders SET local_at=${at.slice(0, 16)}, fire_at=${at} WHERE id=${id}`;
+      };
+
+      it('sends what it has moved on already, and leaves the rest to the next start', async () => {
+        const first = await once(tomorrow(), ada, 'First');
+        const second = await once(tomorrow(), ada, 'Second');
+        await makeDue(first.id, 2);
+        await makeDue(second.id, 1);
+        let arrive = () => {};
+        const fetch = pushServices(() => new Promise((resolve) => (arrive = resolve)));
+        const titles = () => received(fetch, phone).map(({ title }) => title);
+
+        // Holds the pass at the second one, once the first is on its way.
+        let schedule!: ReturnType<typeof scheduler.startReminderSchedule>;
+        let stopping!: ReturnType<typeof schedule.stop>;
+        const stopped = vi.fn();
+        const holding = new Promise<void>((held, fail) => {
+          sql
+            .begin(async (tx) => {
+              await tx`SELECT id FROM trackers WHERE id=${first.trackerId} FOR NO KEY UPDATE`;
+              schedule = scheduler.startReminderSchedule();
+              await new Promise((resolve) => setTimeout(resolve, 200));
+              stopping = schedule.stop();
+              void stopping.then(stopped);
+            })
+            .then(() => held(), fail);
+        });
+        await holding;
+        await vi.waitFor(() => expect(titles()).toEqual(['First']));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(stopped).not.toHaveBeenCalled();
+        arrive();
+        const startAgain = await stopping;
+        expect(titles()).toEqual(['First']);
+        expect((await row(first.id)).fire_at).toBeNull();
+        expect((await row(second.id)).fire_at).not.toBeNull();
+
+        startAgain();
+        const next = scheduler.startReminderSchedule();
+        await vi.waitFor(() => expect(titles()).toEqual(['First', 'Second']));
+        arrive();
+        (await next.stop())();
+        expect(titles()).toEqual(['First', 'Second']);
+      });
+
+      it('has the next start schedule what a restore that was cut off left silent', async () => {
+        const at = tomorrow();
+        const ahead = await once(at, ada, 'Ahead');
+        const waiting = await once(at, bob, 'Waiting');
+        const rung = await once(at, ada, 'Rung');
+        await makeDue(rung.id, 5);
+        await sql`UPDATE reminders SET fired_at=now() WHERE id=${rung.id}`;
+        // How a restore brings them in, before it works them out.
+        await sql`UPDATE reminders SET fire_at=NULL WHERE home_id=${ada.homeId}`;
+        const before = await row(waiting.id, bob);
+        const fetch = pushServices();
+        const schedule = scheduler.startReminderSchedule();
+        await vi.waitFor(async () =>
+          expect(time((await row(ahead.id)).fire_at)).toBe(at.toISOString()),
+        );
+        (await schedule.stop())();
+        expect((await row(rung.id)).fire_at).toBeNull();
+        expect(await row(waiting.id, bob)).toEqual(before);
+        expect(fetch).not.toHaveBeenCalled();
+      });
+    });
   },
 );

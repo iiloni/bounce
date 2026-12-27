@@ -102,9 +102,32 @@ describe('protocol gate', () => {
     ['the check a device learns it from', '/api/compatibility', 200],
     ['a refused protocol', '/api/shapes/homes', 426],
     ['a route it does not have', '/api/nothing', 426],
+    ['a backup link without a ticket', '/api/admin/backups/backup.tar/download', 401],
   ])('marks %s as its own answer, readable from another origin', async (_name, path, status) => {
     const res = await app.request(path, { headers: { Origin: 'https://localhost' } });
     expect(res.status).toBe(status);
+    expect(res.headers.get(API_PROTOCOL_HEADER)).toBe(String(SUPPORTED_API_PROTOCOLS.max));
+    expect(res.headers.get('Access-Control-Expose-Headers')).toContain(API_PROTOCOL_HEADER);
+  });
+
+  // Only by the mark does a device tell an ended session from a 401 of a proxy's.
+  it.each([
+    ['GET', '/api/shapes/homes'],
+    ['PATCH', '/api/home'],
+    ['PATCH', '/api/user-settings'],
+    ['PATCH', '/api/trackers/1'],
+    ['POST', '/api/trackers/1/completions'],
+    ['POST', '/api/reminders/1/snooze'],
+    ['GET', '/api/reminders/alarms'],
+    ['GET', '/api/reminders/1/ring?at=1'],
+    ['GET', '/api/push/key'],
+    ['GET', '/api/admin/users'],
+    ['GET', '/api/admin/backups'],
+    ['POST', '/api/admin/backups/upload'],
+    ['GET', '/api/updates'],
+  ])('marks its 401 to %s %s, readable from another origin', async (method, path) => {
+    const res = await request(path, { method, headers: { Origin: 'https://localhost' } });
+    expect(res.status).toBe(401);
     expect(res.headers.get(API_PROTOCOL_HEADER)).toBe(String(SUPPORTED_API_PROTOCOLS.max));
     expect(res.headers.get('Access-Control-Expose-Headers')).toContain(API_PROTOCOL_HEADER);
   });

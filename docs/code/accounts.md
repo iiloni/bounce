@@ -11,7 +11,8 @@ Decisions: ADR 0002 (homes) and ADR 0001 (what is Throw's). Which collections sy
 The server has Better Auth with bearer tokens, registration (`open` or `closed`), invite links,
 user administration, the protocol gate and the hidden home: signup makes the account, its `homes`
 row and its membership in one transaction (`auth.ts`). A session is read only from the token, never
-from the browser's cookie.
+from the browser's cookie. The app takes only the server's own 401 for the end of it
+(`observeSignedOut` in `lib/compatibility.ts`; "Whose answer it is" in [sync.md](../sync.md)).
 
 ## Accounts and Settings on the web
 

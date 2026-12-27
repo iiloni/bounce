@@ -33,7 +33,10 @@ Only the app is published to the host, on one port per worktree, from 16080 to 2
 uses 20080 to 24000 and Catch 24080 to 28000. Project names start with `bounce_`, and the
 per-worktree lock, volumes and the download cache carry Bounce's name, so stacks of all three
 apps run side by side on one machine; only the test slots above are shared. Postgres and Electric stay
-on the stack's private network. The pnpm download cache (`bounce-pnpm-store`) is the only
+on the stack's private network. That Postgres doesn't wait for the disk (`fsync=off`), which keeps the
+integration tests quick on a busy machine. If the whole computer crashes, its data may be damaged:
+`./scripts/dev.sh reset` then wipes this worktree's data and starts anew. Production waits for the disk.
+The pnpm download cache (`bounce-pnpm-store`) is the only
 volume shared between worktrees.
 Each worktree also keeps its own pnpm metadata cache, so repeated `up` runs can reuse
 lockfile supply-chain verification results.

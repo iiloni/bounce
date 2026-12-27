@@ -18,6 +18,7 @@ import {
   compatibleFetch,
   ensureCompatible,
   observeProtocolResponse,
+  observeSignedOut,
 } from './compatibility';
 import { getServerUrl } from './serverUrl';
 
@@ -109,12 +110,28 @@ export const serverBackups = {
       // XMLHttpRequest rather than fetch, which cannot report how much has been sent.
       const request = new XMLHttpRequest();
       request.open('POST', url('/upload'));
-      request.setRequestHeader('Authorization', authorization().Authorization);
-      request.setRequestHeader('Content-Type', 'application/octet-stream');
-      request.setRequestHeader(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
+      const sent = {
+        ...authorization(),
+        'Content-Type': 'application/octet-stream',
+        [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION),
+      };
+      for (const [key, value] of Object.entries(sent)) request.setRequestHeader(key, value);
       request.upload.onprogress = (event) => onProgress(event.loaded, event.total);
       request.onerror = () => reject(new BackupRequestError(0, 'The upload was interrupted.'));
       request.onload = async () => {
+        if (request.status === 401) {
+          const mark = request.getResponseHeader(API_PROTOCOL_HEADER);
+          const response = new Response(null, {
+            status: 401,
+            headers: mark === null ? {} : { [API_PROTOCOL_HEADER]: mark },
+          });
+          try {
+            await observeSignedOut(response, new Headers(sent));
+          } catch (error) {
+            reject(error);
+            return;
+          }
+        }
         if (request.status === 426) {
           try {
             await observeProtocolResponse(new Response(request.responseText, { status: 426 }));

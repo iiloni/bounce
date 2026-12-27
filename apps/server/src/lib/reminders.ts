@@ -181,6 +181,27 @@ export async function rescheduleEverything(database: Db, now: Date) {
 }
 
 /**
+ * Works out again every reminder that waits for nothing, as each server start does. A restore
+ * brings them all in that way and works them out afterwards, so one that was cut off in between, or
+ * could not, leaves them silent. One that has nothing to ring for stays so, and those that wait for
+ * a ring are left alone. Stops early once `stopped`: the next start goes on.
+ */
+export async function rescheduleSilent(database: Db, now: Date, stopped: () => boolean) {
+  const silent = await database
+    .selectDistinct({ homeId: reminders.homeId, trackerId: reminders.trackerId })
+    .from(reminders)
+    .where(isNull(reminders.fireAt))
+    .orderBy(asc(reminders.homeId), asc(reminders.trackerId));
+  for (const { homeId, trackerId } of silent) {
+    if (stopped()) return;
+    await database.transaction(async (tx) => {
+      if (!(await lockTracker(tx, homeId, trackerId))) return;
+      await rescheduleReminders(tx, homeId, trackerId, now);
+    });
+  }
+}
+
+/**
  * A user's reminders in a home with what they depend on, for the Android app's alarms: on
  * trackers that are not deleted, or the one asked for. Read without locks: a phone's alarms are a
  * copy, and the server's own ringing does not use them.
