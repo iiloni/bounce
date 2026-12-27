@@ -19,6 +19,9 @@ paths:
   link, it carries a signed ticket instead.
 - Every answer under `/api` carries `X-Bounce-Protocol` (`markAnswer`), which tells the server's
   own from a proxy's. A refusal of a write also says why, in `error` (`server.md` here).
+- Only the server's own 401 ends a session (`docs/sync.md`, "Whose answer it is"). `compatibleFetch` and
+  `sendChange` see to that, and reject over a proxy's as `fetch` does without a connection. A request made
+  any other way goes by `observeSignedOut`, not by the status.
 - Clients sign in with Better Auth bearer tokens, not cookies. The server ignores the session cookie
   that Better Auth still sets (`hooks.before` in `auth.ts`): it can be another account's. An older
   server answers for it, so a request also leaves cookies out (`credentials: 'omit'`).

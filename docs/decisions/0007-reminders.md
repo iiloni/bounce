@@ -79,7 +79,8 @@ scheduler reaches it. Nothing snoozes the tracker.
 distance after the change (02:30 becomes 03:30); a time shown twice rings the first time.
 
 **The scheduler follows Catch's.** It moves a reminder on and commits before sending, so a crash
-loses a ring and never repeats one. A ring up to a day late is sent; a later one is dropped. It
+loses a ring and never repeats one. A server that is stopped still sends those it has moved on, for up
+to 8 seconds, and leaves the rest to its next start. A ring up to a day late is sent; a later one is dropped. It
 pauses during a restore (`pauseReminders`, which waits for a pass under way). It takes the
 tracker's lock before the reminder's, and checks again that the ring still stands before moving
 it on. Every write that works out `fire_at` holds the tracker, then the home's row in share mode,

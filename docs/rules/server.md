@@ -16,6 +16,9 @@ paths:
   is cut off would otherwise stop the server. A query cannot send or read an array: pass a list as
   text, `${JSON.stringify(list)}::text::jsonb`. `sql.reserve()` never answers. A test that hands its own
   client to the server's code opens it the same way.
+- The server stops within 8 seconds, as Docker kills it after 10. Work that runs outside a request is
+  started and stopped in `index.ts` (`stop`). It may be cut off at any moment all the same, so the next
+  start has to find what is left of it.
 - Signup hooks run inside Better Auth's transaction (`currentTransaction` in `auth.ts`). A write
   that uses `db` there is not rolled back with the account.
 - Development stacks run with `REGISTRATION: open`, because seeding and the E2E tests make

@@ -1,3 +1,4 @@
+import { API_PROTOCOL_HEADER } from '@bounce/shared';
 import { Capacitor } from '@capacitor/core';
 import { inferAdditionalFields } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
@@ -428,6 +429,18 @@ export const authClient = createAuthClient({
     // act as that one.
     credentials: 'omit',
     auth: { type: 'Bearer', token: () => getAuthToken() ?? '' },
+    // Better Auth forgets the session over any 401 to this. The server answers null for one that has
+    // ended, so a 401 without its mark is a proxy's, and the last answer stands (docs/sync.md).
+    onResponse: async ({ request, response }) => {
+      if (
+        response.status !== 401 ||
+        response.headers.has(API_PROTOCOL_HEADER) ||
+        !/\/get-session(\?|$)/.test(String(request.url))
+      )
+        return response;
+      await response.body?.cancel();
+      return new Response(null, { status: 503 });
+    },
     onSuccess: (context) => {
       const token = context.response.headers.get('set-auth-token');
       const url = String(context.request.url);
