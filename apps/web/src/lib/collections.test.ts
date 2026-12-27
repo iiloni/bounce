@@ -554,6 +554,36 @@ describe('a change that something in front of the server refuses', () => {
       await vi.waitFor(() => expect(blocked()).toEqual({ id, label }));
     });
 
+    it('and goes at once if the connection or the app comes back while it asks', async () => {
+      let answerCheck = () => {};
+      await compatibility.checkCompatibility(true);
+      mocks.send.mockImplementationOnce(async () => {
+        compatibility.sendChange('https://bounce.example/api/tags').catch(() => {});
+        // It has left by then.
+        await vi.advanceTimersByTimeAsync(1);
+        throw answer(403);
+      });
+      vi.stubGlobal(
+        'fetch',
+        () =>
+          new Promise((resolve) => {
+            answerCheck = () => resolve(new Response(JSON.stringify({ min: 1, max: 99 })));
+          }),
+      );
+      ignore(create('1', 'Kitchen'));
+      await vi.waitFor(() => expect(sent()).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(100);
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(100);
+      expect(sent()).toHaveLength(1);
+      answerCheck();
+      serverIsThere();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(sent()).toEqual(['create Kitchen', 'create Kitchen']);
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      expect(blocked()).toBeNull();
+    });
+
     it('and goes at once if it came back in between', async () => {
       // Away as another request asks, and back for the check after the refusal.
       isThere = () => false;

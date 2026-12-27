@@ -1003,12 +1003,18 @@ function reportUnsaved(reason: string) {
 // What a try has sent as the server comes back may have left before that, and fail. A change whose
 // own check found the server back has yet to leave, and needs no second try. Nor does the one that
 // the detector starts, so this comes before it.
-onServerBack(() => {
+function repeatTry() {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to learn of it.
   const isTrying = Boolean(executor['executor']?.getRunningCount());
   if (isTrying && hasSent()) tryOnceMore().catch(() => {});
-});
+}
+onServerBack(repeatTry);
 const onlineDetector = createOnlineDetector();
+// The same when the connection or the app comes back. The library would not hear of it during a try,
+// which asks whether the server is there for up to ten seconds after a refusal.
+onlineDetector.onConnection(() => {
+  if (onlineDetector.isConnected()) repeatTry();
+});
 // The account stays after all, or its sign-out failed: what was held back goes at once.
 let wasHeld = mayNotSave();
 onSignOutMark(() => {

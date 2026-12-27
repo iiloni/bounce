@@ -168,7 +168,8 @@ that hangs takes up to 10 seconds more. The outbox adds no request to a server t
 - Only the tab with the outbox sends, first what is first in the queue. What a try has sent as the
   server comes back may have left before that, so if the try fails, there is one more at once, also
   when the device could not store that it failed. That goes to the same change, not to the next one,
-  and no other request causes it (`sendChange` in `lib/compatibility.ts`).
+  and no other request causes it (`sendChange` in `lib/compatibility.ts`). So it
+  is when the connection or the app comes back during a try, the check after a refusal included.
 
 **Blocked changes.** A change that something in front of the server refuses stays first in the queue and
 holds up the ones after it, and it may never get through: a firewall can take its text for an attack.
