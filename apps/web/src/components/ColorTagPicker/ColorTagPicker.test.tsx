@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { MotionGlobalConfig } from 'motion/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -8,6 +9,10 @@ import { makeTag } from '@/test/tags';
 vi.mock('@/lib/tags', () => ({ createTag: vi.fn(), updateTag: vi.fn() }));
 
 import { ColorTagPicker } from './ColorTagPicker';
+
+// A view still leaves before the next comes, but at once: a busy machine can draw so few frames that
+// the wait for the next one ran out.
+MotionGlobalConfig.skipAnimations = true;
 
 const tags = [
   makeTag('home', 'Home', null, { color: 'teal' }),

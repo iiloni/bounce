@@ -1,10 +1,12 @@
 package org.iloni.bounce;
 
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.WebView;
+import androidx.annotation.NonNull;
 import androidx.core.splashscreen.SplashScreen;
 import com.getcapacitor.BridgeActivity;
 
@@ -62,6 +64,14 @@ public class MainActivity extends BridgeActivity {
     public void onStop() {
         super.onStop();
         resumeRepaint.stopped();
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration config) {
+        SystemTheme.changed(this, config);
+        super.onConfigurationChanged(config);
+        // It was set to the old theme's color.
+        if (getBridge() != null) getBridge().getWebView().setBackgroundColor(getColor(R.color.splashBackground));
     }
 
     @Override

@@ -11,6 +11,7 @@ import { type TakenStore, TakenWrites } from './takenWrites';
 
 const mocks = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock('./compatibility', () => ({
+  areTablesTurnedAway: () => turnedAway,
   // It also settles when the server speaks another protocol.
   checkCompatibility: async () => {
     if (!online) throw new Error('Offline');
@@ -30,6 +31,8 @@ let sqlite: DatabaseSync;
 let broken: RegExp | null;
 /** Whether the server answers when it is asked if it is there. */
 let online: boolean;
+/** Whether a proxy asks for a sign-in instead of letting the tables through. */
+let turnedAway: boolean;
 /** Holds the device's rows back from a page that starts, until it is resolved. */
 let reading: Promise<void>;
 /** How long the device takes over the rows of each collection. */
@@ -44,6 +47,7 @@ beforeEach(() => {
   slowness = 0;
   broken = null;
   online = true;
+  turnedAway = false;
   savesLeft = Number.POSITIVE_INFINITY;
   mocks.open.mockImplementation(async () => ({
     execute: async (sql: string, params: readonly unknown[] = []) => {
@@ -430,6 +434,7 @@ describe('when the device’s rows cannot be read', () => {
 
     it.each([
       ['a server', () => (online = false)],
+      ['a proxy that lets the tables through', () => (turnedAway = true)],
       [
         'a server that speaks its protocol',
         () => updateSyncStatus({ incompatibility: 'client-too-old' }),

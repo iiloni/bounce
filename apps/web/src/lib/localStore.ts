@@ -12,7 +12,7 @@ import {
   type StorageAdapter,
   WebOnlineDetector,
 } from '@tanstack/offline-transactions';
-import { checkCompatibility, onServerBack } from './compatibility';
+import { areTablesTurnedAway, checkCompatibility, onServerBack } from './compatibility';
 import { isPast, type LogPosition, logPosition, resumeState } from './shapeLog';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
 import { dropCategoryCache, migrateTagWrites } from './tagMigration';
@@ -376,7 +376,10 @@ function onSilence(unsaved: Unsaved, onSilent: (goOn: () => void) => void) {
 /** Whether the server would give this app its rows now. */
 const serverAnswers = () =>
   checkCompatibility(true).then(
-    () => !getSyncStatus().incompatibility && !getSyncStatus().signedOut,
+    () => {
+      const { incompatibility, signedOut } = getSyncStatus();
+      return !incompatibility && !signedOut && !areTablesTurnedAway();
+    },
     () => false,
   );
 

@@ -83,6 +83,11 @@ Copy `.env.example` to `.env` beside `docker-compose.yml` and fill it in. Until 
 is out, set `BOUNCE_IMAGE=ghcr.io/iiloni/bounce:preview` there. Then start it with
 `docker compose up -d`. [Server backups](docs/backups.md) covers backing up and restoring.
 
+An update or restart lets the server finish: changes being sent get up to 2 seconds, and a backup, a
+restore or a notification up to 8. Open apps carry on by themselves when it is back. Docker kills a
+container after 10 seconds, so in a Compose file of your own leave `stop_grace_period` out or above
+that, and start the server with `exec` if you set a `command`.
+
 ### Who can make an account
 
 The first account made on a server is its admin's, so make it before anyone else can reach the

@@ -17,10 +17,12 @@ import org.json.JSONObject;
 final class ReminderServer {
     /** A larger answer is not the server's alarms. */
     private static final int MAX_BYTES = 1 << 20;
+    /** The most that asking about the session may add to a request that was turned down. */
+    private static final int SESSION_TIMEOUT_MS = 5000;
 
     private ReminderServer() {}
 
-    /** The server turned the token down: the session has ended. */
+    /** The server itself turned the token down: the session has ended. */
     static final class Expired extends Exception {}
 
     interface Request {
@@ -49,6 +51,33 @@ final class ReminderServer {
         return connection;
     }
 
+    private static String read(HttpURLConnection connection) throws Exception {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        try (InputStream stream = connection.getInputStream()) {
+            byte[] buffer = new byte[8192];
+            for (int read; (read = stream.read(buffer)) > 0; ) {
+                body.write(buffer, 0, read);
+                if (body.size() > MAX_BYTES) throw new IOException("Answer too large");
+            }
+        }
+        return new String(body.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Whether a 401 means that the session has ended. The server marks its own (docs/sync.md, "Whose
+     * answer it is"). One without the mark can be a proxy's or an older server's, so the server is
+     * asked: it answers null for a session that has ended.
+     */
+    private static boolean hasExpired(JSONObject session, HttpURLConnection refused, int timeoutMs) throws Exception {
+        if (refused.getHeaderField("X-Bounce-Protocol") != null) return true;
+        HttpURLConnection connection = open(session, "/api/auth/get-session", Math.min(timeoutMs, SESSION_TIMEOUT_MS));
+        try {
+            return connection.getResponseCode() == 200 && read(connection).trim().equals("null");
+        } finally {
+            connection.disconnect();
+        }
+    }
+
     private static int post(JSONObject session, String path, JSONObject body, int timeoutMs) throws Exception {
         HttpURLConnection connection = open(session, path, timeoutMs);
         try {
@@ -59,7 +88,11 @@ final class ReminderServer {
                 stream.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
             int status = connection.getResponseCode();
-            if (status == 401) throw new Expired();
+            if (status == 401) {
+                if (hasExpired(session, connection, timeoutMs)) throw new Expired();
+                // Never a refusal of what was sent (`ReminderActions.answers`), which is sent again.
+                throw new IOException("HTTP " + status);
+            }
             return status;
         } finally {
             connection.disconnect();
@@ -70,18 +103,10 @@ final class ReminderServer {
         HttpURLConnection connection = open(session, path, timeoutMs);
         try {
             int status = connection.getResponseCode();
-            if (status == 401) throw new Expired();
+            if (status == 401 && hasExpired(session, connection, timeoutMs)) throw new Expired();
             // A server being restored, an older one, or something in front of it: no word.
             if (status != 200) throw new IOException("HTTP " + status);
-            ByteArrayOutputStream body = new ByteArrayOutputStream();
-            try (InputStream stream = connection.getInputStream()) {
-                byte[] buffer = new byte[8192];
-                for (int read; (read = stream.read(buffer)) > 0; ) {
-                    body.write(buffer, 0, read);
-                    if (body.size() > MAX_BYTES) throw new IOException("Answer too large");
-                }
-            }
-            return new JSONObject(new String(body.toByteArray(), StandardCharsets.UTF_8));
+            return new JSONObject(read(connection));
         } finally {
             connection.disconnect();
         }
