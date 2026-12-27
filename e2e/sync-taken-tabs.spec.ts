@@ -187,18 +187,15 @@ test('a change made while another tab compares what is kept outlives the page', 
   await other.goto('/');
   await openHomeOf(other, account);
   await disconnect(context);
-  let endBusy = () => {};
-  const busy = new Promise<void>((resolve) => {
-    endBusy = resolve;
+  let hold = (_: Route) => {};
+  const busy = new Promise<Route>((resolve) => {
+    hold = resolve;
   });
-  await other.route('**/busy', async (route) => {
-    await busy;
-    await route.fulfill({ body: '' });
-  });
+  await other.route('**/busy', (route) => hold(route));
 
   // The other tab asks what is kept of a change, and is too busy to hear it until the test says so.
-  const isBusy = other.waitForRequest('**/busy');
-  await other.evaluate(async (userId) => {
+  // Not awaited before that: with a trace, Playwright ends a step only once it has a picture of its page.
+  const asked = other.evaluate(async (userId) => {
     const { openOutbox } = await import(/* @vite-ignore */ '/src/lib/localStore.ts');
     const { taken } = await openOutbox(userId);
     await taken.take('compared', 'made up');
@@ -222,17 +219,18 @@ test('a change made while another tab compares what is kept outlives the page', 
         .then(() => Date.now());
     });
   }, account.user.id);
-  await isBusy;
+  const held = await busy;
   // The page would ask first if it had not heard yet that the change is stored. One that is killed
   // cannot.
   page.on('dialog', (dialog) => dialog.accept());
   await renameTag(page, 'Kitchen', 'Pantry');
   await page.reload();
+  const left = await page.evaluate(() => performance.timeOrigin);
+  await held.fulfill({ body: '' });
+  await asked;
   const queued = Object.entries(await kept(page, account.user.id))
     .filter(([key]) => key.startsWith('tx:'))
     .map(([, value]) => value);
-  const left = await page.evaluate(() => performance.timeOrigin);
-  endBusy();
   expect(queued).toEqual([expect.stringContaining('Pantry')]);
   // The other tab was still at it as the first one left the page. Otherwise this shows nothing.
   const compared = await other.evaluate(() => (window as unknown as Comparing).comparison);
