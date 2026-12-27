@@ -54,3 +54,10 @@ test('actions, the browser cache and the image cache are those of CI', () => {
     assert.ok(own && ci.includes(own), String(cache));
   }
 });
+
+// The build is a command, so the test above, which looks for the input of an action, misses it.
+test('the build of chosen E2E tests writes no cache', () => {
+  assert.match(ci, /--cache-to\b/);
+  assert.match(workflow, /--cache-from\b/);
+  assert.doesNotMatch(workflow, /--cache-to\b/);
+});

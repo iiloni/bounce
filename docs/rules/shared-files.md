@@ -28,6 +28,8 @@ paths:
   - "scripts/memory-limit.test.ts"
   - "scripts/pr-ci-reuse.test.ts"
   - "scripts/pr-ci-reuse.ts"
+  - "scripts/retry-docker-hub.sh"
+  - "scripts/retry-docker-hub.test.ts"
   - "scripts/start-e2e.test.ts"
   - "scripts/start-e2e.ts"
   - "scripts/turn-queue.sh"
