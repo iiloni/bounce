@@ -19,6 +19,10 @@ apps as a small patch ([releases.md](../releases.md)):
   for full CI at the tagged commit or, since [0011](0011-shared-files.md), verified CI on the approved
   PR for the same files. Tagging and preview promotion are manual workflows that
   never run checked-out code with write permissions.
+- Changed on 2026-12-27: `main` runs the [full suite every 4 hours](../ci.md#full-runs-on-main), not
+  after each merge. A PR that ran only part of it no longer qualifies for a release, because the
+  commit before it may only have been checked. While the last full run on `main` is red, only that
+  commit or a later one can be released.
 - **Publishing is off until the owner turns it on**: every workflow refuses to build, tag or
   publish unless the repository variable `RELEASES_ENABLED` is `true`, which needs the signing
   secrets first. No secret, key or setting is part of the code.

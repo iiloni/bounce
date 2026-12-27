@@ -116,10 +116,14 @@ refs, and validates the version and signing inputs. Stable and preview use the s
 pass of **check, android build, e2e (desktop), e2e (android)** on the exact tagged commit qualifies
 at once. Otherwise Release waits for active CI and checks the
 [approved PR](ci.md#what-gets-merged) that introduced the commit on `main`: it compares the tagged
-tree and parent, computes the required scope from their diff and verifies every job for that scope or
-a full suite. A green push with skipped jobs proves nothing by itself.
+tree and parent, and accepts the PR only if it passed the full suite. A green push with skipped jobs
+proves nothing by itself.
 
-If Release cannot verify either pass, it requests full CI on the tag once and waits up to 30 minutes.
+While the last [full run on `main`](ci.md#full-runs-on-main) is red, nothing older than its commit
+can be released, and that includes promoting a preview. The commit itself or a later one can, once
+it passes a full run of its own.
+
+If Release cannot verify either pass, it requests full CI on the tag once and waits up to 2 hours.
 Without a full pass on the commit, failed or cancelled CI there blocks the release until someone
 reruns it.
 
