@@ -40,7 +40,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { ApiError, api } from './api';
 import { getAuthToken, removedKey, resolveSignedInUser } from './auth';
-import { CompatibilityError, onServerBack, watchChangesSent } from './compatibility';
+import { CompatibilityError, noteWriteDone, onServerBack, watchChangesSent } from './compatibility';
 import { StayError } from './leavePage';
 import { registerLocalData } from './localData';
 import { trackLocalRows } from './localRows';
@@ -404,6 +404,7 @@ async function pushWrites({
   /** The change being sent. */
   let current: PendingMutation | undefined;
   if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
+  const isQueued = !sentDirectly.has(transaction.id);
   try {
     if (discarded.has(transaction.id)) throw new NonRetriableError('Discarded');
     const branch: unknown = transaction.metadata?.deleteTagBranch;
@@ -468,19 +469,23 @@ async function pushWrites({
     const classified = classifyWriteError(error);
     const refused = classified instanceof NonRetriableError;
     // What was sent directly is undone rather than tried again, so it holds nothing up.
-    if (current && classified instanceof BlockedError && !sentDirectly.has(transaction.id))
+    if (current && classified instanceof BlockedError && isQueued)
       noteBlocked(transaction, current);
     else updateSyncStatus({ blocked: null });
     await splitTaken(transaction, withImplied(taken, implied, madeEarlier));
     // Before it leaves the outbox: a page that closes in between finds both, and sends it again.
-    if (refused || sentDirectly.has(transaction.id))
+    if (refused || !isQueued)
       await undo(transaction.mutations.filter((mutation) => !accepted.has(mutation)));
-    if (refused) settlePendingWrite(transaction.id);
+    if (refused) {
+      settlePendingWrite(transaction.id);
+      if (isQueued) noteWriteDone();
+    }
     throw classified;
   }
   updateSyncStatus({ offline: false, signedOut: false, blocked: null });
   unstoredWrites.delete(transaction.id);
   settlePendingWrite(transaction.id);
+  if (isQueued) noteWriteDone();
   // Out of the outbox now rather than once it streams back: a page that closed in between would
   // send it again at its next start, over anything newer. That page shows it instead. What cannot
   // be kept leaves all the same, and the outbox removes it once more after this.
@@ -680,7 +685,8 @@ export async function discardBlockedWrite(id: string) {
 async function sendAgain() {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to send before the wait is over.
   const sender = executor['executor'];
-  await sender?.executeAll();
+  // One that the device could not store as failed has set no time for its next try either.
+  await sender?.executeAll().catch(() => {});
   sender?.resetRetryDelays();
   await sender?.executeAll();
 }
@@ -695,7 +701,7 @@ async function tryOnceMore() {
   // biome-ignore lint/complexity/useLiteralKeys: private.
   const first = () => executor['scheduler'].getAllPendingTransactions()[0]?.id;
   const trying = first();
-  // One that the device could not store as failed has set no time for its next try either.
+  // Also after one that the device could not store as failed, as above.
   await sender?.executeAll().catch(() => {});
   // The ones after it are first sent once it is through, to a server that is back.
   if (first() !== trying) return;

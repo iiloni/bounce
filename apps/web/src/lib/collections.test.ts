@@ -269,6 +269,17 @@ const renamed = (id: string, name: string, ...txids: number[]): Streamed => ({
   value: { id, name },
   txids,
 });
+/** The device fails to store the next write that it is asked to, and only that. */
+function failToStoreOnce() {
+  mocks.storing = Promise.reject(new DOMException('Full', 'QuotaExceededError'));
+  mocks.storing.catch(() => {});
+  mocks.asked.mockClear();
+  mocks.asked.mockImplementationOnce(() => {
+    queueMicrotask(() => {
+      mocks.storing = Promise.resolve();
+    });
+  });
+}
 /** Every reading of what the outbox holds fails from now on. */
 function unreadable() {
   mocks.reading = Promise.reject(new DOMException('Unreadable', 'UnknownError'));
@@ -442,6 +453,29 @@ describe('a change that something in front of the server refuses', () => {
       expect(mocks.toast).not.toHaveBeenCalled();
     },
   );
+
+  it('can be discarded also when the device cannot store that the try under way failed', async () => {
+    mocks.send.mockRejectedValueOnce(answer(403));
+    const kitchen = create('1', 'Kitchen');
+    ignore(kitchen);
+    ignore(create('2', 'Garden'));
+    await vi.waitFor(() => expect(blocked()).not.toBeNull());
+    let refuse = () => {};
+    mocks.send.mockClear().mockReturnValueOnce(
+      new Promise((_, reject) => {
+        refuse = () => reject(answer(403));
+      }),
+    );
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen']));
+    const discarding = collections.discardBlockedWrite(kitchen.id);
+    failToStoreOnce();
+    refuse();
+    await discarding;
+    expect(mocks.asked).toHaveBeenCalled();
+    expect(sent()).toEqual(['create Kitchen', 'create Garden']);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+  });
 
   it('is not discarded once it got through', async () => {
     mocks.send.mockRejectedValueOnce(answer(403));
@@ -950,15 +984,7 @@ describe('a server that comes back while the device keeps its connection', () =>
   it('tries once more also when the device cannot store that the try failed', async () => {
     const hang = await hangTry();
     await check();
-    mocks.storing = Promise.reject(new DOMException('Full', 'QuotaExceededError'));
-    mocks.storing.catch(() => {});
-    mocks.asked.mockClear();
-    mocks.asked.mockImplementationOnce(() => {
-      // Only that once.
-      queueMicrotask(() => {
-        mocks.storing = Promise.resolve();
-      });
-    });
+    failToStoreOnce();
     hang();
     await vi.advanceTimersByTimeAsync(100);
     expect(mocks.asked).toHaveBeenCalled();
@@ -1071,6 +1097,57 @@ describe('a server that comes back while the device keeps its connection', () =>
       }
     },
   );
+
+  /** The server goes away and comes back, as the check tells. */
+  async function comeBack() {
+    failing.add('compatibility');
+    await check();
+    failing.clear();
+    await check();
+    await vi.advanceTimersByTimeAsync(100);
+  }
+
+  it('gets a change at once, though a return was held back when those before it got through', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    await waitLong();
+    await comeBack();
+    // Too soon after the last, so it is to be told of 30 seconds after that.
+    await comeBack();
+    expect(sent()).toEqual(['create Kitchen']);
+    mocks.send.mockReset().mockResolvedValue(done);
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(sent()).toEqual(['create Kitchen', 'create Garden']);
+
+    // The server answers the check, but fails on the next change for longer than that.
+    mocks.send.mockReset().mockImplementation(lost);
+    ignore(create('3', 'Attic'));
+    await vi.advanceTimersByTimeAsync(32_000);
+    mocks.send.mockReset().mockResolvedValue(done);
+    failing.add('compatibility');
+    await check();
+    failing.clear();
+    const backAt = Date.now();
+    await check();
+    while (sent().length === 0) await vi.advanceTimersByTimeAsync(100);
+    expect(Date.now() - backAt).toBeLessThan(1000);
+  });
+
+  it('gets what waits after a held back return, also if a newer change could not be stored', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    await waitLong();
+    await comeBack();
+    await comeBack();
+    mocks.storing = Promise.reject(new DOMException('Full', 'QuotaExceededError'));
+    mocks.storing.catch(() => {});
+    await expect(create('3', 'Attic').isPersisted.promise).rejects.toThrow();
+    mocks.storing = Promise.resolve();
+    expect(status.getSyncStatus().pending).toBe(2);
+    expect(sent()).toEqual(['create Kitchen']);
+    mocks.send.mockReset().mockResolvedValue(done);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(sent()).toEqual(['create Kitchen', 'create Garden']);
+  });
 
   it('gets no second try of a write whose first change was through before it was back', async () => {
     mocks.send.mockImplementation(lost);

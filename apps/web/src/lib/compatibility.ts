@@ -50,15 +50,8 @@ const RETURNS_APART_MS = 30_000;
 /** When each last told of one while changes waited. Without any, nothing was sent again. */
 let tableReturnedAt = Number.NEGATIVE_INFINITY;
 let checkReturnedAt = Number.NEGATIVE_INFINITY;
-/** Whether a return by the check came too soon after the last, and waits to be told of. */
-let isHeldBack = false;
-let pending = 0;
-// Once a change is through, those after it have not been sent again yet, and wait for no time.
-subscribeToSyncStatus(() => {
-  const before = pending;
-  pending = getSyncStatus().pending;
-  if (pending < before) tableReturnedAt = checkReturnedAt = Number.NEGATIVE_INFINITY;
-});
+/** Tells of a return by the check that came too soon after the last. */
+let heldBack: ReturnType<typeof setTimeout> | undefined;
 /** The changes that have left, past the check before them. */
 let changesSent = 0;
 const backListeners = new Set<() => void>();
@@ -80,6 +73,16 @@ export function watchChangesSent() {
 }
 
 /**
+ * The outbox is done with a change and sends the next at once, so no return is left to tell of. The
+ * next change has not been sent again yet, and waits for no time. Not for one that could not be
+ * stored, or that a tab without the outbox sent: what waits in the outbox still needs the return.
+ */
+export function noteWriteDone() {
+  clearTimeout(heldBack);
+  tableReturnedAt = checkReturnedAt = Number.NEGATIVE_INFINITY;
+}
+
+/**
  * A table gets through. If it had failed, the server is back: the check can work while the database
  * is away, so it does not always tell. A blocked change was refused by something that answers, and
  * tables that fail now and then must not hurry it.
@@ -95,12 +98,10 @@ function tableIsBack(table: string) {
 
 /** The check works after it had not. It may never fail again, so one too soon is told of later. */
 function checkIsBack() {
+  clearTimeout(heldBack);
   const wait = checkReturnedAt + RETURNS_APART_MS - performance.now();
   if (wait > 0) {
-    if (isHeldBack) return;
-    isHeldBack = true;
-    setTimeout(() => {
-      isHeldBack = false;
+    heldBack = setTimeout(() => {
       // Away again, the next return tells.
       if (!unreachable) checkIsBack();
     }, wait);
