@@ -387,7 +387,7 @@ async function tapUnfolded(target: Locator) {
           }
           return true;
         }),
-      { message: `${target} is unfolded`, intervals: [30] },
+      { message: `${target} stayed cut off by the box around it`, intervals: [30] },
     )
     .toBe(true);
   await target.click();
@@ -402,7 +402,7 @@ export async function choose(scope: Locator, name: string) {
   await tapUnfolded(scope.locator('label').filter({ has: radio }));
   await expect(
     scope.getByRole('radio', { name, exact: true }),
-    `the form took the choice "${name}"`,
+    `"${name}" was tapped, but the form did not take it`,
   ).toBeChecked();
 }
 
@@ -416,7 +416,10 @@ export async function pickDate(scope: Locator, date: string) {
     await tapUnfolded(scope.getByRole('button', { name: 'Previous month' }));
   }
   await tapUnfolded(day);
-  await expect(day, `the date picker took ${date}`).toHaveAttribute('aria-pressed', 'true');
+  await expect(day, `${date} was tapped, but the date picker did not take it`).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
 }
 
 /**
@@ -451,7 +454,7 @@ export async function addTracker(page: Page, name: string, days: number, lastDon
   await expect(form).toBeHidden();
   // What was saved is what was chosen, or a test would fail much later on a card in another place.
   await expect
-    .poll(() => shownRows(page, 'trackers'), `"${name}" was saved with its schedule`)
+    .poll(() => shownRows(page, 'trackers'), `"${name}" was not saved with the schedule chosen`)
     .toContainEqual(
       expect.objectContaining({
         name,
@@ -463,8 +466,9 @@ export async function addTracker(page: Page, name: string, days: number, lastDon
   const done = (await shownRows(page, 'completions'))
     .filter((row) => ids.some(({ id }) => id === row.trackerId))
     .map((row) => row.completedOn);
-  if (lastDone) expect(done, `"${name}" was saved with its last date`).toContain(lastDone);
-  else expect(done, `"${name}" was saved as never done`).toEqual([]);
+  if (lastDone)
+    expect(done, `"${name}" was not saved with the last date chosen`).toContain(lastDone);
+  else expect(done, `"${name}" was saved as done, not as never done`).toEqual([]);
 }
 
 /** One-tap Bounce on a tracker's card, in Pulse or Trackers. */
