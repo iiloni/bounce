@@ -153,8 +153,6 @@ export function areTablesTurnedAway() {
  * is more to it than that. It is no return (`onServerBack`): the table's answer tells of that.
  */
 function noteLetThrough(table: string) {
-  // It may have been refused again, and the server be slow to say whether the session stands.
-  if (sessionQuestions.size > 0) return;
   refusedTables.set(table, true);
   const failsOtherwise = [...awayTables].some(
     ([other, isBack]) => !isBack && !refusedTables.has(other),
@@ -326,22 +324,22 @@ export const compatibleFetch: typeof fetch = (input, init) => gatedFetch(input, 
 
 /** Sends a change of the user's, which the outbox may have to send again (`watchChangesSent`). */
 export const sendChange: typeof fetch = (input, init) =>
-  gatedFetch(input, init, () => {
+  gatedFetch(input, init, (...request) => {
     // Only here: the check before this can take ten seconds.
     if (isHeldNow()) throw new ChangeHeldError();
     changesSent += 1;
+    return fetch(...request);
   });
 
 async function gatedFetch(
   input: Parameters<typeof fetch>[0],
   init?: RequestInit,
-  onLeaving = () => {},
+  send: typeof fetch = (...request) => fetch(...request),
 ) {
   await ensureCompatible();
   const headers = headersOf(input, init);
   headers.set(API_PROTOCOL_HEADER, String(API_PROTOCOL_VERSION));
-  onLeaving();
-  const response = await fetch(input, { ...init, headers });
+  const response = await send(input, { ...init, headers });
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
   await observeSignedOut(response, headers, signal);
   // Something else answered, as a proxy does while the server restarts. The next request asks first
@@ -395,17 +393,17 @@ function waitForSync(ready: () => boolean, signal?: AbortSignal | null) {
 }
 
 /** Sends a table's request, and notices one that is held after a proxy had refused the last. */
-async function tableFetch(table: string, input: Parameters<typeof fetch>[0], init: RequestInit) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await gatedFetch(input, init, () => {
-      // Only here: the check before this can take ten seconds.
-      if (refusedTables.has(table)) timer = setTimeout(() => noteLetThrough(table), LET_THROUGH_MS);
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const tableFetch = (table: string, input: Parameters<typeof fetch>[0], init: RequestInit) =>
+  gatedFetch(input, init, async (...request) => {
+    if (!refusedTables.has(table)) return fetch(...request);
+    // For the request alone: the check before it and the question about the session take a while too.
+    const timer = setTimeout(() => noteLetThrough(table), LET_THROUGH_MS);
+    try {
+      return await fetch(...request);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
 
 /** An error that says when to come back, as the server's own does while it restores a backup. */
 const saysWhen = ({ status, headers }: Response) =>

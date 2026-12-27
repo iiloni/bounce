@@ -255,6 +255,28 @@ describe('once the server holds the request of a table that was refused, as whil
     await expect(again).rejects.toThrow('Called off');
   });
 
+  it('counts a table that is let through while the server is asked about the session for another', async () => {
+    const { ask, getSyncStatus, areTablesTurnedAway } = await refused();
+    data = (path) => (path.endsWith('/tags') ? held() : proxys());
+    void ask();
+    await vi.advanceTimersByTimeAsync(1900);
+    let answerSession = () => {};
+    session = () =>
+      new Promise((resolve) => {
+        answerSession = () => resolve(standing());
+      });
+    const other = ask(OTHER);
+    await vi.advanceTimersByTimeAsync(200);
+    answerSession();
+    await expect(other).rejects.toBeInstanceOf(TypeError);
+    expect(getSyncStatus().offline).toBe(true);
+    data = held;
+    void ask(OTHER);
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(getSyncStatus().offline).toBe(false);
+    expect(areTablesTurnedAway()).toBe(false);
+  });
+
   it('stays offline until an answer when a table failed for another reason', async () => {
     const { ask, getSyncStatus, areTablesTurnedAway } = await refused();
     data = lost;
