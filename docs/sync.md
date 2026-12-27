@@ -140,6 +140,8 @@ changes out in the order they were done, wherever that happens:
 - While an older one that is done is still stored, no newer one is taken out or stored in part. The next
   page, or a tab that takes the outbox over, then sends both in order, and the newer one stands. Were
   only the older left, it would undo the newer one on the server.
+- A queued change that has changed itself, because the server took a part of it or an older one was undone,
+  is stored as it is now once that works again, also without a connection.
 - What is left is tried again before each later change of the outbox, and by a timer after 1 second, then
   2 and so on, up to a minute. The timer ends when nothing is left, and does nothing while the account is
   signing out or being counted for that. It never sends anything.
@@ -148,8 +150,9 @@ changes out in the order they were done, wherever that happens:
   next one does send it. Without Web Locks another tab still counts it.
 - The console gets one warning until the device can store again.
 
-A blocked change that the user discards leaves the store before anything else. If the device cannot take
-it out, it is not discarded, and the user is told to try again.
+A blocked change that the user discards leaves the store before anything else, in the same order, and is
+then undone at once. If the device cannot take it out, it is not discarded, and the user is told to try
+again.
 
 A change leaves the outbox when the server has it. Its optimistic row stays until Electric
 streams the transaction the server named, and the changes after it wait meanwhile, for up to 30

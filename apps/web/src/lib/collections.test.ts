@@ -569,7 +569,9 @@ describe('a change that something in front of the server refuses', () => {
       expect(mocks.stored.size).toBe(2);
 
       await collections.discardBlockedWrite(kitchen.id);
-      await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(1));
+      // At once, also without a connection.
+      expect(blocked()?.id).not.toBe(kitchen.id);
+      expect(names()).not.toContain('Kitchen');
       expect([...mocks.stored.keys()]).not.toContain(`tx:${kitchen.id}`);
       // Also for the next page, though this one closes at once.
       mocks.send.mockReset().mockResolvedValue(done);
@@ -580,6 +582,29 @@ describe('a change that something in front of the server refuses', () => {
       expect(names()).not.toContain('Kitchen');
     },
   );
+
+  it('is not discarded ahead of an older change that is done and still stored', async () => {
+    mocks.send.mockRejectedValue(answer(403)).mockResolvedValueOnce(done);
+    const works = keepStored();
+    ignore(create('1', 'Attic'));
+    const kitchen = create('2', 'Kitchen');
+    ignore(kitchen);
+    await vi.waitFor(() => expect(blocked()).toEqual({ id: kitchen.id, label }));
+    // Only the older one is kept from leaving.
+    works();
+    const remove = mocks.stored.delete.bind(mocks.stored);
+    const removing = vi.spyOn(mocks.stored, 'delete').mockImplementation((key) => {
+      if (key !== `tx:${kitchen.id}`) throw new DOMException('Lost', 'UnknownError');
+      return remove(key);
+    });
+    await expect(collections.discardBlockedWrite(kitchen.id)).rejects.toThrow('older');
+    expect(blocked()).not.toBeNull();
+    expect(mocks.stored.size).toBe(2);
+    removing.mockRestore();
+    await collections.discardBlockedWrite(kitchen.id);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(names()).not.toContain('Kitchen');
+  });
 
   it('stays when the try under way gets it through, also if the outbox cannot change', async () => {
     mocks.send.mockRejectedValueOnce(answer(403));
@@ -1824,6 +1849,100 @@ describe('a device that cannot store how a try went', () => {
     await load();
     await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
     expect(sent()).toEqual(['create Kitchen', 'create Garden', 'create Attic']);
+  });
+
+  it.each([
+    ['behind one that is still stored', true],
+    ['by itself', false],
+  ])('stores what is left of a half sent write once it can, %s', async (_, isBehind) => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    let answer = () => {};
+    mocks.send.mockImplementation(lost);
+    if (isBehind) mocks.send.mockResolvedValueOnce(done);
+    mocks.send.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve({ txid: 7 });
+        }),
+    );
+    const older = fill(true);
+    if (!isBehind) older();
+    if (isBehind) ignore(create('1', 'Kitchen'));
+    ignore(
+      collections.write(() => {
+        collections.tagsCollection.insert(sampleTag('2', 'Garden'));
+        collections.tagsCollection.insert(sampleTag('3', 'Attic'));
+      }),
+    );
+    await vi.waitFor(() => expect(sent()).toContain('create Garden'));
+    const empty = isBehind ? older : fill();
+    answer();
+    await vi.waitFor(() => expect(sent()).toContain('create Attic'));
+    await vi.advanceTimersByTimeAsync(100);
+    empty();
+    // Without a connection there is no next try.
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    vi.restoreAllMocks();
+    mocks.send.mockReset().mockResolvedValue(done);
+    await load();
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(sent()).toEqual(['create Attic']);
+  });
+
+  it('shows no refused value in a later change once it can store that', async () => {
+    const id = sampleTag('1', '').id;
+    mocks.rows = { tags: [sampleTag('1', 'Old')] };
+    await load();
+    const change = (changes: object) =>
+      ignore(
+        collections.write(() =>
+          collections.tagsCollection.update(id, (tag) => void Object.assign(tag, changes)),
+        ),
+      );
+    let refuse = () => {};
+    mocks.send
+      .mockImplementation(lost)
+      .mockResolvedValueOnce(done)
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            refuse = () => reject(refusal());
+          }),
+      );
+    const empty = fill(true);
+    ignore(create('2', 'Garden'));
+    change({ name: 'Refused' });
+    change({ icon: 'tag' });
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(3));
+    await vi.waitFor(() => expect(sent()).toHaveLength(2));
+    refuse();
+    await vi.waitFor(() => expect(sent()).toHaveLength(3));
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    empty();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(mocks.stored.size).toBe(1);
+    vi.restoreAllMocks();
+    mocks.send.mockReset().mockReturnValue(new Promise(() => {}));
+    await load();
+    expect(collections.tagsCollection.get(id)).toMatchObject({ name: 'Old', icon: 'tag' });
+  });
+
+  it('does not blame the device for an outbox that a sign-out has deleted', async () => {
+    let answer = () => {};
+    mocks.send.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        answer = () => reject(new TypeError('Failed to fetch'));
+      }),
+    );
+    await queueTwo();
+    signOut();
+    mocks.deleted = true;
+    fill();
+    vi.mocked(console.warn).mockClear();
+    answer();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(warnings()).toEqual([]);
   });
 
   describe('and what the server has after the next start', () => {

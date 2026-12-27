@@ -187,19 +187,24 @@ function goingOn(outbox: Outbox, finished: FinishedWrites): Outbox {
     /** Notes that a try failed. */
     update: async (id: string, changes: Partial<OfflineTransaction>) => {
       // Stored without what the server has of it, it would no longer undo an older one sent again.
-      if (!(await finished.clear())) return;
-      try {
-        await outbox.update(id, changes);
-        finished.noteStored();
-      } catch (error) {
-        // One that is gone was deleted by a sign-out, or discarded, and is not sent on.
-        const isGone = await outbox.get(id).then(
-          (kept: OfflineTransaction | null) => !kept,
-          () => false,
-        );
-        if (isGone) throw error;
-        finished.noteTrouble('The device could not store that a change was not sent.', error);
+      if (await finished.clear()) {
+        try {
+          await outbox.update(id, changes);
+          finished.noteStored(id);
+          return;
+        } catch (error) {
+          // One that is gone was deleted by a sign-out, or discarded, and is not sent on.
+          const isGone =
+            finished.isDeleted() ||
+            (await outbox.get(id).then(
+              (kept: OfflineTransaction | null) => !kept,
+              () => false,
+            ));
+          if (isGone) throw error;
+          finished.noteTrouble('The device could not store that a change was not sent.', error);
+        }
       }
+      finished.storeLater(id);
     },
     /** Takes out a write that is done, also one that `pushWrites` has taken out already. */
     remove: (id: string) => finished.finish(id),

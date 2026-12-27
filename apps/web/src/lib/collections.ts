@@ -270,6 +270,16 @@ type WritableCollection = (typeof writableCollections)[keyof typeof writableColl
 /** Takes the writes that are done out of the outbox, in order also when the device's storage fails. */
 const finished = new FinishedWrites(outboxName(user?.id ?? ''), {
   remove: (id) => executor.removeFromOutbox(id),
+  store: async (ids) => {
+    if (isSigningOut()) return;
+    const unsent = new Set(getPendingWriteIds());
+    await Promise.all(
+      queuedWrites()
+        .filter(({ id }) => ids.has(id) && unsent.has(id))
+        // biome-ignore lint/complexity/useLiteralKeys: private.
+        .map((transaction) => executor['outbox']?.add(transaction)),
+    );
+  },
   isDeleted: () => outbox.isDeleted(),
   untilStays: () => untilSignOutMark(() => !mayNotSave()),
 });
@@ -767,8 +777,9 @@ export async function discardBlockedWrite(id: string) {
   const sender = executor['executor'];
   // A try that is under way can still get it through.
   await sender?.executeAll().catch(() => {});
-  if (!getPendingWriteIds().includes(id)) return;
-  const removing = executor.removeFromOutbox(id);
+  const queued = queuedWrites().find((each) => each.id === id);
+  if (!queued || !getPendingWriteIds().includes(id)) return;
+  const removing = finished.takeOut(id);
   discarded.set(
     id,
     removing.then(
@@ -782,8 +793,10 @@ export async function discardBlockedWrite(id: string) {
     discarded.delete(id);
     throw error;
   }
-  // Undoing it must not store it again (`storeAgain`).
+  // Undoing it must not store it again (`storeAgain`), and does not wait for a connection.
   settlePendingWrite(id);
+  await undo(queued.mutations);
+  if (getSyncStatus().blocked?.id === id) updateSyncStatus({ blocked: null });
   // A try that began meanwhile finds it gone, which ends that in an error.
   await sender?.executeAll().catch(() => {});
   sender?.resetRetryDelays();
@@ -800,8 +813,7 @@ let hasSent = () => false;
 async function tryOnceMore() {
   // biome-ignore lint/complexity/useLiteralKeys: private, as above.
   const sender = executor['executor'];
-  // biome-ignore lint/complexity/useLiteralKeys: private.
-  const first = () => executor['scheduler'].getAllPendingTransactions()[0]?.id;
+  const first = () => queuedWrites()[0]?.id;
   const trying = first();
   await sender?.executeAll();
   // The ones after it are first sent once it is through, to a server that is back.
@@ -938,6 +950,11 @@ function olderWritesRead(read: Promise<void>) {
   return read.catch(() => (reading === read ? readOutbox() : reading));
 }
 
+/** What the outbox has yet to send, in order. */
+const queuedWrites = (): OfflineTransaction[] =>
+  // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to them.
+  executor['scheduler'].getAllPendingTransactions();
+
 type State = PendingMutation['collection']['_state'];
 const isActive = ({ state }: Transaction) => state === 'pending' || state === 'persisting';
 
@@ -1049,22 +1066,9 @@ function showThroughNewer() {
  */
 async function storeAgain(ids: ReadonlySet<string>) {
   if (ids.size === 0 || isSigningOut()) return;
-  // biome-ignore lint/complexity/useLiteralKeys: private, as below.
-  const queued: OfflineTransaction[] = executor['scheduler'].getAllPendingTransactions();
+  const queued = queuedWrites();
   for (const id of ids) if (!queued.some((each) => each.id === id)) correctedUnstored.add(id);
-  try {
-    // One that the server has a part of is stored without that.
-    if (!(await finished.clear())) return;
-    const unsent = new Set(getPendingWriteIds());
-    await Promise.all(
-      queued
-        .filter(({ id }) => ids.has(id) && unsent.has(id))
-        // biome-ignore lint/complexity/useLiteralKeys: private.
-        .map((transaction) => executor['outbox']?.add(transaction)),
-    );
-  } catch (error) {
-    console.warn('What older changes did could not be stored with newer ones.', error);
-  }
+  await finished.store(ids);
 }
 
 /** Takes changes that failed for good off the screen and out of the writes made after them. */

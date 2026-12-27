@@ -32,8 +32,14 @@ function open(outbox: string) {
       if (!device.works) throw new DOMException('Lost', 'UnknownError');
       device.removed.push(id);
     }),
+    stored: [] as string[],
+    store: vi.fn(async (ids: ReadonlySet<string>) => {
+      if (!device.works) throw new DOMException('Full', 'QuotaExceededError');
+      device.stored.push(...ids);
+    }),
     isDeleted: () => false,
-    untilStays: async () => {},
+    stays: Promise.resolve(),
+    untilStays: () => device.stays,
   };
   return { device, finished: new FinishedWrites(outbox, device) };
 }
@@ -78,4 +84,53 @@ it('takes one out at once, without a lock or a timer, on a device that works', a
   expect(device.removed).toEqual(['1']);
   expect(request).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('stores what waits once the device can, after what is done is out', async () => {
+  const { device, finished } = open('mine');
+  await finished.finish('1');
+  await finished.store(['2']);
+  finished.storeLater('3');
+  // One that is done in the meantime is not stored again.
+  await finished.finish('3');
+  expect(device.store).not.toHaveBeenCalled();
+  device.works = true;
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(device.removed).toEqual(['1', '3']);
+  expect(device.stored).toEqual(['2']);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('takes out one that is not done only after those that are, or not at all', async () => {
+  const { device, finished } = open('mine');
+  await finished.finish('1');
+  await expect(finished.takeOut('2')).rejects.toThrow('older');
+  device.works = true;
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(device.removed).toEqual(['1']);
+  await finished.takeOut('2');
+  expect(device.removed).toEqual(['1', '2']);
+});
+
+it('has one timer at a time, also after a sign-out that is called off', async () => {
+  const { device, finished } = open('mine');
+  let stay = () => {};
+  device.stays = new Promise((resolve) => {
+    stay = resolve;
+  });
+  await finished.finish('1');
+  await vi.advanceTimersByTimeAsync(1000);
+  device.works = true;
+  await finished.clear();
+  device.works = false;
+  await finished.finish('2');
+  expect(vi.getTimerCount()).toBe(1);
+  device.remove.mockClear();
+  stay();
+  await vi.advanceTimersByTimeAsync(0);
+  // The first wait is over, and was for what is gone by now.
+  expect(device.remove).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(device.remove).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(1);
 });

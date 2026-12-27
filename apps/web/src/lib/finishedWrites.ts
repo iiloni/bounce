@@ -30,6 +30,8 @@ export async function finishedWrites(outbox: string): Promise<ReadonlySet<string
 interface Device {
   /** Takes a write out of the outbox. */
   remove: (id: string) => Promise<void>;
+  /** Stores queued writes as they are now. Not those that have left the queue. */
+  store: (ids: ReadonlySet<string>) => Promise<void>;
   /** Whether a sign-out has deleted the outbox. */
   isDeleted: () => boolean;
   /** Settles once the account is not signing out, nor being counted for that. */
@@ -42,11 +44,14 @@ interface Device {
  * it, the older would undo that on the server. While both stay, they are sent in order, and the newer
  * one stands. So whatever changes or takes out a queued write asks `clear` first.
  *
- * What is left is tried again with each later write, and by a timer.
+ * What is left is tried again with each later write, and by a timer. So is storing a queued write that
+ * has changed: its older version can have what the server took of it, or show what was undone.
  */
 export class FinishedWrites {
   /** In the order they were done. Each with what tells the other tabs that it is gone, once told. */
   private readonly left = new Map<string, (() => void) | null>();
+  /** Queued writes that the device has an older version of. */
+  private readonly outdated = new Set<string>();
   private last: Promise<unknown> = Promise.resolve();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private wait = FIRST_WAIT_MS;
@@ -61,8 +66,32 @@ export class FinishedWrites {
 
   /** Takes a write out that is done. One that the device keeps is tried again later. */
   async finish(id: string) {
+    this.outdated.delete(id);
     if (!this.left.has(id)) this.left.set(id, null);
     await this.clear();
+  }
+
+  /** Takes a write out that is not done, or rejects and leaves it as it is. */
+  takeOut(id: string): Promise<void> {
+    const taken = this.last.then(async () => {
+      if (!(await this.removeLeft())) throw new Error('An older change is still in the outbox.');
+      await this.device.remove(id);
+      this.outdated.delete(id);
+    });
+    this.last = taken.catch(() => {});
+    return taken;
+  }
+
+  /** Stores queued writes as they are now, or later if the device cannot. */
+  async store(ids: Iterable<string>) {
+    for (const id of ids) this.outdated.add(id);
+    await this.clear();
+  }
+
+  /** Notes that a queued write could not be stored, to do so later. */
+  storeLater(id: string) {
+    this.outdated.add(id);
+    this.tryLater();
   }
 
   /** Tries to take out what is left. Whether nothing is, so that newer writes may change. */
@@ -76,6 +105,7 @@ export class FinishedWrites {
   forget() {
     for (const release of this.left.values()) release?.();
     this.left.clear();
+    this.outdated.clear();
     this.stop();
   }
 
@@ -85,8 +115,13 @@ export class FinishedWrites {
     this.inTrouble = true;
   }
 
-  noteStored() {
+  noteStored(id: string) {
+    this.outdated.delete(id);
     this.inTrouble = false;
+  }
+
+  isDeleted() {
+    return this.device.isDeleted();
   }
 
   private async removeLeft() {
@@ -94,7 +129,7 @@ export class FinishedWrites {
       try {
         await this.device.remove(id);
       } catch (error) {
-        if (this.device.isDeleted()) break;
+        if (this.isDeleted()) break;
         this.noteTrouble('The device could not remove a change that is done.', error);
         this.tellTabs();
         this.tryLater();
@@ -102,10 +137,24 @@ export class FinishedWrites {
       }
       this.left.get(id)?.();
       this.left.delete(id);
-      this.noteStored();
+      this.inTrouble = false;
     }
-    this.forget();
+    if (this.isDeleted()) this.forget();
+    await this.storeOutdated();
+    if (this.left.size === 0 && this.outdated.size === 0) this.stop();
     return true;
+  }
+
+  private async storeOutdated() {
+    if (this.outdated.size === 0) return;
+    const ids = new Set(this.outdated);
+    try {
+      await this.device.store(ids);
+      for (const id of ids) this.noteStored(id);
+    } catch (error) {
+      this.noteTrouble('The device could not store a change that waits.', error);
+      this.tryLater();
+    }
   }
 
   /** By a Web Lock for each, which the browser lets go of with this page. */
@@ -119,11 +168,14 @@ export class FinishedWrites {
 
   private tryLater() {
     if (this.timer !== undefined) return;
-    this.timer = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       await this.device.untilStays();
+      // What it was for may be over, and another have begun.
+      if (this.timer !== timer) return;
       this.timer = undefined;
-      if (this.left.size > 0) await this.clear();
+      await this.clear();
     }, this.wait);
+    this.timer = timer;
     this.wait = Math.min(this.wait * 2, LONGEST_WAIT_MS);
   }
 
