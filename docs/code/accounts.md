@@ -27,7 +27,8 @@ Signing out is in `lib/accounts.ts`, for the account showing and for another one
 `lib/localData.ts` deletes what the device keeps for it. `lib/signOutMark.ts` is how the tabs know of
 it. `SignOutAccountHost` asks before it, and again if there are more unsent changes by then. A sign-out
 that was cut short is finished by a tab still open on the account (`followAccountChanges`) or by the
-next page to load (`finishSignOuts`): "Accounts" in [sync.md](../sync.md) has the rules.
+next page to load (`finishSignOuts`), which tries again for files still in use
+(`deleteOnceFree`): "Accounts" in [sync.md](../sync.md) has the rules.
 
 ## Synced data and user settings
 
