@@ -36,6 +36,8 @@
     "scripts/memory-limit.test.ts": "81ed20ba02a0fe05e404c3a04c821a973c241afcc408b40d3e4c7223a0d715de",
     "scripts/pr-ci-reuse.test.ts": "f16f8068621e7672aa40bee84f109706d8f5ae5b53c6ef4f7837fc15a9f461c5",
     "scripts/pr-ci-reuse.ts": "eb400544eaa62e2b78e19000cac73ffa323ae70846f9dd3984cecc08bda60a09",
+    "scripts/repeat-failures.test.ts": "5c28370b07e82eb105490dbeadc6afc19127154625634afe6051976ccd47ed0e",
+    "scripts/repeat-failures.ts": "5b32c3b1a78bc754b0ef488a4d7e52fd17ac7e7c9313f545c3e6da7a34e233a3",
     "scripts/retry-docker-hub.sh": "8291197e90a1bc9b214ef57c8b09a5d9f57462efab5ce4ddebd51f7c54575c37",
     "scripts/retry-docker-hub.test.ts": "8f9e45aedfb498b1798328381b6a197703ad42ec362fa7bbbc7b39b73ecb5b8b",
     "scripts/start-e2e.test.ts": "8e930d83857186d3dcb3ab26f8e08aca6756f3ff29c053b5f8f9f25be223d033",

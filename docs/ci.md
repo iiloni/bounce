@@ -79,7 +79,7 @@ conflict is resolved and pushed.
 ### Manual runs
 
 CI started by hand (`gh workflow run ci.yml --ref <branch or tag>`) requires the full plan. It
-reuses a full pass from an earlier manual or `main` run of the same commit, and after a failed
+reuses a full pass from an earlier manual, scheduled or `main` run of the same commit, and after a failed
 one it stops and asks for an explicit rerun of that run. It reports `validation` only when
 `main` already contains the commit, as it does for a release tag. On any other commit it reports
 **`manual checks`**, which passes or fails by what ran and never lets a PR merge. The commit
@@ -389,7 +389,7 @@ A documentation-only PR still runs the full `pnpm check` and needs `merge on pas
 pass `validation`. It skips Android builds and E2E unless `run e2e` requests full CI, which agents
 do not add to such a PR.
 A single documentation-only push to `main` runs `check` alone. Batch pushes and pushes
-with a missing base always take the full plan.
+with a missing base count as code.
 
 ## What gets merged
 
@@ -413,21 +413,49 @@ landed diff. The [reuse helper](../scripts/pr-ci-reuse.ts) checks the merged PR,
 and its latest run for a successful gate matching the parent and tree. It verifies that
 the jobs for that scope or a full suite passed. If approval reused a draft run, it checks
 the original full test results again. A changed base, tree mismatch, failed latest run or
-missing evidence triggers full CI. An explicit rerun bypasses PR tree reuse.
+missing evidence means that `main` runs `check` itself. An explicit rerun bypasses PR tree reuse.
 
 For both release channels, [Release](../scripts/wait-for-ci.ts) first looks for a full
 pass on the exact tagged commit. Otherwise it waits for pending CI and independently
-checks the approved PR using the same verifier. The tag must point to the squash, with
-the tested tree and single parent. Release recomputes the PR scope from that diff,
-including documentation-only changes, and checks the actual jobs. Skipped jobs on
-`main` alone never qualify. Missing or mismatched evidence triggers full CI on the tag.
+checks the approved PR using the same verifier, and accepts it only if the PR ran the full suite.
+A partial pass is not enough, since the commit before it may only have been checked. The tag must
+point to the squash, with the tested tree and single parent. Skipped jobs on `main` alone never
+qualify. Missing or mismatched evidence triggers full CI on the tag.
 Failed CI on the commit still requires an explicit retry. Manual CI (including that
 fallback) and merge groups never use PR tree evidence.
 
-A red `main` only blocks releasing that commit. Agents finish with their own PR merged
-and do not watch `main` afterwards; when `main` needs to be green again, the maintainer
-starts an agent for that. An agent whose PR fails on something that also fails on `main`
-reports it rather than fixing it in that PR.
+Agents finish with their own PR merged and do not watch `main` afterwards. When a
+[full run](#full-runs-on-main) fails, the maintainer starts an agent for that. An agent whose PR
+fails on something that also fails on `main` reports it rather than fixing it in that PR.
+
+### Full runs on `main`
+
+After a merge, `main` runs `check` at most. It does not run the browser tests, the Android build
+or the tests that need Postgres. Its `validation` then says that it is not a full pass.
+
+Every 4 hours, CI runs the full suite on the newest commit instead, unless that commit already
+passed or failed one. GitHub can start it hours late. The `schedule` in `ci.yml` is the only switch:
+without it, every merge runs the full suite again and the rules below stop applying.
+
+**When a full run fails**, whether the schedule, a tag or a person started it, the job
+`repeat failures` repeats each failed test 10 times by itself on the same commit, and stops at
+the first failure. Its result says what to do. Nothing watches these runs or reruns them, so the
+maintainer looks at them, or has an agent do it:
+
+- **It is red, so something failed again:** treat it as a real fault. The run's summary names it. If
+  the summary names nothing, the job's own setup broke: rerun the failed jobs as below.
+- **It is green, so nothing did:** rerun the failed jobs once they have all ended, with
+  `gh run rerun <run id> --failed`. If they fail again, treat it as a real fault. The repeats run
+  one at a time and the full run three, so a test that fails only on a busy machine can pass here.
+- **It was skipped**, for example because a job was cancelled: rerun the failed jobs as well.
+- **No full run started:** start one with `gh workflow run ci.yml --ref main`.
+
+**No release while a full run on `main` is red.** That includes promoting an older preview. It
+starts as soon as one of the run's jobs has failed or was cancelled, also while other jobs or the
+repeats still run. It ends when that commit, or a later one, passes a full run. To release the fix
+itself, tag it: Release starts the full run it needs. Rerunning a full run that had already passed
+blocks older releases until the rerun ends. A tag on a commit from before this rule, such as
+`v0.2.1-preview`, still releases without it, because Release runs that commit's own scripts.
 
 The workflow also handles `merge_group: checks_requested`: every merge group runs full
 validation without needing a PR label. If the repository later adopts a merge queue,
