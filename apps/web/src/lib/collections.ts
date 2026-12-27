@@ -742,13 +742,25 @@ class BlockedError extends Error {
  */
 const discarded = new Map<string, Promise<boolean>>();
 
+/** What a tag or tracker is called, or was before a queued change deleted it. */
+function nameOf(collection: typeof tagsCollection | typeof trackersCollection, id: unknown) {
+  const shown = collection.get(String(id));
+  if (shown) return shown.name;
+  const named = z.object({ name: z.string() });
+  const rows = queuedWrites()
+    .flatMap(({ mutations }) => mutations)
+    .filter((mutation) => mutation.collection.id === collection.id && mutation.key === id)
+    .map(({ type, original, modified }) => (type === 'delete' ? original : modified));
+  return named.safeParse(rows.at(-1)).data?.name;
+}
+
 /** What a write changes, for the user to tell which one it is. */
 function changeLabel(mutation: PendingMutation) {
   const [name] = writableOf(mutation);
   const row = mutation.type === 'delete' ? mutation.original : mutation.modified;
   const named = z.object({ name: z.string() }).safeParse(row).data?.name;
   const under = underTracker.safeParse(row).data?.trackerId;
-  const title = named ?? (under && trackersCollection.get(under)?.name);
+  const title = named ?? (under && nameOf(trackersCollection, under));
   const of = (noun: string, link = '') => (title ? `${noun}${link} “${title}”` : noun);
   switch (name) {
     case 'homes':
@@ -828,12 +840,12 @@ function planFor(id: string) {
 function needLabel({ mutation, part }: Need) {
   const [name] = writableOf(mutation);
   const row = mutation.type === 'delete' ? mutation.original : mutation.modified;
-  const tagOf = (tagId: unknown) => `“${tagsCollection.get(String(tagId))?.name ?? ''}”`;
+  const tagOf = (tagId: unknown) => `“${nameOf(tagsCollection, tagId) ?? ''}”`;
   if (name === 'trackerTags' || part === 'tag') {
     const { trackerId = keyOf(mutation), tagId = undefined } = trackerTagSchema
       .partial()
       .parse(row);
-    const tracker = trackersCollection.get(trackerId)?.name ?? '';
+    const tracker = nameOf(trackersCollection, trackerId) ?? '';
     return `Tag ${tagOf(tagId ?? ('primaryTagId' in row && row.primaryTagId))} on “${tracker}”`;
   }
   if (part === 'place') return `Move of tag ${tagOf(mutation.key)}`;
@@ -888,6 +900,22 @@ function rewritten({ later, lost, revised }: DiscardPlan & { later: OfflineTrans
   });
 }
 
+/** How long a discard waits for the changes that the device is still storing. */
+const STORE_WAIT_MS = 5000;
+
+/** Settles once every change made so far is in the queue, where one that needs another is found. */
+async function untilQueued() {
+  const deadline = Date.now() + STORE_WAIT_MS;
+  const made = [...unstoredWrites.keys()].filter((id) => !sentDirectly.has(id));
+  for (;;) {
+    const queued = new Set(queuedWrites().map(({ id }) => id));
+    const pending = new Set(getPendingWriteIds());
+    if (made.every((id) => queued.has(id) || !pending.has(id))) return;
+    if (Date.now() >= deadline) throw new Error('Changes are still being stored.');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 /**
  * Drops a change that something in front of the server keeps refusing, and undoes it here with what
  * needs it (`planDiscard`), so that the others are sent. One that gets through after all before then
@@ -903,6 +931,7 @@ export async function discardBlockedWrite(
   const sender = executor['executor'];
   // A try that is under way can still get it through.
   await sender?.executeAll().catch(() => {});
+  await untilQueued();
   // By the outbox and not by what is shown: that try may have ended in another way.
   const plan = planFor(id);
   if (!plan) return null;

@@ -3818,6 +3818,48 @@ describe('what waits behind a change that is discarded', () => {
     expect(collections.remindersCollection.size).toBe(0);
   });
 
+  it('also not while the device is still storing one that needs it', async () => {
+    const write = await queueSome();
+    const { ids } = collections.whatNeeds(write);
+    let store = () => {};
+    mocks.storing = new Promise((resolve) => {
+      store = resolve;
+    });
+    make(() => collections.remindersCollection.insert(reminder));
+    const discarding = collections.discardBlockedWrite(write, ids);
+    await vi.advanceTimersByTimeAsync(1000);
+    store();
+    expect((await discarding)?.text).toContain('Reminder for “Bed sheets”');
+    expect(shown()).toEqual(all);
+    // One that takes too long is reported, and nothing is discarded.
+    mocks.storing = new Promise(() => {});
+    make(() =>
+      collections.trackersCollection.update(sheets, (row) => {
+        row.name = 'Linen';
+      }),
+    );
+    const failing = expect(collections.discardBlockedWrite(write, ids)).rejects.toThrow('stored');
+    await vi.advanceTimersByTimeAsync(6000);
+    await failing;
+    expect(blockedId()).toBe(write);
+    mocks.storing = Promise.resolve();
+  });
+
+  it('names a tag that was deleted since', async () => {
+    const tags = [tagRow(attic, 'Garden'), tagRow(shelf, 'Shed', { parentId: attic })];
+    mocks.rows = { tags };
+    await load();
+    await vi.waitFor(() => expect(collections.tagsCollection.size).toBe(2));
+    const write = make(() =>
+      collections.tagsCollection.update(shelf, (row) => {
+        row.parentId = null;
+      }),
+    );
+    make(() => collections.tagsCollection.delete(attic), { deleteTagBranch: attic });
+    await vi.waitFor(() => expect(blockedId()).toBe(write));
+    expect(collections.whatNeeds(write).text).toBe('Deletion of tag “Garden”');
+  });
+
   it('is gone at once without a connection, and the rest goes once there is one', async () => {
     const write = await queueSome();
     const { ids } = collections.whatNeeds(write);

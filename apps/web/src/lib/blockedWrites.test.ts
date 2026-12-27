@@ -176,6 +176,21 @@ describe('a removed Bounce whose removal is discarded', () => {
   });
 });
 
+describe('a removed reminder whose removal is discarded', () => {
+  const due = { kind: 'due', daysBefore: 1, time: '09:00', repeatDaily: false };
+  const removed = () => write(change('reminders', 'delete', under('ring', due)));
+
+  it('takes its Undo along, or two would ring', () => {
+    const later = [
+      write(change('reminders', 'insert', under('second', due))),
+      write(change('reminders', 'update', under('second', due), { time: '10:00' })),
+      write(change('reminders', 'insert', under('other', { ...due, daysBefore: 2 }))),
+      write(change('reminders', 'insert', { ...under('elsewhere', due), trackerId: 'lamp' })),
+    ];
+    expect(plan(removed(), later).told).toEqual(['0 reminders/second', '1 reminders/second']);
+  });
+});
+
 describe('a deleted tracker whose deletion is discarded', () => {
   const deleted = () =>
     write(change('trackers', 'update', tracker('filter'), { deletedAt: 'now' }));
@@ -347,6 +362,13 @@ describe('an edit of a tag that is discarded', () => {
       lost: ['0 tags/garden'],
       told: ['0 tags/garden'],
     });
+  });
+
+  it('leaves the deletion of a tag that another device has put one under', () => {
+    const renamed = write(change('trackers', 'update', tracker('filter'), { name: 'Lint' }));
+    const branch = deleteBranch('garden', change('tags', 'delete', garden));
+    const shed = tag('shed', { parentId: 'garden' });
+    expect(plan(renamed, [branch], [garden, shed])).toEqual(nothing);
   });
 
   it('leaves to the server what that refuses anyway, over what another device did', () => {

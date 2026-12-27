@@ -107,6 +107,8 @@ export function SyncIndicator() {
 }
 
 const NOT_DISCARDED = 'It could not be discarded. Try again in a moment.';
+/** For a toast, once the question is gone. */
+const UNSEEN = 'A change was not discarded';
 
 /**
  * Says what holds the queue up, and is the way out when it will not end by itself: the change stays
@@ -145,7 +147,7 @@ function BlockedDetails({ change }: { change: BlockedChange }) {
     console.warn('A blocked change could not be discarded', reason);
     // The question goes away with "Blocked", also while the device is still at it.
     if (actions.current) setNotice(NOT_DISCARDED);
-    else toast.error('A change was not discarded', { description: 'Try again in a moment.' });
+    else toast.error(UNSEEN, { description: 'Try again in a moment.' });
   }
   async function discard() {
     setDiscarding(true);
@@ -154,6 +156,10 @@ function BlockedDetails({ change }: { change: BlockedChange }) {
       const { discardBlockedWrite } = await import('@/lib/collections');
       const more = await discardBlockedWrite(change.id, needing?.ids);
       if (!more) return;
+      if (!actions.current) {
+        toast.error(UNSEEN, { description: 'More changes need it now.' });
+        return;
+      }
       setNeeding(more);
       setNotice('More changes need it now. Nothing is discarded yet.');
     } catch (reason) {

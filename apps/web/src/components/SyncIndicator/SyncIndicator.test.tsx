@@ -91,6 +91,7 @@ describe('a change that something in front of the server refuses', () => {
   beforeEach(() => {
     mocks.needs.mockReset().mockReturnValue(nothing);
     mocks.discard.mockReset().mockResolvedValue(null);
+    mocks.toast.mockReset();
   });
   const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
   /** Opens the question, which waits for what goes with the change. */
@@ -159,6 +160,28 @@ describe('a change that something in front of the server refuses', () => {
     await waitFor(() => expect(mocks.discard).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('says that more goes with it also when the question was closed meanwhile', async () => {
+    let answer = (_: unknown) => {};
+    mocks.discard.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    updateSyncStatus({ blocked, pending: 1 });
+    render(<SyncIndicator />);
+    press('Details');
+    await ask();
+    press('Discard');
+    await waitFor(() => expect(mocks.discard).toHaveBeenCalled());
+    act(() => updateSyncStatus({ blocked: null, offline: true }));
+    answer({ ids: ['a'], text: 'Bounce of “Bed sheets”' });
+    await waitFor(() =>
+      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change was not discarded', {
+        description: 'More changes need it now.',
+      }),
+    );
   });
 
   it('says so too when the question went away with “Blocked” meanwhile', async () => {

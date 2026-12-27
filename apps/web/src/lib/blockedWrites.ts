@@ -54,6 +54,18 @@ const REVERTIBLE: Readonly<Record<string, readonly string[]>> = {
   tags: ['parentId', 'position', 'color', 'icon'],
 };
 
+/** What a reminder is set to. Its Undo makes a new one with the same. */
+const REMINDER_SETTINGS = [
+  'trackerId',
+  'kind',
+  'daysBefore',
+  'time',
+  'repeatDaily',
+  'localAt',
+  'timeZone',
+];
+const isSetAlike = (a: Row, b: Row) => REMINDER_SETTINGS.every((field) => a[field] === b[field]);
+
 const keyOf = (mutation: PendingMutation) => String(mutation.key);
 const rowOf = ({ type, original, modified }: PendingMutation) =>
   (type === 'delete' ? original : modified) as Row;
@@ -97,7 +109,8 @@ export function planDiscard(
   /** Rows that will never be made, and those that will not be deleted after all. */
   const gone = new Set<string>();
   const back = new Set<string>();
-  /** Entries lost because the one they bring back was never removed. */
+  const backReminders: Row[] = [];
+  /** Entries and reminders lost because the one they bring back was never removed. */
   const standIns = new Set<string>();
   /** The tags that only a queued change makes. */
   const madeHere = new Set<string>();
@@ -118,8 +131,10 @@ export function planDiscard(
     if (type === 'insert' && !server.has(collection.id, keyOf(mutation))) gone.add(name);
     const isDeletion =
       type === 'delete' || (type === 'update' && Boolean((changes as Row).deletedAt));
-    if (isDeletion && !(original as Row).deletedAt && (!gone.has(name) || standIns.has(name)))
+    if (isDeletion && !(original as Row).deletedAt && (!gone.has(name) || standIns.has(name))) {
       back.add(name);
+      if (collection.id === 'reminders') backReminders.push(original as Row);
+    }
     if (type !== 'update') return;
     const fields = (REVERTIBLE[collection.id] ?? []).filter((field) => field in changes);
     if (fields.length === 0) return;
@@ -217,7 +232,13 @@ export function planDiscard(
         return isGone('completions', key) ? null : none;
       case 'reminders':
         if (isGone('trackers', row.trackerId)) return null;
-        return type !== 'insert' && isGone('reminders', key) ? null : none;
+        // As with an entry, or both would ring.
+        if (type === 'insert') {
+          if (!backReminders.some((each) => isSetAlike(each, row))) return none;
+          standIns.add(nameOf('reminders', key));
+          return null;
+        }
+        return isGone('reminders', key) ? null : none;
       default:
         return none;
     }
@@ -233,9 +254,13 @@ export function planDiscard(
     const deleted = new Set(
       mutations.filter(({ collection }) => collection.id === 'tags').map(keyOf),
     );
-    const removed = kept.has(root) ? tagSubtreeIds([...kept.values()], root) : new Set<string>();
+    const branchIn = (tags: Tags) =>
+      tags.has(root) ? tagSubtreeIds([...tags.values()], root) : new Set<string>();
+    const removed = branchIn(kept);
+    const meant = branchIn(had);
     // One that had been moved out of the branch is in it again, and its user did not mean to delete it.
-    const takesMore = [...removed].some((id) => had.has(id) && !deleted.has(id));
+    // One that another device put there goes either way.
+    const takesMore = [...removed].some((id) => had.has(id) && !meant.has(id) && !deleted.has(id));
     deleteBranch(had, root);
     if (takesMore || (madeHere.has(root) && !kept.has(root))) {
       for (const mutation of mutations) take(mutation);

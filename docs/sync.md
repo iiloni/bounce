@@ -194,8 +194,9 @@ what the server has, with the discarded change and without it. It follows the se
 | A new tag | Tags made under it, at any depth, with their edits; its place on trackers; its own deletion | A new tracker that names it, without it. An edited tracker, with the tag it had and the rest of the edit. A tag moved under it, where it was and as it looked. The deletion of its parent |
 | A Bounce | Its edits and its Undo | Later Bounces, without what it did to their due dates |
 | The Undo or removal of a Bounce | An Undo of that, or the entry would be there twice | Everything else |
+| The removal of a reminder | An Undo of that, which is a new reminder set alike, or both would ring | Everything else |
 | The deletion of a tracker | Its removal for good, unless it was deleted once more | Its edits |
-| The edit, move or deletion of a tag | The color of a later tag that is still taken, or that only a top-level tag has. A move that would put a tag under itself. The deletion of a branch that it was moved out of | The rest of those changes |
+| The edit, move or deletion of a tag | The color of a later tag that is still taken, or that only a top-level tag has. A move that would put a tag under itself. The deletion of a tag that it was moved out from under | The rest of those changes |
 | Any other edit | Nothing | Later edits of the row, over the value from before |
 
 - The question names what goes, up to four changes, before Discard can be pressed. If more needs it by the
@@ -205,7 +206,8 @@ what the server has, with the discarded change and without it. It follows the se
 - If the server has the discarded row after all, as when its answer was lost, nothing goes with it.
 - What the server would refuse in any case, over what another device did, is left to it, and is reported.
 - The device stores all of it in one transaction (`Outbox.rewrite`), so a page that closes in the middle
-  leaves all of it or none.
+  sends all of it or none.
+- Discard first waits for changes that the device is still storing, for five seconds at most.
 
 **When the device cannot store how a try went**, as when it is full, the outbox goes on. By itself the
 library would stop there with no time for its next try, and all that waits would stay until something
@@ -457,6 +459,9 @@ Known limits:
   completion whose tracker was. Each shape streams on its own, too. Readers take it for none.
 - A page in the background streams nothing, so it does not notice that the server is back. If it has the
   outbox, what waits there goes out at the outbox's own next try, or when the page is shown.
+- A change that needs a discarded one, and is made in the moment that the device stores the discard, is
+  sent and refused, which is reported. A page that closes just after that moment can go on showing the
+  discarded value of an edited row until the later edits of the row have synced. It is not sent.
 - A second tab's changes are not ordered with those the first has queued. What needs a discarded change
   is looked for in this tab's queue alone: the other tab sent its own already.
 - A change can overwrite what another device saved since this one last synced: the last write wins
