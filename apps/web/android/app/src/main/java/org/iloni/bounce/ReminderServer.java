@@ -17,6 +17,8 @@ import org.json.JSONObject;
 final class ReminderServer {
     /** A larger answer is not the server's alarms. */
     private static final int MAX_BYTES = 1 << 20;
+    /** The most that asking about the session may add to a request that was turned down. */
+    private static final int SESSION_TIMEOUT_MS = 5000;
 
     private ReminderServer() {}
 
@@ -68,7 +70,7 @@ final class ReminderServer {
      */
     private static boolean hasExpired(JSONObject session, HttpURLConnection refused, int timeoutMs) throws Exception {
         if (refused.getHeaderField("X-Bounce-Protocol") != null) return true;
-        HttpURLConnection connection = open(session, "/api/auth/get-session", timeoutMs);
+        HttpURLConnection connection = open(session, "/api/auth/get-session", Math.min(timeoutMs, SESSION_TIMEOUT_MS));
         try {
             return connection.getResponseCode() == 200 && read(connection).trim().equals("null");
         } finally {

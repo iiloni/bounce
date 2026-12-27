@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   server: vi.fn(() => 'http://server'),
   updateUser: vi.fn(),
   success: undefined as ((context: SuccessContext) => void) | undefined,
-  response: undefined as ((context: ResponseContext) => Response) | undefined,
+  response: undefined as ((context: ResponseContext) => Promise<Response>) | undefined,
 }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: mocks.native } }));
 vi.mock('./serverUrl', () => ({ getServerUrl: mocks.server }));
@@ -15,7 +15,7 @@ vi.mock('better-auth/react', () => ({
   createAuthClient: (options: {
     fetchOptions: {
       onSuccess: (context: SuccessContext) => void;
-      onResponse: (context: ResponseContext) => Response;
+      onResponse: (context: ResponseContext) => Promise<Response>;
     };
   }) => {
     mocks.success = options.fetchOptions.onSuccess;
@@ -589,19 +589,21 @@ describe('several accounts on one device', () => {
 });
 
 describe('a 401 to the question whether the session stands', () => {
-  const passedOn = (path: string, headers: Record<string, string> = {}) =>
-    mocks.response?.({
+  const passedOn = async (path: string, headers: Record<string, string> = {}) => {
+    const answer = await mocks.response?.({
       request: { url: `${mocks.server()}/api/auth/${path}` },
-      response: new Response(null, { status: 401, headers }),
-    }).status;
+      response: new Response('<html>Sign in</html>', { status: 401, headers }),
+    });
+    return answer?.status;
+  };
 
-  it('is no answer when a proxy gave it, so the user is kept', () => {
-    expect(passedOn('get-session')).toBe(503);
-    expect(passedOn('get-session?disableCookieCache=true')).toBe(503);
+  it('is no answer when a proxy gave it, so the user is kept', async () => {
+    expect(await passedOn('get-session')).toBe(503);
+    expect(await passedOn('get-session?disableCookieCache=true')).toBe(503);
   });
 
-  it('counts when the server gave it, and so does one to anything else', () => {
-    expect(passedOn('get-session', { 'X-Bounce-Protocol': '4' })).toBe(401);
-    expect(passedOn('sign-in/email')).toBe(401);
+  it('counts when the server gave it, and so does one to anything else', async () => {
+    expect(await passedOn('get-session', { 'X-Bounce-Protocol': '4' })).toBe(401);
+    expect(await passedOn('sign-in/email')).toBe(401);
   });
 });

@@ -245,7 +245,11 @@ function hasSessionEnded(authorization: string | null) {
       headers: new Headers(authorization ? { Authorization: authorization } : undefined),
       signal: AbortSignal.timeout(10_000),
     })
-      .then(async (response) => response.ok && (await response.json()) === null)
+      .then(async (response) => {
+        if (response.ok) return (await response.json()) === null;
+        await response.body?.cancel();
+        return false;
+      })
       .catch(() => false)
       .finally(() => sessionQuestions.delete(authorization));
     sessionQuestions.set(authorization, question);
