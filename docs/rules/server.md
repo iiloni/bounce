@@ -12,9 +12,10 @@ paths:
 - Completions change only through `lib/completions.ts`, which holds the tracker's row
   (`lockTracker`) for the whole write. A write that takes more locks takes the tree lock for
   structural writes, then tags by id, trackers by id, then the rest, or it deadlocks.
-- A query cannot send or read a Postgres array: the pool does not know their types (`db/client.ts`).
-  Pass a list as text, `${JSON.stringify(list)}::text::jsonb`, and give a test's own client
-  `fetch_types: false` too.
+- Open connections to Postgres with `connect` in `src/db/connect.ts`, never with `postgres()`: one that
+  is cut off would otherwise stop the server. A query cannot send or read an array: pass a list as
+  text, `${JSON.stringify(list)}::text::jsonb`. `sql.reserve()` never answers. A test that hands its own
+  client to the server's code opens it the same way.
 - Signup hooks run inside Better Auth's transaction (`currentTransaction` in `auth.ts`). A write
   that uses `db` there is not rolled back with the account.
 - Development stacks run with `REGISTRATION: open`, because seeding and the E2E tests make
