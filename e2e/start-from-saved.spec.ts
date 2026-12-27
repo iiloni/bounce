@@ -131,18 +131,18 @@ test('a start asks only for what has changed since the last', async ({ page }) =
   const account = await signUp(page);
   const id = await fill(page.request, account, 'Kitchen');
   await leave(page, account);
-  const asked = askedFrom(page);
   // The second start goes on from what the first saved, though little of it had changed.
   for (const name of ['Pantry', 'Larder']) {
     await rename(page.request, account, id, name);
+    const asked = askedFrom(page);
     await page.goto('/');
     await openTags(page);
     await expect(tag(page, name)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
     await expectAllAsked(asked);
     await expectAgreement(page, account, [...TABLES]);
     await leave(page, account);
+    for (const table of TABLES) expect(asked[table], `${name}: ${table}`).not.toContain('-1');
   }
-  for (const table of TABLES) expect(asked[table], table).not.toContain('-1');
 });
 
 /**

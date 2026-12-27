@@ -344,6 +344,37 @@ describe('rows that a subquery let into the shape', () => {
     expect(startOver).toHaveBeenCalledTimes(1);
   });
 
+  /** A stream that goes on from the device's rows, without a collection. */
+  function goneOn(given: Response) {
+    const logs = new ShapeLogs();
+    const position = { kind: 'resume', offset: '10_0', handle: 'log', shapeId: 'tags' };
+    const startOver = vi.fn();
+    logs.of('tags').watch({
+      commit: () => true,
+      metadata: { row: {}, collection: { get: () => position, set: () => {} } },
+    });
+    logs.of('tags').startOver = startOver;
+    const fetch = logs.fetchFor('tags', async () => given);
+    return { stream: logs.of('tags'), fetch, startOver };
+  }
+
+  it('are not passed over when Electric calls off the request whose answer says so', async () => {
+    const { stream, fetch, startOver } = goneOn(tagged('20_0', [], 'update', [left]));
+    // As it does when the tab is hidden. It asks for the same part again when the tab is back.
+    const signal = AbortSignal.abort('pause-stream');
+    const url = 'https://bounce.example/api/shapes/tags?offset=10_0';
+    await expect(fetch(url, { signal })).rejects.toThrow('moved out');
+    expect(startOver).not.toHaveBeenCalled();
+    expect(stream.resumed).toBe(true);
+  });
+
+  it('are taken once when the log is read from its start and names some that moved out', async () => {
+    const { fetch, startOver } = goneOn(tagged('20_0', [], 'update', [left]));
+    const url = 'https://bounce.example/api/shapes/tags?offset=-1';
+    await expect(fetch(url)).resolves.toBeInstanceOf(Response);
+    expect(startOver).not.toHaveBeenCalled();
+  });
+
   it('stay when a tag only quotes such an event', async () => {
     await visited();
     const text = JSON.stringify(left);
@@ -440,6 +471,40 @@ describe('rows that a subquery let into the shape', () => {
       expect(shown).toEqual(['mine']);
       expect(page.collection.size).toBe(2);
       expect(saved().offset).toBe('20_0');
+    });
+
+    it('show it when some move out before the device has given its rows', async () => {
+      const { on } = await closedAfterTaking();
+      const reads = [() => {}, () => {}];
+      const [first, second] = reads.map(
+        (_, index) =>
+          new Promise<void>((resolve) => {
+            reads[index] = resolve;
+          }),
+      );
+      reading = first ?? expect.unreachable();
+      const snapshot = later(tagged('20_0', [{ id: 'a', text: 'mine' }], 'insert', [], 7));
+      const page = await openPage([tagged('20_0', [], 'update', [left]), snapshot.waiting]);
+      const stream = page.logs.of('tags');
+      const restored = vi.fn();
+      void on(page).writes.restore().then(restored);
+      await vi.waitFor(() => expect(page.asked).toEqual(['12_0']));
+      await vi.waitFor(() => expect(stream.resumed).toBe(false));
+      // What it was reading is thrown away, and it reads again for the snapshot.
+      reading = second ?? expect.unreachable();
+      reads[0]?.();
+      await vi.waitFor(() => expect(page.asked).toContain('-1'));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // The page opens for editing once this is done.
+      expect(restored).not.toHaveBeenCalled();
+      expect(stream.shownTo).toBeNull();
+      reads[1]?.();
+      await vi.waitFor(() => expect(restored).toHaveBeenCalled());
+      expect(page.collection.get('a')?.text).toBe('mine');
+      const shown = watchRow(page);
+      snapshot.arrive();
+      await vi.waitFor(() => expect(page.collection.has('b')).toBe(false));
+      expect(shown).toEqual(['mine']);
     });
 
     it('do not show it again over newer ones that another tab saved meanwhile', async () => {

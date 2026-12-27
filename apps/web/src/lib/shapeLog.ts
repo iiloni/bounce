@@ -84,7 +84,7 @@ class Stream {
    * Only rows that move out need them, and then it takes a snapshot instead (`takeSnapshot`).
    */
   resumed = false;
-  /** How often its collection has begun to sync, to tell a late answer to an earlier time. */
+  /** Counts the times its collection has begun or ended to sync, to tell what an earlier one left. */
   starts = 0;
   private snapshotNext = false;
   /** Drops the rows that its collection has begun to commit, if there are any. */
@@ -100,10 +100,16 @@ class Stream {
     this.started = new Promise((resolve) => {
       this.setStarted = resolve;
     });
-    this.hydrated = new Promise((resolve, reject) => {
+    this.hydrated = this.nextHydrated();
+  }
+
+  /** Settles as the rows of the next start do. */
+  private nextHydrated() {
+    const next = new Promise<void>((resolve, reject) => {
       this.setHydrated = (hydrated) => void Promise.resolve(hydrated).then(resolve, reject);
     });
-    this.hydrated.catch(() => {});
+    next.catch(() => {});
+    return next;
   }
 
   /**
@@ -152,6 +158,11 @@ class Stream {
     // At once, as the next start may have to wait for the device.
     this.resumed = false;
     this.snapshotNext = true;
+    // The device may still be reading. Its rows are thrown away then, though that read ends as if they
+    // were in, so whoever waits for them waits for those of the next start.
+    this.starts += 1;
+    this.isHydrated = false;
+    this.hydrated = this.nextHydrated();
     // Of an answer in several parts, those before this one. They would stay uncommitted for good, and
     // have their rows count as syncing.
     this.dropUncommitted?.();
@@ -171,7 +182,10 @@ class Stream {
     // Also before a snapshot: until that is in, the device's rows are the ones on screen.
     this.position = this.from = logPosition(found);
     this.setStarted();
-    const hydrated = Promise.resolve(metadata?.row.whenHydrated?.());
+    const { starts } = this;
+    const hydrated = Promise.resolve(metadata?.row.whenHydrated?.()).then(() =>
+      this.starts === starts ? undefined : this.hydrated,
+    );
     this.setHydrated(hydrated);
     this.hydrated = hydrated;
     this.isHydrated = false;
@@ -293,15 +307,18 @@ export class ShapeLogs {
         await settledOrAborted(this.of(collectionId).hydrated, signalOf(input, init));
       }
       const stream = this.of(collectionId);
+      // It already takes all rows, as from a new log. An old event in there must not start it over.
+      if (url.searchParams.get('offset') === '-1') stream.resumed = false;
       const { starts } = stream;
       const response = await fetch(input, init);
       if (stream.resumed && response.ok) {
         const body = await response.text();
-        // Unless this is the late answer of a stream that has ended. Electric asks for the next part of
-        // an answer ahead of time, and does not call that off, so its signal does not always say so.
-        const isLate = stream.starts !== starts || signalOf(input, init)?.aborted;
-        if (stream.resumed && !isLate && MOVED_OUT.test(body)) {
-          stream.takeSnapshot();
+        // Electric asks for the next part of an answer ahead of time, and does not call that off. So this
+        // can be the late answer of a stream that has ended, which nobody reads.
+        if (stream.resumed && stream.starts === starts && MOVED_OUT.test(body)) {
+          // One that was called off is not, as when a tab is hidden, but Electric could still take it and
+          // go on from after it. Refused, it is asked for again once the stream goes on.
+          if (!signalOf(input, init)?.aborted) stream.takeSnapshot();
           throw new Error('Rows have moved out of the shape');
         }
         caughtUp ||= response.headers.has('electric-up-to-date');
