@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { changeScope, hasSchedule, needsAndroid } from './change-scope.ts';
@@ -975,4 +975,14 @@ test('the rules know what the Android build of this app starts from', () => {
   ]) {
     assert.equal(builds(path), false, path);
   }
+
+  // The rules look no further than the files the setup names. If one of those imported another,
+  // a PR that changes only that other file would go without the build.
+  const imports = (path: string) =>
+    [...readFileSync(path, 'utf8').matchAll(/(?:from|import) '(\.[^']+)'/g)].map(([, file]) =>
+      normalize(join(path, '..', file)),
+    );
+  const named = setup.flatMap(imports).filter((path) => !setup.includes(path));
+  assert.deepEqual(named, ['packages/shared/src/releases.ts']);
+  for (const path of named) assert.deepEqual(imports(path), [], path);
 });

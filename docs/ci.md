@@ -372,11 +372,11 @@ runner with JDK 21 and SDK 36, and runs each flavor's Robolectric tests (`AppIco
 secret.
 
 **A PR that changes nothing this build uses goes without it.** `needsAndroid` in
-[`scripts/change-scope.ts`](../scripts/change-scope.ts) has the rules:
+[`scripts/change-scope.ts`](../scripts/change-scope.ts) has the rules for a web or full plan:
 
 | A PR that changes | Android build |
 | --- | --- |
-| Only documentation, `.claude/`, `foundation.json`, web, server or shared source (`src/`), migrations, `e2e/`, the Docker and Playwright setup, `scripts/*.sh`, `*.mjs` and `*.test.ts`, or the listed release and gate scripts | Left out |
+| Only documentation, `.claude/`, `foundation.json`, web source (TS, TSX, CSS or SVG), shared source (TS), server source, migrations, `e2e/`, the Docker and Playwright setup, `scripts/*.sh`, `*.mjs` and `*.test.ts`, or the listed release and gate scripts | Left out |
 | Any of these that the build's own setup names, even in a comment: the web app's `package.json`, its `*.config.ts`, a Gradle file, `build-channel.ts` or `dev-server.ts` (such as `packages/shared/src/releases.ts`) | Runs |
 | Anything else, such as `apps/web/android/`, `public/`, `bounce-brand/`, a `package.json`, the lockfile, a workflow or an unknown path | Runs |
 | A deletion, a rename or a diff that can't be read | Runs |
