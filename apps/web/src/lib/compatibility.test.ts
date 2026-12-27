@@ -365,6 +365,38 @@ describe('client compatibility transport', () => {
       }
     });
 
+    it('once, not again later, when the outbox got to another change while a return was held back', async () => {
+      vi.useFakeTimers();
+      try {
+        const { answers, back } = await listen();
+        const { addPendingWrite } = await import('./syncStatus');
+        const { checkCompatibility, noteFirstTry } = await import('./compatibility');
+        const comeBack = async () => {
+          answers.check = noAnswer;
+          await checkCompatibility(true).catch(() => {});
+          answers.check = async () => json(compatible);
+          await checkCompatibility(true);
+        };
+        addPendingWrite('first');
+        addPendingWrite('second');
+        await comeBack();
+        await comeBack();
+        expect(back).toHaveBeenCalledOnce();
+        noteFirstTry();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(back).toHaveBeenCalledOnce();
+        // Nor does it delay the next, and one too soon after that is held back again.
+        await comeBack();
+        expect(back).toHaveBeenCalledTimes(2);
+        await comeBack();
+        expect(back).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(back).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('again when a table that failed while the check was asked gets through', async () => {
       const { answers, back, ask } = await listen();
       const { checkCompatibility } = await import('./compatibility');

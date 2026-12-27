@@ -44,6 +44,7 @@ import {
   ChangeHeldError,
   CompatibilityError,
   holdChangesWhile,
+  noteFirstTry,
   onServerBack,
   watchChangesSent,
 } from './compatibility';
@@ -403,14 +404,25 @@ const isGivenUp = (madeAfter: boolean) => outbox.isDeleted() && !madeAfter;
  * is signing out, whatever woke the outbox. Such a change waits here rather than fail, so it is sent
  * as if nothing had happened if the account stays. One that has left cannot be called back.
  */
-async function sendUnlessHeld<T>(madeAfter: boolean, send: () => T | Promise<T>): Promise<T> {
+async function sendUnlessHeld<T>(
+  id: string,
+  madeAfter: boolean,
+  send: () => T | Promise<T>,
+): Promise<T> {
   for (;;) {
     await untilSignOutMark(() => !mayNotSend() && !isGivenUp(madeAfter));
+    const triedBefore = lastTried;
+    // Not while it is held: a return in that time would delay the change once it may leave.
+    if (executor.isOfflineEnabled && lastTried !== id) {
+      lastTried = id;
+      noteFirstTry();
+    }
     try {
       return await send();
     } catch (error) {
       // Held only as it was about to leave. From the start again: the account may have a new token.
       if (!(error instanceof ChangeHeldError)) throw error;
+      lastTried = triedBefore;
     }
   }
 }
@@ -482,7 +494,7 @@ async function pushWrites({
       if (!writer) throw reject('Nothing sends this change.');
       let sentAt: LogPosition | null = null;
       const send = (change: PendingMutation) =>
-        sendUnlessHeld(madeAfter, async () => {
+        sendUnlessHeld(transaction.id, madeAfter, async () => {
           sentAt = await takenWrites.placeOf(collection.id);
           return writer(change);
         });
@@ -738,10 +750,14 @@ export async function discardBlockedWrite(id: string) {
 async function sendAgain() {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to send before the wait is over.
   const sender = executor['executor'];
-  await sender?.executeAll();
+  // One that the device could not store as failed has set no time for its next try either.
+  await sender?.executeAll().catch(() => {});
   sender?.resetRetryDelays();
   await sender?.executeAll();
 }
+
+/** The write that the outbox tried last. */
+let lastTried: string | undefined;
 
 /** Whether the last try has sent the change it is at. */
 let hasSent = () => false;
@@ -753,7 +769,7 @@ async function tryOnceMore() {
   // biome-ignore lint/complexity/useLiteralKeys: private.
   const first = () => executor['scheduler'].getAllPendingTransactions()[0]?.id;
   const trying = first();
-  // One that the device could not store as failed has set no time for its next try either.
+  // Also after one that the device could not store as failed, as above.
   await sender?.executeAll().catch(() => {});
   // The ones after it are first sent once it is through, to a server that is back.
   if (first() !== trying) return;
