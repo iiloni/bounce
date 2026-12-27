@@ -52,7 +52,7 @@ import { StayError } from './leavePage';
 import { registerLocalData } from './localData';
 import { trackLocalRows } from './localRows';
 import { createOnlineDetector, openLocalDatabase, openOutbox, outboxName } from './localStore';
-import { OutboxLeader } from './outboxLeader';
+import { keepTrying, OutboxLeader } from './outboxLeader';
 import { getServerUrl } from './serverUrl';
 import { shapeFetch } from './shapeFetch';
 import { type LogPosition, logPositionSchema, ShapeLogs } from './shapeLog';
@@ -890,6 +890,7 @@ executor['loadAndReplayTransactions'] = () => {
   queueRead = false;
   return readOutbox().catch(() => {});
 };
+keepTrying(executor);
 
 /**
  * Settles once the older writes are read, so that a new one goes after them. A reading that

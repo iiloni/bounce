@@ -1473,6 +1473,141 @@ describe('a server that comes back while the device keeps its connection', () =>
   });
 });
 
+describe('a device that cannot store how a try went', () => {
+  const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+  const refusal = () => new errors.ApiError(400, '{"error":"x"}', true);
+  const failure = () => new DOMException('Full', 'QuotaExceededError');
+  /** The device takes out nothing from now on, and stores nothing either unless `alone`. */
+  function fill(alone = false) {
+    const removing = [mocks.stored, mocks.taken].map((map) =>
+      vi.spyOn(map, 'delete').mockImplementation(() => {
+        throw failure();
+      }),
+    );
+    const taking = vi.spyOn(mocks.taken, 'set').mockImplementation(() => {
+      throw failure();
+    });
+    if (!alone) {
+      mocks.storing = Promise.reject(failure());
+      mocks.storing.catch(() => {});
+    }
+    return () => {
+      for (const spy of [...removing, taking]) spy.mockRestore();
+      mocks.storing = Promise.resolve();
+    };
+  }
+  /** Seconds until `count` have been sent, or null if that takes over five minutes. */
+  async function secondsUntil(count: number) {
+    for (let second = 0; second <= 300; second += 1) {
+      if (sent().length >= count) return second;
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    return null;
+  }
+  async function queueTwo() {
+    ignore(create('1', 'Kitchen'));
+    ignore(create('2', 'Garden'));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+  }
+
+  it.each([
+    ['unreachable', () => new TypeError('Failed to fetch')],
+    ['failing', () => new errors.ApiError(500, 'No')],
+    ['behind a proxy that refuses', () => new errors.ApiError(403, 'No')],
+  ])('sends a change again after the usual wait, with the server %s', async (_, error) => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    let refuse = () => {};
+    mocks.send.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        refuse = () => reject(error());
+      }),
+    );
+    await queueTwo();
+    const empty = fill();
+    refuse();
+    await vi.advanceTimersByTimeAsync(100);
+    empty();
+    expect(await secondsUntil(3)).toBe(1);
+    expect(sent()).toEqual(['create Kitchen', 'create Kitchen', 'create Garden']);
+  });
+
+  it.each([
+    ['got through', false, false],
+    ['got through', false, true],
+    ['was refused', true, false],
+    ['was refused', true, true],
+  ])(
+    'sends the next change at once when it cannot remove one that %s (refused: %s, full: %s)',
+    async (_, isRefused, isFull) => {
+      let answer = () => {};
+      mocks.send.mockReturnValueOnce(
+        new Promise((resolve, reject) => {
+          answer = () => (isRefused ? reject(refusal()) : resolve(done));
+        }),
+      );
+      await queueTwo();
+      const empty = fill(!isFull);
+      answer();
+      await vi.advanceTimersByTimeAsync(100);
+      empty();
+      expect(await secondsUntil(2)).toBe(0);
+      expect(sent()).toEqual(['create Kitchen', 'create Garden']);
+      expect(status.getSyncStatus().pending).toBe(0);
+    },
+  );
+
+  describe.each([
+    ['leaving', 'true'],
+    ['counted', 'counting 1'],
+  ])('while its account is %s', (_, mark) => {
+    it.each([
+      ['failed', () => lost()],
+      ['got through', async () => done],
+      ['was refused', () => Promise.reject(refusal())],
+    ])('sends nothing after a try that %s, and all at once if it stays', async (how, answered) => {
+      let answer = () => {};
+      mocks.send.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = () => resolve(answered());
+        }),
+      );
+      await queueTwo();
+      localStorage.setItem(SIGN_OUT_MARK, mark);
+      markChanged();
+      const empty = fill();
+      answer();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(sent()).toEqual(['create Kitchen']);
+      empty();
+      signInAgain();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(sent().slice(1)).toEqual(
+        how === 'failed' ? ['create Kitchen', 'create Garden'] : ['create Garden'],
+      );
+    });
+
+    it('never sends or stores again what was deleted meanwhile', async () => {
+      let answer = () => {};
+      mocks.send.mockReturnValueOnce(
+        new Promise((_, reject) => {
+          answer = () => reject(new TypeError('Failed to fetch'));
+        }),
+      );
+      await queueTwo();
+      localStorage.setItem(SIGN_OUT_MARK, mark);
+      markChanged();
+      mocks.stored.clear();
+      mocks.deleted = true;
+      answer();
+      await vi.advanceTimersByTimeAsync(1000);
+      signInAgain();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(sent()).toEqual(['create Kitchen']);
+      expect(mocks.stored.size).toBe(0);
+    });
+  });
+});
+
 describe('while its account is signing out, the outbox', () => {
   const lost = () => Promise.reject(new TypeError('Failed to fetch'));
   const online = () => window.dispatchEvent(new Event('online'));
