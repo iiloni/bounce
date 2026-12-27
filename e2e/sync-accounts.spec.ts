@@ -466,6 +466,39 @@ test('a sign-out whose tab closed midway is finished by a tab that is still open
   await expectTags(page, await newSession(page.request, second), ['Second kitchen']);
 });
 
+test('a page with an open form loads again after its account left and came back', async ({
+  page,
+  context,
+}) => {
+  test.slow();
+  const account = await signUp(page);
+  await openTags(page);
+  await tagsSection(page).getByRole('button', { name: 'New tag', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'New tag' });
+  await form.getByLabel('Name', { exact: true }).fill('Half done');
+  let loads = 0;
+  page.on('load', () => {
+    loads += 1;
+  });
+
+  const tab = await context.newPage();
+  await tab.goto('/');
+  await expectHomeOf(tab, account);
+  await signOutAccount(tab, account);
+  await signIn(tab, account);
+  await expectHomeOf(tab, account);
+  await page.waitForTimeout(QUIET_MS);
+  await expect(form.getByLabel('Name', { exact: true })).toHaveValue('Half done');
+  expect(loads).toBe(0);
+
+  // Emptied, it holds nothing that a load would drop.
+  await form.getByLabel('Name', { exact: true }).fill('');
+  await expect.poll(() => loads, { timeout: APP_LOAD_TIMEOUT }).toBe(1);
+  await tab.close();
+  await addTag(page, 'Kept');
+  await expectTags(page, await newSession(page.request, account), ['Kept']);
+});
+
 test('a slow sign-out is left to the tab that runs it', async ({ page, context, isMobile }) => {
   test.skip(isMobile, 'Which tab signs out does not depend on the layout.');
   test.slow();
