@@ -296,6 +296,27 @@ sign-out did delete the outbox, what this page still has from before that is nev
 account is back, and it does not ask before it closes. A request that has already left cannot be called back: the server may still take that one
 change.
 
+**Counted again.** The question before a sign-out says how many unsent changes it deletes, but another
+tab can save one while it is open. So once it is confirmed they are counted again, after no tab can
+save any more (`countHeld` in `lib/signOutMark.ts`). With no more than the user agreed to, the sign-out
+goes on. With more, or if they cannot be counted, nothing has happened yet and the user is asked again.
+
+- The account's mark says `counting` meanwhile, which holds its changes as signing out does. Nobody
+  finishes such a count for a sign-out: if its tab closes, the next page and the open tabs keep the account,
+  and take the mark off after two to three seconds. While it asks again there is no mark.
+- A mark can take up to a second to reach another tab. So each tab holds a shared Web Lock while it can
+  save (`tellWhenHeld`). It lets go once it has heard of the mark and stored what it was saving, and the
+  count waits for that: a few milliseconds, or a second at most for a tab that does not answer. A tab
+  can be as late to hear that a count is over, so the next count in the same tab begins a second after
+  the last one at the earliest.
+- What is left: a change of a tab that has still not heard of the mark after that second, or, in a
+  browser without Web Locks, one saved in the moment before the mark arrives. And one that a tab without
+  the outbox is still sending after a second, which is in no queue to count. Changes are counted, not
+  told apart: when one was sent and another made, the number is the same and nobody is asked.
+- A page that loads just after a tab closed during a count refuses changes until it takes the mark off:
+  two to three seconds, or about twelve without Web Locks. Taking it off sooner could undo a sign-out
+  that was confirmed in another tab.
+
 A sign-out that was cut short, as when its tab was closed midway, is finished rather than dropped: its
 user asked for it, and agreed to lose what was not sent. The mark stays until then, so nothing that
 came later is queued, and nothing is deleted that the user was not asked about.
@@ -309,6 +330,8 @@ came later is queued, and nothing is deleted that the user was not asked about.
   Locks it waits 10 seconds. It signs out in full, asking the server again, and then leaves the account
   as it does after any sign-out in another tab: once it holds no unsaved form. Signing in again
   meanwhile calls it off.
+- A tab that still holds an unsaved form when the account is signed out and in again elsewhere loads
+  again once the form is closed: its outbox was deleted, so it could keep no more changes.
 
 **The service worker** (`src/sw.ts`) caches the app's files, never an answer of the API. Requests to
 `/api` and `/build.json` go past it (`addRoutes`). To let a new build take over, Chromium stops the
@@ -417,6 +440,8 @@ Import `lib/collections` only from components the router loads lazily, never fro
   back without an `online` event, also during a sign-out, and one that fails on a change while a table
   fails now and then, or while it comes and goes itself. It also covers what waits while an account
   signs out, and that it is sent if the account stays.
+- `e2e/sync-accounts.spec.ts` covers signing out with several tabs and accounts: what it warns of and
+  deletes, a change that another tab saves meanwhile, and a tab that closes midway.
 - `e2e/blocked-changes.spec.ts` covers answers that are not the server's. A test that fakes one of the
   server's own refusals sends `OWN_ANSWER` (`e2e/helpers.ts`) with it.
 - `e2e/sync*.spec.ts` and `trackers.spec.ts` drive the development stack. It has no service worker,

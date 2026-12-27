@@ -56,7 +56,7 @@ import { getServerUrl } from './serverUrl';
 import { shapeFetch } from './shapeFetch';
 import { type LogPosition, logPositionSchema, ShapeLogs } from './shapeLog';
 import { MAX_WAIT_MS, retryingShape, tryAgainSoon } from './shapeRetry';
-import { isLeaving, onSignOutMark, untilSignOutMark } from './signOutMark';
+import { isHeld, isLeaving, onSignOutMark, tellWhenHeld, untilSignOutMark } from './signOutMark';
 import {
   addPendingWrite,
   getPendingWriteIds,
@@ -351,6 +351,11 @@ const SYNC_WAIT_MS = 30_000;
  * outbox was already deleted as it was made (`isGivenUp`).
  */
 const unstoredWrites = new Map<string, boolean>();
+let onAllStored = () => {};
+function noteStored(id: string) {
+  unstoredWrites.delete(id);
+  if (unstoredWrites.size === 0) onAllStored();
+}
 /** Writes this device could not keep, which were rolled back unsent. */
 const lostWrites = new Set<string>();
 /** Writes this tab sent without the outbox, which nothing sends again. */
@@ -380,10 +385,12 @@ function sendNotificationSnooze(mutation: PendingMutation, ringAt: string) {
 
 /**
  * Whether no change may leave now. Its user agreed to lose what waits when the account signs out,
- * and what waits here was lost if that deleted the outbox, though the account is back since.
+ * and what waits here was lost if that deleted the outbox, though the account is back since. A tab
+ * without the outbox goes on while the changes are counted again: its own are not among them.
  */
-const isHeld = () => isSigningOut() || (executor.isOfflineEnabled && outbox.isDeleted());
-holdChangesWhile(isHeld);
+const mayNotSend = () =>
+  executor.isOfflineEnabled ? mayNotSave() || outbox.isDeleted() : isSigningOut();
+holdChangesWhile(mayNotSend);
 
 /**
  * Whether a write was given up with the outbox, though the account is back since. A tab without the
@@ -398,7 +405,7 @@ const isGivenUp = (madeAfter: boolean) => outbox.isDeleted() && !madeAfter;
  */
 async function sendUnlessHeld<T>(madeAfter: boolean, send: () => T | Promise<T>): Promise<T> {
   for (;;) {
-    await untilSignOutMark(() => !isHeld() && !isGivenUp(madeAfter));
+    await untilSignOutMark(() => !mayNotSend() && !isGivenUp(madeAfter));
     try {
       return await send();
     } catch (error) {
@@ -528,7 +535,7 @@ async function pushWrites({
     throw classified;
   }
   updateSyncStatus({ offline: false, signedOut: false, blocked: null });
-  unstoredWrites.delete(transaction.id);
+  noteStored(transaction.id);
   settlePendingWrite(transaction.id);
   // Out of the outbox now rather than once it streams back: a page that closed in between would
   // send it again at its next start, over anything newer. That page shows it instead. What cannot
@@ -620,6 +627,8 @@ async function keepTaken(id: string, taken: readonly TakenMutation[]) {
 }
 
 const isSigningOut = () => user !== null && isLeaving(user.id);
+/** Also while a sign-out counts the unsent changes again, which may call it off. */
+const mayNotSave = () => user !== null && isHeld(user.id);
 
 function writableOf(mutation: PendingMutation) {
   const found = (
@@ -771,10 +780,10 @@ onServerBack(() => {
 });
 const onlineDetector = createOnlineDetector();
 // The account stays after all, or its sign-out failed: what was held back goes at once.
-let wasHeld = isSigningOut();
+let wasHeld = mayNotSave();
 onSignOutMark(() => {
   const before = wasHeld;
-  wasHeld = isSigningOut();
+  wasHeld = mayNotSave();
   if (before && !wasHeld) onlineDetector.wakeOutbox();
 });
 const leaderName = outboxName(user?.id ?? '');
@@ -1087,7 +1096,7 @@ function createWrite(metadata: WriteMetadata) {
         throw error;
       }
       if (correctedUnstored.delete(queued.id)) await storeAgain(new Set([queued.id]));
-      if (outbox.durable) unstoredWrites.delete(queued.id);
+      if (outbox.durable) noteStored(queued.id);
     },
     executor,
   );
@@ -1127,7 +1136,7 @@ function placesOf({ mutations }: Transaction) {
  * them, which offline can be much later.
  */
 export function write(mutate: () => void, metadata: WriteMetadata = {}): Transaction {
-  if (isSigningOut()) {
+  if (mayNotSave()) {
     const reason = 'This account is signing out. Changes cannot be saved.';
     reportUnsaved(reason);
     throw new Error(reason);
@@ -1140,7 +1149,7 @@ export function write(mutate: () => void, metadata: WriteMetadata = {}): Transac
   addPendingWrite(transaction.id);
   unstoredWrites.set(transaction.id, outbox.isDeleted());
   const settle = () => {
-    unstoredWrites.delete(transaction.id);
+    noteStored(transaction.id);
     settlePendingWrite(transaction.id);
   };
   offline.commit().then(settle, (error: unknown) => {
@@ -1152,6 +1161,16 @@ export function write(mutate: () => void, metadata: WriteMetadata = {}): Transac
   });
   return transaction;
 }
+
+// A sign-out counts what waits once each tab has stored what it was saving. An outbox in memory is
+// this page's alone, and only this page can count it.
+if (user)
+  void tellWhenHeld(user.id, async () => {
+    if (!outbox.durable || unstoredWrites.size === 0) return;
+    await new Promise<void>((resolve) => {
+      onAllStored = resolve;
+    });
+  }).catch(() => {});
 
 window.addEventListener('beforeunload', (event) => {
   // What its user agreed to lose needs no question.

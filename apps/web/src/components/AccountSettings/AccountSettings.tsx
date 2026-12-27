@@ -4,7 +4,11 @@ import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AccountAvatar } from '@/components/AccountAvatar/AccountAvatar';
 import { AccountList } from '@/components/AccountSwitcher/AccountList';
-import { askToSignOut, refreshAccounts } from '@/components/AccountSwitcher/deviceAccounts';
+import {
+  askToSignOut,
+  refreshAccounts,
+  signOutRequest,
+} from '@/components/AccountSwitcher/deviceAccounts';
 import { ManagementSurface } from '@/components/ManagementSurface/ManagementSurface';
 import { SettingsRow, SettingsSection } from '@/components/SettingsSection/SettingsSection';
 import { Button } from '@/components/ui/button';
@@ -324,7 +328,13 @@ export function SignOut() {
       if (account && (await unsyncedChanges(account).catch(() => null)) !== 0) {
         await askToSignOut(account);
         setLeaving(false);
-      } else await endSession();
+        return;
+      }
+      const unsent = await endSession(account ? 0 : null);
+      if (account && unsent) {
+        signOutRequest.set({ account, ...unsent });
+        setLeaving(false);
+      }
     } catch {
       setLeaving(false);
       toast.error('Could not finish signing out. Try again.');

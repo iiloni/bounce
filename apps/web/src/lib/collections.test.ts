@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   durable: true,
   /** Whether another tab has deleted the outbox, as it signed the account out. */
   deleted: false,
+  /** Whether the open page says that it may still save changes. */
+  saving: false,
   // Outlives a page load, as IndexedDB does.
   stored: new Map<string, string>(),
   taken: new Map<string, string>(),
@@ -172,15 +174,26 @@ vi.mock('./api', async (original) => ({
   },
 }));
 
-/** The lock of the tab that keeps the outbox: granted at once, unless another tab has it. */
+const SAVING_LOCK = 'bounce-account-removed:user-1:saving';
+/**
+ * The lock of the tab that keeps the outbox: granted at once, unless another tab has it. And the one
+ * by which a page says that it may save changes.
+ */
 Object.defineProperty(navigator, 'locks', {
   configurable: true,
   value: {
     request: async (
-      _name: string,
+      name: string,
       options: LockOptions,
       callback: (lock: object | null) => unknown,
     ) => {
+      if (name === SAVING_LOCK) {
+        const held = callback({});
+        mocks.saving = true;
+        return Promise.resolve(held).finally(() => {
+          mocks.saving = false;
+        });
+      }
       if (!mocks.follows) return callback({});
       if (options.ifAvailable) return callback(null);
       await new Promise<void>((resolve) => {
@@ -1421,6 +1434,77 @@ describe('while its account is signing out, the outbox', () => {
       await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
       expect(mocks.toast).not.toHaveBeenCalled();
     });
+  });
+
+  it('waits too while the changes are counted again, and goes on if that stops it', async () => {
+    await waitLong();
+    localStorage.setItem(SIGN_OUT_MARK, 'counting 1');
+    markChanged();
+    online();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sent()).toEqual([]);
+    expect(() => create('3', 'Attic')).toThrow('signing out');
+    mocks.toast.mockClear();
+    await expectSentAtOnce();
+  });
+
+  it('says when this tab can save no more, once what it was saving is stored', async () => {
+    expect(mocks.saving).toBe(true);
+    let store = () => {};
+    mocks.storing = new Promise<void>((resolve) => {
+      store = resolve;
+    });
+    mocks.send.mockImplementation(lost);
+    ignore(create('1', 'Kitchen'));
+    localStorage.setItem(SIGN_OUT_MARK, 'counting 1');
+    markChanged();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(mocks.saving).toBe(true);
+    store();
+    await vi.waitFor(() => expect(mocks.saving).toBe(false));
+    expect(mocks.stored.size).toBe(1);
+    signInAgain();
+    await vi.waitFor(() => expect(mocks.saving).toBe(true));
+  });
+
+  it('lets a tab without it send the change it is at, for the count, but not once it leaves', async () => {
+    mocks.follows = true;
+    await load();
+    let answer = (_: TxidResponse) => {};
+    mocks.send.mockReturnValueOnce(
+      new Promise<TxidResponse>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    ignore(
+      collections.write(() => {
+        collections.tagsCollection.insert(sampleTag('1', 'Kitchen'));
+        collections.tagsCollection.insert(sampleTag('2', 'Garden'));
+        collections.tagsCollection.insert(sampleTag('3', 'Attic'));
+      }),
+    );
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen']));
+    localStorage.setItem(SIGN_OUT_MARK, 'counting 1');
+    markChanged();
+    let answerNext = (_: TxidResponse) => {};
+    mocks.send.mockReturnValueOnce(
+      new Promise<TxidResponse>((resolve) => {
+        answerNext = resolve;
+      }),
+    );
+    answer(done);
+    await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen', 'create Garden']));
+    expect(mocks.saving).toBe(true);
+    signOut();
+    answerNext(done);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual(['create Kitchen', 'create Garden']);
+    signInAgain();
+    await vi.waitFor(() =>
+      expect(sent()).toEqual(['create Kitchen', 'create Garden', 'create Attic']),
+    );
+    await vi.waitFor(() => expect(status.getSyncStatus().pending).toBe(0));
+    expect(mocks.toast).not.toHaveBeenCalled();
   });
 
   it('never sends what a tab without it held back, but does send its next change', async () => {

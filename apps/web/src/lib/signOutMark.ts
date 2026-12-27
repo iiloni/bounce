@@ -2,7 +2,8 @@ import { removedKey } from './auth';
 
 /**
  * How the tabs of a device know that an account is signing out: a mark in local storage, under
- * `removedKey`. It stays until the account's data is gone, or until it signs in again.
+ * `removedKey`. This one stays until the account's data is gone, or until it signs in again. Any other
+ * holds the account's changes only while they are counted, and nobody has agreed to lose those yet.
  */
 const LEAVING = 'true';
 
@@ -12,6 +13,9 @@ const readMark = (userId: string) => localStorage.getItem(removedKey(userId));
 
 /** Whether the account is signing out, as its user confirmed. That is finished, whatever happens. */
 export const isLeaving = (userId: string) => readMark(userId) === LEAVING;
+
+/** Whether no tab may save or send a change for the account now: it is leaving, or being counted. */
+export const isHeld = (userId: string) => readMark(userId) !== null;
 
 function setMark(userId: string, mark: string | null) {
   if (mark === null) localStorage.removeItem(removedKey(userId));
@@ -25,6 +29,74 @@ export const markLeaving = (userId: string) => setMark(userId, LEAVING);
 
 /** The account stays after all: its tabs save and send again, at once. */
 export const callOffSignOut = (userId: string) => setMark(userId, null);
+
+/** Held, shared with the others, by each tab that may save a change for the account. */
+const savingLock = (userId: string) => `${removedKey(userId)}:saving`;
+
+/** How long another tab's last changes to local storage can take to arrive here. */
+export const SETTLE_MS = 1000;
+
+/**
+ * Lets a sign-out know when this page can save no more changes for the account: it has heard of the
+ * mark, and `settled` those it was saving. For as long as the page is open.
+ */
+export async function tellWhenHeld(userId: string, settled: () => Promise<void>) {
+  const { locks } = navigator;
+  if (!locks) return;
+  for (;;) {
+    await untilSignOutMark(() => !isHeld(userId));
+    await locks.request(savingLock(userId), { mode: 'shared' }, async () => {
+      await untilSignOutMark(() => isHeld(userId));
+      await settled();
+    });
+  }
+}
+
+/** Why an account was not signed out: how many unsent changes it has now, or null if unknown. */
+export type Unsent = { pending: number | null };
+
+/** When this tab last let go of an account whose changes it had counted, by the account's user. */
+const letGoAt = new Map<string, number>();
+
+/**
+ * Holds the account's changes in every tab while `count` counts them, then has it leave if there are
+ * no more than its user `agreed` to lose. Otherwise all go on, and it returns how many there are. If
+ * this page closes before that, nobody takes it for a sign-out (`dropLeftHold`).
+ */
+export async function countHeld(
+  userId: string,
+  agreed: number,
+  count: () => Promise<number>,
+): Promise<Unsent | null> {
+  // Another tab is signing it out, as its user confirmed there.
+  if (isLeaving(userId)) return null;
+  let leaves = false;
+  // Never the same twice, for others to tell one that was left behind from the next.
+  setMark(userId, `counting ${Date.now()}`);
+  try {
+    // A tab that has yet to hear that the last count is over does not say that it may save again.
+    const wait = (letGoAt.get(userId) ?? Number.NEGATIVE_INFINITY) + SETTLE_MS - performance.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    // A tab that does not answer in that time, as one the browser has frozen, has the mark by then.
+    await navigator.locks
+      ?.request(savingLock(userId), { signal: AbortSignal.timeout(SETTLE_MS) }, () => {})
+      .catch(() => {});
+    const pending = await count().catch(() => null);
+    leaves = pending !== null && pending <= agreed;
+    return leaves ? null : { pending };
+  } finally {
+    setMark(userId, leaves ? LEAVING : null);
+    if (!leaves) letGoAt.set(userId, performance.now());
+  }
+}
+
+/** The mark of a count, for `dropLeftHold` if its tab closes. Null when there is none. */
+export const leftHold = (userId: string) => (isLeaving(userId) ? null : readMark(userId));
+
+/** Lets the account's changes go on whose count a closed tab has left behind. */
+export function dropLeftHold(userId: string, hold: string) {
+  if (readMark(userId) === hold) setMark(userId, null);
+}
 
 /** Calls `listener` when a mark may have changed, in this tab or another. */
 export function onSignOutMark(listener: () => void) {
