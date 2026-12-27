@@ -6,10 +6,15 @@ import {
   RouterProvider,
 } from '@tanstack/react-router';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { MotionGlobalConfig } from 'motion/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { pageSwipePosition } from '@/lib/dockState';
 import { FILTER_PANEL_ID, filterPanel, filterPanelOpen } from '@/lib/filterPanel';
 import { Dock, SideDock } from './Dock';
+
+// What leaves the dock does so at once: a busy machine can draw so few frames that the wait for it
+// ran out.
+MotionGlobalConfig.skipAnimations = true;
 
 beforeEach(() => {
   window.matchMedia = vi.fn(() => ({
