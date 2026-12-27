@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { createTag } from '@/lib/tags';
@@ -6,11 +7,16 @@ import { editTrackers } from '@/lib/trackers';
 import { makeTag } from '@/test/tags';
 import { relativeTracker, unscheduledTracker, usageTracker } from '@/test/trackers';
 
+vi.mock('sonner', () => ({ toast: vi.fn() }));
 vi.mock('@/lib/trackers', () => ({
   editTrackers: vi.fn(() => null),
   deleteTrackers: vi.fn(() => []),
   restoreTrackers: vi.fn(() => []),
   undoBulkEdit: vi.fn(),
+}));
+// No test here is about a hint, and a new tag's sheet has a tooltip on each of its many icons.
+vi.mock('@/components/Hint/Hint', () => ({
+  Hint: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock('@/lib/tags', () => ({ createTag: vi.fn(() => 'made'), updateTag: vi.fn() }));
 
@@ -121,7 +127,8 @@ it('makes a tag in place, as the tracker form does, and adds it to them all', ()
   fireEvent.click(secondaryNew!);
   const sheet = screen.getByRole('dialog', { name: 'New tag' });
   fireEvent.change(within(sheet).getByLabelText('Name'), { target: { value: 'Weekend' } });
-  fireEvent.click(within(sheet).getByRole('button', { name: 'Save tag' }));
+  // By text: a role lookup works out the name of every icon's button in the sheet.
+  fireEvent.click(within(sheet).getByText('Save tag', { selector: 'button' }));
   expect(createTag).toHaveBeenCalledWith('Weekend', expect.objectContaining({ parentId: null }));
   // jsdom keeps the page hidden after Radix's dialog leaves.
   fireEvent.click(screen.getByRole('button', { name: 'Apply to 2 trackers', hidden: true }));
