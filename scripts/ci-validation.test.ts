@@ -731,6 +731,7 @@ test('a merge passes `validation` on check alone, and nothing else gets that pla
   assert.equal(changeScope('', 'push', false, scheduled).scope, 'merged');
   assert.equal(changeScope('M\0docs/ci.md\0', 'push', false, scheduled).scope, 'docs');
   assert.equal(changeScope(web, 'pull_request', false, scheduled).scope, 'web');
+  assert.equal(changeScope('M\0package.json\0', 'pull_request', false, scheduled).scope, 'full');
   for (const event of ['schedule', 'workflow_dispatch', 'merge_group']) {
     assert.equal(changeScope(web, event, false, scheduled).scope, 'full');
   }
