@@ -3,7 +3,7 @@ name: Chosen E2E tests
 # Chosen browser tests, as often as asked, on any pushed branch that has this file. It is
 # never required for merging and is no part of CI. How to start it is in docs/ci.md, and
 # scripts/chosen-e2e.ts checks the inputs and divides the work.
-run-name: E2E ${{ inputs.specs }} ${{ inputs.name && format('"{0}"', inputs.name) }} (${{ inputs.layout }}, ${{ inputs.repeat }}×)
+run-name: E2E ${{ inputs.specs }} ${{ inputs.name && format('"{0}"', inputs.name) }} (${{ inputs.sample && 'sample' || inputs.layout }}, ${{ inputs.repeat }}×, ${{ inputs.build }})
 
 on:
   workflow_dispatch:
@@ -27,6 +27,15 @@ on:
         type: choice
         options: ['1', '2', '3', '4']
         default: '1'
+      build:
+        description: What to test (tests tagged @development only run with development)
+        type: choice
+        options: [production, development]
+        default: production
+      sample:
+        description: BOU-163's trial. Runs e2e/build-trial.txt as ci.yml does, one machine per layout
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,6 +52,9 @@ env:
   LAYOUT: ${{ inputs.layout }}
   REPEAT: ${{ inputs.repeat }}
   MACHINES: ${{ inputs.machines }}
+  # For scripts/dev.sh and the Playwright configuration.
+  BOUNCE_STACK: ${{ inputs.build }}
+  SAMPLE: ${{ inputs.sample }}
 
 jobs:
   # Bad inputs, and names that match no test, end here, before any stack starts.
@@ -52,6 +64,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       shares: ${{ steps.plan.outputs.shares }}
+      stack: ${{ env.BOUNCE_STACK }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,13 +89,62 @@ jobs:
           key: node-cache-${{ runner.os }}-x64-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
       - &install
         run: pnpm install --frozen-lockfile
+      # Before the plan, which fails when these are all that was chosen.
+      - if: env.BOUNCE_STACK == 'production'
+        run: |
+          read -ra files <<< "$SPECS"
+          (( ${#files[@]} > 0 )) || files=(e2e/*.spec.ts)
+          for file in $(grep -l '@development' "${files[@]}"); do
+            echo "::warning::$file has tests tagged @development, which are left out. Run them with -f build=development."
+          done
       - id: plan
-        run: node scripts/chosen-e2e.ts plan
+        run: |
+          if [[ "$SAMPLE" == true ]]; then
+            echo 'shares=[{"number":1,"layout":"desktop"},{"number":2,"layout":"android"}]' >> "$GITHUB_OUTPUT"
+          else
+            node scripts/chosen-e2e.ts plan
+          fi
+
+  # The same production build as in ci.yml, once for all machines.
+  build:
+    name: production build for chosen tests
+    needs: plan
+    if: needs.plan.outputs.stack == 'production'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - name: Fetch the builder
+        run: |
+          docker buildx create --name e2e-build --driver docker-container --use
+          ./scripts/retry-docker-hub.sh docker buildx inspect --bootstrap e2e-build
+      # Finds that builder by its name, so it downloads nothing. It removes it after the job.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: e2e-build
+          cache-binary: false
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: >-
+            await exec.exec('./scripts/retry-docker-hub.sh docker buildx build .
+            --target production --build-arg E2E_SOURCE=1 --tag bounce:e2e
+            --output type=docker,dest=${{ runner.temp }}/e2e-image.tar
+            --cache-from type=gha,scope=dev-image')
+      - run: zstd -T0 -3 --rm "$RUNNER_TEMP/e2e-image.tar"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}/e2e-image.tar.zst
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
 
   # Each machine has its own stack, set up as in ci.yml's browser jobs.
   run:
     name: chosen tests (${{ matrix.share.number }}/${{ strategy.job-total }})
-    needs: plan
+    needs: [plan, build]
+    # The development stack needs no build, and skips that job.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -110,9 +172,12 @@ jobs:
           pnpm exec playwright install chromium
           launch="import { chromium } from '@playwright/test'; await (await chromium.launch()).close();"
           node --input-type=module -e "$launch" || pnpm exec playwright install-deps chromium
+      # GitHub hands out machines with different processors, which decides much of the time.
+      - run: lscpu | grep -E '^(Model name|CPU\(s\)|L3)' | tee -a "$GITHUB_STEP_SUMMARY"
       # Everything that can be fetched from Docker Hub ahead of the steps that use it. Without the
       # database images, `dev.sh up` fetches them itself.
       - name: Fetch the builder and the database images
+        if: env.BOUNCE_STACK == 'development'
         env:
           # Only so that Compose accepts the file.
           BETTER_AUTH_SECRET: unused
@@ -123,22 +188,63 @@ jobs:
             echo '::warning::The database images are not here yet. The stack will fetch them when it starts.'
       # Finds that builder by its name, so it downloads nothing. It removes it after the job.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: env.BOUNCE_STACK == 'development'
         with:
           name: dev-stack
           cache-binary: false
       # Only `cache-to` writes layers. Writing the image out is what downloads the kept ones.
       # GitHub gives the cache's address and token to actions only, so an action starts the build.
       - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        if: env.BOUNCE_STACK == 'development'
         with:
           script: >-
             await exec.exec('./scripts/retry-docker-hub.sh docker buildx build .
             --target development --output type=oci,dest=${{ runner.temp }}/dev-image.tar
             --cache-from type=gha,scope=dev-image')
-      - run: ./scripts/retry-docker-hub.sh ./scripts/dev.sh up
+      - if: env.BOUNCE_STACK == 'development'
+        run: ./scripts/retry-docker-hub.sh ./scripts/dev.sh up
+      - name: Fetch the images beside the app's
+        if: env.BOUNCE_STACK == 'production'
+        env:
+          # Only so that Compose accepts the files.
+          BETTER_AUTH_SECRET: unused
+          BOUNCE_E2E_IMAGE: unused
+          BOUNCE_PORT: 3000
+        run: >-
+          ./scripts/retry-docker-hub.sh docker compose -f docker-compose.yml -f docker-compose.e2e.yml
+          pull postgres electric proxy
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: env.BOUNCE_STACK == 'production'
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}/e2e-image
+      - name: Start the production build
+        if: env.BOUNCE_STACK == 'production'
+        env:
+          BOUNCE_E2E_IMAGE: bounce:e2e
+        run: |
+          zstd -dc "$RUNNER_TEMP/e2e-image/e2e-image.tar.zst" | docker load
+          ./scripts/dev.sh up
       - id: tests
         env:
           SHARE: ${{ toJSON(matrix.share) }}
-        run: node scripts/chosen-e2e.ts run
+          PROJECT: ${{ matrix.share.layout }}
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-report/shard.json
+        run: |
+          if [[ "$SAMPLE" == true ]]; then
+            echo 'ran=true' >> "$GITHUB_OUTPUT"
+            ./scripts/dev.sh e2e --project="$PROJECT" --test-list=e2e/build-trial.txt --reporter=list,json --workers="$WORKERS"
+          else
+            unset PLAYWRIGHT_JSON_OUTPUT_FILE
+            node scripts/chosen-e2e.ts run
+          fi
+      # Each test's duration, also when all passed.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always() && env.SAMPLE == 'true'
+        with:
+          name: trial-${{ matrix.share.layout }}
+          path: ${{ runner.temp }}/e2e-report
+          retention-days: 30
       # Also when the job's time was up, which counts as cancelled.
       - if: failure() || cancelled()
         run: ./scripts/dev.sh logs-once

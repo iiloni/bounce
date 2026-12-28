@@ -1,0 +1,112 @@
+# The sample of BOU-163's trial, for Playwright's --test-list: every second test of a layout, in the
+# order in which `playwright test --list` gives them. Run on both layouts. The seven that are
+# commented out are known to fail on a build. They run on neither, as reruns would distort the time.
+accounts.spec.ts › accounts signed in together keep their own homes, at their own addresses
+accounts.spec.ts › a page whose account signed out elsewhere does nothing as another
+accounts.spec.ts › putting the accounts in order renumbers their addresses, in every open tab
+admin-users.spec.ts › an invite link opens sign-up and makes the account
+admin-users.spec.ts › an invite link opened while a sign-in is on its way stays out of the next address
+admin-users.spec.ts › regular accounts cannot open the user directory
+auth.spec.ts › signing in again returns to the page that was asked for
+auth.spec.ts › a session the server ended asks to sign in again, and returns to its page
+auth.spec.ts › a page the server has outgrown says so, and recovers by reloading
+backups.spec.ts › the page opened during a restore waits until it is done
+blocked-changes.spec.ts › a change that a proxy refuses is kept, and sent once it lets it through
+blocked-changes.spec.ts › a blocked change says so, and can be discarded to send the ones after it
+blocked-changes.spec.ts › discarding a new tracker takes along what is about it
+blocked-changes.spec.ts › a page that closes during a discard leaves all of it or none
+blocked-changes.spec.ts › discarding a new tag takes along the tags under it, and trackers keep the tag they had
+branding.spec.ts › sign-in shows the lockup and readable cobalt accents in the dark theme
+completion-history.spec.ts › a past date is logged from a Pulse card’s button or a long-press, offline, with Undo
+insights.spec.ts › Insights is calm and empty until a tracker has been done
+insights.spec.ts › History logs every entry across trackers, by tag subtree, tracker and day
+proxy-sign-in.spec.ts › a proxy that asks for a sign-in reads as offline until it lets the app through
+proxy-sign-in.spec.ts › an app that opens while a proxy refuses the tables, though the check gets through, is offline with its rows
+proxy-sign-in.spec.ts › an app is online again soon after a proxy lets its tables through, though nothing changes
+proxy-sign-in.spec.ts › the admin pages wait for a proxy that asks for a sign-in, rather than close
+pulse.spec.ts › a tap on a card opens its tracker, and Log past date on it is for a mouse or keyboard
+pulse.spec.ts › a Bounce and its Undo are heard on this device, never a completion that syncs in
+pulse.spec.ts › Pulse reads well with Home Freshness % turned off in Settings
+pulse.spec.ts › cards in their tag’s color keep the meter at 3:1 and their text at 4.5:1, on every color, in the light theme
+pulse.spec.ts › cards in their tag’s color keep the meter at 3:1 and their text at 4.5:1, on every color, in the dark theme
+pulse.spec.ts › with reduced motion a bounce crossfades the meter instead
+reminder-controls.spec.ts › the snooze length and quick times are the account’s
+reminders.spec.ts › reminders set offline arrive as the device shows them
+settings.spec.ts › Settings lists its pages, moves between them in place and leaves in one step
+settings.spec.ts › the theme is this device’s and outlasts a reload
+settings.spec.ts › Show Home Freshness % is the account’s, and changes offline
+shared-database.spec.ts › a tab that closes halfway through a save leaves the others a whole database
+shell.spec.ts › Pulse opens first, and the dock moves between the three pages
+shell.spec.ts › a swipe moves to the page beside, and the dock follows
+shell.spec.ts › a page another route replaces is still on screen as the transition starts
+shell.spec.ts › the keyboard reaches the content, the dock and New tracker
+shell.spec.ts › the top blur spans the screen beside the dock, the filter panel and a tracker's pane
+shell.spec.ts › the dock leaves and returns with the scroll, motion: reduce
+split-view.spec.ts › Pulse glides beside a tracker's pane at 1280px, opening and closing
+split-view.spec.ts › Pulse glides beside a tracker's pane at 1920px, opening and closing
+split-view.spec.ts › the Trackers catalog glides beside a tracker's pane at 1280px
+split-view.spec.ts › the Trackers catalog glides beside a tracker's pane at 1920px
+split-view.spec.ts › the page takes its place beside the pane at once under reduced motion
+start-from-saved.spec.ts › the rows of a home the user no longer belongs to › are gone at the next start, when that happened with the app closed
+start-from-saved.spec.ts › the rows of a home the user no longer belongs to › go from a tab that is hidden just as it hears of that
+swipe-to-close.spec.ts › a tracker over the screen pulls away, but not while its dock has a panel open
+swipe-to-close.spec.ts › the new tracker page pulls away as Cancel leaves it, with Undo
+sync-accounts.spec.ts › a page changed from one account to the other shows only the rows of the one it is on
+sync-accounts.spec.ts › signing in as another account after a session ended leaves its queue alone
+sync-accounts.spec.ts › signing out where another tab keeps the queue clears the tab and only that account’s data
+sync-accounts.spec.ts › signing out another account deletes its queue and leaves the one showing alone
+sync-accounts.spec.ts › a tab that had the outbox of an account open does not bring it back
+sync-accounts.spec.ts › what a closing tab still had open is deleted without another start
+sync-accounts.spec.ts › signing out another account deletes a database that was still in use, without another load
+sync-accounts.spec.ts › signing out an account that is not showing asks again about a change saved meanwhile
+sync-accounts.spec.ts › a sign-out that asks again and is closed with its tab deletes nothing, and the rest is sent
+sync-accounts.spec.ts › a page with an open form loads again after its account left and came back
+sync-accounts.spec.ts › the sign-in page opens nobody’s data
+sync-lost-answer.spec.ts › a new tracker whose answer was lost is there after a restart offline
+sync-lost-answer.spec.ts › a tag put on a tracker whose answer was lost is there after a restart offline
+sync-lost-answer.spec.ts › an undone Bounce whose answer was lost is there after a restart offline
+sync-lost-answer.spec.ts › a reminder’s edit whose answer was lost is there after a restart offline
+sync-lost-answer.spec.ts › a Bounce whose answer was lost does not come back once another device undid it
+sync-lost-answer.spec.ts › a new tag from before the first sync whose answer was lost is there after a restart offline
+# sync-return.spec.ts › a change that the server fails on is not sent over and over while a table fails
+sync-return.spec.ts › nothing is sent for an account that is signing out as the server comes back
+# sync-schema.spec.ts › a collection whose columns changed syncs again, and keeps its queued writes
+sync-tabs.spec.ts › a table that has waited long for the server syncs as soon as another gets through
+sync-tabs.spec.ts › a change made just after the tab with the queue closed goes after what it left, with 0 more tabs in line
+sync-tabs.spec.ts › a tag the closed tab deleted stays off the screen of the next, which had changed it
+sync-tabs.spec.ts › the tab with the queue closing after its write reached the server leaves it to the next, which sends it once
+sync-tabs.spec.ts › a tab goes on keeping rows after another closed before it had any
+sync-tabs.spec.ts › a browser without OPFS shows what it can read, and keeps its unsent writes
+sync-tabs.spec.ts › a browser without IndexedDB warns before a page with unsent writes closes
+sync-taken-tabs.spec.ts › a change shows after an offline restart though a slower tab read the log after a faster one
+# sync-taken.spec.ts › a change the server took is shown after an offline restart, and not sent again
+sync-taken.spec.ts › one whose row streamed while a later change waited is shown after a restart too
+sync-taken.spec.ts › a completion’s note is kept when the answer to its first try was lost
+# sync-taken.spec.ts › one left behind never covers a newer edit from another device
+# sync-taken.spec.ts › signing out deletes one, and does not call it unsent
+sync.spec.ts › a change is the device’s to keep before it is on screen
+sync.spec.ts › creating, renaming and deleting a tag offline arrive in that order
+sync.spec.ts › a write the server refuses is reported and undone, without holding up the rest
+sync.spec.ts › a connection that drops under an open page resumes without a reload
+sync.spec.ts › a server that speaks another protocol gets no writes, and loses none
+sync.spec.ts › a tab carries on once another has signed the account in again
+sync.spec.ts › two devices editing one tag keep both fields, and the last edit of the same one
+tags.spec.ts › tags are managed offline and reach the server once it is back
+tracker-detail.spec.ts › a tracker is made with all it can have, then read, edited in place, bounced and deleted
+tracker-form.spec.ts › the new tracker form goes on with Enter and back with Escape, and Undo brings back a form left
+# tracker-notes.spec.ts › notes are written offline with formatting, links and a checklist, kept over a reload, and sync
+tracker-notes.spec.ts › notes the server took before the app closed are kept by an edit made offline after it
+tracker-notes.spec.ts › with a touch screen › a tap that focuses the notes editor puts the caret where it lands
+trackers-bulk.spec.ts › restores and removes deleted trackers for good, alone or together
+trackers-catalog.spec.ts › groups and filters the catalog, remembered over a reload and offline
+trackers-catalog.spec.ts › the desktop dock offers Search and filter on Trackers alone, without moving its tabs
+trackers-catalog.spec.ts › cards find their slots, and what left goes, when a filter brings cards back while they fade out
+trackers-catalog.spec.ts › two hundred trackers show at once, and a search or a bounce redraws only what it changes
+trackers.spec.ts › a tracker made and deleted offline stays deleted over a reload, among changes to another
+trackers.spec.ts › what a device shows of a history is what the server makes of it
+trackers.spec.ts › two devices that complete one tracker offline keep both, for one due date
+trackers.spec.ts › primary and secondary tags of trackers are set offline, and are cleared when they are deleted
+unscheduled.spec.ts › a tracker with no schedule is made, logged and kept off Pulse
+# updates.spec.ts › a web update is offered for a build that differs, and waits after Later
+updates.spec.ts › an update the server requires says so, even with no newer build known, and work goes on without it
+usage-trackers.spec.ts › uses counted offline are kept over a reload and arrive as they were shown
