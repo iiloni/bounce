@@ -302,9 +302,14 @@ test('every write whose answer was lost is sent again, and an undo stays undone'
   await expect(entries).toHaveCount(1);
   await bounceIn(detail);
   await expect(entries).toHaveCount(2);
+  // Left there, the toast would come forward again after the next Undo, on a phone over Delete
+  // just as it is tapped.
+  const toasts = page.locator('[data-sonner-toast]');
+  await toasts.getByRole('button', { name: 'Close toast' }).click();
   await removeLatest(page, detail);
   await undoIn(detail);
   await expect(entries).toHaveCount(2);
+  await expect(toasts).toHaveCount(0);
   await detail.getByRole('button', { name: 'Delete tracker' }).click();
   await expect(detail).toBeHidden();
   await restoreTrackerFromCatalog(page, 'Bed sheets');
