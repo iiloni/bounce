@@ -264,6 +264,31 @@ export const test = base.extend({
   browser: async ({ browser }, use) => {
     const watch = (context: BrowserContext) => {
       context.on('page', recoverLoads);
+      context.on('console', (m) => {
+        if (!m.text().startsWith('SURVEY ')) return;
+        const i = base.info();
+        console.log(`SURVEY ${JSON.stringify({ test: i.titlePath.join(' > '), project: i.project.name, ...JSON.parse(m.text().slice(7)) })}`);
+      });
+      context.addInitScript(() => {
+        const gapsOf = (canvas: Element) => {
+          const boxes = [...canvas.querySelectorAll('[data-masonry]:not([data-exiting])')].map((e) => e.getBoundingClientRect());
+          const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+          const { top, bottom } = canvas.getBoundingClientRect();
+          return boxes.every((b) => near(b.top, top) || boxes.some((o) => o.left < b.right && o.right > b.left && (near(b.top - o.bottom, 12) || near(b.top - o.bottom, 24)))) && near(Math.max(...boxes.map((b) => b.bottom)), bottom);
+        };
+        const loaded = performance.now();
+        let bounced = -1e9;
+        addEventListener('mousedown', (event) => {
+          if (!event.isTrusted) return;
+          const t = event.target as HTMLElement;
+          const canvases = [...document.querySelectorAll('[data-pulse-canvas], [data-catalog-canvas]')];
+          const button = t.closest('button')?.getAttribute('aria-label') ?? t.closest('button')?.textContent ?? '';
+          if (canvases.length && !canvases.every(gapsOf)) {
+            console.debug(`SURVEY ${JSON.stringify({ inCanvas: !!t.closest('[data-masonry]'), inMain: !!t.closest('main'), what: button || t.closest('article')?.getAttribute('aria-label') || t.tagName, path: location.pathname, sinceLoad: Math.round(performance.now() - loaded), sinceBounce: Math.round(performance.now() - bounced) })}`);
+          }
+          if (/^Bounce/.test(button)) bounced = performance.now();
+        }, true);
+      }).catch(() => {});
       // Without it a page counts as touched. It fails only if the context is already closing.
       context.addInitScript(watchInput, TOUCHED).catch(() => {});
     };
