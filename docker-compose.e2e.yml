@@ -1,0 +1,51 @@
+# A disposable production stack for the browser tests, over docker-compose.yml: the production
+# image behind HTTPS and HTTP/2, as on a real server. Use it through
+# `./scripts/dev.sh e2e-production`, or BOUNCE_STACK=production in CI (docs/ci.md).
+services:
+  app:
+    # Named by scripts/dev.sh. CI builds it once per run and loads it on each machine.
+    image: ${BOUNCE_E2E_IMAGE:?Start this stack with scripts/dev.sh}
+    build:
+      context: .
+      target: production
+      args:
+        # Also serves the modules that tests import (scripts/e2e-source.ts).
+        E2E_SOURCE: '1'
+    restart: 'no'
+    mem_limit: ${BOUNCE_APP_MEMORY:-0}
+    memswap_limit: ${BOUNCE_APP_MEMORY_SWAP:-0}
+    environment:
+      # Tests make many accounts, quickly and without invites.
+      REGISTRATION: open
+      AUTH_RATE_LIMIT: 'false'
+      BOUNCE_UPDATE_BACKUPS: 'false'
+      BETTER_AUTH_URL: https://localhost:${BOUNCE_PORT}
+      TRUSTED_ORIGINS: https://localhost:${BOUNCE_PORT}
+    ports: !reset []
+
+  postgres:
+    # Without waiting for the disk, as in docker-compose.dev.yml.
+    command: postgres -c wal_level=logical -c fsync=off
+    mem_limit: ${BOUNCE_DATABASE_MEMORY:-0}
+    memswap_limit: ${BOUNCE_DATABASE_MEMORY_SWAP:-0}
+    # For seeding from the checkout, as the image has no seed script. Docker picks the port.
+    ports:
+      - '127.0.0.1::5432'
+
+  electric:
+    mem_limit: ${BOUNCE_DATABASE_MEMORY:-0}
+    memswap_limit: ${BOUNCE_DATABASE_MEMORY_SWAP:-0}
+
+  # Without HTTP/2 the app's open requests take all six connections that a browser allows.
+  proxy:
+    image: caddy:2.11.8-alpine
+    ports:
+      - '127.0.0.1:${BOUNCE_PORT}:3443'
+    environment:
+      BOUNCE_PORT: ${BOUNCE_PORT}
+    volumes:
+      - ./e2e/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./.e2e:/certs:ro
+    depends_on:
+      app:
+        condition: service_healthy

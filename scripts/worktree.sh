@@ -153,12 +153,14 @@ resolve_worktree() {
 
 # Ignored paths that are safe to discard when removing a worktree: dependencies,
 # build output and test artifacts, plus what Gradle and `cap sync` regenerate in the
-# Android project, and the notes that a stack keeps beside its backups. Local Android config
+# Android project, the notes that a stack keeps beside its backups, and the settings of a
+# production stack for tests, which `dev.sh destroy` removes with that stack. Local Android config
 # and signing keys (local.properties, *.jks, *.keystore, .idea/) and backups stay protected.
 DISPOSABLE='(^|/)(node_modules|dist|dev-dist|coverage|playwright-report|test-results|\.tanstack)(/|$)|\.(tsbuildinfo|log)$'
 DISPOSABLE+='|^apps/web/android/(\.gradle|build|app/build|capacitor-cordova-android-plugins|app/src/main/assets/public)(/|$)'
 DISPOSABLE+='|^apps/web/android/app/src/main/(assets/capacitor\.(config|plugins)\.json|res/xml/config\.xml)$'
 DISPOSABLE+='|^\.backups/(schedule\.json|update\.json|\.last-version)$'
+DISPOSABLE+='|^\.e2e(/|$)'
 # Kept wherever they are, build output included.
 PROTECTED='\.(jks|keystore)$'
 

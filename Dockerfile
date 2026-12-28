@@ -38,6 +38,8 @@ WORKDIR /workspace
 COPY package.json ./
 RUN npm install -g "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1]")"
 ARG BOUNCE_CHANNEL=dev
+# Set only for browser tests, which also need the modules they import (scripts/e2e-source.ts).
+ARG E2E_SOURCE=
 COPY . .
 RUN --mount=type=cache,id=bounce-pnpm-store,target=/pnpm-store \
     export PNPM_CONFIG_STORE_DIR=/pnpm-store \
