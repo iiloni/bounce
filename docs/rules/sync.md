@@ -42,8 +42,10 @@ and edits travel, the steps to add or change a collection, the known limits and 
 - Every place that signs out passes the number its user agreed to lose to `signOutAccount`, and asks
   again if that returns another. `null` is for a user who was told that any may be lost.
 - Every transaction on the outbox's IndexedDB, a read too, is committed as it is made (`commitNow` in
-  `lib/localStore.ts`), or a page that closes just after a change could lose it. One that writes after
-  a read is committed in that read's `onsuccess`, since nothing can be added after a commit.
+  `lib/localStore.ts`), or a page that closes just after a change could lose it, in another tab too. So
+  none may write what depends on its own read. Tabs share the record of a taken write: once it is
+  stored, change it only through `revise`, which reads and writes apart, under a Web Lock. No change
+  the user makes may wait for that lock.
 - Take a change that is done out of the outbox only through `finished` (`lib/finishedWrites.ts`), and ask
   its `clear()` before changing a stored one. On a device whose storage fails, an older one could
   otherwise stay behind alone, and the next page would send it over the newer one.

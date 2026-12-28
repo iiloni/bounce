@@ -168,17 +168,27 @@ class OutboxDatabase implements StorageAdapter, TakenStore {
       return typeof value === 'string' ? [{ id: key.slice(TAKEN.length), value }] : [];
     });
   };
-  forget = async (id: string, value?: string) => {
+  /**
+   * One transaction could read and write too, but it would stay open until this page has heard what it
+   * read. A change made meanwhile, in any tab, would wait behind it, and be lost if its page went away.
+   * So the two parts are committed as they are made, and a lock keeps other tabs out in between. Each
+   * record has its own, since a tab that is busy keeps it until it has heard both answers.
+   */
+  revise = async (id: string, revise: (value: string) => string | null) => {
     const key = `${TAKEN}${id}`;
-    if (value === undefined) return this.delete(key);
-    await this.change((store) => {
-      const kept = store.get(key);
-      kept.onsuccess = () => {
-        if (kept.result === value) store.delete(key);
-        commitNow(store);
-      };
-    }, true);
+    const run = async () => {
+      const kept = await this.read((store): IDBRequest<unknown> => store.get(key));
+      if (typeof kept !== 'string') return;
+      const next = revise(kept);
+      if (next === null) await this.delete(key);
+      else if (next !== kept) await this.set(key, next);
+    };
+    // Only the Android app keeps taken writes without locks, with live reload, and it is one page. A
+    // browser without them keeps no rows (`openBrowserDatabase`), and so nothing here.
+    await (navigator.locks ? navigator.locks.request(`${this.name}:${key}`, run) : run());
   };
+  forget = (id: string, value?: string) =>
+    this.revise(id, (kept) => (value === undefined || kept === value ? null : kept));
 
   close() {
     this.closed = true;
@@ -226,11 +236,8 @@ class OutboxDatabase implements StorageAdapter, TakenStore {
     });
   }
 
-  /**
-   * Asks the browser before it returns, so the change outlives a page that is killed then. One that
-   * asks on once it has an answer cannot be committed at once, and commits itself then.
-   */
-  private async change(apply: (store: IDBObjectStore) => void, asksOn = false) {
+  /** Asks the browser before it returns, so the change outlives a page that is killed then. */
+  private async change(apply: (store: IDBObjectStore) => void) {
     const database = this.database ?? (await this.open());
     // A write the user was told is queued must survive the device losing power.
     const transaction = database.transaction(OUTBOX_STORE, 'readwrite', { durability: 'strict' });
@@ -241,7 +248,7 @@ class OutboxDatabase implements StorageAdapter, TakenStore {
         reject(transaction.error ?? new DOMException('The write was rolled back', 'AbortError'));
       const store = transaction.objectStore(OUTBOX_STORE);
       apply(store);
-      if (!asksOn) commitNow(store);
+      commitNow(store);
     });
   }
 }

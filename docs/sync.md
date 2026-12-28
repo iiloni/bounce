@@ -233,11 +233,28 @@ with no clock:
   device to the same row ends it too when that one streams.
 - A page that finds a change in the store drops it only as it found it: another tab may have moved
   its place along with the rows since.
+- Tabs that follow the same change share its record, and each reads the log at its own speed. So a tab
+  that has read on compares its place with the one that is kept, for each part of the change
+  (`withPlaces`). In one log the later place wins, as the saved rows may be that far along. Two logs
+  cannot be compared: there the place in the log of the saved rows wins, as a page that opens can use no
+  other. If it is in neither, or the device does not say which log that is, what is kept stays. Any place
+  wins over none. All of them are right, so the choice cannot put the change over something newer.
+- A record that another tab has dropped does not come back. So a tab that only lost track of a change,
+  as one that goes on from rows another tab saved, leaves the record if another tab has kept a place in
+  it that its own does not reach (`isFurther`).
 - Only the fields the change set are shown, over the row as it is then. Another device may have
   changed the others. A first settings change shows so too over a row that another device made, as
   the server merges it.
 - When the stream has gone on for 30 seconds from when it caught up without bringing the
   transaction, the server's rows stand and the change is dropped.
+
+The comparison (`revise` in `lib/localStore.ts`) reads the record in one transaction and writes it in
+another, each committed as it is made. A single one would stay open until its page has heard what was
+read. A change made in any tab would wait behind it, and be lost if that tab closed while the first was
+busy. A Web Lock for each record keeps other tabs out in between. Moving a change out of the outbox does
+not take it, and neither does storing a new one. If the account signs out meanwhile, the comparison
+fails and the outbox stays deleted. Without Web Locks a browser keeps no rows, and so no taken changes.
+The Android app with live reload can lack them too, but is one page.
 
 **A change without a place.** One sent before the device has read anything, as right after signing in,
 has no place in the log, and it is not held up for that. The first snapshot settles it: Electric says
@@ -446,6 +463,10 @@ Known limits:
   in the few milliseconds in which the old service worker stops. Reloading the page helps, pressing
   "Reload to update" again does not. Nothing is lost.
 - Without IndexedDB or a database for the rows, nothing taken is kept over a reload.
+- A taken change that several tabs follow can be off the screen, or show its older text, on a page that
+  opens offline, until the device syncs. That takes a tab that still runs a build from before places were
+  compared, a page that opened between another tab's save of the rows and of the place and dropped the
+  change, or a tab that closed while a busy one had the record's lock.
 - A queued change hides what other devices, or tabs that sent theirs without the outbox, did to the
   other fields of its row, until it is sent. An edit left alone in the outbox when the page opens
   even shows a row that has been deleted since, until the server answers that it is gone.
@@ -518,7 +539,8 @@ Import `lib/collections` only from components the router loads lazily, never fro
   and that the rows of a home go once its user no longer belongs to it. The second takes the user out in
   the database, since nothing in the app does.
 - `takenWrites.test.ts` and `e2e/sync-taken.spec.ts` cover what the server has and the device does
-  not, and that it never covers anything newer.
+  not, and that it never covers anything newer. `outboxDatabase.test.ts` and
+  `e2e/sync-taken-tabs.spec.ts` cover several tabs that follow the same change.
 - `replays.integration.test.ts` and `e2e/sync-lost-answer.spec.ts` cover changes whose answer was
   lost, and that what the server names for them streams.
 - `e2e/sync-return.spec.ts` covers a server that is away for so long that the outbox waits, and comes
