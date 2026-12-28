@@ -84,6 +84,8 @@ class Stream {
    * Only rows that move out need them, and then it takes a snapshot instead (`takeSnapshot`).
    */
   resumed = false;
+  /** It went on from the device's rows, but another log took over, which it reads from the start. */
+  readsAll = false;
   /** Counts the times its collection has begun or ended to sync, to tell what an earlier one left. */
   starts = 0;
   private snapshotNext = false;
@@ -177,6 +179,7 @@ class Stream {
     const resume = resumeSchema.safeParse(found).data;
     const fromSnapshot = this.snapshotNext;
     this.snapshotNext = false;
+    this.readsAll = false;
     this.resumed = !fromSnapshot && resume?.kind === 'resume';
     const hasTags = resume?.kind === 'resume' && resume.requiresTagState !== false;
     // Also before a snapshot: until that is in, the device's rows are the ones on screen.
@@ -197,7 +200,7 @@ class Stream {
       () => {},
     );
     let advanced = false;
-    let readsAll = false;
+    let isReplaced = false;
     return {
       ...params,
       ...(metadata && {
@@ -223,7 +226,7 @@ class Stream {
               const next = key === RESUME_KEY ? logPosition(value) : null;
               if (!next) return;
               // A snapshot is in, or another log took over, which is read from its start.
-              if (readsAll || (this.from && this.from.handle !== next.handle)) this.from = null;
+              if (isReplaced || (this.from && this.from.handle !== next.handle)) this.from = null;
               this.position = next;
               advanced = true;
             },
@@ -244,7 +247,7 @@ class Stream {
         truncate: () => {
           // Every row now comes from the server, with its tags.
           this.resumed = false;
-          readsAll = true;
+          isReplaced = true;
           params.truncate?.();
         },
       }),
@@ -307,11 +310,23 @@ export class ShapeLogs {
         await settledOrAborted(this.of(collectionId).hydrated, signalOf(input, init));
       }
       const stream = this.of(collectionId);
-      // It already takes all rows, as from a new log. An old event in there must not start it over.
-      if (url.searchParams.get('offset') === '-1') stream.resumed = false;
+      if (stream.resumed && !stream.readsAll && url.searchParams.get('offset') === '-1') {
+        // When Electric's client hears that the server no longer has the log (409), it tells the collection,
+        // which drops its rows, and asks past any cache. The status alone would not do: the client also asks
+        // ahead, and can pass over the answer.
+        if (!url.searchParams.has('cache-buster')) {
+          // It gave up on the place it had by itself, which it does not tell the collection. The device's
+          // rows would stay among those of the log, also the ones that are no longer in it.
+          stream.takeSnapshot();
+          throw new Error('The log is read from its start');
+        }
+        // It already takes all rows. An old event in there must not start it over. What came before can
+        // still have to, as that may wait for the device's rows, so it counts as resumed until then.
+        stream.readsAll = true;
+      }
       const { starts } = stream;
       const response = await fetch(input, init);
-      if (stream.resumed && response.ok) {
+      if (stream.resumed && !stream.readsAll && response.ok) {
         const body = await response.text();
         // Electric asks for the next part of an answer ahead of time, and does not call that off. So this
         // can be the late answer of a stream that has ended, which nobody reads.

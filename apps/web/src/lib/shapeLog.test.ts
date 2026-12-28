@@ -39,9 +39,14 @@ let reading: Promise<void>;
 let slowness: number;
 /** Holds back every save but the first of a page, which then never happens: the page closed. */
 let savesLeft: number;
+/** Of each test its own: Electric's client remembers by it which logs the server no longer has. */
+let shapeUrl: string;
+let tests = 0;
 const openPages: { close: () => Promise<void> }[] = [];
 
 beforeEach(() => {
+  tests += 1;
+  shapeUrl = `https://bounce.example/${tests}/api/shapes/tags`;
   sqlite = new DatabaseSync(':memory:');
   reading = Promise.resolve();
   slowness = 0;
@@ -127,7 +132,7 @@ async function openPage(answers: Response[], logs = new ShapeLogs()) {
         id: 'tags',
         getKey: (row: Row) => row.id,
         shapeOptions: {
-          url: 'https://bounce.example/api/shapes/tags',
+          url: shapeUrl,
           fetchClient: logs.fetchFor('tags', retryingShape(fetch)),
         },
       } as never),
@@ -290,6 +295,7 @@ describe('rows that a subquery let into the shape', () => {
   it.each([
     ['as the page opens', []],
     ['later', [tagged('15_0', [{ id: 'a', text: 'new' }], 'update')]],
+    ['after an answer without changes', [tagged('15_0', [], 'update')]],
   ])('are taken from the server again once some have moved out %s', async (_, before) => {
     await visited();
     const page = await openPage([
@@ -327,6 +333,60 @@ describe('rows that a subquery let into the shape', () => {
     expect(page.asked.filter((offset) => offset === '-1')).toHaveLength(1);
     expect([...page.collection.keys()]).toEqual(['c']);
     expect(page.collection._state.pendingSyncedTransactions).toEqual([]);
+  });
+
+  /** The server no longer has the log that the device's rows are from, and names another. */
+  const gone = () =>
+    new Response('[{"headers":{"control":"must-refetch"}}]', {
+      status: 409,
+      headers: { 'electric-handle': 'next' },
+    });
+  /** All rows of the log that took over, from its start. */
+  const allOf = (rows: Row[], events: object[] = [], txid = 1) => {
+    const all = tagged('20_0', rows, 'insert', events, txid);
+    all.headers.set('electric-handle', 'next');
+    return all;
+  };
+  /** An answer that brings the page no further. After a few, Electric's client reads from the start. */
+  const stuck = (offset = '10_0') => {
+    const { headers } = answer(offset, [], 'update');
+    headers.delete('electric-up-to-date');
+    return new Response('[]', { headers });
+  };
+  const allStuck = (offset?: string) => Array.from({ length: 4 }, () => stuck(offset));
+
+  it('are taken from the server when the log goes as one that has changed is not on the device', async () => {
+    await visited();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const read = Promise.withResolvers<void>();
+    reading = read.promise;
+    const { headers } = answer('15_0', [], 'update');
+    headers.delete('electric-up-to-date');
+    const part = new Response(
+      JSON.stringify([
+        {
+          key: '"public"."tags"/"missing"',
+          value: { id: 'missing', text: 'changed' },
+          headers: { operation: 'update', tags: [PLACE], active_conditions: [true] },
+        },
+      ]),
+      { headers },
+    );
+    const kept = [{ id: 'c', text: 'kept' }];
+    const page = await openPage([part, gone(), allOf(kept), allOf(kept)]);
+    const stream = page.logs.of('tags');
+    await vi.waitFor(() => expect(page.asked).toContain('-1'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(stream.shownTo).toBeNull();
+    expect(stream.hasAllSince({ handle: 'log', offset: '5_0' })).toBe(false);
+    expect(stream.hasAllSince({ handle: 'log', offset: '10_0' })).toBe(true);
+    // What came before is looked at only now.
+    read.resolve();
+    await vi.waitFor(() => expect([...page.collection.keys()]).toEqual(['c']));
+    expect(page.collection.status).toBe('ready');
+    expect(stream.shownTo).toEqual({ handle: 'next', offset: '20_0' });
+    expect(stream.hasAllSince({ handle: 'log', offset: '5_0' })).toBe(true);
+    await vi.waitFor(() => expect(saved()).toEqual({ text: 'kept', offset: '20_0' }));
   });
 
   it('are asked for once, though Electric asks for the same part again before the next start', async () => {
@@ -372,11 +432,82 @@ describe('rows that a subquery let into the shape', () => {
     expect(stream.resumed).toBe(true);
   });
 
-  it('are taken once when the log is read from its start and names some that moved out', async () => {
-    const { fetch, startOver } = goneOn(tagged('20_0', [], 'update', [left]));
-    const url = 'https://bounce.example/api/shapes/tags?offset=-1';
-    await expect(fetch(url)).resolves.toBeInstanceOf(Response);
-    expect(startOver).not.toHaveBeenCalled();
+  it.each([
+    ['once the device has given its rows', false],
+    ['while the device still reads its rows', true],
+  ])(
+    'are taken once when another log takes over and names some that moved out, %s',
+    async (_, isReading) => {
+      await visited();
+      const read = Promise.withResolvers<void>();
+      if (isReading) reading = read.promise;
+      const lost = later(gone());
+      const news = allOf(
+        [{ id: 'c', text: 'kept' }],
+        [{ headers: { event: 'move-out', patterns: [{ pos: 0, value: 'home-2' }] } }],
+      );
+      const page = await openPage([lost.waiting, news]);
+      const stream = page.logs.of('tags');
+      if (!isReading) await vi.waitFor(() => expect(page.collection.size).toBe(2));
+      lost.arrive();
+      await vi.waitFor(() => expect(page.asked).toContain('-1'));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      read.resolve();
+      await vi.waitFor(() => expect([...page.collection.keys()]).toEqual(['c']));
+      expect(page.asked.filter((offset) => offset === '-1')).toHaveLength(1);
+      // It did not start over, so Electric's client still marks the request that follows a 409.
+      expect(stream.starts).toBe(1);
+      expect(stream.resumed).toBe(false);
+      expect(stream.shownTo).toEqual({ handle: 'next', offset: '20_0' });
+      expect(stream.hasAllSince({ handle: 'log', offset: '5_0' })).toBe(true);
+      expect(stream.hasAllSince({ handle: 'next', offset: '1_0' })).toBe(true);
+    },
+  );
+
+  it.each([
+    ['another log', 'next'],
+    ['the same log', 'log'],
+  ])('go when Electric reads %s from its start without saying so', async (_, handle) => {
+    await visited();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const all = () => {
+      const response = allOf([{ id: 'c', text: 'kept' }]);
+      response.headers.set('electric-handle', handle);
+      return response;
+    };
+    const snapshot = later(all());
+    const page = await openPage([...allStuck(), snapshot.waiting, all()]);
+    const stream = page.logs.of('tags');
+    await vi.waitFor(() => expect(page.asked).toContain('-1'));
+    await vi.waitFor(() => expect(stream.shownTo).toEqual({ handle: 'log', offset: '10_0' }));
+    // The device's rows are still the ones on screen.
+    expect([...page.collection.keys()].sort()).toEqual(['a', 'b']);
+    expect(stream.hasAllSince({ handle: 'log', offset: '5_0' })).toBe(false);
+    expect(stream.hasAllSince({ handle: 'log', offset: '10_0' })).toBe(true);
+    snapshot.arrive();
+    await vi.waitFor(() => expect(page.collection.get('c')?.text).toBe('kept'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect([...page.collection.keys()]).toEqual(['c']);
+    expect(page.collection.status).toBe('ready');
+    expect(stream.shownTo).toEqual({ handle, offset: '20_0' });
+    expect(stream.hasAllSince({ handle: 'log', offset: '5_0' })).toBe(true);
+    await page.collection.cleanup();
+    const next = await openPage([]);
+    await vi.waitFor(() => expect([...next.collection.keys()]).toEqual(['c']));
+    expect(next.asked[0]).toBe('20_0');
+  });
+
+  it('go too when Electric had asked ahead, and passes over the answer that the log is gone', async () => {
+    await visited();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const all = () => allOf([{ id: 'c', text: 'kept' }]);
+    // The last of these is asked for ahead of time, and is still unused as the client gives up.
+    const page = await openPage([stuck('11_0'), ...allStuck('11_0'), gone(), all(), all()]);
+    await vi.waitFor(() => expect(page.collection.get('c')?.text).toBe('kept'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(page.asked.slice(0, 7)).toEqual(['10_0', ...Array(5).fill('11_0'), '-1']);
+    expect([...page.collection.keys()]).toEqual(['c']);
+    await vi.waitFor(() => expect(saved()).toEqual({ text: 'kept', offset: '20_0' }));
   });
 
   it('stay when a tag only quotes such an event', async () => {
@@ -523,6 +654,22 @@ describe('rows that a subquery let into the shape', () => {
       await vi.waitFor(() => expect(kept.size).toBe(0));
       expect(page.asked[0]).toBe('20_0');
       expect(shown).toEqual(['newer']);
+    });
+
+    it('keep it on screen when Electric reads the log from its start without saying so', async () => {
+      const { kept, on } = await closedAfterTaking();
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const all = () => allOf([{ id: 'a', text: 'mine' }], [], 7);
+      const snapshot = later(all());
+      const page = await openPage([...allStuck('12_0'), snapshot.waiting, all()]);
+      await vi.waitFor(() => expect(page.collection.get('a')?.text).toBe('old'));
+      await on(page).writes.restore();
+      const shown = watchRow(page);
+      await vi.waitFor(() => expect(page.asked).toContain('-1'));
+      snapshot.arrive();
+      await vi.waitFor(() => expect(kept.size).toBe(0));
+      expect([...page.collection.keys()]).toEqual(['a']);
+      expect(shown).toEqual(['mine']);
     });
 
     it.each([
