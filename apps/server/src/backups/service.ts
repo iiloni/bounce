@@ -45,18 +45,28 @@ export const startedAt = () => running?.startedAt ?? null;
 const LOOKS = 5;
 let looksLeft = 0;
 let looking: Promise<void> | null = null;
+/** Why the last look failed, which a pooler that refuses for good would say each minute. */
+let lookFailure = '';
 
-/** An answer from Postgres, other than that it is stopping, starting or full. */
+/**
+ * An answer from Postgres, other than that it is stopping, starting or full, or from a pooler such as
+ * PgBouncer that it is out of reach.
+ */
 const isRefusal = (error: unknown) =>
-  error instanceof postgres.PostgresError && !/^5[37]/.test(error.code);
+  error instanceof postgres.PostgresError && !/^(08|53|57)/.test(error.code);
 
 function lookForLeftScratch() {
   if (running || looking || looksLeft === 0) return;
   looksLeft -= 1;
   looking = dropLeftScratch(backupConfig.databaseUrl)
+    .then(() => {
+      lookFailure = '';
+    })
     .catch((error: unknown) => {
       // Postgres may be away for longer, as after a full disk. What it refuses, it will again.
       if (!isRefusal(error)) looksLeft += 1;
+      if (String(error) === lookFailure) return;
+      lookFailure = String(error);
       console.error('Could not remove what an interrupted restore left', error);
     })
     .finally(() => {

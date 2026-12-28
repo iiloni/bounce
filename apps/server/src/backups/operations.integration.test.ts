@@ -12,7 +12,7 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
-import { type AddressInfo, createConnection, createServer, type Socket } from 'node:net';
+import { type AddressInfo, createConnection, createServer, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -575,6 +575,7 @@ describe.skipIf(!available)(
         ['restore', 'Postgres', false],
         ['query', 'Postgres', false],
         ['restore', 'only what is behind a proxy', true],
+        ['query', 'only what is behind a proxy', true],
       ])('ends a %s when %s goes away', async (kind, _, listens) => {
         const name = await createBackup(config, { kind: 'manual' });
         const workDir = await mkdtemp(join(dir, 'work-'));
@@ -689,6 +690,7 @@ describe.skipIf(!available)(
     it('leaves no error uncaught when it is cut off just as it connects again', async () => {
       // While a transaction's connection asks for the types of arrays, the error of that query
       // reaches nobody. It stops a server, and fails this run as an unhandled one.
+      const opened = vi.spyOn(Socket.prototype, 'connect');
       let again = false;
       let drops: (() => void)[] = [];
       const { url, cut } = await proxied((data, drop) => {
@@ -701,13 +703,21 @@ describe.skipIf(!available)(
       try {
         await db`SELECT 1`;
         again = true;
+        // The proxy's own go to Postgres. A transaction that starts before the client has heard that
+        // its connection is gone fails with it, however long ago that was on a busy machine.
+        const { port } = new URL(url);
+        const own = (opened.mock.contexts as Socket[]).find(
+          (_, at) => String(opened.mock.calls[at]![0]) === port,
+        )!;
+        const closed = new Promise((resolve) => own.once('close', resolve));
         for (const drop of drops) drop();
         drops = [];
-        await sleep(200);
+        await closed;
         const answer = db.begin((tx) => tx`SELECT 1 AS one`).then(([row]) => row, String);
         expect(await Promise.race([answer, sleep(5000, 'still waiting')])).toEqual({ one: 1 });
         expect(uncaught).not.toHaveBeenCalled();
       } finally {
+        opened.mockRestore();
         process.off('unhandledRejection', uncaught);
         await db.end({ timeout: 1 });
         cut();

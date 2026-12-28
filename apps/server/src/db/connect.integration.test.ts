@@ -114,8 +114,8 @@ describe.skipIf(!base)('the server on Postgres', () => {
     };
     try {
       for (let round = 0; round < 3; round += 1) {
-        // The package may first repeat to a query on each what Postgres said as it ended the last.
-        await expect.poll(whole, { timeout: 5000 }).toBe(3);
+        // Also right after the cut, when the package has kept why Postgres ended each connection.
+        expect(await whole()).toBe(3);
         const cut = Array.from({ length: 3 }, () => pool.begin((tx) => tx`SELECT pg_sleep(30)`));
         const outcomes = Promise.allSettled(cut);
         const asleep = () => sql`
@@ -131,7 +131,7 @@ describe.skipIf(!base)('the server on Postgres', () => {
             reason: { code: 'CONNECTION_CLOSED' },
           });
       }
-      await expect.poll(whole, { timeout: 5000 }).toBe(3);
+      expect(await whole()).toBe(3);
     } finally {
       await pool.end({ timeout: 5 });
     }
@@ -197,6 +197,7 @@ describe.skipIf(!base)('the server on Postgres', () => {
     }
 
     it.each<[string, Parameters<typeof relayed>[0]]>([
+      ['before a transaction', (message, from) => from === 'server' && /begin/.test(message)],
       ['as a transaction begins', (message, from) => from === 'postgres' && /BEGIN/.test(message)],
       [
         'in the middle of a transaction',
