@@ -49,6 +49,8 @@ const awayTables = new Map<string, boolean>();
  * through again, and is yet to be answered.
  */
 const refusedTables = new Map<string, boolean>();
+/** The tables that this page has asked for to sync them, by path. Their own requests tell how they fare. */
+const askedTables = new Set<string>();
 /**
  * How long a table's request may go unanswered before it counts as let through. A proxy refuses one
  * at once, and the server holds a live one for some 20 seconds while nothing changes.
@@ -398,6 +400,7 @@ function waitForSync(ready: () => boolean, signal?: AbortSignal | null) {
 /** Sends a table's request, and notices one that is held after a proxy had refused the last. */
 const tableFetch = (table: string, input: Parameters<typeof fetch>[0], init: RequestInit) =>
   gatedFetch(input, init, async (...request) => {
+    askedTables.add(table);
     if (!refusedTables.has(table)) return fetch(...request);
     // For the request alone: the check before it and the question about the session take a while too.
     const timer = setTimeout(() => noteLetThrough(table), LET_THROUGH_MS);
@@ -487,3 +490,42 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
     }
   }
 };
+
+/** How long the server may take to say whether it gives a table's rows. */
+const GIVES_ROWS_MS = 10_000;
+
+/**
+ * Whether the server would give this page the rows of a table now, for one whose own database is
+ * silent. The check does not say so: a proxy can let it through and refuse the tables. Nor do the
+ * tables, as a page asks for none before the device has said how far it has its rows. So this asks for
+ * the table as a page without rows does, and leaves the answer unread.
+ *
+ * It is not the table's own request. Rows end no "Offline" and tell of no return (`onServerBack`),
+ * since that request follows and does. A proxy's refusal is noted, as nothing else would say "Offline"
+ * for as long as the device is silent, but not once the table was asked for itself: a request that the
+ * server still holds from before the refusal would then look like a return.
+ */
+export async function serverGivesRows(shape: string) {
+  const url = `${getServerUrl()}/api/shapes/${shape}?offset=-1`;
+  try {
+    await checkCompatibility(true);
+    const { incompatibility, signedOut } = getSyncStatus();
+    if (incompatibility || signedOut) return false;
+    const response = await compatibleFetch(url, {
+      cache: 'no-store',
+      credentials: 'omit',
+      headers: { Authorization: `Bearer ${getAuthToken() ?? ''}` },
+      signal: AbortSignal.timeout(GIVES_ROWS_MS),
+    });
+    await response.body?.cancel();
+    return response.ok && response.headers.has('electric-handle');
+  } catch (error) {
+    const table = new URL(url, location.href).pathname;
+    if (error instanceof ProxySignInError && !askedTables.has(table)) {
+      awayTables.set(table, false);
+      refusedTables.set(table, false);
+      updateSyncStatus({ offline: true });
+    }
+    return false;
+  }
+}

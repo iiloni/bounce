@@ -6,17 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openLocalDatabase } from './localStore';
 import { ShapeLogs } from './shapeLog';
 import { retryingShape } from './shapeRetry';
-import { updateSyncStatus } from './syncStatus';
 import { type TakenStore, TakenWrites } from './takenWrites';
 
 const mocks = vi.hoisted(() => ({ open: vi.fn() }));
-vi.mock('./compatibility', () => ({
-  areTablesTurnedAway: () => turnedAway,
-  // It also settles when the server speaks another protocol.
-  checkCompatibility: async () => {
-    if (!online) throw new Error('Offline');
-  },
-}));
+vi.mock('./compatibility', () => ({ serverGivesRows: async () => givesRows }));
 vi.mock('@tanstack/browser-db-sqlite-persistence', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/browser-db-sqlite-persistence')>()),
   openBrowserWASQLiteOPFSDatabase: mocks.open,
@@ -29,10 +22,8 @@ const POSITION = /FROM collection_metadata/;
 let sqlite: DatabaseSync;
 /** The queries of the device's database that fail, as ones to a damaged file would. */
 let broken: RegExp | null;
-/** Whether the server answers when it is asked if it is there. */
-let online: boolean;
-/** Whether a proxy asks for a sign-in instead of letting the tables through. */
-let turnedAway: boolean;
+/** Whether the server says that it would give the rows, when it is asked. */
+let givesRows: boolean;
 /** Holds the device's rows back from a page that starts, until it is resolved. */
 let reading: Promise<void>;
 /** How long the device takes over the rows of each collection. */
@@ -51,8 +42,7 @@ beforeEach(() => {
   reading = Promise.resolve();
   slowness = 0;
   broken = null;
-  online = true;
-  turnedAway = false;
+  givesRows = true;
   savesLeft = Number.POSITIVE_INFINITY;
   mocks.open.mockImplementation(async () => ({
     execute: async (sql: string, params: readonly unknown[] = []) => {
@@ -87,7 +77,6 @@ beforeEach(() => {
 
 afterEach(async () => {
   for (const page of openPages.splice(0)) await page.close();
-  updateSyncStatus({ incompatibility: null, signedOut: false });
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -918,20 +907,12 @@ describe('when the device’s rows cannot be read', () => {
       expect(saved()).toEqual({ text: 'old', offset: '10_0' });
     });
 
-    it.each([
-      ['a server', () => (online = false)],
-      ['a proxy that lets the tables through', () => (turnedAway = true)],
-      [
-        'a server that speaks its protocol',
-        () => updateSyncStatus({ incompatibility: 'client-too-old' }),
-      ],
-      ['being signed in', () => updateSyncStatus({ signedOut: true })],
-    ])('waits on without %s, and shows them when they come', async (_, without) => {
+    it('waits on while the server does not give them, and shows them when they come', async () => {
       let read = () => {};
       reading = new Promise((resolve) => {
         read = resolve;
       });
-      without();
+      givesRows = false;
       const page = await openPage([]);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(page.collection.size).toBe(0);

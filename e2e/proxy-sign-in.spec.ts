@@ -2,6 +2,7 @@ import { expect, type Page, type Route, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   addTag,
+  type Collection,
   expectAgreement,
   expectTags,
   openTags,
@@ -131,6 +132,80 @@ for (const [what, url] of [
     await expectTags(page, account, ['Pantry']);
   });
 }
+
+/**
+ * Keeps the device from saying how far it has any of the account's rows, as a very slow one does, until
+ * released: another page holds the locks that this takes (`saveInOrder` in `lib/localStore.ts`).
+ */
+async function silenceDevice(page: Page, userId: string) {
+  const holder = await page.context().newPage();
+  await holder.route('**/holder', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }),
+  );
+  await holder.goto(new URL('/holder', page.url()).href);
+  const tables: Collection[] = [
+    'homes',
+    'tags',
+    'trackers',
+    'trackerTags',
+    'completions',
+    'reminders',
+    'userSettings',
+  ];
+  await holder.evaluate(
+    (names) =>
+      Promise.all(
+        names.map(
+          (name) =>
+            new Promise<void>((held) => {
+              void navigator.locks.request(name, () => {
+                held();
+                return new Promise(() => {});
+              });
+            }),
+        ),
+      ),
+    tables.map((table) => `bounce-${userId}:${table}:save`),
+  );
+  // Closing the page lets go of the locks.
+  return () => holder.close();
+}
+
+test('a slow device shows its own rows in the end while a proxy refuses the tables', async ({
+  page,
+}) => {
+  test.slow();
+  const { account, id } = await withTag(page);
+  let refusing = true;
+  await page.route('**/api/shapes/**', (route) =>
+    refusing ? route.fulfill(signInPage) : route.fallback(),
+  );
+  const release = await silenceDevice(page, account.user.id);
+  await page.reload();
+  // Ten seconds in, the page asks whether the server gives the rows instead.
+  await expect(syncStatus(page)).toHaveText('Offline', { timeout: APP_LOAD_TIMEOUT });
+  await expect(tag(page, 'Kitchen')).toHaveCount(0);
+  await release();
+  await expect(tag(page, 'Kitchen')).toBeVisible();
+  await expect(syncStatus(page)).toHaveText('Offline');
+
+  refusing = false;
+  await expect(syncStatus(page)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
+  await rename(page, id, 'Pantry');
+  await expectTags(page, account, ['Pantry']);
+});
+
+test('a slow device’s page takes its rows from the server where no proxy refuses them', async ({
+  page,
+}) => {
+  test.slow();
+  const { account } = await withTag(page);
+  const release = await silenceDevice(page, account.user.id);
+  await page.reload();
+  await expect(tag(page, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await expect(syncStatus(page)).toHaveCount(0);
+  await release();
+});
 
 test('an app is online again soon after a proxy lets its tables through, though nothing changes', async ({
   page,
