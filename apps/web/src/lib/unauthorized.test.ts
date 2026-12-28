@@ -425,18 +425,55 @@ describe('asking whether the server gives a table’s rows, for a page whose dev
     expect(back).not.toHaveBeenCalled();
   });
 
+  const answers = (status: number) => () =>
+    new Response('[]', { status, headers: { ...mark, 'electric-handle': '1' } });
   it.each([
-    ['nothing', lost],
-    ['a sign-in page', () => new Response('<html></html>')],
-    ...[404, 409, 429, 500, 503].map((status): [string, () => Response] => [
-      `a ${status}`,
-      () => new Response('[]', { status, headers: { ...mark, 'electric-handle': '1' } }),
-    ]),
-  ])('takes %s for a no, and for no news of the connection', async (_, answer) => {
-    data = answer;
+    { what: 'nothing', answer: lost, offline: true, away: true },
+    {
+      what: 'a sign-in page',
+      answer: () => new Response('<html></html>'),
+      offline: true,
+      away: true,
+    },
+    {
+      what: 'a proxy’s 403',
+      answer: () => new Response(null, { status: 403 }),
+      offline: true,
+      away: true,
+    },
+    { what: 'a 500', answer: answers(500), offline: false, away: true },
+    { what: 'a 503', answer: answers(503), offline: false, away: true },
+    { what: 'a 409', answer: answers(409), offline: false, away: false },
+    { what: 'a 429', answer: answers(429), offline: false, away: false },
+  ])('takes $what for a no, and notes it as the table’s own request does', async (each) => {
+    data = each.answer;
     const { ask, sync, back, getSyncStatus } = await silentPage();
     expect(await ask()).toBe(false);
-    expect(getSyncStatus()).toMatchObject({ offline: false, signedOut: false });
+    expect(getSyncStatus()).toMatchObject({ offline: each.offline, signedOut: false });
+    const noted = getSyncStatus().offline;
+    // Forgets what the question noted, and has the table find out by itself.
+    vi.resetModules();
+    const other = await silentPage();
+    await other.sync().catch(() => {});
+    expect(other.getSyncStatus().offline).toBe(noted);
+    data = rows;
+    for (const page of [{ sync, back, getSyncStatus }, other]) {
+      await page.sync();
+      expect(page.getSyncStatus().offline).toBe(false);
+      expect(page.back).toHaveBeenCalledTimes(each.away ? 1 : 0);
+    }
+  });
+
+  it('takes a server that is too slow for a no, and not for one that is away', async () => {
+    const stop = new AbortController();
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(stop.signal);
+    data = () => {
+      stop.abort(new DOMException('Timed out', 'TimeoutError'));
+      return Promise.reject(stop.signal.reason);
+    };
+    const { ask, sync, back, getSyncStatus } = await silentPage();
+    expect(await ask()).toBe(false);
+    expect(getSyncStatus().offline).toBe(false);
     data = rows;
     await sync();
     expect(back).not.toHaveBeenCalled();

@@ -94,7 +94,7 @@ If the device's rows cannot be read, or its database has answered nothing for te
 server would give that collection's rows, the collection starts over without the device: that page takes
 all its rows from the server and saves none, and the next page tries the device again. Without a
 connection it waits on, and so it does behind a proxy that refuses the table, while the server fails or
-takes longer than ten seconds, and while sync waits for an update or a sign-in: the device's rows are all
+takes longer than ten seconds over the table, and while sync waits for an update or a sign-in: the device's rows are all
 there is then. The compatibility check does not tell of such a proxy, and a page that starts asks for no
 table before the device has said how far its rows go. So the page asks for the collection's own table,
 from the start of its log, and leaves the answer unread (`serverGivesRows` in `lib/compatibility.ts`).
@@ -157,8 +157,9 @@ the mark (`ReminderServer.java`).
 The proxy can let the check through and refuse the tables (`refusedTables` in `lib/compatibility.ts`).
 Then the server gives no rows, so a page goes on waiting for a slow device's own (`serverGivesRows`,
 described above), and the app stays offline until a table is answered. A page that has asked for no table
-yet hears of the refusal from that question, and says "Offline" too. Rows in answer to it end nothing
-and are no return of the server: the table's own request follows, and tells. The server answers a table
+yet hears of the refusal from that question. It notes that, and any other failure, as the table's own
+request would, so it says "Offline" too. Rows in answer to it end nothing and are no return of the
+server: the table's own request follows, and tells. The server answers a table
 in which nothing changes only after 20 seconds, so a request that is held for two counts as let through
 as well. That ends "Offline" once no table is refused any more, unless one fails for another reason, a
 change waits or the device has no connection. It is no return of the server, as described next.

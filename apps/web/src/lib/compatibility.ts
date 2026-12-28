@@ -145,7 +145,7 @@ function serverIsBack() {
   for (const listener of backListeners) listener();
 }
 
-/** Whether a proxy turns tables away with a 401, so the server gives no rows of theirs. */
+/** Whether a proxy turns tables away with a 401, of those that were asked for so far. */
 export function areTablesTurnedAway() {
   return [...refusedTables.values()].includes(false);
 }
@@ -491,7 +491,7 @@ export const compatibleShapeFetch: typeof fetch = async (input, init) => {
   }
 };
 
-/** How long the server may take to say whether it gives a table's rows. */
+/** How long the server may take over a table for `serverGivesRows`, after the check. */
 const GIVES_ROWS_MS = 10_000;
 
 /**
@@ -500,32 +500,48 @@ const GIVES_ROWS_MS = 10_000;
  * tables, as a page asks for none before the device has said how far it has its rows. So this asks for
  * the table as a page without rows does, and leaves the answer unread.
  *
- * It is not the table's own request. Rows end no "Offline" and tell of no return (`onServerBack`),
- * since that request follows and does. A proxy's refusal is noted, as nothing else would say "Offline"
- * for as long as the device is silent, but not once the table was asked for itself: a request that the
- * server still holds from before the refusal would then look like a return.
+ * Rows end no "Offline" and tell of no return (`onServerBack`): the table's own request follows, and
+ * does. A failure is noted as that request would (`noteFailedQuestion`).
  */
 export async function serverGivesRows(shape: string) {
   const url = `${getServerUrl()}/api/shapes/${shape}?offset=-1`;
+  const table = new URL(url, location.href).pathname;
   try {
     await checkCompatibility(true);
-    const { incompatibility, signedOut } = getSyncStatus();
-    if (incompatibility || signedOut) return false;
+  } catch {
+    return false;
+  }
+  const { incompatibility, signedOut } = getSyncStatus();
+  if (incompatibility || signedOut) return false;
+  const signal = AbortSignal.timeout(GIVES_ROWS_MS);
+  try {
     const response = await compatibleFetch(url, {
       cache: 'no-store',
       credentials: 'omit',
       headers: { Authorization: `Bearer ${getAuthToken() ?? ''}` },
-      signal: AbortSignal.timeout(GIVES_ROWS_MS),
+      signal,
     });
     await response.body?.cancel();
-    return response.ok && response.headers.has('electric-handle');
+    if (response.ok && response.headers.has('electric-handle')) return true;
+    if (response.status !== 401) noteFailedQuestion(table, response);
   } catch (error) {
-    const table = new URL(url, location.href).pathname;
-    if (error instanceof ProxySignInError && !askedTables.has(table)) {
-      awayTables.set(table, false);
-      refusedTables.set(table, false);
-      updateSyncStatus({ offline: true });
-    }
-    return false;
+    // One that is only slow has not failed.
+    if (!signal.aborted && !(error instanceof CompatibilityError)) noteFailedQuestion(table, error);
   }
+  return false;
+}
+
+/**
+ * Notes that `serverGivesRows` was refused a table, or got something else than its rows. Nothing else
+ * would say so for as long as the device is silent. Not once the table was asked for itself: that
+ * tells, and a request that the server still holds from before would look like a return.
+ */
+function noteFailedQuestion(table: string, answer: unknown) {
+  if (askedTables.has(table)) return;
+  const status = answer instanceof Response ? answer.status : 0;
+  if (status === 409 || status === 429) return;
+  awayTables.set(table, false);
+  if (status >= 500) return;
+  if (answer instanceof ProxySignInError) refusedTables.set(table, false);
+  updateSyncStatus({ offline: true });
 }
