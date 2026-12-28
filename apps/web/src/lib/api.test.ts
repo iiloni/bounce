@@ -1,3 +1,4 @@
+import { API_PROTOCOL_HEADER } from '@bounce/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('./serverUrl', () => ({ getServerUrl: () => 'https://bounce.example' }));
@@ -96,6 +97,19 @@ it('takes no refusal from an answer that lacks the server’s mark, whatever it 
   sendChange.mockResolvedValueOnce(answer);
   expect(await failure(api.deleteTag('id'))).toMatchObject({ status: 403, refused: false });
   expect(mayBeOwnAnswer).toHaveBeenCalledExactlyOnceWith(answer);
+});
+
+it.each([
+  ['a refusal', { error: 'Tag not found' }, 404, true],
+  ['another error', 'Not Found', 404, false],
+  ['a 200 that is no word on the write', { ok: true }, 200, false],
+])('tells that the server gave the answer by its mark: %s', async (_, body, status, refused) => {
+  for (const isMarked of [true, false]) {
+    const answer = json(body, status);
+    if (isMarked) answer.headers.set(API_PROTOCOL_HEADER, '4');
+    sendChange.mockResolvedValueOnce(answer);
+    expect(await failure(api.deleteTag('id'))).toMatchObject({ status, refused, isMarked });
+  }
 });
 
 it.each([{ ok: true }, [], null])(

@@ -663,7 +663,7 @@ describe('leaving the page right after a change', () => {
    * what was committed by then, in turn, up to a transaction that still waits for the page.
    */
   async function leavingPage(canCommit = true) {
-    type Asked = { committed: boolean; entries: string[] };
+    type Asked = { committed: boolean; entries: string[]; deleted: string[] };
     const transactions: Asked[] = [];
     let answers = true;
     const answer = (result: unknown) => {
@@ -674,7 +674,7 @@ describe('leaving the page right after a change', () => {
     const connection = {
       close: () => {},
       transaction: () => {
-        const asked: Asked = { committed: false, entries: [] };
+        const asked: Asked = { committed: false, entries: [], deleted: [] };
         transactions.push(asked);
         /** As the browser does, which takes nothing more after a commit. */
         const ask = <T>(work: () => T) => {
@@ -695,7 +695,7 @@ describe('leaving the page right after a change', () => {
           get: () => ask(() => answer('write')),
           count: () => ask(() => answer(0)),
           put: (_: string, key: string) => ask(() => asked.entries.push(key)),
-          delete: () => ask(() => {}),
+          delete: (key: string) => ask(() => asked.deleted.push(key)),
         };
         return transaction;
       },
@@ -708,7 +708,7 @@ describe('leaving the page right after a change', () => {
         return request;
       },
     });
-    const { storage, taken } = await openOutbox('user-1');
+    const { storage, taken, rewrite } = await openOutbox('user-1');
     const { taken: inOtherTab } = await openOutbox('user-1');
     if (!taken || !inOtherTab) throw new Error('The outbox did not open.');
     transactions.length = 0;
@@ -716,6 +716,7 @@ describe('leaving the page right after a change', () => {
     return {
       storage,
       taken,
+      rewrite,
       inOtherTab,
       transactions,
       kept: () => {
@@ -750,6 +751,14 @@ describe('leaving the page right after a change', () => {
     expect(kept()).toEqual(['taken:0', 'tx:1']);
   });
 
+  it('takes some out and stores others anew at once, or none of it', async () => {
+    const { rewrite, transactions } = await leavingPage();
+    void rewrite(['1', '2'], [{ id: '3', value: 'write' }]);
+    expect(transactions).toMatchObject([
+      { committed: true, deleted: ['tx:1', 'tx:2'], entries: ['tx:3'] },
+    ]);
+  });
+
   it('keeps it while this tab or another compares what is kept of a taken write', async () => {
     const { storage, taken, inOtherTab, transactions, kept } = await leavingPage();
     for (const tab of [taken, inOtherTab]) {
@@ -782,6 +791,8 @@ it('keeps writes in memory where there is no IndexedDB', async () => {
     await outbox.storage.set('tx:1', 'write');
     expect(await outbox.storage.keys()).toEqual(['tx:1']);
     expect(await outbox.storage.get('tx:1')).toBe('write');
+    await outbox.rewrite(['1'], [{ id: '2', value: 'later' }]);
+    expect(await outbox.storage.keys()).toEqual(['tx:2']);
     expect(outbox.isDeleted()).toBe(false);
     await outbox.destroy();
     expect(await outbox.storage.keys()).toEqual([]);

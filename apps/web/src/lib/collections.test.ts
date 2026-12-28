@@ -140,6 +140,17 @@ vi.mock('./localStore', async (importOriginal) => {
           if (value === undefined || mocks.taken.get(id) === value) mocks.taken.delete(id);
         },
       },
+      rewrite: async (gone: string[], kept: { id: string; value: string }[]) => {
+        await mocks.storing;
+        const before = new Map(mocks.stored);
+        try {
+          for (const id of gone) mocks.stored.delete(`tx:${id}`);
+          for (const { id, value } of kept) mocks.stored.set(`tx:${id}`, value);
+        } catch (error) {
+          for (const [key, value] of before) mocks.stored.set(key, value);
+          throw error;
+        }
+      },
       storage: {
         get: async (key: string) => mocks.stored.get(key) ?? null,
         set: async (key: string, value: string) => {
@@ -263,6 +274,9 @@ async function load() {
 }
 
 const done: TxidResponse = { txid: null };
+/** The server answers the check, though something in front of it refuses changes. */
+const serverIsThere = () =>
+  vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ min: 1, max: 99 })));
 const sampleTag = (id: string, name: string) => ({
   id: `019bd4c0-0000-7000-8000-00000000000${id}`,
   name,
@@ -452,6 +466,17 @@ describe('a change that something in front of the server refuses', () => {
   const label = 'Tag “Kitchen”';
   const answer = (code: number) => new errors.ApiError(code, 'Bad Request 400 422');
   const blocked = () => status.getSyncStatus().blocked;
+  /** Whether the server answers the check, as opposed to a proxy in its place. */
+  let isThere = () => true;
+  beforeEach(() => {
+    isThere = () => true;
+    vi.stubGlobal('fetch', async () =>
+      isThere()
+        ? new Response(JSON.stringify({ min: 1, max: 99 }))
+        : new Response('<h1>404</h1>', { status: 404 }),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
 
   it.each([
     400, 403, 404, 413, 422,
@@ -479,6 +504,160 @@ describe('a change that something in front of the server refuses', () => {
     await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
     expect(status.getSyncStatus()).toMatchObject({ pending: 0, blocked: null, offline: false });
     expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  describe('is not blocked while the server is away', () => {
+    /** All that has been said to be blocked since. */
+    function watchBlocked() {
+      const said: string[] = [];
+      status.subscribeToSyncStatus(() => {
+        const now = blocked();
+        if (now) said.push(now.label);
+      });
+      return said;
+    }
+
+    it.each([404, 200])('but offline, and goes once it is back (%i)', async (code) => {
+      isThere = () => false;
+      const said = watchBlocked();
+      mocks.send.mockRejectedValue(answer(code));
+      ignore(create('1', 'Kitchen'));
+      ignore(create('2', 'Garden'));
+      await vi.waitFor(() =>
+        expect(status.getSyncStatus()).toMatchObject({ pending: 2, offline: true }),
+      );
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(said).toEqual([]);
+      expect(names()).toEqual(['Kitchen', 'Garden']);
+      expect(mocks.stored.size).toBe(2);
+      expect(mocks.toast).not.toHaveBeenCalled();
+
+      isThere = () => true;
+      mocks.send.mockReset().mockResolvedValue(done);
+      // As a table does that tries again.
+      await compatibility.checkCompatibility(true);
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      expect(sent()).toEqual(['create Kitchen', 'create Garden']);
+      expect(status.getSyncStatus()).toMatchObject({ pending: 0, offline: false, blocked: null });
+      expect(said).toEqual([]);
+    });
+
+    it('and says nothing before it knows', async () => {
+      let answerCheck = (_: Response) => {};
+      vi.stubGlobal(
+        'fetch',
+        () =>
+          new Promise((resolve) => {
+            answerCheck = resolve;
+          }),
+      );
+      mocks.send.mockRejectedValue(answer(403));
+      const { id } = create('1', 'Kitchen');
+      await vi.waitFor(() => expect(sent()).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(status.getSyncStatus()).toMatchObject({ pending: 1, blocked: null });
+      answerCheck(new Response(JSON.stringify({ min: 1, max: 99 })));
+      await vi.waitFor(() => expect(blocked()).toEqual({ id, label }));
+    });
+
+    it('and goes at once if the connection or the app comes back while it asks', async () => {
+      let answerCheck = () => {};
+      await compatibility.checkCompatibility(true);
+      mocks.send.mockImplementationOnce(async () => {
+        compatibility.sendChange('https://bounce.example/api/tags').catch(() => {});
+        // It has left by then.
+        await vi.advanceTimersByTimeAsync(1);
+        throw answer(403);
+      });
+      vi.stubGlobal(
+        'fetch',
+        () =>
+          new Promise((resolve) => {
+            answerCheck = () => resolve(new Response(JSON.stringify({ min: 1, max: 99 })));
+          }),
+      );
+      ignore(create('1', 'Kitchen'));
+      await vi.waitFor(() => expect(sent()).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(100);
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(100);
+      expect(sent()).toHaveLength(1);
+      answerCheck();
+      serverIsThere();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(sent()).toEqual(['create Kitchen', 'create Kitchen']);
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      expect(blocked()).toBeNull();
+    });
+
+    it('and goes at once if it came back in between', async () => {
+      // Away as another request asks, and back for the check after the refusal.
+      isThere = () => false;
+      await compatibility.checkCompatibility(true).catch(() => {});
+      mocks.send.mockImplementationOnce(async () => {
+        compatibility.sendChange('https://bounce.example/api/tags').catch(() => {});
+        isThere = () => true;
+        throw answer(404);
+      });
+      ignore(create('1', 'Kitchen'));
+      await vi.waitFor(() => expect(sent()).toEqual(['create Kitchen', 'create Kitchen']));
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      expect(blocked()).toBeNull();
+    });
+
+    it('any more, once it goes away', async () => {
+      mocks.send.mockRejectedValue(answer(403));
+      ignore(create('1', 'Kitchen'));
+      await vi.waitFor(() => expect(blocked()).not.toBeNull());
+      isThere = () => false;
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() =>
+        expect(status.getSyncStatus()).toMatchObject({ blocked: null, offline: true }),
+      );
+    });
+
+    it('which a tab without the outbox reports as any change that it cannot send', async () => {
+      mocks.follows = true;
+      await load();
+      isThere = () => false;
+      mocks.send.mockRejectedValue(answer(404));
+      await expect(create('2', 'Garden').isPersisted.promise).rejects.toThrow();
+      expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('A change could not be saved', {
+        description: expect.stringContaining('open in another tab'),
+      });
+    });
+  });
+
+  it('is blocked at once over an answer with the server’s mark, which needs no check', async () => {
+    const fetcher = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    vi.stubGlobal('fetch', fetcher);
+    mocks.send.mockRejectedValue(new errors.ApiError(404, 'Not Found', false, true));
+    const { id } = create('1', 'Kitchen');
+    await vi.waitFor(() => expect(blocked()).toEqual({ id, label }));
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('waits for an update over the check after it, if the server no longer speaks to this app', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ min: 98, max: 99 })));
+    mocks.send.mockRejectedValue(answer(404));
+    ignore(create('1', 'Kitchen'));
+    await vi.waitFor(() => expect(status.getSyncStatus().incompatibility).toBe('client-too-old'));
+    expect(blocked()).toBeNull();
+    expect(mocks.stored.size).toBe(1);
+  });
+
+  it('is discarded also when it is no longer said to be blocked by then', async () => {
+    mocks.send.mockRejectedValue(answer(403));
+    const kitchen = create('1', 'Kitchen');
+    ignore(kitchen);
+    await vi.waitFor(() => expect(blocked()).not.toBeNull());
+    isThere = () => false;
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(blocked()).toBeNull());
+    await collections.discardBlockedWrite(kitchen.id);
+    expect(names()).toEqual([]);
+    expect(mocks.stored.size).toBe(0);
+    expect(status.getSyncStatus().pending).toBe(0);
   });
 
   it('is offline rather than blocked once the connection is gone', async () => {
@@ -1584,6 +1763,7 @@ describe('a server that comes back while the device keeps its connection', () =>
 });
 
 describe('a device that cannot store how a try went', () => {
+  afterEach(() => vi.unstubAllGlobals());
   const lost = () => Promise.reject(new TypeError('Failed to fetch'));
   const refusal = () => new errors.ApiError(400, '{"error":"x"}', true);
   const failure = () => new DOMException('Full', 'QuotaExceededError');
@@ -1625,6 +1805,7 @@ describe('a device that cannot store how a try went', () => {
     ['failing', () => new errors.ApiError(500, 'No')],
     ['behind a proxy that refuses', () => new errors.ApiError(403, 'No')],
   ])('sends a change again after the usual wait, with the server %s', async (_, error) => {
+    serverIsThere();
     vi.spyOn(Math, 'random').mockReturnValue(0);
     let refuse = () => {};
     mocks.send.mockReturnValueOnce(
@@ -3426,6 +3607,340 @@ describe('a change that is sent again, which the server has already', () => {
   });
 });
 
+describe('what waits behind a change that is discarded', () => {
+  const id = (last: string) => `019bd4c0-0000-7000-8000-0000000000${last}`;
+  const [attic, shelf, garden, bed] = [id('d1'), id('d2'), id('d3'), id('d4')];
+  const [tap, ring] = [id('c1'), id('e1')];
+  const at = tracker.createdAt;
+  const tagRow = (tagId: string, name: string, fields: object = {}) => ({
+    ...sampleTag('1', name),
+    id: tagId,
+    position: null,
+    ...fields,
+  });
+  const bounce = {
+    id: tap,
+    trackerId: sheets,
+    completedAt: at,
+    timeKnown: true,
+    completedOn: '2026-01-01',
+    zone: 'UTC',
+    dueOn: null,
+    outsideWindow: false,
+    initial: false,
+    kind: 'complete' as const,
+    note: null,
+    completedBy: 'user-1',
+    createdAt: at,
+  };
+  const reminder = {
+    id: ring,
+    userId: 'user-1',
+    trackerId: sheets,
+    kind: 'due' as const,
+    daysBefore: 1,
+    time: '09:00',
+    repeatDaily: false,
+    snoozedUntil: null,
+    snoozedFor: null,
+    firedAt: null,
+    createdAt: at,
+    updatedAt: at,
+  };
+  const make = (mutate: () => void, metadata?: Parameters<typeof collections.write>[1]) => {
+    const made = collections.write(mutate, metadata);
+    ignore(made);
+    return made.id;
+  };
+  const isRefused = () => {
+    throw new errors.ApiError(403, 'Forbidden');
+  };
+
+  /** What the server has, which refuses what its routes refuse. A proxy keeps the first change. */
+  let has: Set<string>;
+  function serve(...rows: string[]) {
+    has = new Set(rows);
+    mocks.send.mockReset().mockImplementation(async (what: string, ...args: unknown[]) => {
+      if (blockedFirst) return isRefused();
+      const missing = () => {
+        throw new errors.ApiError(404, '{"error":"Not found"}', true);
+      };
+      const [first, second] = args as [string | { id: string }, string | { id: string }];
+      const body = (typeof first === 'object' ? first : second) as Record<string, string>;
+      if (what.startsWith('create ') || what === 'add tag') {
+        const names = [body?.parentId, body?.trackerId, what === 'add tag' ? body?.tagId : null];
+        if (typeof first === 'string') names.push(first);
+        if (names.some((name) => name && !has.has(name))) return missing();
+        if (body?.id) has.add(body.id);
+      } else if (what.startsWith('update ') && what !== 'update settings') {
+        const named = typeof first === 'string' && !first.startsWith('0') ? undefined : first;
+        if (typeof named === 'string' && !has.has(named)) return missing();
+      }
+      return done;
+    });
+  }
+  let blockedFirst = true;
+  beforeEach(() => {
+    blockedFirst = true;
+    serve();
+    serverIsThere();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const blockedId = () => status.getSyncStatus().blocked?.id;
+  /** Discards as its user does, who has read what goes with it. */
+  async function discard(write: string) {
+    await vi.waitFor(() => expect(blockedId()).toBe(write));
+    blockedFirst = false;
+    mocks.send.mockClear();
+    const { ids, text } = collections.whatNeeds(write);
+    // The try before it is dropped is refused as the others were.
+    mocks.send.mockImplementationOnce(async () => isRefused());
+    window.dispatchEvent(new Event('online'));
+    await collections.discardBlockedWrite(write, ids);
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    return text;
+  }
+  const requests = () => mocks.send.mock.calls.slice(1);
+
+  it('goes too where it is about a new tracker, and says so before', async () => {
+    const { trackersCollection, completionsCollection, trackerTagsCollection } = collections;
+    const write = make(() => trackersCollection.insert(tracker));
+    make(() =>
+      trackersCollection.update(sheets, (row) => {
+        row.name = 'Linen';
+      }),
+    );
+    make(() => completionsCollection.insert(bounce));
+    make(() => collections.remindersCollection.insert(reminder));
+    make(() => collections.tagsCollection.insert(tagRow(garden, 'Garden')));
+    make(() => trackerTagsCollection.insert({ trackerId: sheets, tagId: garden }));
+    const text = await discard(write);
+    expect(requests()).toEqual([['create Garden', expect.anything()]]);
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(trackersCollection.size + completionsCollection.size).toBe(0);
+    expect(trackerTagsCollection.size + collections.remindersCollection.size).toBe(0);
+    expect(status.getSyncStatus()).toMatchObject({ pending: 0, blocked: null });
+    expect(text).toBe(
+      'later changes to it, Bounce of “Linen”, Reminder for “Linen” and Tag “Garden” on “Linen”',
+    );
+  });
+
+  it('goes too under a new tag, at any depth, and the trackers keep the tag they had', async () => {
+    const tagged = { ...tracker, primaryTagId: garden };
+    mocks.rows = {
+      tags: [tagRow(garden, 'Garden')],
+      trackers: [tagged],
+    };
+    await load();
+    serve(garden, sheets);
+    const { tagsCollection, trackersCollection } = collections;
+    await vi.waitFor(() => expect(trackersCollection.size).toBe(1));
+    const write = make(() => tagsCollection.insert(tagRow(attic, 'Attic')));
+    make(() => tagsCollection.insert(tagRow(shelf, 'Shelf', { parentId: attic })));
+    make(() => tagsCollection.insert(tagRow(bed, 'Box', { parentId: shelf })));
+    make(() =>
+      trackersCollection.update(sheets, (row) => {
+        row.primaryTagId = bed;
+        row.name = 'Linen';
+      }),
+    );
+    make(() =>
+      trackersCollection.insert({ ...tracker, id: ring, name: 'Lamp', primaryTagId: attic }),
+    );
+    const text = await discard(write);
+    expect(requests()).toEqual([
+      ['update tracker', sheets, { name: 'Linen' }],
+      ['create Lamp', expect.objectContaining({ primaryTagId: null })],
+    ]);
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(names()).toEqual(['Garden']);
+    expect(text).toBe('Tag “Shelf”, Tag “Box”, Tag “Box” on “Linen” and Tag “Attic” on “Lamp”');
+  });
+
+  /** A blocked tracker, a Bounce of it, and a write that also changes another one. */
+  async function queueSome() {
+    const lamp = { ...tracker, id: bed, name: 'Lamp' };
+    mocks.rows = { trackers: [lamp] };
+    await load();
+    serve(bed);
+    const { trackersCollection, completionsCollection } = collections;
+    await vi.waitFor(() => expect(trackersCollection.size).toBe(1));
+    const write = make(() => trackersCollection.insert(tracker));
+    make(() => completionsCollection.insert(bounce));
+    make(() =>
+      trackersCollection.update([sheets, bed], (rows) => {
+        for (const row of rows) row.priority = 'high';
+      }),
+    );
+    await vi.waitFor(() => expect(blockedId()).toBe(write));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(3));
+    return write;
+  }
+  const shown = () => ({
+    trackers: [...collections.trackersCollection.values()].map(({ name, priority }) =>
+      [name, priority].join(' '),
+    ),
+    completions: collections.completionsCollection.size,
+  });
+  const all = { trackers: ['Lamp high', 'Bed sheets high'], completions: 1 };
+
+  it.each(['before', 'after'])(
+    'is all there or all gone if the page closes %s the device has done it',
+    async (when) => {
+      const write = await queueSome();
+      const { ids } = collections.whatNeeds(write);
+      if (when === 'before') mocks.storing = new Promise(() => {});
+      void collections.discardBlockedWrite(write, ids);
+      if (when === 'before') await vi.advanceTimersByTimeAsync(100);
+      else await vi.waitFor(() => expect(mocks.stored.size).toBe(1));
+      await load();
+      mocks.storing = Promise.resolve();
+      if (when === 'before') {
+        expect(shown()).toEqual(all);
+        await vi.waitFor(() => expect(blockedId()).toBe(write));
+        return;
+      }
+      expect(shown()).toEqual({ trackers: ['Lamp high'], completions: 0 });
+      await vi.waitFor(() => expect(blockedId()).toBeTruthy());
+      blockedFirst = false;
+      mocks.send.mockClear();
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+      expect(mocks.send.mock.calls).toEqual([['update tracker', bed, { priority: 'high' }]]);
+      expect(mocks.toast).not.toHaveBeenCalled();
+    },
+  );
+
+  it('stays with it when the device cannot take them out of the outbox', async () => {
+    const write = await queueSome();
+    const { ids, text } = collections.whatNeeds(write);
+    expect(text).toBe('Bounce of “Bed sheets” and later changes to it');
+    const before = new Map(mocks.stored);
+    const failing = Promise.reject(new DOMException('Lost', 'UnknownError'));
+    failing.catch(() => {});
+    mocks.storing = failing;
+    await expect(collections.discardBlockedWrite(write, ids)).rejects.toThrow('Lost');
+    mocks.storing = Promise.resolve();
+    expect(shown()).toEqual(all);
+    expect([...mocks.stored.keys()]).toEqual([...before.keys()]);
+    expect(status.getSyncStatus()).toMatchObject({ pending: 3, blocked: { id: write } });
+    // They are still sent if it gets through after all.
+    blockedFirst = false;
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(sent().slice(-4)).toEqual([
+      'create Bed sheets',
+      'create completion',
+      'update tracker',
+      'update tracker',
+    ]);
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('is not discarded before its user has been told of it', async () => {
+    const write = await queueSome();
+    const { ids } = collections.whatNeeds(write);
+    make(() => collections.remindersCollection.insert(reminder));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(4));
+    const more = await collections.discardBlockedWrite(write, ids);
+    expect(more?.text).toBe(
+      'Bounce of “Bed sheets”, later changes to it and Reminder for “Bed sheets”',
+    );
+    expect(shown()).toEqual(all);
+    expect(mocks.stored.size).toBe(4);
+    expect(await collections.discardBlockedWrite(write, more?.ids)).toBeNull();
+    expect(shown()).toEqual({ trackers: ['Lamp high'], completions: 0 });
+    expect(collections.remindersCollection.size).toBe(0);
+  });
+
+  it('also not while the device is still storing one that needs it', async () => {
+    const write = await queueSome();
+    const { ids } = collections.whatNeeds(write);
+    let store = () => {};
+    mocks.storing = new Promise((resolve) => {
+      store = resolve;
+    });
+    make(() => collections.remindersCollection.insert(reminder));
+    const discarding = collections.discardBlockedWrite(write, ids);
+    await vi.advanceTimersByTimeAsync(1000);
+    store();
+    expect((await discarding)?.text).toContain('Reminder for “Bed sheets”');
+    expect(shown()).toEqual(all);
+    // One that takes too long is reported, and nothing is discarded.
+    mocks.storing = new Promise(() => {});
+    make(() =>
+      collections.trackersCollection.update(sheets, (row) => {
+        row.name = 'Linen';
+      }),
+    );
+    const failing = expect(collections.discardBlockedWrite(write, ids)).rejects.toThrow('stored');
+    await vi.advanceTimersByTimeAsync(6000);
+    await failing;
+    expect(blockedId()).toBe(write);
+    mocks.storing = Promise.resolve();
+  });
+
+  it('names a tag that was deleted since', async () => {
+    const tags = [tagRow(attic, 'Garden'), tagRow(shelf, 'Shed', { parentId: attic })];
+    mocks.rows = { tags };
+    await load();
+    await vi.waitFor(() => expect(collections.tagsCollection.size).toBe(2));
+    const write = make(() =>
+      collections.tagsCollection.update(shelf, (row) => {
+        row.parentId = null;
+      }),
+    );
+    make(() => collections.tagsCollection.delete(attic), { deleteTagBranch: attic });
+    await vi.waitFor(() => expect(blockedId()).toBe(write));
+    expect(collections.whatNeeds(write).text).toBe('Deletion of tag “Garden”');
+  });
+
+  it('is gone at once without a connection, and the rest goes once there is one', async () => {
+    const write = await queueSome();
+    const { ids } = collections.whatNeeds(write);
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    await collections.discardBlockedWrite(write, ids);
+    expect(shown()).toEqual({ trackers: ['Lamp high'], completions: 0 });
+    expect(mocks.stored.size).toBe(1);
+    expect(status.getSyncStatus().pending).toBe(1);
+    onLine.mockReturnValue(true);
+    blockedFirst = false;
+    mocks.send.mockClear();
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(0));
+    expect(mocks.send.mock.calls).toEqual([['update tracker', bed, { priority: 'high' }]]);
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('is shown and kept where it changes the settings, whose row the first change made', async () => {
+    const settings = {
+      userId: 'user-1',
+      showHomeFreshness: false,
+      sound: true,
+      snoozeMinutes: 30,
+      reminderTimes: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+    const { userSettingsCollection } = collections;
+    const write = make(() => userSettingsCollection.insert(settings));
+    make(() =>
+      userSettingsCollection.update('user-1', (row) => {
+        row.snoozeMinutes = 60;
+      }),
+    );
+    await vi.waitFor(() => expect(mocks.stored.size).toBe(2));
+    expect(collections.whatNeeds(write)).toEqual({ ids: [], text: '' });
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    await collections.discardBlockedWrite(write);
+    expect(userSettingsCollection.get('user-1')).toMatchObject({
+      showHomeFreshness: true,
+      snoozeMinutes: 60,
+    });
+  });
+});
+
 describe('what is under a tracker', () => {
   const id = (last: string) => `019bd4c0-0000-7000-8000-0000000000${last}`;
   const [quick, tap, next] = [id('b1'), id('c1'), id('c2')];
@@ -3494,8 +4009,10 @@ describe('what is under a tracker', () => {
   describe('is named when something in front of the server refuses it', () => {
     const label = () => status.getSyncStatus().blocked?.label;
     beforeEach(() => {
+      serverIsThere();
       mocks.send.mockRejectedValue(new errors.ApiError(403, 'Forbidden'));
     });
+    afterEach(() => vi.unstubAllGlobals());
 
     it('by what was refused, with how many more go with it', async () => {
       ignore(

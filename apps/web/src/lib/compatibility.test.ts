@@ -500,6 +500,38 @@ describe('client compatibility transport', () => {
     onLine.mockRestore();
   });
 
+  it('is no longer offline once rows arrive while a change is known to be blocked', async () => {
+    fetcher.mockResolvedValueOnce(json(compatible)).mockImplementation(async () => rows());
+    const { compatibleShapeFetch } = await import('./compatibility');
+    const { addPendingWrite, getSyncStatus, updateSyncStatus } = await import('./syncStatus');
+    addPendingWrite('blocked');
+    updateSyncStatus({ offline: true, blocked: { id: 'blocked', label: 'Tag' } });
+    await compatibleShapeFetch(shape);
+    expect(getSyncStatus().offline).toBe(false);
+  });
+
+  it('asks the server at once when told to, and then before the next request if that failed', async () => {
+    fetcher.mockImplementation(async (url: string) =>
+      json(url.endsWith('/compatibility') ? compatible : {}),
+    );
+    const { ensureCompatible, compatibleFetch } = await import('./compatibility');
+    await ensureCompatible();
+    await ensureCompatible();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await ensureCompatible(true);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    fetcher.mockResolvedValueOnce(json('Not Found', 404));
+    await expect(ensureCompatible(true)).rejects.toThrow('compatibility');
+    fetcher.mockClear();
+    await compatibleFetch(home);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      'https://bounce.example/api/compatibility',
+      home,
+    ]);
+    fetcher.mockResolvedValueOnce(json(newer));
+    await expect(ensureCompatible(true)).rejects.toThrow('app update');
+  });
+
   it('pauses a refused shape, keeps what is pending, and resumes after sign-in', async () => {
     fetcher.mockResolvedValueOnce(json(compatible)).mockResolvedValueOnce(json({}, 401));
     const { compatibleShapeFetch } = await import('./compatibility');
