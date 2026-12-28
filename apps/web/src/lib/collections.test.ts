@@ -3854,9 +3854,22 @@ describe('what waits behind a change that is discarded', () => {
     expect(collections.remindersCollection.size).toBe(0);
   });
 
+  /**
+   * Has the next try of a blocked write end: refused, and that stored. The one after it is two seconds
+   * away at least. A discard also waits for a try under way, without a limit if storing how that went
+   * never ends (BOU-169).
+   */
+  async function untilTried(write: string) {
+    const tries = () => Number(JSON.parse(mocks.stored.get(`tx:${write}`) ?? '').retryCount);
+    // After the first it would be only one second.
+    const before = Math.max(tries(), 1);
+    while (tries() <= before) await vi.advanceTimersByTimeAsync(100);
+  }
+
   it('also not while the device is still storing one that needs it', async () => {
     const write = await queueSome();
     const { ids } = collections.whatNeeds(write);
+    await untilTried(write);
     let store = () => {};
     mocks.storing = new Promise((resolve) => {
       store = resolve;
@@ -3868,6 +3881,7 @@ describe('what waits behind a change that is discarded', () => {
     expect((await discarding)?.text).toContain('Reminder for “Bed sheets”');
     expect(shown()).toEqual(all);
     // One that takes too long is reported, and nothing is discarded.
+    await untilTried(write);
     mocks.storing = new Promise(() => {});
     make(() =>
       collections.trackersCollection.update(sheets, (row) => {
