@@ -410,7 +410,12 @@ export async function masonryAtRest(target: Locator) {
           await frame();
           return first !== null && first === inPlace();
         }),
-      { message: `The cards around ${target} never came to rest`, intervals: [30] },
+      {
+        message: `The cards around ${target} never came to rest`,
+        intervals: [30],
+        // As long as the tap after it would wait (`actionTimeout`).
+        timeout: 20_000,
+      },
     )
     .toBe(true);
 }
