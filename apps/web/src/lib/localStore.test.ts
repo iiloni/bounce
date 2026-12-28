@@ -709,17 +709,16 @@ describe('leaving the page right after a change', () => {
       },
     });
     const { storage, taken, rewrite } = await openOutbox('user-1');
-    if (!taken) throw new Error('The outbox did not open.');
+    const { taken: inOtherTab } = await openOutbox('user-1');
+    if (!taken || !inOtherTab) throw new Error('The outbox did not open.');
     transactions.length = 0;
     answers = false;
     return {
       storage,
       taken,
       rewrite,
+      inOtherTab,
       transactions,
-      hear: () => {
-        answers = true;
-      },
       kept: () => {
         const waiting = transactions.findIndex(({ committed }) => !committed);
         const kept = waiting < 0 ? transactions : transactions.slice(0, waiting);
@@ -727,6 +726,8 @@ describe('leaving the page right after a change', () => {
       },
     };
   }
+  // Those of the tests before.
+  beforeEach(() => void Reflect.deleteProperty(navigator, 'locks'));
   afterEach(() => vi.unstubAllGlobals());
   /** Lets the page go on, but not hear from the browser. */
   const settle = () => new Promise((resolve) => setTimeout(resolve));
@@ -758,13 +759,16 @@ describe('leaving the page right after a change', () => {
     ]);
   });
 
-  it('commits a deletion that depends on a read once that is answered', async () => {
-    const { taken, transactions, hear } = await leavingPage();
-    hear();
-    void taken.forget('0', 'write');
-    expect(transactions).toMatchObject([{ committed: false }]);
+  it('keeps it while this tab or another compares what is kept of a taken write', async () => {
+    const { storage, taken, inOtherTab, transactions, kept } = await leavingPage();
+    for (const tab of [taken, inOtherTab]) {
+      void tab.revise('0', (value) => value);
+      void tab.forget('0', 'write');
+    }
     await settle();
-    expect(transactions).toMatchObject([{ committed: true, deleted: ['taken:0'] }]);
+    expect(transactions.length).toBeGreaterThan(0);
+    void storage.set('tx:1', 'write');
+    expect(kept()).toEqual(['tx:1']);
   });
 
   it('leaves it to the browser where a page cannot commit', async () => {
