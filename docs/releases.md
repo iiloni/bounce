@@ -117,7 +117,8 @@ pass of **check, android build, e2e (desktop), e2e (android)** on the exact tagg
 at once. Otherwise Release waits for active CI and checks the
 [approved PR](ci.md#what-gets-merged) that introduced the commit on `main`: it compares the tagged
 tree and parent, and accepts the PR only if it passed the full suite. A green push with skipped jobs
-proves nothing by itself.
+proves nothing by itself, and neither does a PR that went
+[without the Android build](ci.md#native-android-build).
 
 While the last [full run on `main`](ci.md#full-runs-on-main) is red, nothing older than its commit
 can be released, and that includes promoting a preview. The commit itself or a later one can, once

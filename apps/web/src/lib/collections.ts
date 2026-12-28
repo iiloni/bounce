@@ -48,11 +48,12 @@ import {
   onServerBack,
   watchChangesSent,
 } from './compatibility';
+import { FinishedWrites } from './finishedWrites';
 import { StayError } from './leavePage';
 import { registerLocalData } from './localData';
 import { trackLocalRows } from './localRows';
 import { createOnlineDetector, openLocalDatabase, openOutbox, outboxName } from './localStore';
-import { OutboxLeader } from './outboxLeader';
+import { keepTrying, OutboxLeader } from './outboxLeader';
 import { getServerUrl } from './serverUrl';
 import { shapeFetch } from './shapeFetch';
 import { type LogPosition, logPositionSchema, ShapeLogs } from './shapeLog';
@@ -65,7 +66,7 @@ import {
   settlePendingWrite,
   updateSyncStatus,
 } from './syncStatus';
-import { streamedRow, type TakenMutation, TakenWrites } from './takenWrites';
+import { streamedRow, type TakenMutation, type TakenStore, TakenWrites } from './takenWrites';
 import {
   appliedChanges,
   completionCreateRequest,
@@ -266,11 +267,37 @@ const writableCollections = {
 
 type WritableCollection = (typeof writableCollections)[keyof typeof writableCollections];
 
+/** Takes the writes that are done out of the outbox, in order also when the device's storage fails. */
+const finished = new FinishedWrites(outboxName(user?.id ?? ''), {
+  remove: (id) => executor.removeFromOutbox(id),
+  store: async (ids) => {
+    if (isSigningOut()) return;
+    const unsent = new Set(getPendingWriteIds());
+    await Promise.all(
+      queuedWrites()
+        .filter(({ id }) => ids.has(id) && unsent.has(id))
+        // biome-ignore lint/complexity/useLiteralKeys: private.
+        .map((transaction) => executor['outbox']?.add(transaction)),
+    );
+  },
+  isDeleted: () => outbox.isDeleted(),
+  untilStays: () => untilSignOutMark(() => !mayNotSave()),
+});
+
+/** Moves writes out of the outbox too, so not before the older ones that are done. */
+const takenInOrder: TakenStore | null = outbox.taken && {
+  ...outbox.taken,
+  take: async (id, value) => {
+    if (!(await finished.clear())) throw new Error('An older change is still in the outbox.');
+    await outbox.taken?.take(id, value);
+  },
+};
+
 /** Writes the server has taken, which stay on the device until their rows are. */
 const takenWrites = new TakenWrites(
   shapeLogs,
   writableCollections,
-  database && outbox.taken && { store: outbox.taken, rows: database.rows },
+  database && takenInOrder && { store: takenInOrder, rows: database.rows },
 );
 
 /** A collection's requests. Null when the change is none the server takes. */
@@ -468,7 +495,7 @@ async function pushWrites({
   if (!executor.isOfflineEnabled) sentDirectly.add(transaction.id);
   const madeAfter = unstoredWrites.get(transaction.id) ?? false;
   try {
-    if (discarded.has(transaction.id)) throw new NonRetriableError('Discarded');
+    if (await discarded.get(transaction.id)) throw new NonRetriableError('Discarded');
     const branch: unknown = transaction.metadata?.deleteTagBranch;
     const legacyColors = transaction.metadata?.legacyColorKeys;
     const places = placesMetadata.safeParse(transaction.metadata).data?.places;
@@ -552,8 +579,8 @@ async function pushWrites({
   // Out of the outbox now rather than once it streams back: a page that closed in between would
   // send it again at its next start, over anything newer. That page shows it instead. What cannot
   // be kept leaves all the same, and the outbox removes it once more after this.
-  if (!(await keepTaken(transaction.id, withImplied(taken, implied, madeEarlier))))
-    await executor.removeFromOutbox(transaction.id).catch(() => {});
+  const isKept = await keepTaken(transaction.id, withImplied(taken, implied, madeEarlier));
+  if (!isKept && !sentDirectly.has(transaction.id)) await finished.finish(transaction.id);
   await Promise.all(
     waits.map(({ collection, txid }) =>
       // The server has the write; a slow stream only delays the hand-over.
@@ -688,8 +715,11 @@ class BlockedError extends Error {
   }
 }
 
-/** Writes the user gave up on, which are dropped in place of their next try. */
-const discarded = new Set<string>();
+/**
+ * Writes the user gave up on, which are dropped in place of their next try: each once it is known
+ * whether the device could take it out of the outbox.
+ */
+const discarded = new Map<string, Promise<boolean>>();
 
 /** What a write changes, for the user to tell which one it is. */
 function changeLabel(mutation: PendingMutation) {
@@ -738,19 +768,36 @@ function noteBlocked(
 
 /**
  * Drops a change that something in front of the server keeps refusing, and undoes it here, so that
- * the ones after it are sent. One that gets through after all before then stays.
+ * the ones after it are sent. One that gets through after all before then stays. Rejects when the
+ * device cannot take it out of the outbox, where the next page would find it: then nothing changes.
  */
 export async function discardBlockedWrite(id: string) {
   if (getSyncStatus().blocked?.id !== id) return;
-  discarded.add(id);
-  await sendAgain();
-}
-
-/** Sends what waits, after a try that is under way, which can end in another wait. */
-async function sendAgain() {
   // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to send before the wait is over.
   const sender = executor['executor'];
-  // One that the device could not store as failed has set no time for its next try either.
+  // A try that is under way can still get it through.
+  await sender?.executeAll().catch(() => {});
+  const queued = queuedWrites().find((each) => each.id === id);
+  if (!queued || !getPendingWriteIds().includes(id)) return;
+  const removing = finished.takeOut(id);
+  discarded.set(
+    id,
+    removing.then(
+      () => true,
+      () => false,
+    ),
+  );
+  try {
+    await removing;
+  } catch (error) {
+    discarded.delete(id);
+    throw error;
+  }
+  // Undoing it must not store it again (`storeAgain`), and does not wait for a connection.
+  settlePendingWrite(id);
+  await undo(queued.mutations);
+  if (getSyncStatus().blocked?.id === id) updateSyncStatus({ blocked: null });
+  // A try that began meanwhile finds it gone, which ends that in an error.
   await sender?.executeAll().catch(() => {});
   sender?.resetRetryDelays();
   await sender?.executeAll();
@@ -766,11 +813,9 @@ let hasSent = () => false;
 async function tryOnceMore() {
   // biome-ignore lint/complexity/useLiteralKeys: private, as above.
   const sender = executor['executor'];
-  // biome-ignore lint/complexity/useLiteralKeys: private.
-  const first = () => executor['scheduler'].getAllPendingTransactions()[0]?.id;
+  const first = () => queuedWrites()[0]?.id;
   const trying = first();
-  // Also after one that the device could not store as failed, as above.
-  await sender?.executeAll().catch(() => {});
+  await sender?.executeAll();
   // The ones after it are first sent once it is through, to a server that is back.
   if (first() !== trying) return;
   sender?.resetRetryDelays();
@@ -824,7 +869,11 @@ const executor = startOfflineExecutor({
   leaderElection:
     leader ?? (outbox.durable ? new BroadcastChannelLeader(leaderName) : soleLeader()),
   onlineDetector,
-  onLeadershipChange: (isLeader) => updateSyncStatus({ sharedTab: !isLeader }),
+  onLeadershipChange: (isLeader) => {
+    updateSyncStatus({ sharedTab: !isLeader });
+    // The tab that has it now sends them again, as it cannot tell.
+    if (!isLeader) finished.forget();
+  },
   // Called with the writes an earlier visit, or the tab that had the outbox before this one,
   // left in it. They show as pending until they sync.
   beforeRetry: (queued) => {
@@ -890,6 +939,7 @@ executor['loadAndReplayTransactions'] = () => {
   queueRead = false;
   return readOutbox().catch(() => {});
 };
+keepTrying(executor, finished);
 
 /**
  * Settles once the older writes are read, so that a new one goes after them. A reading that
@@ -899,6 +949,11 @@ executor['loadAndReplayTransactions'] = () => {
 function olderWritesRead(read: Promise<void>) {
   return read.catch(() => (reading === read ? readOutbox() : reading));
 }
+
+/** What the outbox has yet to send, in order. */
+const queuedWrites = (): OfflineTransaction[] =>
+  // biome-ignore lint/complexity/useLiteralKeys: private, and the only way to them.
+  executor['scheduler'].getAllPendingTransactions();
 
 type State = PendingMutation['collection']['_state'];
 const isActive = ({ state }: Transaction) => state === 'pending' || state === 'persisting';
@@ -1011,20 +1066,9 @@ function showThroughNewer() {
  */
 async function storeAgain(ids: ReadonlySet<string>) {
   if (ids.size === 0 || isSigningOut()) return;
-  const unsent = new Set(getPendingWriteIds());
-  // biome-ignore lint/complexity/useLiteralKeys: private, as below.
-  const queued: OfflineTransaction[] = executor['scheduler'].getAllPendingTransactions();
+  const queued = queuedWrites();
   for (const id of ids) if (!queued.some((each) => each.id === id)) correctedUnstored.add(id);
-  try {
-    await Promise.all(
-      queued
-        .filter(({ id }) => ids.has(id) && unsent.has(id))
-        // biome-ignore lint/complexity/useLiteralKeys: private.
-        .map((transaction) => executor['outbox']?.add(transaction)),
-    );
-  } catch (error) {
-    console.warn('What older changes did could not be stored with newer ones.', error);
-  }
+  await finished.store(ids);
 }
 
 /** Takes changes that failed for good off the screen and out of the writes made after them. */
@@ -1108,7 +1152,7 @@ function createWrite(metadata: WriteMetadata) {
       } catch (error) {
         await undo(queued.mutations);
         // It must not be sent by the next page.
-        await executor.removeFromOutbox(queued.id).catch(() => {});
+        await finished.finish(queued.id);
         throw error;
       }
       if (correctedUnstored.delete(queued.id)) await storeAgain(new Set([queued.id]));
@@ -1195,6 +1239,7 @@ window.addEventListener('beforeunload', (event) => {
 
 async function clearOutbox() {
   unstoredWrites.clear();
+  finished.forget();
   // Another tab may have deleted it already.
   await executor.clearOutbox().catch(() => {});
   executor.dispose();

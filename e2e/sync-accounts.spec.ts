@@ -365,6 +365,110 @@ test('a sign-out that was cut short is finished before anything opens', async ({
   expect(await page.evaluate(() => localStorage.getItem('bounce-auth-token'))).toBeNull();
 });
 
+/**
+ * Has a worker in `tab` hold a file open, as a tab with the database does, until the app in `page`
+ * has failed to delete one. `signsIn` first takes the mark off, as signing in again does.
+ */
+async function holdUntilRefused(tab: Page, page: Page, file: string, signsIn?: string) {
+  await tab.evaluate(
+    async ([file, signsIn]) => {
+      const code = `(async () => {
+        const root = await navigator.storage.getDirectory();
+        const file = await root.getFileHandle('${file}', { create: true });
+        let handle;
+        // The page that had it open may have left just now.
+        while (!handle) {
+          handle = await file.createSyncAccessHandle().catch((error) => {
+            if (error.name !== 'NoModificationAllowedError') throw error;
+            return new Promise((resolve) => setTimeout(resolve, 50));
+          });
+        }
+        onmessage = () => handle.close();
+        postMessage('open');
+      })()`;
+      const worker = new Worker(URL.createObjectURL(new Blob([code])));
+      await new Promise((resolve) => {
+        worker.onmessage = resolve;
+      });
+      new BroadcastChannel('refused').onmessage = async () => {
+        const mark = `bounce-account-removed:${signsIn}`;
+        if (signsIn) await navigator.locks.request(mark, () => localStorage.removeItem(mark));
+        worker.postMessage('close');
+      };
+    },
+    [file, signsIn] as const,
+  );
+  const watch = () => {
+    const remove = FileSystemDirectoryHandle.prototype.removeEntry;
+    FileSystemDirectoryHandle.prototype.removeEntry = async function (...args) {
+      try {
+        await remove.apply(this, args);
+      } catch (error) {
+        Object.assign(window, { refused: (error as Error).name });
+        new BroadcastChannel('refused').postMessage('refused');
+        throw error;
+      }
+    };
+  };
+  await page.addInitScript(watch);
+  await page.evaluate(watch);
+}
+
+const refusal = (page: Page) =>
+  page.evaluate(() => (window as unknown as { refused?: string }).refused);
+
+for (const signsIn of [false, true])
+  test(`what a closing tab still had open is ${signsIn ? 'kept if its account signs in again' : 'deleted without another start'}`, async ({
+    page,
+    context,
+    isMobile,
+  }) => {
+    test.skip(isMobile, 'What is left on the device does not depend on the layout.');
+    await page.goto('/login');
+    const tab = await context.newPage();
+    await tab.goto('/login');
+    await holdUntilRefused(tab, page, 'bounce-gone.sqlite', signsIn ? 'gone' : undefined);
+    await tab.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      for (const name of ['bounce-gone.sqlite-wal', 'bounce-gone2.sqlite'])
+        await root.getFileHandle(name, { create: true });
+      localStorage.setItem('bounce-account-removed:gone', 'true');
+    });
+    await page.reload();
+    await expect.poll(() => refusal(page)).toBe('NoModificationAllowedError');
+    const other = ['bounce-gone2.sqlite'];
+    if (!signsIn) return expect.poll(() => keptData(page)).toEqual(other);
+    // Longer than it goes on trying.
+    await page.waitForTimeout(QUIET_MS);
+    expect(await keptData(page)).toEqual([
+      'bounce-gone.sqlite',
+      'bounce-gone.sqlite-wal',
+      ...other,
+    ]);
+  });
+
+test('signing out another account deletes a database that was still in use, without another load', async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'What is left on the device does not depend on the layout.');
+  const first = await signUp(page);
+  const second = await addAccount(page);
+  const tab = await context.newPage();
+  await tab.goto('/build.json');
+  await holdUntilRefused(tab, page, `bounce-${first.user.id}.sqlite`);
+  let loads = 0;
+  page.on('load', () => {
+    loads += 1;
+  });
+  await signOutAccount(page, first);
+  await expect.poll(() => keptFor(page, first)).toEqual([]);
+  expect(await refusal(page)).toBe('NoModificationAllowedError');
+  expect(loads).toBe(0);
+  expect(await keptFor(page, second)).toEqual(dataOf(second).sort());
+});
+
 /** Asks to sign the account out in `tab`, and saves one more change in `page` meanwhile. */
 async function askWhileAnotherTabSaves(tab: Page, page: Page, account: TestAccount) {
   const list = await openAccounts(tab);

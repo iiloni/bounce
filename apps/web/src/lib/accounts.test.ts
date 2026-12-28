@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   success: undefined as ((context: SuccessContext) => void) | undefined,
   serverSignOut: vi.fn(async (_options: unknown): Promise<object> => ({})),
   clearLocalData: vi.fn(async (_userId: string) => {}),
+  deleteOnceFree: vi.fn(async (_userIds: string[]) => {}),
   countQueuedWrites: vi.fn(async (_userId: string) => 0),
   assign: vi.fn((_url: string | URL) => {}),
   reload: vi.fn(() => {}),
@@ -21,8 +22,14 @@ vi.mock('better-auth/react', () => ({
     return { signOut: mocks.serverSignOut };
   },
 }));
-vi.mock('./localData', () => ({ clearLocalData: mocks.clearLocalData }));
-vi.mock('./localStore', () => ({ countQueuedWrites: mocks.countQueuedWrites }));
+vi.mock('./localData', () => ({
+  clearLocalData: mocks.clearLocalData,
+  deleteOnceFree: mocks.deleteOnceFree,
+}));
+vi.mock('./localStore', () => ({
+  countQueuedWrites: mocks.countQueuedWrites,
+  isInUse: (error: unknown) => error instanceof DOMException,
+}));
 vi.mock('./pageLoad', () => ({ loadPage: mocks.assign, reloadPage: mocks.reload }));
 vi.mock('./push', () => ({
   leavePush: mocks.leavePush,
@@ -172,6 +179,24 @@ describe('signing out', () => {
     expect(assign).toHaveBeenCalledWith('/');
     // Still to be deleted: by that tab as it leaves, or the next page to load.
     expect(localStorage.getItem(`bounce-account-removed:${second.id}`)).toBe('true');
+    warn.mockRestore();
+  });
+
+  it.each([
+    ['still in use', new DOMException('In use', 'NoModificationAllowedError'), [[[first.id]]]],
+    ['not deleted for another reason', new Error('No answer'), []],
+  ])('has another account’s database, if %s, tried again only then', async (_, error, tried) => {
+    await signInBoth();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.clearLocalData.mockRejectedValueOnce(error);
+    // Not before it is gone from this device, or the last try could come too early.
+    mocks.deleteOnceFree.mockImplementationOnce(async () => {
+      expect(auth.getAccounts().map(({ user }) => user.id)).toEqual([second.id]);
+    });
+    await accounts.signOutAccount({ user: first, token: 'first-token' }, 0);
+    expect(mocks.deleteOnceFree.mock.calls).toEqual(tried);
+    expect(localStorage.getItem(`bounce-account-removed:${first.id}`)).toBe('true');
+    expect(assign).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 

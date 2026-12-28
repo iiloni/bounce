@@ -63,6 +63,23 @@ So a stream that has caught up asks for nothing more until those rows are there
 (`ShapeLogs.fetchFor` in `lib/shapeLog.ts`). It holds the request outside `retryingShape`, where
 Electric can still call it off.
 
+**A start asks only for what has changed.** Electric gives each row of a shape whose filter has a
+subquery "tags", which say what let it in, and names those when rows move out, as when the user no longer
+belongs to a home. Its collection does not save them, so by itself it takes a new snapshot of all but
+`userSettings` on every start: the whole home is downloaded, saved and drawn again. A page here goes on
+from the saved offset without them (`Stream` in `lib/shapeLog.ts`). It takes a snapshot when the log says
+that rows have moved out, or changes a row that the device does not have. So the rows of a home that the
+user has left go at the next start, or at once on an open page.
+
+- The device's rows stay on the screen until the snapshot is in. A page keeps the place it began from until
+  then, and has heard of everything from there on (`hasAllSince`).
+- A snapshot tells which transactions it has, and saved rows do not. So a page that went on from them knows
+  only by a change's place whether they may have it (`isNewer`, and "Taken" below).
+- The saved state goes on saying that the rows had tags. An older build on the same device then still takes
+  its snapshot, as it does not look for rows that move out.
+- The first snapshot counts only once all of it is saved, which can take ten seconds and more for a home
+  with thousands of completions. If the page closes before that, the next one takes it again.
+
 If the device's rows cannot be read, or its database has answered nothing for ten seconds while the
 server answers, the collection starts over without the device: that page takes all its rows from the
 server and saves none, and the next page tries the device again. Without a connection it waits on,
@@ -159,6 +176,30 @@ the change and lets the user discard it (`discardBlockedWrite`), which undoes it
 and sends the rest. A proxy whose server is away can refuse a change too, so the compatibility check
 is made again before the next try: when that fails as well, the device is offline. A tab without the outbox does not try again, so it undoes the change at once and
 says that something refused it on the way.
+
+**When the device cannot store how a try went**, as when it is full, the outbox goes on. By itself the
+library would stop there with no time for its next try, and all that waits would stay until something
+else woke it. `keepTrying` (`lib/outboxLeader.ts`) has a failed try repeated after the usual wait, and
+the next change sent after one that is done. That one may still be stored, and the next page sends it
+again, since only this page knows that it is done. So `FinishedWrites` (`lib/finishedWrites.ts`) takes
+changes out in the order they were done, wherever that happens:
+
+- While an older one that is done is still stored, no newer one is taken out or stored in part. The next
+  page, or a tab that takes the outbox over, then sends both in order, and the newer one stands. Were
+  only the older left, it would undo the newer one on the server.
+- A queued change that has changed itself, because the server took a part of it or an older one was undone,
+  is stored as it is now once that works again, also without a connection.
+- What is left is tried again before each later change of the outbox, and by a timer after 1 second, then
+  2 and so on, up to a minute. The timer ends when nothing is left, and does nothing while the account is
+  signing out or being counted for that. It never sends anything.
+- What is done is not unsent. The page holds a Web Lock named after each one that is left, by which a
+  count in any tab leaves it out (`countQueuedWrites`). The browser lets go of it with the page, as the
+  next one does send it. Without Web Locks another tab still counts it.
+- The console gets one warning until the device can store again.
+
+A blocked change that the user discards leaves the store before anything else, in the same order, and is
+then undone at once. If the device cannot take it out, it is not discarded, and the user is told to try
+again.
 
 A change leaves the outbox when the server has it. Its optimistic row stays until Electric
 streams the transaction the server named, and the changes after it wait meanwhile, for up to 30
@@ -380,6 +421,14 @@ came later is queued, and nothing is deleted that the user was not asked about.
   meanwhile calls it off.
 - A tab that still holds an unsaved form when the account is signed out and in again elsewhere loads
   again once the form is closed: its outbox was deleted, so it could keep no more changes.
+- The browser can take a moment to let go of a closed tab's files, and nothing can delete them until
+  then. So a page that starts tries again after 0.1, 0.4 and 1.5 seconds (`deleteOnceFree` in
+  `lib/localData.ts`), only for a database that is in use, and without holding up the start. Signing
+  out an account that is not showing does the same, as no page loads after it. Each try takes the
+  account's lock and checks that it has not signed in again. After the last one, the next page to load
+  deletes what is left.
+- While a database file cannot be deleted, its journals stay too: the account may sign in again and
+  need them. A journal that is stuck by itself holds up nothing else.
 
 **The service worker** (`src/sw.ts`) caches the app's files, never an answer of the API. Requests to
 `/api` and `/build.json` go past it (`addRoutes`). To let a new build take over, Chromium stops the
@@ -400,7 +449,9 @@ Known limits:
   ([ADR 0004](decisions/0004-completions-and-conflicts.md)). For notes that is the whole text, and
   no history keeps it.
 - A page that closes after the server took a change, but before it could move it out of the outbox,
-  leaves it to be sent again.
+  leaves it to be sent again. So does one on a device whose storage fails until the page closes. That
+  puts an edit over what another device, or a tab without the outbox, saved since, and brings back a new
+  row that one deleted. This device's own later changes are sent again after it.
 - A delete that was sent again and that the server had already names no transaction to wait for, as no
   row is left to tell it: that of a tag, a tag on a tracker, a reminder or, for good, a tracker. It is
   not kept as taken, so what was deleted shows again if the page opens offline before it has synced.
@@ -484,6 +535,9 @@ Import `lib/collections` only from components the router loads lazily, never fro
 
 - `shapeLog.test.ts` and `sharedDatabase.test.ts` cover that no offset is saved ahead of its rows,
   with the real persistence package on one SQLite database.
+- `shapeLog.test.ts` and `e2e/start-from-saved.spec.ts` cover that a start asks only for what has changed,
+  and that the rows of a home go once its user no longer belongs to it. The second takes the user out in
+  the database, since nothing in the app does.
 - `takenWrites.test.ts` and `e2e/sync-taken.spec.ts` cover what the server has and the device does
   not, and that it never covers anything newer. `outboxDatabase.test.ts` and
   `e2e/sync-taken-tabs.spec.ts` cover several tabs that follow the same change.

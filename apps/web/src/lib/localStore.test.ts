@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   countQueuedWrites,
   createOnlineDetector,
+  deleteLocalDatabase,
+  isInUse,
   openLocalDatabase,
   openOutbox,
 } from './localStore';
@@ -449,6 +451,53 @@ it('does not hold up a sign-out when the database never closes', async () => {
   }
 });
 
+describe('deleting a database whose files are partly in use', () => {
+  const inUse = new DOMException('In use', 'NoModificationAllowedError');
+
+  function storeFiles(names: string[], held?: string) {
+    const files = new Set(names);
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: {
+        getDirectory: async () => ({
+          async *keys() {
+            yield* [...files];
+          },
+          removeEntry: async (name: string) => {
+            if (name === held) throw inUse;
+            files.delete(name);
+          },
+        }),
+      },
+    });
+    return files;
+  }
+
+  it('deletes the others, and says that one is left', async () => {
+    const files = storeFiles(
+      ['bounce-ada.sqlite-journal', 'bounce-ada.sqlite-wal', 'bounce-ada.sqlite'],
+      'bounce-ada.sqlite-journal',
+    );
+    const error = await deleteLocalDatabase('ada').catch((reason: unknown) => reason);
+    expect(isInUse(error)).toBe(true);
+    expect([...files]).toEqual(['bounce-ada.sqlite-journal']);
+  });
+
+  it('keeps the journals of a database that stays, which may need them', async () => {
+    const names = ['bounce-ada.sqlite-wal', 'bounce-ada.sqlite-journal', 'bounce-ada.sqlite'];
+    const files = storeFiles(names, 'bounce-ada.sqlite');
+    await expect(deleteLocalDatabase('ada')).rejects.toBe(inUse);
+    expect([...files]).toEqual(names);
+  });
+
+  it('leaves alone an account whose name starts the same', async () => {
+    const others = ['bounce-ada2.sqlite', 'bounce-ada2.sqlite-journal', 'bounce-ad.sqlite'];
+    const files = storeFiles(['bounce-ada.sqlite', ...others]);
+    await deleteLocalDatabase('ada');
+    expect([...files]).toEqual(others);
+  });
+});
+
 describe('starting several tabs at once', () => {
   function useLocks(
     request: (
@@ -571,11 +620,40 @@ it('rejects an outbox count when its transactions store cannot be read', async (
   vi.stubGlobal('indexedDB', { open: () => request });
   try {
     const count = countQueuedWrites('unreadable');
+    // It asks first which of them are done.
+    await new Promise((resolve) => setTimeout(resolve));
     request.onsuccess();
     await expect(count).rejects.toBe(failure);
     expect(close).toHaveBeenCalledOnce();
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it('counts what waits in an outbox, and not what its page is done with', async () => {
+  const held = [
+    { name: 'bounce-outbox-user-1:finished:1' },
+    { name: 'bounce-outbox-2:finished:2' },
+  ];
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: { query: async () => ({ held }) },
+  });
+  const answer = (result: unknown) => {
+    const request = { result, onsuccess: () => {} };
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  };
+  const store = { transaction: {}, getAllKeys: () => answer(['tx:1', 'tx:2', 'tx:3']) };
+  vi.stubGlobal('IDBKeyRange', { bound: () => ({}) });
+  vi.stubGlobal('indexedDB', {
+    open: () => answer({ close: () => {}, transaction: () => ({ objectStore: () => store }) }),
+  });
+  try {
+    expect(await countQueuedWrites('user-1')).toBe(2);
+  } finally {
+    vi.unstubAllGlobals();
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
   }
 });
 
