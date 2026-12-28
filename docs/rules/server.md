@@ -13,9 +13,12 @@ paths:
   (`lockTracker`) for the whole write. A write that takes more locks takes the tree lock for
   structural writes, then tags by id, trackers by id, then the rest, or it deadlocks.
 - Open connections to Postgres with `connect` in `src/db/connect.ts`, never with `postgres()`: one that
-  is cut off would otherwise stop the server. A query cannot send or read an array: pass a list as
-  text, `${JSON.stringify(list)}::text::jsonb`. `sql.reserve()` never answers. A test that hands its own
-  client to the server's code opens it the same way.
+  is cut off could otherwise stop the server, or answer a query with nothing, over which a device drops
+  a change. A query cannot send or read an array: pass a list as text,
+  `${JSON.stringify(list)}::text::jsonb`. `sql.reserve()` never answers. A test that hands its own client
+  to the server's code opens it the same way.
+- A new write route, and any other route whose empty lookup refuses something, goes into
+  `lostQueries.integration.test.ts`, which resets all connections before each of its queries.
 - The server stops within 8 seconds, as Docker kills it after 10. Work that runs outside a request is
   started and stopped in `index.ts` (`stop`). It may be cut off at any moment all the same, so the next
   start has to find what is left of it.
