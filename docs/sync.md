@@ -79,7 +79,8 @@ user has left go at the next start, or at once on an open page.
   rows.
 - Electric's client can also go back to the start of a log without a 409, as when its answers bring it no
   further, and does not tell its collection. The device's rows would then stay beside the new ones, on the
-  screen but not on the device, until a reload. So the page takes a snapshot then too.
+  screen but not on the device, until a reload. So a page that went on from them takes a snapshot then
+  too. It tells the two apart by the `cache-buster` that the client adds to its next request after a 409.
 - The device's rows stay on the screen until the snapshot is in. A page keeps the place it began from until
   then, and has heard of everything from there on (`hasAllSince`).
 - A snapshot tells which transactions it has, and saved rows do not. So a page that went on from them knows

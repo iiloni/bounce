@@ -303,8 +303,6 @@ export class ShapeLogs {
    */
   fetchFor(collectionId: string, fetch: typeof globalThis.fetch): typeof globalThis.fetch {
     let caughtUp = false;
-    /** The server no longer has the log. Electric's collection hears of that, and drops its rows. */
-    let isGone = false;
     return async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input.toString(), location.href);
       caughtUp ||= url.searchParams.get('live') === 'true';
@@ -313,8 +311,11 @@ export class ShapeLogs {
       }
       const stream = this.of(collectionId);
       if (stream.resumed && !stream.readsAll && url.searchParams.get('offset') === '-1') {
-        if (!isGone) {
-          // Electric's client gave up on the place it had, and does not tell the collection. The device's
+        // When Electric's client hears that the server no longer has the log (409), it tells the collection,
+        // which drops its rows, and asks past any cache. The status alone would not do: the client also asks
+        // ahead, and can pass over the answer.
+        if (!url.searchParams.has('cache-buster')) {
+          // It gave up on the place it had by itself, which it does not tell the collection. The device's
           // rows would stay among those of the log, also the ones that are no longer in it.
           stream.takeSnapshot();
           throw new Error('The log is read from its start');
@@ -325,7 +326,6 @@ export class ShapeLogs {
       }
       const { starts } = stream;
       const response = await fetch(input, init);
-      isGone = response.status === 409;
       if (stream.resumed && !stream.readsAll && response.ok) {
         const body = await response.text();
         // Electric asks for the next part of an answer ahead of time, and does not call that off. So this

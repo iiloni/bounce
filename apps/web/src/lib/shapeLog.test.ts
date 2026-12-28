@@ -495,6 +495,19 @@ describe('rows that a subquery let into the shape', () => {
     expect(next.asked[0]).toBe('20_0');
   });
 
+  it('go too when Electric had asked ahead, and passes over the answer that the log is gone', async () => {
+    await visited();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const all = () => allOf([{ id: 'c', text: 'kept' }]);
+    // The last of these is asked for ahead of time, and is still unused as the client gives up.
+    const page = await openPage([stuck('11_0'), ...allStuck('11_0'), gone(), all(), all()]);
+    await vi.waitFor(() => expect(page.collection.get('c')?.text).toBe('kept'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(page.asked.slice(0, 7)).toEqual(['10_0', ...Array(5).fill('11_0'), '-1']);
+    expect([...page.collection.keys()]).toEqual(['c']);
+    await vi.waitFor(() => expect(saved()).toEqual({ text: 'kept', offset: '20_0' }));
+  });
+
   it('stay when a tag only quotes such an event', async () => {
     await visited();
     const text = JSON.stringify(left);
