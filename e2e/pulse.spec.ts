@@ -10,6 +10,7 @@ import {
   addTracker,
   bounceTracker,
   disconnect,
+  masonryAtRest,
   openAppearance,
   pulseSection,
   SYNC_TIMEOUT,
@@ -35,6 +36,12 @@ const section = pulseSection;
 /** A section's heading, with what stands in for its cards when it has none. */
 const heading = (page: Page, name: Parameters<typeof pulseSection>[1]) =>
   section(page, name).and(page.locator('[data-masonry="heading"]'));
+/** Opens Fresh on a page that has just opened, or just been given its trackers. */
+async function openFresh(page: Page) {
+  const bar = heading(page, 'Fresh').getByRole('button');
+  await masonryAtRest(bar);
+  await bar.click();
+}
 const freshness = (page: Page) => page.getByRole('region', { name: 'Home Freshness' });
 const toast = (page: Page, text: string | RegExp) =>
   page.locator('[data-sonner-toast]').filter({ hasText: text });
@@ -300,9 +307,7 @@ test('a tap before a calendar tracker’s window is logged, and says which date 
     },
     { weekday, lastDone: daysAgo(9), previous: daysAgo(8), yesterday: daysAgo(1) },
   );
-  await section(page, 'Fresh')
-    .getByRole('button', { name: /^Fresh/ })
-    .click();
+  await openFresh(page);
   const card = tracker(page, 'Recycling');
   await expect(card).toContainText('In 6d');
   const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -443,9 +448,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await signUp(page, ZONE);
     await seedMeterCases(page);
-    await section(page, 'Fresh')
-      .getByRole('button', { name: /^Fresh/ })
-      .click();
+    await openFresh(page);
     for (const [name, status] of meterCases) {
       await expect(meterOf(page, name)).toHaveAttribute('data-status', status);
     }
@@ -516,9 +519,7 @@ for (const theme of ['light', 'dark'] as const) {
       const room = createTag('Room', { parentId: createTag('Home', { color: 'teal' }) });
       for (const tracker of trackersCollection.values()) setPrimaryTag(tracker.id, room);
     });
-    await section(page, 'Fresh')
-      .getByRole('button', { name: /^Fresh/ })
-      .click();
+    await openFresh(page);
     const cards = page.getByRole('article');
     await expect(cards).toHaveCount(meterCases.length);
     for (const card of await cards.all()) await expect(card).toHaveAttribute('data-color', 'teal');
