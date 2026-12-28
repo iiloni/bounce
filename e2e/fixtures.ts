@@ -264,37 +264,6 @@ export const test = base.extend({
   browser: async ({ browser }, use) => {
     const watch = (context: BrowserContext) => {
       context.on('page', recoverLoads);
-      context.on('page', (page) => {
-        const proto = Object.getPrototypeOf(page.locator('html'));
-        if (proto.held) return;
-        proto.held = true;
-        const click = proto.click;
-        proto.click = function (options: object) {
-          return click.call(this, { delay: 30, ...options });
-        };
-      });
-      context.on('console', (m) => {
-        if (!m.text().startsWith('LOST ')) return;
-        const i = base.info();
-        console.log(`LOST ${JSON.stringify({ test: i.titlePath.join(' > '), project: i.project.name, ...JSON.parse(m.text().slice(5)) })}`);
-      });
-      context.addInitScript(() => {
-        let down: Element | null = null;
-        let bounced = -1e9;
-        const control = (t: EventTarget | null) => {
-          const e = t as HTMLElement;
-          return e.closest?.('button, a, label, input, [role="button"], article') ?? e;
-        };
-        const name = (e: Element) => `${e.tagName}:${e.getAttribute('aria-label') ?? e.textContent?.slice(0, 30)}`;
-        addEventListener('mousedown', (e) => { if (e.isTrusted) down = control(e.target); }, true);
-        addEventListener('mouseup', (e) => {
-          if (!e.isTrusted || !down) return;
-          const up = control(e.target);
-          if (up !== down) console.debug(`LOST ${JSON.stringify({ down: name(down), up: name(up), path: location.pathname, sinceBounce: Math.round(performance.now() - bounced) })}`);
-          if (/^BUTTON:Bounce/.test(name(down))) bounced = performance.now();
-          down = null;
-        }, true);
-      }).catch(() => {});
       // Without it a page counts as touched. It fails only if the context is already closing.
       context.addInitScript(watchInput, TOUCHED).catch(() => {});
     };

@@ -21,5 +21,9 @@ paths:
   `scripts/production-offline.mjs`, which `production-smoke` runs, is its test. Specs for offline
   behavior cut off `/api` instead (`docs/sync.md`, "Test it").
 - Development stacks run with `REGISTRATION: open`, so tests can make accounts.
+- Playwright waits for the element it taps to stand still, not for what moves over it. Before the
+  first tap on a card or section of Pulse or Trackers that has just opened, wait with
+  `masonryAtRest` (`e2e/helpers.ts`). Never tap again after a miss: that hides a tap the app
+  loses. A miss is rare with an instant tap; `click({ delay: 30 })` makes it likely.
 - Traces slow every E2E test, so only the rerun of a failed test records one
   (`playwright.config.ts`). A test that passes on its rerun is reported as flaky, which fails CI.
