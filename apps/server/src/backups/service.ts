@@ -19,6 +19,7 @@ import {
   listBackups,
   pruneBackups,
   readSchedule,
+  type ScheduleState,
   writeSchedule,
 } from './store';
 
@@ -89,6 +90,9 @@ function end() {
 const reason = (error: unknown) =>
   error instanceof BackupError ? error.message : 'It failed unexpectedly. See the server log.';
 
+/** Ends a scheduled backup that a stop came before. The next start makes it, so nothing failed. */
+const NOT_BEGUN = new BackupError('The server stopped before the backup began.');
+
 /**
  * Claims the server before its first await, so a caller can tell at once that it started.
  * `first` runs once the server is claimed.
@@ -107,6 +111,7 @@ export async function runBackup(
     lastBackup = { finishedAt: new Date().toISOString(), name, error: null };
     return name;
   } catch (error) {
+    if (error === NOT_BEGUN) throw error;
     if (!(error instanceof BackupError)) console.error('Backup failed', error);
     lastBackup = { finishedAt: new Date().toISOString(), name: null, error: reason(error) };
     throw error;
@@ -192,8 +197,25 @@ export async function restorableBackup(name: string) {
   return item;
 }
 
-export async function saveSchedule(schedule: BackupSchedule, now = new Date()) {
-  const previous = await readSchedule(backupConfig.backupsDir);
+let scheduleChanged: Promise<unknown> = Promise.resolve();
+
+/**
+ * Changes what `schedule.json` holds, one change at a time and from what it holds by then: an admin
+ * can save the schedule while a scheduled backup notes its day. Null leaves the file as it is.
+ */
+function changeSchedule(change: (previous: ScheduleState) => ScheduleState | null) {
+  const changed = scheduleChanged.then(async () => {
+    const next = change(await readSchedule(backupConfig.backupsDir));
+    if (next) await writeSchedule(backupConfig.backupsDir, next);
+  });
+  scheduleChanged = changed.catch(() => {});
+  return changed;
+}
+
+export const saveSchedule = (schedule: BackupSchedule, now = new Date()) =>
+  changeSchedule((previous) => withSchedule(previous, schedule, now));
+
+function withSchedule(previous: ScheduleState, schedule: BackupSchedule, now: Date): ScheduleState {
   const before = previous.schedule;
   const moved =
     (schedule.enabled && !before.enabled) ||
@@ -208,7 +230,7 @@ export async function saveSchedule(schedule: BackupSchedule, now = new Date()) {
     moved && !ranToday
       ? { lastRunDate: latest, ran: false }
       : { lastRunDate: previous.lastRunDate, ran: previous.ran };
-  await writeSchedule(backupConfig.backupsDir, { schedule, ...lastRun });
+  return { schedule, ...lastRun };
 }
 
 /** Set once the server stops: a backup started then would be cut off, and its day lost. */
@@ -225,12 +247,26 @@ export async function runDueBackup(now = new Date()) {
   attempted = run;
   // Recorded first, so a backup that fails is reported once rather than retried each minute,
   // and only once the server is claimed, so a manual backup cannot take the day's turn.
-  const name = await runBackup('scheduled', keep, () =>
+  const name = await runBackup('scheduled', keep, async () => {
+    // It can have waited until now for a look at what a restore left.
+    if (ending) throw NOT_BEGUN;
     // What is wrong with the folder is for the backup itself to say.
-    writeSchedule(backupConfig.backupsDir, { ...state, lastRunDate: due, ran: true }).catch(
-      () => {},
-    ),
-  );
+    await changeSchedule((latest) =>
+      // One turned off meanwhile looks like one that cannot be read, which must not be written back.
+      // One whose time was moved has a last run of its own.
+      latest.schedule.enabled && latest.lastRunDate === state.lastRunDate
+        ? { ...latest, lastRunDate: due, ran: true }
+        : null,
+    ).catch(() => {});
+    if (!ending) return;
+    await changeSchedule((latest) =>
+      // Only the note itself: the schedule can have changed since.
+      latest.schedule.enabled && latest.ran && latest.lastRunDate === due
+        ? { ...latest, lastRunDate: state.lastRunDate, ran: state.ran }
+        : null,
+    ).catch(() => {});
+    throw NOT_BEGUN;
+  });
   console.log(`Scheduled backup saved as ${name}`);
 }
 
@@ -243,9 +279,9 @@ export function startBackupSchedule() {
     // before it has taken hours, and then is not to be cleared either.
     if (!isBusy()) clearStaleWork(backupConfig.backupsDir).catch(() => {});
     lookForLeftScratch();
-    return runDueBackup().catch((error: unknown) =>
-      console.error('Scheduled backup failed', error),
-    );
+    return runDueBackup().catch((error: unknown) => {
+      if (error !== NOT_BEGUN) console.error('Scheduled backup failed', error);
+    });
   };
   const timer = setInterval(tick, 60_000).unref();
   void tick();

@@ -1,5 +1,12 @@
 import { EventEmitter } from 'node:events';
-import { createServer, type RequestListener, type Server } from 'node:http';
+import {
+  Agent,
+  createServer,
+  type IncomingMessage,
+  type RequestListener,
+  request,
+  type Server,
+} from 'node:http';
 import { type AddressInfo, connect } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { onStopSignal, requestStopper } from './shutdown';
@@ -82,6 +89,51 @@ describe('requestStopper', () => {
     expect(await timed()).toBeLessThan(2000);
     expect(await write).toBe('saved');
     expect(await get('/trackers')).toBe('cut off');
+  });
+
+  it('has the connection closed after the answer, so that no other request comes on it', async () => {
+    const { port, arrived, timed } = await listen((_request, response) => {
+      setTimeout(() => response.writeHead(200, { 'Content-Length': 5 }).end('saved'), 100);
+    });
+    const arriving = arrived();
+    const answer = fetch(`http://127.0.0.1:${port}/trackers`);
+    await arriving;
+    await timed();
+    expect((await answer).headers.get('connection')).toBe('close');
+  });
+
+  it('says so too to a request that comes on an open connection during the stop', async () => {
+    const { port, arrived, get, timed } = await listen((incoming, response) => {
+      if (incoming.url === '/first') {
+        // On its way already, so its connection stays open for another request.
+        response.writeHead(200, { 'Content-Length': 5 }).write('sav');
+        setTimeout(() => response.end('ed'), 100);
+      } else if (incoming.url === '/second') {
+        setTimeout(() => response.writeHead(200, { 'Content-Length': 5 }).end('saved'), 50);
+      } else setTimeout(() => response.end('saved'), 600);
+    });
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+    const ask = (path: string) =>
+      new Promise<IncomingMessage>((resolve, reject) => {
+        request({ port, host: '127.0.0.1', path, agent }, (response) => {
+          response.resume().on('end', () => resolve(response));
+        })
+          .on('error', reject)
+          .end();
+      });
+    // Holds the stop open meanwhile.
+    let arriving = arrived();
+    const slow = get('/slow');
+    await arriving;
+    arriving = arrived();
+    const first = ask('/first');
+    await arriving;
+    const stopping = timed();
+    expect((await first).headers.connection).toBe('keep-alive');
+    expect((await ask('/second')).headers.connection).toBe('close');
+    expect(await slow).toBe('saved');
+    await stopping;
+    agent.destroy();
   });
 
   it('does not wait for a poll, or for a connection without a request', async () => {

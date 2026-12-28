@@ -135,7 +135,7 @@ one has the room and the backups' disk does not, `backup.sh restore` takes `--sk
 
 A server that is stopped, as by an update, waits up to 8 seconds for a backup or restore. After that, or
 when it is killed, a backup leaves no archive, only files in `.tmp/`, and a scheduled one is not made
-again before the next day. One that was not yet noted as made is made at the next start. A restore that
+again before the next day. One that had not begun when the server was told to stop is made at the next start. A restore that
 is cut off leaves the data as it was before, or all of the backup's. In the second case nobody stays
 signed in, and the next start works out the reminders. So let a restore finish before you update.
 

@@ -1,7 +1,7 @@
 import type { BackupItem } from '@bounce/shared';
 import { DEFAULT_BACKUP_SCHEDULE } from '@bounce/shared';
 import postgres from 'postgres';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 import { BackupError } from './errors';
 import { createBackup, type RestoreOutcome, restoreBackup } from './operations';
 import { dropLeftScratch } from './postgres';
@@ -348,6 +348,44 @@ describe('clearing up after a restore that was cut off', () => {
 
 describe('stopping the server', () => {
   const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+  /** What `schedule.json` holds, which is all that the next start goes by. */
+  let file: ScheduleState;
+  /** Due since long ago. The time differs in each test, as a run is tried only once. */
+  const due = (time: string): ScheduleState => ({
+    schedule: { enabled: true, time, timeZone: 'UTC', keep: 7 },
+    lastRunDate: '2026-01-01',
+    ran: true,
+  });
+  let logged: MockInstance<typeof console.error>;
+
+  beforeEach(() => {
+    logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    file = { schedule: DEFAULT_BACKUP_SCHEDULE, lastRunDate: null };
+    vi.mocked(readSchedule)
+      .mockReset()
+      .mockImplementation(async () => file);
+    vi.mocked(writeSchedule)
+      .mockReset()
+      .mockImplementation(async (_dir, state) => {
+        file = state;
+      });
+    vi.mocked(dropLeftScratch).mockReset().mockResolvedValue();
+    vi.mocked(createBackup).mockReset();
+    vi.mocked(listBackups).mockReset().mockResolvedValue([]);
+  });
+  afterEach(() => logged.mockRestore());
+
+  /** Has the next write of the schedule wait, and says when it has begun. */
+  function holdWrite() {
+    const hold = deferred<void>();
+    const begun = deferred<void>();
+    vi.mocked(writeSchedule).mockImplementationOnce(async (_dir, state) => {
+      begun.resolve();
+      await hold.promise;
+      file = state;
+    });
+    return { begun: begun.promise, release: () => hold.resolve() };
+  }
 
   it('waits for a backup under way', async () => {
     const schedule = startBackupSchedule();
@@ -366,19 +404,128 @@ describe('stopping the server', () => {
   it('starts no scheduled backup any more, also not one it was about to', async () => {
     const state = deferred<ScheduleState>();
     vi.mocked(readSchedule).mockReturnValueOnce(state.promise);
-    vi.mocked(writeSchedule).mockClear();
-    vi.mocked(createBackup).mockClear();
     const schedule = startBackupSchedule();
     await schedule.stop();
-    // Due since the day before. Recorded as run and then cut off, it would be lost.
-    state.resolve({
-      schedule: { ...DEFAULT_BACKUP_SCHEDULE, enabled: true },
-      lastRunDate: '2026-01-01',
-      ran: true,
-    });
+    // Recorded as run and then cut off, it would be lost.
+    state.resolve(due('00:00'));
     await pause();
     expect(createBackup).not.toHaveBeenCalled();
     expect(writeSchedule).not.toHaveBeenCalled();
+  });
+
+  it('leaves a scheduled backup that still waits to begin to the next start', async () => {
+    const look = deferred<void>();
+    vi.mocked(dropLeftScratch).mockReturnValueOnce(look.promise);
+    file = due('00:01');
+    const before = (await backupOverview()).lastBackup;
+    const schedule = startBackupSchedule();
+    await pause();
+    expect(isBusy()).toBe(true);
+    const stopping = schedule.stop();
+    look.resolve();
+    await stopping;
+    await pause();
+    expect(createBackup).not.toHaveBeenCalled();
+    expect(file).toEqual(due('00:01'));
+    // Nothing went wrong, so nothing says so.
+    expect(logged).not.toHaveBeenCalled();
+    expect((await backupOverview()).lastBackup).toBe(before);
+  });
+
+  it('takes back that the day had its backup when it stops just then', async () => {
+    file = due('00:02');
+    const note = holdWrite();
+    const schedule = startBackupSchedule();
+    await note.begun;
+    const stopping = schedule.stop();
+    note.release();
+    await stopping;
+    expect(createBackup).not.toHaveBeenCalled();
+    expect(file).toEqual(due('00:02'));
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it('keeps a schedule that one of the last requests saves while it takes that back', async () => {
+    file = due('00:03');
+    const note = holdWrite();
+    const takenBack = holdWrite();
+    const schedule = startBackupSchedule();
+    await note.begun;
+    schedule.startNoMore();
+    note.release();
+    await takenBack.begun;
+    const saving = saveSchedule({ ...due('00:03').schedule, keep: 3 });
+    await pause();
+    takenBack.release();
+    await saving;
+    await schedule.stop();
+    // The admin's change, and the day still due.
+    const saved = due('00:03');
+    expect(file).toEqual({ ...saved, schedule: { ...saved.schedule, keep: 3 } });
+  });
+
+  it('keeps a schedule saved while the backup waits to begin, also without a stop', async () => {
+    const look = deferred<void>();
+    vi.mocked(dropLeftScratch).mockReturnValueOnce(look.promise);
+    vi.mocked(createBackup).mockRejectedValueOnce(new BackupError('No.'));
+    file = due('00:04');
+    const schedule = startBackupSchedule();
+    await pause();
+    await saveSchedule({ ...due('00:04').schedule, keep: 3 });
+    look.resolve();
+    await schedule.stop();
+    await pause();
+    expect(file.schedule.keep).toBe(3);
+  });
+
+  it('does not replace a schedule that was turned off, or cannot be read, meanwhile', async () => {
+    const look = deferred<void>();
+    vi.mocked(dropLeftScratch).mockReturnValueOnce(look.promise);
+    file = due('00:05');
+    startBackupSchedule();
+    await pause();
+    // What `readSchedule` answers for both.
+    file = { schedule: DEFAULT_BACKUP_SCHEDULE, lastRunDate: null };
+    look.resolve();
+    await vi.waitFor(() => expect(createBackup).toHaveBeenCalledTimes(1));
+    expect(writeSchedule).not.toHaveBeenCalled();
+  });
+
+  it('leaves the last run of a schedule whose time was moved meanwhile', async () => {
+    const look = deferred<void>();
+    vi.mocked(dropLeftScratch).mockReturnValueOnce(look.promise);
+    file = due('00:07');
+    startBackupSchedule();
+    await pause();
+    // It starts the next time that time comes.
+    await saveSchedule({ ...due('00:08').schedule });
+    const moved = file;
+    expect(moved.ran).toBe(false);
+    look.resolve();
+    await vi.waitFor(() => expect(createBackup).toHaveBeenCalledTimes(1));
+    expect(file).toBe(moved);
+  });
+
+  it('does not make again a scheduled backup that had begun', async () => {
+    file = due('00:06');
+    const archive = deferred<string>();
+    vi.mocked(createBackup).mockReturnValueOnce(archive.promise);
+    const schedule = startBackupSchedule();
+    await vi.waitFor(() => expect(createBackup).toHaveBeenCalledTimes(1));
+    const stopping = schedule.stop();
+    await pause();
+    expect(file.lastRunDate).not.toBe('2026-01-01');
+    archive.resolve('bounce-backup-2026-10-01_03-04-05-scheduled.zip');
+    await stopping;
+  });
+
+  it('still makes a backup that one of the last requests starts by hand', async () => {
+    const schedule = startBackupSchedule();
+    schedule.startNoMore();
+    const name = 'bounce-backup-2026-10-01_03-04-05-manual.zip';
+    vi.mocked(createBackup).mockResolvedValueOnce(name);
+    expect(await runBackup('manual')).toBe(name);
+    await schedule.stop();
   });
 
   it('is not held up without one', async () => {
