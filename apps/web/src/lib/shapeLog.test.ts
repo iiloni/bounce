@@ -455,6 +455,8 @@ describe('rows that a subquery let into the shape', () => {
       read.resolve();
       await vi.waitFor(() => expect([...page.collection.keys()]).toEqual(['c']));
       expect(page.asked.filter((offset) => offset === '-1')).toHaveLength(1);
+      // It did not start over, so Electric's client still marks the request that follows a 409.
+      expect(stream.starts).toBe(1);
       expect(stream.resumed).toBe(false);
       expect(stream.shownTo).toEqual({ handle: 'next', offset: '20_0' });
       expect(stream.hasAllSince({ handle: 'log', offset: '5_0' })).toBe(true);

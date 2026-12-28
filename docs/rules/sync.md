@@ -73,8 +73,9 @@ and edits travel, the steps to add or change a collection, the known limits and 
   values let a row in (its "tags"), so `Stream.watch` (`lib/shapeLog.ts`) tells it that none are needed.
   Only rows that move out need them, as when a user leaves a home: `fetchFor` looks for that and has the
   collection take a snapshot. So does an update to a row that the device does not have, and a client that
-  goes back to the log's start without a 409, which its collection is not told. An upgrade of
-  Electric or `@tanstack/electric-db-collection` must pass `lib/shapeLog.test.ts` and
+  goes back to the log's start without a 409, which its collection is not told. `fetchFor` knows that by
+  the `cache-buster` that `@electric-sql/client` adds only after a 409. An upgrade of Electric,
+  `@electric-sql/client` or `@tanstack/electric-db-collection` must pass `lib/shapeLog.test.ts` and
   `e2e/start-from-saved.spec.ts`.
 - Electric names the rows of a shape by its key columns, so `home_id` is synced with every
   collection but `homes`; devices drop it.
