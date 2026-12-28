@@ -366,6 +366,56 @@ export const tracker = (page: Page, name: string) =>
   page.getByRole('article', { name, exact: true });
 
 /**
+ * Waits until the cards and headings around a card or heading of Pulse or Trackers are all in
+ * their places. On the development server both pages open with their cards too far apart, and the
+ * cards glide together for about half a second. Playwright waits only for the element it taps to
+ * stand still, which one can do while cards still glide over it and the page grows shorter under
+ * it. The press and the release then land on different elements, and the browser gives the click
+ * to neither.
+ *
+ * Use it before the first tap on a page that has just opened. The cards also glide after a
+ * Bounce, for people too, so a wait there would hide a tap that the app loses.
+ */
+export async function masonryAtRest(target: Locator) {
+  await expect
+    .poll(
+      () =>
+        target.evaluate(async (element) => {
+          const canvas = element.closest('[data-pulse-canvas], [data-catalog-canvas]');
+          if (!canvas) throw new Error('This is not in the masonry of Pulse or Trackers');
+          const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+          // Each item right under another, 12px or 24px apart (`lib/masonry.ts`), and the canvas
+          // as tall as they need: where the springs end, whatever they started from.
+          const inPlace = () => {
+            const items = [...canvas.querySelectorAll('[data-masonry]:not([data-exiting])')];
+            const boxes = items.map((item) => item.getBoundingClientRect());
+            const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+            const { top, bottom } = canvas.getBoundingClientRect();
+            const placed = boxes.every(
+              (box) =>
+                near(box.top, top) ||
+                boxes.some(
+                  (above) =>
+                    above.left < box.right &&
+                    above.right > box.left &&
+                    (near(box.top - above.bottom, 12) || near(box.top - above.bottom, 24)),
+                ),
+            );
+            const lowest = Math.max(...boxes.map((box) => box.bottom));
+            return placed && near(lowest, bottom) ? `${Math.round(top)}` : null;
+          };
+          // Twice, as a spring passes its end once before it settles there.
+          await frame();
+          const first = inPlace();
+          await frame();
+          return first !== null && first === inPlace();
+        }),
+      { message: `The cards around ${target} never came to rest`, intervals: [30] },
+    )
+    .toBe(true);
+}
+
+/**
  * Taps something that a choice before it may still be unfolding. Until it is in sight, Playwright
  * scrolls the box that unfolds to reach it, which no person can. It then slides along as the box
  * grows, and on a busy machine it can leave the pointer between the press and the release: the
