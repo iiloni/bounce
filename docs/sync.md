@@ -71,6 +71,15 @@ from the saved offset without them (`Stream` in `lib/shapeLog.ts`). It takes a s
 that rows have moved out, or changes a row that the device does not have. So the rows of a home that the
 user has left go at the next start, or at once on an open page.
 
+- The log says only once that rows have moved out. So an answer that says so is refused (`fetchFor`), also
+  when its request was called off, as when the tab is hidden: Electric could still use it. It is asked for
+  again.
+- When the server no longer has the log (409), Electric's collection hears of it and drops the device's
+  rows. What came before can still make it start over, as it is only looked at once the device has given its
+  rows.
+- Electric's client can also go back to the start of a log without a 409, as when its answers bring it no
+  further, and does not tell its collection. The device's rows would then stay beside the new ones, on the
+  screen but not on the device, until a reload. So the page takes a snapshot then too.
 - The device's rows stay on the screen until the snapshot is in. A page keeps the place it began from until
   then, and has heard of everything from there on (`hasAllSince`).
 - A snapshot tells which transactions it has, and saved rows do not. So a page that went on from them knows

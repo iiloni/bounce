@@ -159,8 +159,16 @@ const sql = (statement: string) =>
     { stdio: ['ignore', 'pipe', 'pipe'] },
   );
 
+/** Takes the page to the background or brings it back, as Electric's client is told of it. */
+const setHidden = (page: Page, hidden: boolean) =>
+  page.evaluate((hidden) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+
 test.describe('the rows of a home the user no longer belongs to', () => {
   test.skip(({ isMobile }) => isMobile, 'What the device keeps does not depend on the layout.');
+  test.slow();
 
   /** A device with the rows of two homes. */
   async function visited(page: Page) {
@@ -180,14 +188,28 @@ test.describe('the rows of a home the user no longer belongs to', () => {
     return { own, removeFromHome: () => sql(`DELETE FROM home_members WHERE ${membership}`) };
   }
 
+  /** Opens the app in a tab that has gone on from the device's rows, those of both homes. */
+  async function open(page: Page) {
+    const asked = askedFrom(page);
+    await page.goto('/');
+    await openTags(page);
+    await expect(tag(page, 'Boathouse')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+    await expectAllAsked(asked);
+    for (const table of TABLES) expect(asked[table], table).not.toContain('-1');
+  }
+
+  async function expectGone(page: Page, own: Awaited<ReturnType<typeof rowsOf>>) {
+    await expect.poll(() => rows(page), { timeout: SYNC_TIMEOUT }).toEqual(own);
+    await expect(tag(page, 'Boathouse')).toHaveCount(0);
+  }
+
   test('are gone at the next start, when that happened with the app closed', async ({ page }) => {
     const { own, removeFromHome } = await visited(page);
     removeFromHome();
     await page.goto('/');
     await openTags(page);
     await expect(tag(page, 'Kitchen')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-    await expect.poll(() => rows(page), { timeout: SYNC_TIMEOUT }).toEqual(own);
-    await expect(tag(page, 'Boathouse')).toHaveCount(0);
+    await expectGone(page, own);
 
     // And that start left the device with rows to go on from.
     await page.goto('about:blank');
@@ -200,14 +222,50 @@ test.describe('the rows of a home the user no longer belongs to', () => {
 
   test('go from a page that had gone on from saved rows', async ({ page }) => {
     const { own, removeFromHome } = await visited(page);
-    const asked = askedFrom(page);
-    await page.goto('/');
-    await openTags(page);
-    await expect(tag(page, 'Boathouse')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
-    await expectAllAsked(asked);
-    for (const table of TABLES) expect(asked[table], table).not.toContain('-1');
+    await open(page);
     removeFromHome();
     await expect(tag(page, 'Boathouse')).toHaveCount(0, { timeout: SYNC_TIMEOUT });
-    await expect.poll(() => rows(page), { timeout: SYNC_TIMEOUT }).toEqual(own);
+    await expectGone(page, own);
+  });
+
+  test('go from a tab that is hidden just as it hears of that', async ({ page }) => {
+    const { own, removeFromHome } = await visited(page);
+    // Electric calls off its requests then, also the one whose answer is in and not yet used.
+    await page.addInitScript(() => {
+      const read = Response.prototype.text;
+      Response.prototype.text = async function () {
+        const body = await read.call(this);
+        if (this.url.includes('/api/shapes/tags') && /"event":\s*"move-out"/.test(body)) {
+          Response.prototype.text = read;
+          Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+          document.dispatchEvent(new Event('visibilitychange'));
+        }
+        return body;
+      };
+    });
+    await open(page);
+    removeFromHome();
+    await page.waitForFunction(() => document.hidden, undefined, { timeout: SYNC_TIMEOUT });
+    // Time for the tab to use the answer, if it does.
+    await page.waitForTimeout(500);
+    await setHidden(page, false);
+    await expectGone(page, own);
+  });
+
+  test('go from a hidden tab too, after another tab has saved that they are gone', async ({
+    page,
+    context,
+  }) => {
+    const { own, removeFromHome } = await visited(page);
+    await open(page);
+    const second = await context.newPage();
+    await open(second);
+    await setHidden(page, true);
+    removeFromHome();
+    await expectGone(second, own);
+    expect((await rows(page)).tags?.shown).not.toEqual(own.tags?.shown);
+    await setHidden(page, false);
+    await expectGone(page, own);
+    await expectGone(second, own);
   });
 });
