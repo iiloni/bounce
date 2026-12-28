@@ -816,44 +816,173 @@ it('holds the outbox back while the server and the app disagree on a protocol', 
   detector.dispose();
 });
 
-it('waits for a silent database while a proxy turns the tables away, though the check works', async () => {
-  const { checkCompatibility, compatibleShapeFetch } = await import('./compatibility');
+describe('a database that says nothing as a page starts', () => {
   const mark = { [API_PROTOCOL_HEADER]: '4' };
-  let table = () => new Response(null, { status: 401 });
-  vi.stubGlobal('fetch', async (input: string) => {
-    if (input.includes('/api/shapes/')) return table();
-    const answer = input.endsWith('/api/compatibility') ? SUPPORTED_API_PROTOCOLS : { user: {} };
-    return Response.json(answer, { headers: mark });
+  const rows = () => new Response('[]', { headers: { ...mark, 'electric-handle': '1' } });
+  const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+  let check: () => Response | Promise<Response>;
+  let table: (name: string) => Response | Promise<Response>;
+
+  beforeEach(() => {
+    useSqlite();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    // The browser's own runs on the real clock.
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const stop = new AbortController();
+      setTimeout(() => stop.abort(new DOMException('Timed out', 'TimeoutError')), ms);
+      return stop.signal;
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    check = () => Response.json(SUPPORTED_API_PROTOCOLS, { headers: mark });
+    table = rows;
+    const answer = (pathname: string) => {
+      if (pathname === '/api/compatibility') return check();
+      if (pathname.startsWith('/api/shapes/')) return table(pathname.split('/').at(-1) ?? '');
+      return Response.json({ user: {} }, { headers: mark });
+    };
+    vi.stubGlobal(
+      'fetch',
+      (input: string, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+          Promise.resolve(answer(new URL(input, 'https://bounce.example').pathname)).then(
+            resolve,
+            reject,
+          );
+        }),
+    );
   });
-  vi.spyOn(console, 'warn').mockImplementation(() => {});
-  useSqlite();
-  const local = await openLocalDatabase('silent-test');
-  const { adapter } =
-    local?.persistence.resolvePersistenceForCollection?.({
-      collectionId: 'tags',
-      mode: 'sync-present',
-    }) ?? expect.unreachable();
-  const silent = () => new Promise<never>(() => {});
-  vi.spyOn(DatabaseSync.prototype, 'prepare').mockReturnValue({ all: silent } as never);
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
-  try {
-    await checkCompatibility(true);
-    const ask = () => compatibleShapeFetch('https://bounce.example/api/shapes/tags');
-    await expect(ask()).rejects.toBeInstanceOf(TypeError);
-    const givenUp = vi.fn();
-    // Without the device's rows it starts as on a new one, and takes them from the server.
-    void adapter.getStreamPosition?.('tags').then(givenUp);
-    await vi.advanceTimersByTimeAsync(35_000);
-    expect(givenUp).not.toHaveBeenCalled();
-    table = () => new Response('[]', { headers: { ...mark, 'electric-handle': '1' } });
-    await ask();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(givenUp).toHaveBeenCalledOnce();
-  } finally {
+  afterEach(() => {
+    updateSyncStatus({ incompatibility: null, signedOut: false, offline: false });
     vi.useRealTimers();
     vi.unstubAllGlobals();
-    updateSyncStatus({ offline: false });
+  });
+
+  /**
+   * Asks the device how far it has `homes` and then `tags`, as a page does before it asks the server
+   * for either. It says so of each once told to. `givenUp` is called with those that the page then
+   * takes from the server.
+   */
+  async function start() {
+    const sqlite = await mocks.open();
+    const answers = new Map<unknown, () => void>();
+    mocks.open.mockResolvedValue({
+      ...sqlite,
+      execute: async (sql: string, params: readonly unknown[] = []) => {
+        if (sql.includes('FROM collection_metadata'))
+          await new Promise<void>((resolve) => answers.set(params[0], resolve));
+        return sqlite.execute(sql, params);
+      },
+    });
+    const givenUp = vi.fn();
+    vi.mocked(console.warn).mockImplementation((text: string) => {
+      const [, id] = /takes all of (\w+) from the server/.exec(text) ?? [];
+      if (id) givenUp(id);
+    });
+    const local = await openLocalDatabase('silent-test');
+    const adapters = ['homes', 'tags'].map(
+      (collectionId) =>
+        local?.persistence.resolvePersistenceForCollection?.({ collectionId, mode: 'sync-present' })
+          .adapter ?? expect.unreachable(),
+    );
+    let isReady = false;
+    void Promise.all([
+      adapters[0]?.getStreamPosition?.('homes'),
+      adapters[1]?.getStreamPosition?.('tags'),
+    ]).then(() => {
+      isReady = true;
+    });
+    while (!isReady) await vi.advanceTimersByTimeAsync(1);
+    void adapters[0]?.loadCollectionMetadata?.('homes');
+    void adapters[1]?.loadCollectionMetadata?.('tags');
+    await vi.advanceTimersByTimeAsync(10);
+    return {
+      givenUp,
+      answer: (id: string) => {
+        const give = answers.get(id) ?? expect.unreachable();
+        give();
+      },
+    };
   }
+
+  it('is given up after ten seconds if the server gives its rows', async () => {
+    const { givenUp } = await start();
+    await vi.advanceTimersByTimeAsync(9900);
+    expect(givenUp).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(givenUp.mock.calls).toEqual([['homes'], ['tags']]);
+  });
+
+  it('is given up at most ten seconds later if the server gives them slowly', async () => {
+    table = () => new Promise((resolve) => setTimeout(() => resolve(rows()), 9900));
+    const { givenUp } = await start();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(givenUp.mock.calls).toEqual([['homes'], ['tags']]);
+  });
+
+  type Trouble = { check?: typeof check; table?: typeof table; signedOut?: boolean };
+  it.each<[string, Trouble]>([
+    ['the server cannot be reached', { check: lost }],
+    [
+      'the server needs a newer app',
+      { check: () => Response.json({ min: 90, max: 90 }, { headers: mark }) },
+    ],
+    ['the session has ended', { signedOut: true }],
+    // No table was asked for yet: that waits for the device too.
+    [
+      'a proxy refuses the tables, though the check works',
+      { table: () => new Response(null, { status: 401 }) },
+    ],
+    [
+      'a sign-in page answers for the tables',
+      { table: () => new Response('<html>Sign in</html>') },
+    ],
+    ['the tables cannot be reached', { table: lost }],
+    ...[409, 429, 500, 503].map((status): [string, Trouble] => [
+      `the server answers with a ${status}`,
+      { table: () => new Response('[]', { status, headers: mark }) },
+    ]),
+    ['the server takes too long', { table: () => new Promise(() => {}) }],
+  ])('is waited for while %s, and given up once the server gives the rows', async (_, trouble) => {
+    check = trouble.check ?? check;
+    table = trouble.table ?? table;
+    updateSyncStatus({ signedOut: trouble.signedOut ?? false });
+    const { givenUp } = await start();
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(givenUp).not.toHaveBeenCalled();
+    check = () => Response.json(SUPPORTED_API_PROTOCOLS, { headers: mark });
+    updateSyncStatus({ signedOut: false });
+    table = rows;
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect(givenUp.mock.calls).toEqual([['homes'], ['tags']]);
+  });
+
+  it('is waited for only for the tables that a proxy refuses', async () => {
+    table = (name) => (name === 'homes' ? new Response(null, { status: 401 }) : rows());
+    const { givenUp } = await start();
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(givenUp.mock.calls).toEqual([['tags']]);
+  });
+
+  it('is not given up if it has answered while the server was asked, unless it is silent again', async () => {
+    let answerCheck = () => {};
+    check = () =>
+      new Promise((resolve) => {
+        answerCheck = () => resolve(Response.json(SUPPORTED_API_PROTOCOLS, { headers: mark }));
+      });
+    const { givenUp, answer } = await start();
+    await vi.advanceTimersByTimeAsync(10_000);
+    // It does one thing at a time, so the tags were in line behind the homes.
+    answer('homes');
+    await vi.advanceTimersByTimeAsync(4000);
+    answerCheck();
+    await vi.advanceTimersByTimeAsync(5900);
+    expect(givenUp).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    answerCheck();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(givenUp.mock.calls).toEqual([['tags']]);
+  });
 });
 
 describe('once the server is back', () => {

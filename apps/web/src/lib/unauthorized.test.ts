@@ -333,6 +333,174 @@ it('tells the outbox once when a table that a proxy refused gets through', async
   expect(back).toHaveBeenCalledOnce();
 });
 
+describe('asking whether the server gives a table’s rows, for a page whose device is silent', () => {
+  const rows = () => new Response('[]', { headers: { ...mark, 'electric-handle': '1' } });
+  const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+
+  async function silentPage() {
+    const { compatibleShapeFetch, getSyncStatus } = await app();
+    const { onServerBack, serverGivesRows } = await import('./compatibility');
+    const back = vi.fn();
+    onServerBack(back);
+    return {
+      back,
+      getSyncStatus,
+      ask: () => serverGivesRows('tags'),
+      sync: () => compatibleShapeFetch(SHAPE),
+    };
+  }
+
+  it('asks for that table as this account, and leaves the rows unread', async () => {
+    const answer = rows();
+    data = () => answer;
+    const { ask, back, getSyncStatus } = await silentPage();
+    expect(await ask()).toBe(true);
+    const [[input, init] = []] = requestsTo('/api/shapes/tags?offset=-1');
+    expect(input).toBe(`${SHAPE}?offset=-1`);
+    expect(init).toMatchObject({ credentials: 'omit', cache: 'no-store' });
+    const headers = new Headers(init?.headers);
+    expect(headers.get('Authorization')).toBe('Bearer token');
+    expect(headers.get(API_PROTOCOL_HEADER)).toBe(String(API_PROTOCOL_VERSION));
+    // Called off: nobody read it, and nothing more of it is to come.
+    expect(answer.bodyUsed).toBe(true);
+    expect(await answer.body?.getReader().read()).toEqual({ done: true, value: undefined });
+    expect(getSyncStatus().offline).toBe(false);
+    expect(back).not.toHaveBeenCalled();
+  });
+
+  it('leaves it to the table’s own request to end “Offline” and to tell of a return', async () => {
+    data = lost;
+    const { ask, sync, back, getSyncStatus } = await silentPage();
+    await expect(sync()).rejects.toBeInstanceOf(TypeError);
+    data = rows;
+    expect(await ask()).toBe(true);
+    expect(getSyncStatus().offline).toBe(true);
+    expect(back).not.toHaveBeenCalled();
+    await sync();
+    expect(getSyncStatus().offline).toBe(false);
+    expect(back).toHaveBeenCalledOnce();
+  });
+
+  it('says “Offline” over a proxy’s refusal until the table itself gets through', async () => {
+    const { ask, sync, back, getSyncStatus } = await silentPage();
+    expect(await ask()).toBe(false);
+    expect(getSyncStatus()).toMatchObject({ offline: true, signedOut: false });
+    data = rows;
+    expect(await ask()).toBe(true);
+    expect(getSyncStatus().offline).toBe(true);
+    expect(back).not.toHaveBeenCalled();
+    // A change that the proxy refused too is waiting for this.
+    await sync();
+    expect(getSyncStatus().offline).toBe(false);
+    expect(back).toHaveBeenCalledOnce();
+  });
+
+  it('has “Offline” end once the server holds the table’s request, as after any refusal', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const { ask, sync, back, getSyncStatus } = await silentPage();
+    await ask();
+    data = () => new Promise(() => {});
+    void sync();
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(getSyncStatus().offline).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(getSyncStatus().offline).toBe(false);
+    expect(back).not.toHaveBeenCalled();
+  });
+
+  it('notes no refusal once the table was asked for, whose held request would look like a return', async () => {
+    let answerTable = () => {};
+    data = () =>
+      new Promise((resolve) => {
+        answerTable = () => resolve(rows());
+      });
+    const { ask, sync, back, getSyncStatus } = await silentPage();
+    const held = sync();
+    await vi.waitFor(() => expect(asked('/api/shapes/tags')).toBe(1));
+    data = proxys;
+    expect(await ask()).toBe(false);
+    expect(getSyncStatus().offline).toBe(false);
+    answerTable();
+    await held;
+    expect(back).not.toHaveBeenCalled();
+  });
+
+  const answers = (status: number) => () =>
+    new Response('[]', { status, headers: { ...mark, 'electric-handle': '1' } });
+  it.each([
+    { what: 'nothing', answer: lost, offline: true, away: true },
+    {
+      what: 'a sign-in page',
+      answer: () => new Response('<html></html>'),
+      offline: true,
+      away: true,
+    },
+    {
+      what: 'a proxy’s 403',
+      answer: () => new Response(null, { status: 403 }),
+      offline: true,
+      away: true,
+    },
+    { what: 'a 500', answer: answers(500), offline: false, away: true },
+    { what: 'a 503', answer: answers(503), offline: false, away: true },
+    { what: 'a 409', answer: answers(409), offline: false, away: false },
+    { what: 'a 429', answer: answers(429), offline: false, away: false },
+  ])('takes $what for a no, and notes it as the table’s own request does', async (each) => {
+    data = each.answer;
+    const { ask, sync, back, getSyncStatus } = await silentPage();
+    expect(await ask()).toBe(false);
+    expect(getSyncStatus()).toMatchObject({ offline: each.offline, signedOut: false });
+    const noted = getSyncStatus().offline;
+    // Forgets what the question noted, and has the table find out by itself.
+    vi.resetModules();
+    const other = await silentPage();
+    await other.sync().catch(() => {});
+    expect(other.getSyncStatus().offline).toBe(noted);
+    data = rows;
+    for (const page of [{ sync, back, getSyncStatus }, other]) {
+      await page.sync();
+      expect(page.getSyncStatus().offline).toBe(false);
+      expect(page.back).toHaveBeenCalledTimes(each.away ? 1 : 0);
+    }
+  });
+
+  it('takes a server that is too slow for a no, and not for one that is away', async () => {
+    const stop = new AbortController();
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(stop.signal);
+    data = () => {
+      stop.abort(new DOMException('Timed out', 'TimeoutError'));
+      return Promise.reject(stop.signal.reason);
+    };
+    const { ask, sync, back, getSyncStatus } = await silentPage();
+    expect(await ask()).toBe(false);
+    expect(getSyncStatus().offline).toBe(false);
+    data = rows;
+    await sync();
+    expect(back).not.toHaveBeenCalled();
+  });
+
+  it('asks for no table without a server, with sync paused or signed out', async () => {
+    data = rows;
+    const { ask } = await silentPage();
+    const { updateSyncStatus } = await import('./syncStatus');
+    checked = lost;
+    expect(await ask()).toBe(false);
+    checked = () => Response.json({ min: 90, max: 90 }, { headers: mark });
+    expect(await ask()).toBe(false);
+    checked = () => Response.json(range, { headers: mark });
+    updateSyncStatus({ signedOut: true });
+    expect(await ask()).toBe(false);
+    expect(asked('/api/shapes/tags?offset=-1')).toBe(0);
+  });
+
+  it('notices by the server’s own 401 that the session has ended', async () => {
+    data = servers;
+    const { ask, getSyncStatus } = await silentPage();
+    expect(await ask()).toBe(false);
+    expect(getSyncStatus()).toMatchObject({ offline: false, signedOut: true });
+  });
+});
+
 it.each([
   ['the proxy too', proxys],
   ['a sign-in page', () => new Response('<html></html>')],
