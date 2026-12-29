@@ -179,8 +179,8 @@ test('a page whose account signed out elsewhere does nothing as another', async 
 
 /**
  * Opens a tab that stays in the middle of signing an account out until `letGo`: either waiting for the
- * server, or in a step that deletes its data. The step itself is done by then, as what the tab does
- * next is what matters.
+ * server, or in a step that deletes its data. The step itself is over by then, as what the tab does
+ * next is what matters. The outbox is gone before the first file, which another tab can have in use.
  */
 async function openStuckTab(page: Page, path: string, at: 'server' | 'deletion') {
   const tab = await page.context().newPage();
@@ -193,9 +193,12 @@ async function openStuckTab(page: Page, path: string, at: 'server' | 'deletion')
     if (at === 'deletion') {
       const remove = FileSystemDirectoryHandle.prototype.removeEntry;
       FileSystemDirectoryHandle.prototype.removeEntry = async function (...args) {
-        await remove.apply(this, args);
-        // The database's own library deletes files too.
-        if (args[0].startsWith('bounce-')) await stop();
+        try {
+          await remove.apply(this, args);
+        } finally {
+          // The database's own library deletes files too.
+          if (args[0].startsWith('bounce-')) await stop();
+        }
       };
       return;
     }
@@ -335,6 +338,43 @@ test('an account signed in past a stuck tab can be signed out again', async ({
   await signOutHere(page);
   await expect(page).toHaveURL(/\/login$/, { timeout: APP_LOAD_TIMEOUT });
   expect(await page.evaluate(() => localStorage.getItem('bounce-auth-token'))).toBeNull();
+});
+
+test('a tab with an open form loads again after its account signed in past a stuck tab', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Which tab loads again does not depend on the layout.');
+  test.slow();
+  const account = await signUp(page);
+  await addTag(page, 'Kitchen');
+  await expectTags(page, account, ['Kitchen']);
+  await openSignIn(page);
+  const open = await page.context().newPage();
+  await open.goto('/');
+  await openTags(open);
+  await open.getByRole('button', { name: 'New tag', exact: true }).click();
+  const name = open.getByRole('dialog', { name: 'New tag' }).getByLabel('Name', { exact: true });
+  await name.fill('Half done');
+  let loads = 0;
+  open.on('load', () => {
+    loads += 1;
+  });
+  const tab = await openStuckTab(page, '/settings/account', 'deletion');
+  await signOutHere(tab);
+  await untilStuck(tab);
+  await signIn(page, account);
+  await expect(page).not.toHaveURL(/\/login/, { timeout: PAST_STUCK_TIMEOUT });
+  await expectHomeOf(page, account);
+  await expect(name).toHaveValue('Half done');
+  expect(loads).toBe(0);
+
+  // Emptied, it holds nothing that a load would drop.
+  await name.fill('');
+  await expect.poll(() => loads, { timeout: APP_LOAD_TIMEOUT }).toBe(1);
+  await letGo(tab);
+  await addTag(open, 'Kept');
+  await expectTags(page, await newSession(page.request, account), ['Kept', 'Kitchen']);
 });
 
 test('a page that is opened behind a stuck tab starts, and can sign in', async ({
