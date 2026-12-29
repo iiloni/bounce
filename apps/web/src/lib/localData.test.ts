@@ -177,7 +177,9 @@ describe('sign-outs left half done', () => {
       if (userId === 'bob') localStorage.removeItem('bounce-account-removed:bob');
     });
     mocks.accounts = [{ user: { id: 'ada' } }, { user: { id: 'bob' } }];
+    localStorage.setItem('bounce-push:bob', 'true');
     await localData.finishSignOuts();
+    expect(localStorage.getItem('bounce-push:bob')).toBe('true');
     expect(mocks.deleteOutbox.mock.calls).toEqual([['ada']]);
     expect(mocks.forgetAccount.mock.calls).toEqual([['ada']]);
     // Nobody may have told the server to stop sending Ada's notifications here.

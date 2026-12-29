@@ -294,9 +294,9 @@ export function disablePush() {
  * answers must not hold up leaving. The accounts that stay keep ringing. Once the sign-out no longer
  * `goesOn`, the account has signed in again, and what is here is the new session's.
  */
-export function leavePush(account: Account, goesOn: GoesOn) {
+export async function leavePush(account: Account, goesOn: GoesOn) {
   if (Capacitor.isNativePlatform()) return leavePhone(account);
-  if (!supported()) return Promise.resolve();
+  if (!supported() || !(await goesOn())) return;
   const { id } = account.user;
   const wanted = deviceWantsPush();
   localStorage.removeItem(pushEnabledKey(id));

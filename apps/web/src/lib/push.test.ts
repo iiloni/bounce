@@ -514,20 +514,23 @@ describe('an account leaving the device', () => {
   });
 
   it.each([
-    ['before its turn', 0],
-    ['before the server is told', 1],
-    ['before the browser drops the subscription', 2],
+    ['before anything', 0],
+    ['before its turn', 1],
+    ['before the server is told', 2],
+    ['before the browser drops the subscription', 3],
   ])('keeps the new session’s notifications if it signs in again %s', async (_, steps) => {
     const { endpoint, show } = browser();
     localStorage.setItem('bounce-push:ada', 'true');
     await syncPush();
     mocks.remove.mockRejectedValue(new Error('offline'));
     const close = show({ trackerId: null, userId: 'bob' });
+    localStorage.setItem('bounce-push:bob', 'true');
     let left = steps;
     await leavePush(bob, async () => left-- > 0);
     expect(endpoint()).toBe('https://push.example/1');
-    expect(mocks.remove).toHaveBeenCalledTimes(steps === 2 ? 1 : 0);
-    expect(close).toHaveBeenCalledTimes(steps === 0 ? 0 : 1);
+    expect(localStorage.getItem('bounce-push:bob')).toBe(steps === 0 ? 'true' : null);
+    expect(mocks.remove).toHaveBeenCalledTimes(steps === 3 ? 1 : 0);
+    expect(close).toHaveBeenCalledTimes(steps > 1 ? 1 : 0);
   });
 
   it('closes the notifications it left showing, and only those', async () => {

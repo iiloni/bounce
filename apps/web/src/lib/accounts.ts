@@ -10,6 +10,7 @@ import {
   getAuthToken,
   getSignedInUser,
   pageAccountGone,
+  removedKey,
   SWITCHED_KEY,
   withAccountStorage,
 } from './auth';
@@ -25,6 +26,7 @@ import {
   type GoesOn,
   isHeld,
   isLeaving,
+  isLeavingMark,
   isSignOutOver,
   leftHold,
   markLeaving,
@@ -66,6 +68,9 @@ const after = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const tokenOf = (userId: string) =>
   getAccounts().find(({ user }) => user.id === userId)?.token ?? null;
 
+// The session this page began with.
+const pageToken = pageUser && tokenOf(pageUser.id);
+
 /**
  * Signs an account out of this device: has the server let it go, then deletes what the device has of
  * it, its session last. From here on no tab saves or sends a change for it.
@@ -73,10 +78,11 @@ const tokenOf = (userId: string) =>
  * Its user agreed to lose `agreed` changes, or any number if that is null. They are counted again
  * once no tab can save more. If there are more by then, nothing happens and it returns how many.
  *
- * It ends as soon as the account signs in again (`stillMarked`), and deletes no more.
+ * It ends as soon as the account signs in again (`stillMarked`), and deletes no more. `token` is of the
+ * session that is to end.
  */
 async function leaveDevice(
-  { user }: Pick<Account, 'user'>,
+  { user, token }: { user: Account['user']; token: string | null },
   agreed: number | null,
   {
     leaveServer,
@@ -92,8 +98,9 @@ async function leaveDevice(
   const leave = async () => {
     // Whether it was cut short before, and is finished here.
     const wasLeaving = isLeaving(userId);
+    // From before the waits: this tab can fall asleep in each of them.
+    const goesOn = stillMarked(userId);
     if (agreed !== null || !wasLeaving) {
-      const token = tokenOf(userId);
       // In turn with a count in another tab, which would let go of this mark as its own.
       const unsent = await withAccountStorage(userId, () => {
         // It signed in again while this waited. Its user was not asked about that session.
@@ -104,7 +111,6 @@ async function leaveDevice(
       });
       if (unsent) return unsent;
     }
-    const goesOn = stillMarked(userId);
     try {
       await leaveServer(goesOn);
     } catch (error) {
@@ -153,7 +159,8 @@ async function signOutEnded(userId: string) {
  * saved since: this page would otherwise go on refusing every change.
  *
  * If the account signs in again before this page could leave, the page loads again: its outbox went
- * with the old session, so it can keep nothing.
+ * with the old session, so it can keep nothing. So it does if the sign-in went ahead of a stuck tab,
+ * which may have deleted the outbox and not come to forgetting the account.
  *
  * One whose tab closed while it counted the unsent changes again is no sign-out yet: nobody has
  * agreed to that number. Then this page only goes on saving.
@@ -167,6 +174,8 @@ export function followAccountChanges() {
   let interrupted = false;
   /** Whether the account has left since this page loaded, also if it is back. */
   let wasGone = false;
+  /** Whether it was signing out at some time since then. */
+  let wasLeaving = false;
   const lookForInterrupted = async () => {
     if (!pageUser || looking || interrupted || pageAccountGone() || !isHeld(pageUser.id)) return;
     looking = true;
@@ -183,7 +192,8 @@ export function followAccountChanges() {
   const follow = () => {
     // It may have signed in again since.
     if (pageUser && !isLeaving(pageUser.id)) interrupted = false;
-    wasGone ||= pageAccountGone();
+    wasGone ||=
+      pageAccountGone() || (wasLeaving && pageUser !== null && tokenOf(pageUser.id) !== pageToken);
     if (leaving || !(interrupted || wasGone)) return;
     if (isUpdateReloadBlocked()) {
       stopWaiting ??= watchUpdateReloadBlocked(follow);
@@ -195,11 +205,19 @@ export function followAccountChanges() {
       return;
     }
     if (!wasGone) {
-      signOutCurrentAccount().catch((error: unknown) => {
-        // The next page to load finishes it.
-        console.warn('A sign-out that was cut short could not be finished.', error);
-        leaving = false;
-      });
+      signOutCurrentAccount().then(
+        (unsent) => {
+          if (!unsent) return;
+          // It signed in again while this page waited for its turn.
+          leaving = false;
+          follow();
+        },
+        (error: unknown) => {
+          // The next page to load finishes it.
+          console.warn('A sign-out that was cut short could not be finished.', error);
+          leaving = false;
+        },
+      );
       return;
     }
     const user = pageUser;
@@ -216,13 +234,21 @@ export function followAccountChanges() {
     // Not a reload: the address names this account, and maybe a page the next does not have.
     void cleared.then(() => loadPage('/'));
   };
+  const noteLeaving = (event?: StorageEvent) => {
+    if (!pageUser) return;
+    // The mark can be gone again by the time a tab that slept hears of it.
+    const wasMarked = event?.key === removedKey(pageUser.id) && isLeavingMark(event.newValue);
+    wasLeaving ||= wasMarked || isLeaving(pageUser.id);
+  };
   const onStorage = (event: StorageEvent) => {
     if (event.storageArea !== localStorage) return;
+    noteLeaving(event);
     followAccountNumber();
     follow();
     void lookForInterrupted();
   };
   window.addEventListener('storage', onStorage);
+  noteLeaving();
   void lookForInterrupted();
   return () => {
     stopped = true;
@@ -293,9 +319,11 @@ async function deleteData(userId: string, goesOn: GoesOn, onInUse?: () => void) 
  * by now than the `agreed` ones that its user was told of (`leaveDevice`). Then it stays as it was,
  * and its user has to be asked again.
  */
-export async function signOutAccount(account: Account, agreed: number | null) {
-  if (account.user.id === getSignedInUser()?.id) return signOutCurrentAccount(agreed);
-  const { id } = account.user;
+export async function signOutAccount({ user, token }: Account, agreed: number | null) {
+  const { id } = user;
+  if (id === getSignedInUser()?.id) return signOutCurrentAccount(agreed);
+  // It may have signed in again since the caller read it, as while its user was asked once more.
+  const account = { user, token: tokenOf(id) ?? token };
   let inUse = false;
   const unsent = await leaveDevice(account, agreed, {
     leaveServer: (goesOn) =>
@@ -338,7 +366,7 @@ export async function signOutCurrentAccount(agreed: number | null = null): Promi
       authClient.signOut({ fetchOptions: { auth: { type: 'Bearer', token }, keepalive: true } }),
     );
   if (user) {
-    const unsent = await leaveDevice({ user }, agreed, {
+    const unsent = await leaveDevice({ user, token: account?.token ?? null }, agreed, {
       leaveServer: leave,
       forget: clearAuthToken,
     });

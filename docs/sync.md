@@ -469,7 +469,8 @@ came later is queued, and nothing is deleted that the user was not asked about.
   Lock, which the browser frees with the tab, and the open one looks for that every second, for 20
   seconds: after that the other tab is stuck. Without Web Locks it waits 10 seconds. It signs out in
   full, asking the server again, and then leaves the account as it does after any sign-out in another
-  tab: once it holds no unsaved form. Signing in again meanwhile calls it off.
+  tab: once it holds no unsaved form. Signing in again meanwhile calls it off, and the tab loads again:
+  the sign-out may have deleted its outbox already.
 - A tab that still holds an unsaved form when the account is signed out and in again elsewhere loads
   again once the form is closed: its outbox was deleted, so it could keep no more changes.
 - The browser can take a moment to let go of a closed tab's files, and nothing can delete them until
@@ -484,8 +485,9 @@ came later is queued, and nothing is deleted that the user was not asked about.
 **A stuck tab holds nobody up for good.** An account can sign in again in one tab while another still
 deletes its data. Both take the account's lock (`withAccountStorage`), so the sign-in waits
 (`storeSession` in `lib/signOutMark.ts`), and its button says "Finishing sign-out…" meanwhile. After 20
-seconds, longer than a sign-out takes, it takes the lock from that tab (`withLock`). So does whoever else
-waits for it, as a page that starts does, and nobody waits for the same tab twice.
+seconds, longer than a sign-out takes, it takes the lock over (`withLock`). So does whoever else waits
+for it, as a page that starts does, and nobody waits for the same tab twice. With several in line, one
+can lose the lock that has only just taken it over. So the lock alone protects nothing:
 
 - The sign-in takes the mark off first and stores the new session a second later. A tab that is late to
   hear of it can only delete what is old.

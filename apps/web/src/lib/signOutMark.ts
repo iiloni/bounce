@@ -11,10 +11,13 @@ const LEAVING = 'true';
 
 const ownListeners = new Set<() => void>();
 
+/** Whether a mark's value is that of an account that is signing out. */
+export const isLeavingMark = (mark: string | null) => mark === LEAVING;
+
 const readMark = (userId: string) => localStorage.getItem(removedKey(userId));
 
 /** Whether the account is signing out, as its user confirmed. That is finished, whatever happens. */
-export const isLeaving = (userId: string) => readMark(userId) === LEAVING;
+export const isLeaving = (userId: string) => isLeavingMark(readMark(userId));
 
 /** Whether no tab may save or send a change for the account now: it is leaving, or being counted. */
 export const isHeld = (userId: string) => readMark(userId) !== null;
@@ -50,8 +53,9 @@ const settle = () => new Promise<void>((resolve) => setTimeout(resolve, SETTLE_M
 export const STUCK_MS = 20_000;
 
 /**
- * Runs `work` with the lock `name`. A tab that has it for too long is stuck, and loses it. If that tab
- * goes on after all, so does its work, without the lock: it has to look before each step (`stillMarked`).
+ * Runs `work` with the lock `name`, and takes it from whoever has it once this tab has waited for too
+ * long: a tab is stuck. Often that one, but it can also be one that has only just taken it over. Either
+ * goes on with its work without the lock, so it has to look before each step (`stillMarked`).
  */
 export async function withLock<T>(name: string, work: () => Promise<T> | T): Promise<T> {
   const { locks } = navigator;

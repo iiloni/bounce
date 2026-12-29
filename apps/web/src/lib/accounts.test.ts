@@ -581,6 +581,124 @@ describe('an account that signs in again while a tab signs it out', () => {
     });
   });
 
+  /** The account's new session, as another tab stores it. */
+  function storeElsewhere(user: typeof first) {
+    const listed = auth
+      .getAccounts()
+      .map((account) => (account.user.id === user.id ? { user, token: 'new-token' } : account));
+    localStorage.setItem('bounce-accounts', JSON.stringify(listed));
+    if (user === second) localStorage.setItem('bounce-auth-token', 'new-token');
+  }
+
+  it('ends the new session on the server when its user is asked again and agrees', async () => {
+    await signInBoth();
+    const account = auth.getAccounts()[0];
+    if (!account) throw new Error('Missing account');
+    storeElsewhere(first);
+    void accounts.signOutAccount(account, null);
+    await pass(100);
+    expect(fetch).toHaveBeenCalledWith(
+      'http://server/api/auth/sign-out',
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer new-token' }),
+      }),
+    );
+    expect(mocks.leavePush.mock.calls[0]?.[0]).toEqual({ user: first, token: 'new-token' });
+    expect(stored(first)).toBeUndefined();
+  });
+
+  it('is noticed by a tab that fell asleep right after it marked the account', async () => {
+    await signInBoth();
+    const account = auth.getAccounts()[0];
+    if (!account) throw new Error('Missing account');
+    const key = auth.removedKey(first.id);
+    const { locks } = navigator;
+    const request = locks.request.bind(locks) as (...args: unknown[]) => Promise<unknown>;
+    vi.spyOn(locks, 'request').mockImplementation((async (...args: unknown[]) => {
+      const result = await request(...args);
+      if (args[0] === key) vi.setSystemTime(Date.now() + 60_000);
+      return result;
+    }) as typeof locks.request);
+    hang(mocks.leavePush);
+    void accounts.signOutAccount(account, null);
+    await pass(0);
+    const asked = mocks.leavePush.mock.calls[0]?.[1]?.();
+    // Only now does it hear that the account signed in again.
+    localStorage.removeItem(key);
+    await pass(1000);
+    expect(await asked).toBe(false);
+  });
+
+  describe('has a tab that is open on it', () => {
+    const changed = (init: StorageEventInit = {}) =>
+      window.dispatchEvent(new StorageEvent('storage', { storageArea: localStorage, ...init }));
+
+    it.each([
+      ['heard of the sign-out in time', false],
+      ['slept through it', true],
+    ])('load again, as its outbox may be gone, if it %s', async (_, slept) => {
+      await signInBoth();
+      const stop = accounts.followAccountChanges();
+      const release = reloads.holdUpdateReload();
+      const key = auth.removedKey(second.id);
+      if (!slept) {
+        localStorage.setItem(key, 'true');
+        changed();
+        localStorage.removeItem(key);
+      }
+      storeElsewhere(second);
+      if (slept) changed({ key, newValue: 'true' });
+      changed();
+      expect(reload).not.toHaveBeenCalled();
+      release();
+      expect(reload).toHaveBeenCalledOnce();
+      expect(cleared()).toEqual([]);
+      stop();
+    });
+
+    it('stay when it was never signed out', async () => {
+      await signInBoth();
+      const stop = accounts.followAccountChanges();
+      storeElsewhere(second);
+      changed();
+      expect(reload).not.toHaveBeenCalled();
+      stop();
+    });
+
+    it('load again when it was about to finish the sign-out', async () => {
+      await signInBoth();
+      const key = auth.removedKey(second.id);
+      const stop = accounts.followAccountChanges();
+      localStorage.setItem(key, 'true');
+      changed();
+      let release = () => {};
+      void auth.withAccountStorage(
+        second.id,
+        () =>
+          new Promise<void>((free) => {
+            release = free;
+          }),
+      );
+      // The sign-in takes the mark away just before this page has its turn.
+      const { locks } = navigator;
+      const request = locks.request.bind(locks) as (...args: unknown[]) => Promise<unknown>;
+      vi.spyOn(locks, 'request').mockImplementation(((...args: unknown[]) => {
+        const options = args[1] as LockOptions;
+        if (args[0] === `${key}:running` && options.mode === 'shared') localStorage.removeItem(key);
+        return request(...args);
+      }) as typeof locks.request);
+      await pass(5000);
+      expect(localStorage.getItem(key)).toBeNull();
+      storeElsewhere(second);
+      release();
+      await pass(100);
+      expect(reload).toHaveBeenCalledOnce();
+      expect(cleared()).toEqual([]);
+      expect(stored(second)).toBe('new-token');
+      stop();
+    });
+  });
+
   it('has a tab that was leaving it delete no more', async () => {
     await signInBoth();
     localStorage.setItem(auth.removedKey(second.id), 'true');
