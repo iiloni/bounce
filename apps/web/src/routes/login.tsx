@@ -20,6 +20,8 @@ import {
 } from '@/lib/auth';
 import { authRedirectSearchSchema, authReturnTo } from '@/lib/authRedirect';
 import { choosesServer, getServerUrl, needsServerUrl } from '@/lib/serverUrl';
+import { useFinishingSignOut } from '@/lib/signOutMark';
+import { holdUpdateReload } from '@/lib/useUpdateReloadBlocked';
 
 export const Route = createFileRoute('/login')({
   validateSearch: authRedirectSearchSchema,
@@ -44,6 +46,7 @@ function LoginPage() {
   const prefill = invite ? undefined : devCredentials;
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const waiting = useFinishingSignOut() ? 'Finishing sign-out…' : null;
   // Reached to add another account, or after the session in use ended (Throw's ADR 0016).
   const [signedIn] = useState(() => getAccounts()[0]);
 
@@ -76,6 +79,8 @@ function LoginPage() {
     const timeZone = deviceTimeZone();
     setPending(true);
     setError(null);
+    // The server makes a session that an update must not lose before it is stored here.
+    const allowReload = holdUpdateReload();
     try {
       const result =
         mode === 'sign-in'
@@ -108,6 +113,7 @@ function LoginPage() {
     } catch {
       setError('Could not reach the Bounce server. Check your connection and try again.');
     } finally {
+      allowReload();
       setPending(false);
     }
   }
@@ -157,8 +163,12 @@ function LoginPage() {
           </p>
         )}
         <Button type="submit" disabled={pending}>
-          {mode === 'sign-in' ? 'Sign in' : 'Create account'}
+          {waiting ?? (mode === 'sign-in' ? 'Sign in' : 'Create account')}
         </Button>
+        {/* A screen reader says nothing of a button whose text changes. */}
+        <span role="status" className="sr-only">
+          {waiting}
+        </span>
         <Button
           type="button"
           variant="link"

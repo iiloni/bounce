@@ -61,7 +61,14 @@ import { getServerUrl } from './serverUrl';
 import { shapeFetch } from './shapeFetch';
 import { type LogPosition, logPositionSchema, ShapeLogs } from './shapeLog';
 import { MAX_WAIT_MS, retryingShape, tryAgainSoon } from './shapeRetry';
-import { isHeld, isLeaving, onSignOutMark, tellWhenHeld, untilSignOutMark } from './signOutMark';
+import {
+  type GoesOn,
+  isHeld,
+  isLeaving,
+  onSignOutMark,
+  tellWhenHeld,
+  untilSignOutMark,
+} from './signOutMark';
 import {
   addPendingWrite,
   getPendingWriteIds,
@@ -1418,19 +1425,19 @@ window.addEventListener('beforeunload', (event) => {
   if (!isSigningOut() && ![...unstoredWrites.values()].every(isGivenUp)) event.preventDefault();
 });
 
-async function clearOutbox() {
+async function clearOutbox(goesOn: GoesOn) {
   unstoredWrites.clear();
   finished.forget();
   // Another tab may have deleted it already.
   await executor.clearOutbox().catch(() => {});
   executor.dispose();
-  await outbox.destroy();
+  if (await goesOn()) await outbox.destroy();
 }
 
 if (user) {
-  registerLocalData(user.id, async () => {
+  registerLocalData(user.id, async (goesOn) => {
     // Both are tried: what cannot be deleted must not keep the rest.
-    const results = await Promise.allSettled([clearOutbox(), database?.destroy()]);
+    const results = await Promise.allSettled([clearOutbox(goesOn), database?.destroy(goesOn)]);
     const failed = results.find((result) => result.status === 'rejected');
     if (failed) throw failed.reason;
   });

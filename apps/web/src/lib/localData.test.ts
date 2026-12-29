@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  deleteLocalDatabase: vi.fn(async (_userId: string) => {}),
+  deleteLocalDatabase: vi.fn(async (_userId: string, _goesOn?: () => Promise<boolean>) => {}),
   deleteOutbox: vi.fn(async (_userId: string) => {}),
   forgetAccount: vi.fn(),
   lock: vi.fn(async (_userId: string) => {}),
@@ -44,6 +44,9 @@ vi.mock('./auth', () => ({
   },
 }));
 
+const goesOn = async () => true;
+const deleted = () => mocks.deleteLocalDatabase.mock.calls.map(([userId]) => userId);
+
 let localData: typeof import('./localData');
 beforeEach(async () => {
   localStorage.clear();
@@ -62,39 +65,39 @@ describe('clearing an account’s data', () => {
   it('leaves it to the page that has it open, and only for that account', async () => {
     const clear = vi.fn(async () => {});
     localData.registerLocalData('ada', clear);
-    await localData.clearLocalData('bob');
+    await localData.clearLocalData('bob', goesOn);
     expect(clear).not.toHaveBeenCalled();
     expect(mocks.deleteOutbox.mock.calls).toEqual([['bob']]);
-    expect(mocks.deleteLocalDatabase.mock.calls).toEqual([['bob']]);
+    expect(deleted()).toEqual(['bob']);
 
-    await localData.clearLocalData('ada');
+    await localData.clearLocalData('ada', goesOn);
     expect(clear).toHaveBeenCalledOnce();
     expect(mocks.deleteOutbox).toHaveBeenCalledTimes(1);
   });
 
   it('deletes the outbox even when the database cannot go, and says so', async () => {
     mocks.deleteLocalDatabase.mockRejectedValueOnce(new Error('In use'));
-    await expect(localData.clearLocalData('bob')).rejects.toThrow('In use');
+    await expect(localData.clearLocalData('bob', goesOn)).rejects.toThrow('In use');
     expect(mocks.deleteOutbox).toHaveBeenCalledWith('bob');
   });
 
   it('forgets whether the account had notifications on here', async () => {
     localStorage.setItem('bounce-push:bob', 'true');
     localStorage.setItem('bounce-push:ada', 'true');
-    await localData.clearLocalData('bob');
+    await localData.clearLocalData('bob', goesOn);
     expect(localStorage.getItem('bounce-push:bob')).toBeNull();
     expect(localStorage.getItem('bounce-push:ada')).toBe('true');
   });
 
   it('takes its reminders off the Android app, which keeps ringing on a failure', async () => {
-    await localData.clearLocalData('bob');
+    await localData.clearLocalData('bob', goesOn);
     expect(mocks.clearPhone).not.toHaveBeenCalled();
     mocks.native = true;
-    await localData.clearLocalData('bob');
+    await localData.clearLocalData('bob', goesOn);
     expect(mocks.clearPhone.mock.calls).toEqual([['bob']]);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     mocks.clearPhone.mockRejectedValueOnce(new Error('No plugin'));
-    await localData.clearLocalData('bob');
+    await localData.clearLocalData('bob', goesOn);
     expect(mocks.deleteLocalDatabase).toHaveBeenCalledTimes(3);
     expect(warn).toHaveBeenCalledOnce();
     warn.mockRestore();
@@ -103,7 +106,7 @@ describe('clearing an account’s data', () => {
   it('forgets its notes drafts, and only its own', async () => {
     localStorage.setItem('bounce-notes-draft:bob:tracker-1', '{}');
     localStorage.setItem('bounce-notes-draft:ada:tracker-1', '{}');
-    await localData.clearLocalData('bob');
+    await localData.clearLocalData('bob', goesOn);
     expect(localStorage.getItem('bounce-notes-draft:bob:tracker-1')).toBeNull();
     expect(localStorage.getItem('bounce-notes-draft:ada:tracker-1')).toBe('{}');
   });
@@ -111,9 +114,57 @@ describe('clearing an account’s data', () => {
   it('forgets how it viewed the catalog, which names its tags', async () => {
     localStorage.setItem('bounce-catalog-view:bob', '{}');
     localStorage.setItem('bounce-catalog-view:ada', '{}');
-    await localData.clearLocalData('bob');
+    await localData.clearLocalData('bob', goesOn);
     expect(localStorage.getItem('bounce-catalog-view:bob')).toBeNull();
     expect(localStorage.getItem('bounce-catalog-view:ada')).toBe('{}');
+  });
+});
+
+describe('an account that signs in again while its data is deleted', () => {
+  /** What the new session has by the time the deletion goes on. */
+  const keepNew = () => {
+    localStorage.setItem('bounce-push:bob', 'new');
+    localStorage.setItem('bounce-notes-draft:bob:tracker-1', 'new');
+    localStorage.setItem('bounce-catalog-view:bob', 'new');
+  };
+  const newOnes = () => Object.values({ ...localStorage }).filter((value) => value === 'new');
+
+  it('keeps the rest once the phone has forgotten its reminders', async () => {
+    mocks.native = true;
+    let leaving = true;
+    mocks.clearPhone.mockImplementationOnce(async () => {
+      leaving = false;
+      keepNew();
+    });
+    const clear = vi.fn(async () => {});
+    localData.registerLocalData('bob', clear);
+    await localData.clearLocalData('bob', async () => leaving);
+    expect(clear).not.toHaveBeenCalled();
+    expect(mocks.deleteOutbox).not.toHaveBeenCalled();
+    expect(deleted()).toEqual([]);
+    expect(newOnes()).toHaveLength(3);
+  });
+
+  it('is asked about before each file, by whoever has the database', async () => {
+    const clear = vi.fn(async (_goesOn: () => Promise<boolean>) => {});
+    await localData.clearLocalData('bob', goesOn);
+    expect(mocks.deleteLocalDatabase).toHaveBeenCalledWith('bob', goesOn);
+    localData.registerLocalData('bob', clear);
+    await localData.clearLocalData('bob', goesOn);
+    expect(clear).toHaveBeenCalledWith(goesOn);
+  });
+
+  it('is not forgotten by a page that was finishing its sign-out', async () => {
+    localStorage.setItem('bounce-account-removed:bob', 'true');
+    mocks.accounts = [{ user: { id: 'bob' } }];
+    mocks.deleteLocalDatabase.mockImplementationOnce(async (_, goesOn) => {
+      expect(await goesOn?.()).toBe(true);
+      localStorage.removeItem('bounce-account-removed:bob');
+      expect(await goesOn?.()).toBe(false);
+    });
+    await localData.finishSignOuts();
+    expect(mocks.forgetAccount).not.toHaveBeenCalled();
+    expect(mocks.dropLeftSubscription).not.toHaveBeenCalled();
   });
 });
 
@@ -126,7 +177,9 @@ describe('sign-outs left half done', () => {
       if (userId === 'bob') localStorage.removeItem('bounce-account-removed:bob');
     });
     mocks.accounts = [{ user: { id: 'ada' } }, { user: { id: 'bob' } }];
+    localStorage.setItem('bounce-push:bob', 'true');
     await localData.finishSignOuts();
+    expect(localStorage.getItem('bounce-push:bob')).toBe('true');
     expect(mocks.deleteOutbox.mock.calls).toEqual([['ada']]);
     expect(mocks.forgetAccount.mock.calls).toEqual([['ada']]);
     // Nobody may have told the server to stop sending Ada's notifications here.
@@ -155,7 +208,7 @@ describe('sign-outs left half done', () => {
     localStorage.setItem('bounce-account-removed:http://devbox:17080:ada', 'true');
     localStorage.setItem('bounce-account-removed:http://localhost:17903:bob', 'true');
     await localData.finishSignOuts();
-    expect(mocks.deleteLocalDatabase.mock.calls).toEqual([['bob']]);
+    expect(deleted()).toEqual(['bob']);
   });
 
   it('leave out those of a pinned build, in a build that is not pinned', async () => {
@@ -177,7 +230,6 @@ describe('sign-outs left half done', () => {
 describe('a database still in use by a tab that is closing', () => {
   const inUse = () => new DOMException('In use', 'NoModificationAllowedError');
   const mark = (userId: string) => `bounce-account-removed:${userId}`;
-  const deleted = () => mocks.deleteLocalDatabase.mock.calls.map(([userId]) => userId);
   /** Signs an account in as `auth.ts` does: once nothing is deleting its data. */
   const signIn = (userId: string) =>
     import('./auth').then(({ withAccountStorage }) =>
@@ -286,6 +338,18 @@ describe('a database still in use by a tab that is closing', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(deleted()).toHaveLength(2);
     expect(mocks.forgetAccount).toHaveBeenCalledTimes(forgotten);
+  });
+
+  it('is kept if the account signed in again while this tab slept between two tries', async () => {
+    mocks.deleteLocalDatabase.mockRejectedValue(inUse());
+    await localData.finishSignOuts();
+    vi.setSystemTime(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(500);
+    // Only now does it hear of that.
+    localStorage.removeItem(mark('ada'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(deleted()).toHaveLength(1);
+    expect(mocks.forgetAccount).not.toHaveBeenCalled();
   });
 
   it('is kept while the account is only being counted', async () => {

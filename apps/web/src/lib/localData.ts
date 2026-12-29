@@ -10,13 +10,13 @@ import { catalogViewKey } from './catalog';
 import { deleteLocalDatabase, deleteOutbox, isInUse } from './localStore';
 import { clearNoteDrafts } from './noteDrafts';
 import { dropLeftSubscription, pushEnabledKey } from './push';
-import { isLeaving } from './signOutMark';
+import { type GoesOn, stillMarked } from './signOutMark';
 import { createStore } from './store';
 
-let open: { userId: string; clear: () => Promise<void> } | null = null;
+let open: { userId: string; clear: (goesOn: GoesOn) => Promise<void> } | null = null;
 
 /** Called with what this page has open, which only the page can close and delete. */
-export function registerLocalData(userId: string, clear: () => Promise<void>) {
+export function registerLocalData(userId: string, clear: (goesOn: GoesOn) => Promise<void>) {
   open = { userId, clear };
 }
 
@@ -33,18 +33,23 @@ async function clearPhoneReminders(userId: string) {
  * alarms the phone rings for it. Signing out calls it,
  * with new sign-ins as the same account held back until it is done. Rejects while another tab has the database open; that tab deletes it
  * as it leaves, or else this page once it is free (`deleteOnceFree`) or the next to load
- * (`finishSignOuts`).
+ * (`finishSignOuts`). It stops once the sign-out no longer `goesOn`, for which the caller has just
+ * asked.
  */
-export async function clearLocalData(userId: string) {
+export async function clearLocalData(userId: string, goesOn: GoesOn) {
   localStorage.removeItem(pushEnabledKey(userId));
   localStorage.removeItem(catalogViewKey(userId));
   clearNoteDrafts(userId);
   await clearPhoneReminders(userId).catch((error: unknown) => {
     console.warn("A signed-out account's reminders may still ring on this phone.", error);
   });
-  if (open?.userId === userId) return open.clear();
+  if (!(await goesOn())) return;
+  if (open?.userId === userId) return open.clear(goesOn);
   // Both are tried: what cannot be deleted must not keep the rest.
-  const results = await Promise.allSettled([deleteOutbox(userId), deleteLocalDatabase(userId)]);
+  const results = await Promise.allSettled([
+    deleteOutbox(userId),
+    deleteLocalDatabase(userId, goesOn),
+  ]);
   const errors = results.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
   // The one that is worth another try comes first (`deleteOnceFree`).
   if (errors.length > 0) throw errors.find(isInUse) ?? errors[0];
@@ -59,17 +64,21 @@ const TRY_AGAIN_MS = [100, 400, 1500];
 /**
  * Deletes what each account has left here, if it is still signing out or signed out. Returns those
  * with a database in use. It holds an account's lock no longer than that, or signing in would wait.
+ * `wait` comes first, a time in which this tab can fall asleep and the account sign in again.
  */
-async function deleteLeftData(userIds: string[]) {
+async function deleteLeftData(userIds: string[], wait = 0) {
+  const accounts = userIds.map((userId) => ({ userId, goesOn: stillMarked(userId) }));
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
   let finished = false;
   const inUse: string[] = [];
   await Promise.all(
-    userIds.map(async (userId) => {
+    accounts.map(async ({ userId, goesOn }) => {
       try {
         await withAccountStorage(userId, async () => {
           // It signed in again meanwhile, or its changes are only being counted.
-          if (!isLeaving(userId)) return;
-          await clearLocalData(userId);
+          if (!(await goesOn())) return;
+          await clearLocalData(userId, goesOn);
+          if (!(await goesOn())) return;
           // Still listed: its sign-out stopped before the end, maybe before the server was told.
           if (getAccounts().some(({ user }) => user.id === userId)) finished = true;
           forgetAccount(userId);
@@ -95,8 +104,7 @@ export async function deleteOnceFree(userIds: string[]) {
   let inUse = userIds.filter((userId) => userId !== shown);
   for (const wait of TRY_AGAIN_MS) {
     if (inUse.length === 0) return;
-    await new Promise((resolve) => setTimeout(resolve, wait));
-    const tried = await deleteLeftData(inUse);
+    const tried = await deleteLeftData(inUse, wait);
     inUse = tried.inUse;
     // Its notifications are not dropped here: by now the launch's `syncPush` has renewed the
     // subscription without this account, and dropping that would silence those that stay.

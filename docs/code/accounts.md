@@ -29,7 +29,8 @@ Signing out is in `lib/accounts.ts`, for the account showing and for another one
 it. `SignOutAccountHost` asks before it, and again if there are more unsent changes by then. A sign-out
 that was cut short is finished by a tab still open on the account (`followAccountChanges`) or by the
 next page to load (`finishSignOuts`), which tries again for files still in use
-(`deleteOnceFree`): "Accounts" in [sync.md](../sync.md) has the rules.
+(`deleteOnceFree`). A sign-in waits for one that is under way, for 20 seconds at most (`storeSession`),
+and its button says so (`routes/login.tsx`): "Accounts" in [sync.md](../sync.md) has the rules.
 
 ## Synced data and user settings
 

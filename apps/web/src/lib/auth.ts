@@ -4,6 +4,7 @@ import { inferAdditionalFields } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
 import { z } from 'zod';
 import { getServerUrl } from './serverUrl';
+import { storeSession, withLock } from './signOutMark';
 
 // The session in use, kept under the keys it had before a device could hold several.
 const TOKEN_KEY = 'bounce-auth-token';
@@ -372,9 +373,10 @@ export const removedKey = (userId: string) =>
   `${sessionKey('bounce-account-removed')}:${userId}`;
 
 // Signing in can reuse the same files a sign-out is deleting. Serialize publication of
-// the new session with cleanup, including cleanup by a tab that held the database open.
+// the new session (`storeSession`) with cleanup, including cleanup by a tab that held the
+// database open. A tab that is stuck loses the lock, so look before each step (`stillMarked`).
 export function withAccountStorage<T>(userId: string, operation: () => Promise<T> | T) {
-  return navigator.locks ? navigator.locks.request(removedKey(userId), operation) : operation();
+  return withLock(removedKey(userId), operation);
 }
 
 const EXPIRED_KEY = 'bounce-expired-user';
@@ -451,7 +453,7 @@ export const authClient = createAuthClient({
         // that account's, and must not send with the new one's token.
         const user = userOf(context.data);
         if (user) {
-          return withAccountStorage(user.id, () => {
+          return storeSession(user.id, () => {
             localStorage.removeItem(removedKey(user.id));
             saveAccount({ user, token }, true);
             // The load that follows is this tab's, as the account that just signed in.

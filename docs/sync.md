@@ -466,10 +466,11 @@ came later is queued, and nothing is deleted that the user was not asked about.
   sign-out.
 - A tab that is still open on the account does so too (`followAccountChanges` in `lib/accounts.ts`),
   as it would otherwise refuse every change until it was reloaded. The tab signing out holds a Web
-  Lock, which the browser frees with the tab, and the open one looks for that every second. Without Web
-  Locks it waits 10 seconds. It signs out in full, asking the server again, and then leaves the account
-  as it does after any sign-out in another tab: once it holds no unsaved form. Signing in again
-  meanwhile calls it off.
+  Lock, which the browser frees with the tab, and the open one looks for that every second, for 20
+  seconds: after that the other tab is stuck. Without Web Locks it waits 10 seconds. It signs out in
+  full, asking the server again, and then leaves the account as it does after any sign-out in another
+  tab: once it holds no unsaved form. Signing in again meanwhile calls it off, and the tab loads again:
+  the sign-out may have deleted its outbox already.
 - A tab that still holds an unsaved form when the account is signed out and in again elsewhere loads
   again once the form is closed: its outbox was deleted, so it could keep no more changes.
 - The browser can take a moment to let go of a closed tab's files, and nothing can delete them until
@@ -480,6 +481,34 @@ came later is queued, and nothing is deleted that the user was not asked about.
   deletes what is left.
 - While a database file cannot be deleted, its journals stay too: the account may sign in again and
   need them. A journal that is stuck by itself holds up nothing else.
+
+**A stuck tab holds nobody up for good.** An account can sign in again in one tab while another still
+deletes its data. Both take the account's lock (`withAccountStorage`), so the sign-in waits
+(`storeSession` in `lib/signOutMark.ts`), and its button says "Finishing sign-out…" meanwhile. After 20
+seconds, longer than a sign-out takes, it takes the lock over (`withLock`). So does whoever else waits
+for it, as a page that starts does, and nobody waits for the same tab twice. With several in line, one
+can lose the lock that has only just taken it over. So the lock alone protects nothing:
+
+- The sign-in takes the mark off first and stores the new session a second later. A tab that is late to
+  hear of it can only delete what is old.
+- Whoever deletes looks for the mark before each step (`stillMarked`), and deletes nothing more once it is
+  gone: no file, outbox, preference, notification or session. If its last look is more than two seconds
+  old, the tab may just have woken up, so it first gives other tabs' changes a second to arrive. That
+  makes a sign-out a second longer when the server is slow to answer.
+- The same goes for a sign-out that has yet to delete anything, as while it asks the server. The sign-in
+  calls it off. The old session still ends on the server, and changes that were not deleted yet are sent.
+- A tab that has closed its database gives up its turn to save too (`inTurn` in `lib/localStore.ts`), even
+  in the middle of a read, which then never ends. The new session would otherwise wait for that
+  collection until the stuck tab is closed.
+- A sign-out that is done leaves its mark, but has forgotten the account, and its tab has let go of its
+  other lock (`signOutLock`). Then the sign-in waits for nothing. Without Web Locks nothing says whether
+  another tab deletes, so it waits a second whenever there is a mark.
+- A count of the unsent changes that was stuck, or a sign-out that was in line while the account signed in
+  again, asks its user again. Nobody agreed to lose anything of the new session.
+- What is left: a step that a stuck tab had already begun cannot be called back. If the page that signs in
+  closes within that second, it has not signed in, and what the sign-out had yet to delete stays until the
+  account signs out again. A tab that is stuck while it changes the notifications of this browser keeps
+  other tabs from changing them until it is closed (`inTurn` in `lib/push.ts`).
 
 **The service worker** (`src/sw.ts`) caches the app's files, never an answer of the API. Requests to
 `/api` and `/build.json` go past it (`addRoutes`). To let a new build take over, Chromium stops the
@@ -604,7 +633,8 @@ Import `lib/collections` only from components the router loads lazily, never fro
   fails now and then, or while it comes and goes itself. It also covers what waits while an account
   signs out, and that it is sent if the account stays.
 - `e2e/sync-accounts.spec.ts` covers signing out with several tabs and accounts: what it warns of and
-  deletes, a change that another tab saves meanwhile, and a tab that closes midway.
+  deletes, a change that another tab saves meanwhile, and a tab that closes midway. `e2e/accounts.spec.ts`
+  covers signing in again while a tab is stuck signing out.
 - `blockedWrites.test.ts` has a test for each row of the table of what goes with a discarded change.
 - `e2e/blocked-changes.spec.ts` covers answers that are not the server's, with the server there and away,
   and discarding, also with a reload in the middle and a second tab. A test that fakes one of the

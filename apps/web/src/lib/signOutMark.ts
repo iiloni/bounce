@@ -1,4 +1,6 @@
-import { removedKey } from './auth';
+// `auth.ts` imports this file too. Neither may use the other while it loads.
+import { getAccounts, removedKey } from './auth';
+import { createStore } from './store';
 
 /**
  * How the tabs of a device know that an account is signing out: a mark in local storage, under
@@ -9,10 +11,13 @@ const LEAVING = 'true';
 
 const ownListeners = new Set<() => void>();
 
+/** Whether a mark's value is that of an account that is signing out. */
+export const isLeavingMark = (mark: string | null) => mark === LEAVING;
+
 const readMark = (userId: string) => localStorage.getItem(removedKey(userId));
 
 /** Whether the account is signing out, as its user confirmed. That is finished, whatever happens. */
-export const isLeaving = (userId: string) => readMark(userId) === LEAVING;
+export const isLeaving = (userId: string) => isLeavingMark(readMark(userId));
 
 /** Whether no tab may save or send a change for the account now: it is leaving, or being counted. */
 export const isHeld = (userId: string) => readMark(userId) !== null;
@@ -33,8 +38,107 @@ export const callOffSignOut = (userId: string) => setMark(userId, null);
 /** Held, shared with the others, by each tab that may save a change for the account. */
 const savingLock = (userId: string) => `${removedKey(userId)}:saving`;
 
+/** Held, shared with the others, by a tab that signs the account out. It goes with the tab. */
+export const signOutLock = (userId: string) => `${removedKey(userId)}:running`;
+
+/** Whether no tab is signing the account out. Not in line for the lock, or others would wait. */
+export const isSignOutOver = (userId: string) =>
+  navigator.locks.request(signOutLock(userId), { ifAvailable: true }, (lock) => lock !== null);
+
 /** How long another tab's last changes to local storage can take to arrive here. */
 export const SETTLE_MS = 1000;
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, SETTLE_MS));
+
+/** Longer than a sign-out takes, or anything else that holds its locks, unless its tab is stuck. */
+export const STUCK_MS = 20_000;
+
+/**
+ * Runs `work` with the lock `name`, and takes it from whoever has it once this tab has waited for too
+ * long: a tab is stuck. Often that one, but it can also be one that has only just taken it over. Either
+ * goes on with its work without the lock, so it has to look before each step (`stillMarked`).
+ */
+export async function withLock<T>(name: string, work: () => Promise<T> | T): Promise<T> {
+  const { locks } = navigator;
+  if (!locks) return work();
+  const run: { working?: Promise<T> } = {};
+  const begin = () => {
+    run.working = (async () => work())();
+    return run.working;
+  };
+  const signal = AbortSignal.timeout(STUCK_MS);
+  await locks.request(name, { signal }, begin).catch((error: unknown) => {
+    // Once the work has begun, it says itself how it ends, also if another tab takes the lock away.
+    if (!run.working && !signal.aborted) throw error;
+  });
+  if (!run.working)
+    await locks.request(name, { steal: true }, begin).catch((error: unknown) => {
+      if (!run.working) throw error;
+    });
+  return run.working as Promise<T>;
+}
+
+/**
+ * Whether a sign-out may delete more. Not once the account has signed in again, which takes its mark
+ * away: what is on the device from then on can be the new session's. Ask right before each step.
+ */
+export type GoesOn = () => Promise<boolean>;
+
+/** `GoesOn` for work that begins now, for as long as the account has `mark`. */
+export function stillMarked(userId: string, mark = LEAVING): GoesOn {
+  let looked = Date.now();
+  return async () => {
+    // This tab may have been asleep since, or in here, and not have heard yet of what others did.
+    while (Date.now() - looked > 2 * SETTLE_MS) {
+      looked = Date.now();
+      await settle();
+    }
+    looked = Date.now();
+    return readMark(userId) === mark;
+  };
+}
+
+const finishingSignOut = createStore(false);
+/** Whether a sign-in on this page waits for a sign-out of the same account. */
+export const useFinishingSignOut = finishingSignOut.use;
+
+/**
+ * Whether an account's mark is of a sign-out that can delete nothing more. The mark stays once it is
+ * done, and forgetting the account is the last thing it does. Without Web Locks nothing says whether
+ * another tab still deletes.
+ */
+async function isDone(userId: string) {
+  const isListed = getAccounts().some(({ user }) => user.id === userId);
+  return Boolean(navigator.locks) && isLeaving(userId) && !isListed && isSignOutOver(userId);
+}
+
+/**
+ * Has `store` keep a new session once no tab deletes the account's data (`withAccountStorage`), or one
+ * has taken too long to. The mark goes a moment before that. So a tab that is stuck, or has yet to
+ * begin, sees that it is gone before there is anything of the new session to delete.
+ */
+export async function storeSession(userId: string, store: () => void) {
+  const { locks } = navigator;
+  const name = removedKey(userId);
+  const storeAtOnce = async (isFree: boolean) => {
+    if (!isFree || (isHeld(userId) && !(await isDone(userId)))) return false;
+    store();
+    return true;
+  };
+  const isStored = locks
+    ? await locks.request(name, { ifAvailable: true }, (lock) => storeAtOnce(lock !== null))
+    : await storeAtOnce(true);
+  if (isStored) return;
+  finishingSignOut.set(true);
+  try {
+    await withLock(name, async () => {
+      setMark(userId, null);
+      await settle();
+      store();
+    });
+  } finally {
+    finishingSignOut.set(false);
+  }
+}
 
 /**
  * Lets a sign-out know when this page can save no more changes for the account: it has heard of the
@@ -72,7 +176,9 @@ export async function countHeld(
   if (isLeaving(userId)) return null;
   let leaves = false;
   // Never the same twice, for others to tell one that was left behind from the next.
-  setMark(userId, `counting ${Date.now()}`);
+  const mark = `counting ${Date.now()}`;
+  setMark(userId, mark);
+  const goesOn = stillMarked(userId, mark);
   try {
     // A tab that has yet to hear that the last count is over does not say that it may save again.
     const wait = (letGoAt.get(userId) ?? Number.NEGATIVE_INFINITY) + SETTLE_MS - performance.now();
@@ -82,10 +188,12 @@ export async function countHeld(
       ?.request(savingLock(userId), { signal: AbortSignal.timeout(SETTLE_MS) }, () => {})
       .catch(() => {});
     const pending = await count().catch(() => null);
+    // It has signed in again meanwhile, and nobody agreed to lose anything of that session.
+    if (!(await goesOn())) return { pending: null };
     leaves = pending !== null && pending <= agreed;
     return leaves ? null : { pending };
   } finally {
-    setMark(userId, leaves ? LEAVING : null);
+    if (readMark(userId) === mark) setMark(userId, leaves ? LEAVING : null);
     if (!leaves) letGoAt.set(userId, performance.now());
   }
 }
