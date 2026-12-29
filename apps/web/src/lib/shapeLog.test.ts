@@ -137,7 +137,7 @@ async function openPage(answers: Response[], logs = new ShapeLogs()) {
   openPages.push({
     close: async () => {
       await collection.cleanup();
-      await local.destroy();
+      await local.destroy(async () => true);
     },
   });
   return { collection, local, asked, logs };

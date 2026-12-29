@@ -230,7 +230,7 @@ describe('notifications for every account on the device', () => {
     const { endpoint } = browser();
     localStorage.setItem('bounce-push:ada', 'true');
     await syncPush();
-    await leavePush(bob);
+    await leavePush(bob, async () => true);
     expect(mocks.remove).toHaveBeenCalledWith('https://push.example/1', 'b', expect.anything());
     expect(endpoint()).toBe('https://push.example/1');
     expect(localStorage.getItem('bounce-push:bob')).toBeNull();
@@ -244,7 +244,7 @@ describe('notifications for every account on the device', () => {
     const { endpoint } = browser();
     localStorage.setItem('bounce-push:ada', 'true');
     // Bob has not been saved yet, so only Ada carries the device's choice.
-    await leavePush(ada);
+    await leavePush(ada, async () => true);
     mocks.accounts = [bob];
     await syncPush();
     expect(endpoint()).not.toBeNull();
@@ -269,7 +269,7 @@ describe('notifications for every account on the device', () => {
     localStorage.setItem('bounce-push:ada', 'true');
     await syncPush();
     mocks.remove.mockRejectedValue(new Error('offline'));
-    await leavePush(bob);
+    await leavePush(bob, async () => true);
     expect(endpoint()).toBeNull();
     // The account that stays subscribes again.
     mocks.accounts = [ada];
@@ -462,10 +462,10 @@ describe('the Android app', () => {
     const { show } = browser();
     mocks.native = true;
     const close = show({ trackerId: null, userId: 'bob' });
-    await leavePush(bob);
+    await leavePush(bob, async () => true);
     expect(phone.clear).toHaveBeenLastCalledWith('bob');
     mocks.accounts = [bob];
-    await leavePush(bob);
+    await leavePush(bob, async () => true);
     expect(phone.clear).toHaveBeenLastCalledWith(undefined);
     expect(mocks.remove).not.toHaveBeenCalled();
     expect(close).not.toHaveBeenCalled();
@@ -479,7 +479,7 @@ describe('the Android app', () => {
     await vi.waitFor(() => expect(result.current).toBe('unsupported'));
     await expect(enablePush()).rejects.toThrow('cannot show notifications');
     await askForPushOnReminder();
-    await leavePush(bob);
+    await leavePush(bob, async () => true);
     expect(phone.enable).not.toHaveBeenCalled();
     expect(phone.clear).not.toHaveBeenCalled();
   });
@@ -504,18 +504,37 @@ describe('an account leaving the device', () => {
     await syncPush();
     mocks.remove.mockRejectedValue(new Error('offline'));
     current()?.unsubscribe.mockResolvedValueOnce(false);
-    await expect(leavePush(bob)).rejects.toThrow('Could not take the account off');
+    await expect(leavePush(bob, async () => true)).rejects.toThrow(
+      'Could not take the account off',
+    );
     // The owners still name Bob, so the next launch replaces the subscription.
     mocks.accounts = [ada];
     await syncPush();
     expect(endpoint()).toBe('https://push.example/2');
   });
 
+  it.each([
+    ['before its turn', 0],
+    ['before the server is told', 1],
+    ['before the browser drops the subscription', 2],
+  ])('keeps the new session’s notifications if it signs in again %s', async (_, steps) => {
+    const { endpoint, show } = browser();
+    localStorage.setItem('bounce-push:ada', 'true');
+    await syncPush();
+    mocks.remove.mockRejectedValue(new Error('offline'));
+    const close = show({ trackerId: null, userId: 'bob' });
+    let left = steps;
+    await leavePush(bob, async () => left-- > 0);
+    expect(endpoint()).toBe('https://push.example/1');
+    expect(mocks.remove).toHaveBeenCalledTimes(steps === 2 ? 1 : 0);
+    expect(close).toHaveBeenCalledTimes(steps === 0 ? 0 : 1);
+  });
+
   it('closes the notifications it left showing, and only those', async () => {
     const { show } = browser();
     const bobs = show({ trackerId: null, userId: 'bob' });
     const adas = show({ trackerId: null, userId: 'ada' });
-    await leavePush(bob);
+    await leavePush(bob, async () => true);
     expect(bobs).toHaveBeenCalledOnce();
     expect(adas).not.toHaveBeenCalled();
   });

@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { z } from 'zod';
 import { api } from './api';
 import { type Account, getAccounts, getSignedInUser, removedKey } from './auth';
+import type { GoesOn } from './signOutMark';
 import { createStore } from './store';
 
 /**
@@ -290,9 +291,10 @@ export function disablePush() {
 /**
  * An account is signing out of this device: the server must stop sending this browser its
  * reminders, while the session still stands. Not for long, though: a connection that never
- * answers must not hold up leaving. The accounts that stay keep ringing.
+ * answers must not hold up leaving. The accounts that stay keep ringing. Once the sign-out no longer
+ * `goesOn`, the account has signed in again, and what is here is the new session's.
  */
-export function leavePush(account: Account) {
+export function leavePush(account: Account, goesOn: GoesOn) {
   if (Capacitor.isNativePlatform()) return leavePhone(account);
   if (!supported()) return Promise.resolve();
   const { id } = account.user;
@@ -307,6 +309,7 @@ export function leavePush(account: Account) {
   }
   return inTurn(async () => {
     const worker = await registration();
+    if (!(await goesOn())) return;
     // Its reminders already showing would open an account that is no longer here.
     const shown = (await worker?.getNotifications?.().catch(() => [])) ?? [];
     for (const notification of shown) {
@@ -316,7 +319,7 @@ export function leavePush(account: Account) {
       }
     }
     const subscription = await worker?.pushManager.getSubscription();
-    if (!subscription) return;
+    if (!subscription || !(await goesOn())) return;
     const told = await api
       .deletePushSubscription(subscription.endpoint, account.token, AbortSignal.timeout(5000))
       .then(
@@ -336,6 +339,7 @@ export function leavePush(account: Account) {
     // The server could not be told, so the browser drops the subscription itself and the
     // push service refuses whatever is still sent. The accounts that stay subscribe again
     // at the next launch.
+    if (!(await goesOn())) return;
     const dropped = await subscription.unsubscribe().catch(() => false);
     // Neither end let go. The owners still name this account, so the next launch replaces
     // the subscription; the caller may try dropping it again now.

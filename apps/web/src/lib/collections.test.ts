@@ -43,6 +43,9 @@ const mocks = vi.hoisted(() => ({
   createOnlineDetector: null as typeof import('./localStore').createOnlineDetector | null,
   /** Ends what the open page hears of its connection. */
   leave: () => {},
+  /** Deletes what the open page has open, and what of it was deleted. */
+  clear: async (_goesOn: () => Promise<boolean>) => {},
+  destroyed: [] as string[],
   toast: vi.fn(),
   send: vi.fn(),
 }));
@@ -54,6 +57,7 @@ vi.mock('./auth', () => ({
   getSignedInUser: () => mocks.user,
   resolveSignedInUser: async () => mocks.user,
   removedKey: (userId: string) => `bounce-account-removed:${userId}`,
+  getAccounts: () => [],
 }));
 vi.mock('./shapeFetch', () => ({
   shapeFetch: (input: string) =>
@@ -61,7 +65,11 @@ vi.mock('./shapeFetch', () => ({
       mocks.streams.set(new URL(input).pathname.split('/').at(-1) ?? '', resolve);
     }),
 }));
-vi.mock('./localData', () => ({ registerLocalData: vi.fn() }));
+vi.mock('./localData', () => ({
+  registerLocalData: (_userId: string, clear: typeof mocks.clear) => {
+    mocks.clear = clear;
+  },
+}));
 vi.mock('./localStore', async (importOriginal) => {
   const original = await importOriginal<typeof import('./localStore')>();
   return {
@@ -115,7 +123,9 @@ vi.mock('./localStore', async (importOriginal) => {
           isBehind: () => false,
         },
         whileAnswering: (work: Promise<void>) => Promise.race([work, mocks.silence]),
-        destroy: async () => {},
+        destroy: async (goesOn: () => Promise<boolean>) => {
+          if (await goesOn()) mocks.destroyed.push('database');
+        },
       };
     },
     openOutbox: async () => ({
@@ -166,7 +176,7 @@ vi.mock('./localStore', async (importOriginal) => {
         },
         clear: async () => mocks.stored.clear(),
       },
-      destroy: async () => {},
+      destroy: async () => void mocks.destroyed.push('outbox'),
     }),
   };
 });
@@ -373,6 +383,7 @@ beforeEach(async () => {
   mocks.stored.clear();
   mocks.taken.clear();
   mocks.rows = null;
+  mocks.destroyed = [];
   mocks.offset = '10_0';
   mocks.looking = Promise.resolve();
   mocks.loading = Promise.resolve();
@@ -4363,5 +4374,28 @@ describe('a write', () => {
     expect(closing()).toBe(false);
     expect(confirm).toHaveBeenCalledTimes(2);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('deleting what the page has open of an account that signs out', () => {
+  beforeEach(async () => {
+    mocks.rows = {};
+    await load();
+  });
+
+  it('takes its database and its outbox', async () => {
+    await mocks.clear(async () => true);
+    expect(mocks.destroyed.sort()).toEqual(['database', 'outbox']);
+  });
+
+  it('leaves both once the account has signed in again', async () => {
+    mocks.stored.set('tx:old', '{}');
+    // While this page was at the old changes. The new session has queued one by then.
+    await mocks.clear(async () => {
+      mocks.stored.set('tx:new', '{}');
+      return false;
+    });
+    expect([...mocks.stored.keys()]).toEqual(['tx:new']);
+    expect(mocks.destroyed).toEqual([]);
   });
 });

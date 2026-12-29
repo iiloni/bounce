@@ -42,6 +42,8 @@ and edits travel, the steps to add or change a collection, the known limits and 
   sign-out that was cut short is finished, never dropped. So finishing one deletes only what its user
   agreed to lose. Keep both, or neither (`docs/sync.md`, "Accounts"). While the changes are counted again
   (`isHeld`, but not `isLeaving`) nobody has agreed yet, so nothing may finish or delete then.
+- A sign-in goes ahead of a stuck sign-out after 20 seconds. So take an account's lock only through
+  `withAccountStorage`, and ask `stillMarked` right before each step that deletes something of an account.
 - Every place that signs out passes the number its user agreed to lose to `signOutAccount`, and asks
   again if that returns another. `null` is for a user who was told that any may be lost.
 - Every transaction on the outbox's IndexedDB, a read too, is committed as it is made (`commitNow` in

@@ -1,15 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeTimeoutSignal, lockManager } from '@/test/lockManager';
 
 type SuccessContext = { response: Response; request: { url: string }; data: unknown };
 const mocks = vi.hoisted(() => ({
   success: undefined as ((context: SuccessContext) => void) | undefined,
   serverSignOut: vi.fn(async (_options: unknown): Promise<object> => ({})),
-  clearLocalData: vi.fn(async (_userId: string) => {}),
+  clearLocalData: vi.fn(async (_userId: string, _goesOn?: () => Promise<boolean>) => {}),
   deleteOnceFree: vi.fn(async (_userIds: string[]) => {}),
   countQueuedWrites: vi.fn(async (_userId: string) => 0),
   assign: vi.fn((_url: string | URL) => {}),
   reload: vi.fn(() => {}),
-  leavePush: vi.fn(async (_account: unknown) => {}),
+  leavePush: vi.fn(async (_account: unknown, _goesOn?: () => Promise<boolean>) => {}),
   dropPushSubscription: vi.fn(async () => {}),
   syncPush: vi.fn(async () => {}),
 }));
@@ -44,6 +45,8 @@ let auth: typeof import('./auth');
 let accounts: typeof import('./accounts');
 let reloads: typeof import('./useUpdateReloadBlocked');
 const { assign, reload } = mocks;
+/** Whose data was deleted. */
+const cleared = () => mocks.clearLocalData.mock.calls.map(([userId]) => userId);
 
 /** Loads the page again, at `path`: a page keeps the account it was loaded for until then. */
 async function load(path = '/') {
@@ -101,7 +104,7 @@ describe('signing out', () => {
         headers: expect.objectContaining({ Authorization: 'Bearer first-token' }),
       }),
     );
-    expect(mocks.clearLocalData.mock.calls).toEqual([[first.id]]);
+    expect(cleared()).toEqual([first.id]);
     expect(auth.getAccounts()).toEqual([{ user: second, token: 'second-token' }]);
     expect(auth.getSignedInUser()).toEqual(second);
     expect(assign).not.toHaveBeenCalled();
@@ -127,7 +130,11 @@ describe('signing out', () => {
     signIn('fresh-token', first);
     finish();
     await leaving;
-    expect(auth.getAccounts()).toContainEqual({ user: first, token: 'fresh-token' });
+    // Stored a moment later, for a tab that is slow to hear of it.
+    await vi.waitFor(
+      () => expect(auth.getAccounts()).toContainEqual({ user: first, token: 'fresh-token' }),
+      { timeout: 3000 },
+    );
     expect(mocks.clearLocalData).not.toHaveBeenCalled();
   });
 
@@ -163,7 +170,7 @@ describe('signing out', () => {
     await signInBoth();
     await accounts.signOutCurrentAccount();
     expect(mocks.serverSignOut).toHaveBeenCalledOnce();
-    expect(mocks.clearLocalData.mock.calls).toEqual([[second.id]]);
+    expect(cleared()).toEqual([second.id]);
     expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
     expect(localStorage.getItem('bounce-auth-token')).toBe('first-token');
     // One account left: its addresses carry no number.
@@ -231,7 +238,9 @@ describe('notifications when signing out', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     left();
     await leaving;
-    expect(mocks.leavePush.mock.calls).toEqual([[{ user: first, token: 'first-token' }]]);
+    expect(mocks.leavePush.mock.calls.map(([account]) => account)).toEqual([
+      { user: first, token: 'first-token' },
+    ]);
     expect(fetchMock).toHaveBeenCalled();
     expect(mocks.dropPushSubscription).not.toHaveBeenCalled();
     // The account that stays subscribes again if the browser had to drop the subscription.
@@ -253,7 +262,9 @@ describe('notifications when signing out', () => {
     expect(mocks.serverSignOut).not.toHaveBeenCalled();
     left();
     await leaving;
-    expect(mocks.leavePush.mock.calls).toEqual([[{ user: second, token: 'second-token' }]]);
+    expect(mocks.leavePush.mock.calls.map(([account]) => account)).toEqual([
+      { user: second, token: 'second-token' },
+    ]);
     expect(mocks.serverSignOut).toHaveBeenCalledOnce();
   });
 
@@ -263,7 +274,7 @@ describe('notifications when signing out', () => {
       await signInBoth();
       mocks.leavePush.mockImplementationOnce(() => new Promise(() => {}));
       const leaving = accounts.signOutCurrentAccount();
-      await vi.advanceTimersByTimeAsync(5000);
+      await vi.advanceTimersByTimeAsync(6000);
       await leaving;
       expect(mocks.dropPushSubscription).toHaveBeenCalledOnce();
       expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
@@ -272,7 +283,7 @@ describe('notifications when signing out', () => {
     }
   });
 
-  it('waits 5 seconds in all for a server that does not answer, and still asks it to end the session', async () => {
+  it('waits 6 seconds in all for a server that does not answer, and still asks it to end the session', async () => {
     vi.useFakeTimers();
     try {
       await signInBoth();
@@ -289,9 +300,10 @@ describe('notifications when signing out', () => {
       ] as const) {
         const left = vi.fn();
         void accounts.signOutAccount(account, 0).then(left);
+        // Five for the server, and one as this tab may have slept meanwhile (`stillMarked`).
         await vi.advanceTimersByTimeAsync(4900);
-        expect(left).not.toHaveBeenCalled();
-        await vi.advanceTimersByTimeAsync(200);
+        expect(cleared()).not.toContain(account.user.id);
+        await vi.advanceTimersByTimeAsync(1200);
         expect(left).toHaveBeenCalledOnce();
         expect(asked).toHaveBeenCalledOnce();
       }
@@ -397,7 +409,7 @@ describe.each([
     mocks.countQueuedWrites.mockResolvedValueOnce(count);
     expect(await accounts.signOutAccount(account, 2)).toBeNull();
     expect(marked()).toBe('true');
-    expect(mocks.clearLocalData.mock.calls).toEqual([[account.user.id]]);
+    expect(cleared()).toEqual([account.user.id]);
     expect(auth.getAccounts()).toHaveLength(1);
   });
 
@@ -431,14 +443,14 @@ describe.each([
     expect(await other).toEqual({ pending: 2 });
     expect(await leaving).toBeNull();
     expect(marked()).toBe('true');
-    expect(mocks.clearLocalData.mock.calls).toEqual([[account.user.id]]);
+    expect(cleared()).toEqual([account.user.id]);
   });
 
   it('are not counted when any number may be lost', async () => {
     const { account } = await open();
     expect(await accounts.signOutAccount(account, null)).toBeNull();
     expect(mocks.countQueuedWrites).not.toHaveBeenCalled();
-    expect(mocks.clearLocalData.mock.calls).toEqual([[account.user.id]]);
+    expect(cleared()).toEqual([account.user.id]);
   });
 
   it('do not stop it when another tab is signing it out', async () => {
@@ -447,7 +459,7 @@ describe.each([
     expect(await accounts.signOutAccount(account, 0)).toBeNull();
     expect(mocks.countQueuedWrites).not.toHaveBeenCalled();
     expect(marked()).toBe('true');
-    expect(mocks.clearLocalData.mock.calls).toEqual([[account.user.id]]);
+    expect(cleared()).toEqual([account.user.id]);
   });
 });
 
@@ -456,6 +468,137 @@ it('ends the session of the account it signs out, also after the page has gone',
   await accounts.signOutCurrentAccount();
   expect(mocks.serverSignOut).toHaveBeenCalledWith({
     fetchOptions: { auth: { type: 'Bearer', token: 'second-token' }, keepalive: true },
+  });
+});
+
+/** A sign-in does not wait for good for a tab that is stuck (`storeSession`). */
+describe('an account that signs in again while a tab signs it out', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(fakeTimeoutSignal);
+    vi.stubGlobal('navigator', { locks: lockManager() });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.mocked(AbortSignal.timeout).mockRestore();
+    mocks.leavePush.mockImplementation(async () => {});
+  });
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  /** What a sign-out hears that looks whether it may go on, though this tab may have slept. */
+  async function ask(goesOn: (() => Promise<boolean>) | undefined) {
+    const asked = goesOn?.();
+    await pass(1000);
+    return asked;
+  }
+  const stored = (user: typeof first) =>
+    auth.getAccounts().find((account) => account.user.id === user.id)?.token;
+  /** Has a step hang until the result is called. */
+  function hang(step: { mockImplementationOnce: (run: () => Promise<never>) => unknown }) {
+    let goOn = () => {};
+    step.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          goOn = () => resolve(undefined as never);
+        }),
+    );
+    return () => goOn();
+  }
+
+  describe.each([
+    ['in use', second],
+    ['not in use', first],
+  ])('and was %s', (_, user) => {
+    async function signOut(agreed: number | null = 0) {
+      await signInBoth();
+      const account = auth.getAccounts().find((other) => other.user.id === user.id);
+      if (!account) throw new Error('Missing account');
+      return () => accounts.signOutAccount(account, agreed);
+    }
+
+    it('keeps its new session when the tab was stuck at its data', async () => {
+      const leave = await signOut();
+      const goOn = hang(mocks.clearLocalData);
+      const left = leave();
+      await pass(100);
+      expect(cleared()).toEqual([user.id]);
+      signIn('new-token', user);
+      await pass(19_000);
+      expect(stored(user)).not.toBe('new-token');
+      await pass(3000);
+      expect(stored(user)).toBe('new-token');
+      const goesOn = mocks.clearLocalData.mock.calls[0]?.[1];
+      goOn();
+      await pass(5000);
+      await left;
+      expect(await ask(goesOn)).toBe(false);
+      expect(stored(user)).toBe('new-token');
+      expect(localStorage.getItem(auth.removedKey(user.id))).toBeNull();
+      // And it can be signed out again, without another wait for that tab.
+      await load(user === first ? '/u/1/' : '/u/2/');
+      const again = auth.getAccounts().find((account) => account.user.id === user.id);
+      if (!again) throw new Error('Missing account');
+      void accounts.signOutAccount(again, 0);
+      await pass(100);
+      expect(stored(user)).toBeUndefined();
+    });
+
+    it('keeps its notifications when the tab was stuck at those', async () => {
+      const leave = await signOut();
+      hang(mocks.leavePush);
+      void leave();
+      await pass(100);
+      signIn('new-token', user);
+      await pass(10_000);
+      expect(stored(user)).toBe('new-token');
+      expect(await ask(mocks.leavePush.mock.calls[0]?.[1])).toBe(false);
+      expect(mocks.dropPushSubscription).not.toHaveBeenCalled();
+      expect(cleared()).toEqual([]);
+    });
+
+    it.each([
+      ['a number of changes', 5],
+      ['any change', null],
+    ])('is not signed out by a tab that waited meanwhile, which may lose %s', async (_, agreed) => {
+      const leave = await signOut(agreed);
+      let release = () => {};
+      void auth.withAccountStorage(user.id, () => new Promise<void>((free) => (release = free)));
+      const left = leave();
+      await pass(100);
+      // The sign-in was first in line.
+      const accountsNow = auth
+        .getAccounts()
+        .map((account) =>
+          account.user.id === user.id ? { ...account, token: 'new-token' } : account,
+        );
+      localStorage.setItem('bounce-accounts', JSON.stringify(accountsNow));
+      if (user === second) localStorage.setItem('bounce-auth-token', 'new-token');
+      release();
+      await pass(100);
+      expect(await left).toEqual({ pending: null });
+      expect(mocks.countQueuedWrites).not.toHaveBeenCalled();
+      expect(localStorage.getItem(auth.removedKey(user.id))).toBeNull();
+      expect(stored(user)).toBe('new-token');
+    });
+  });
+
+  it('has a tab that was leaving it delete no more', async () => {
+    await signInBoth();
+    localStorage.setItem(auth.removedKey(second.id), 'true');
+    auth.forgetAccount(second.id);
+    const goOn = hang(mocks.clearLocalData);
+    const stop = accounts.followAccountChanges();
+    window.dispatchEvent(new StorageEvent('storage', { storageArea: localStorage }));
+    await pass(100);
+    const goesOn = mocks.clearLocalData.mock.calls[0]?.[1];
+    expect(await ask(goesOn)).toBe(true);
+    signIn('new-token', second);
+    await pass(22_000);
+    expect(stored(second)).toBe('new-token');
+    expect(await ask(goesOn)).toBe(false);
+    goOn();
+    await pass(100);
+    expect(assign).toHaveBeenCalledWith('/');
+    stop();
   });
 });
 
@@ -503,7 +646,7 @@ describe('following other tabs', () => {
     expect(mocks.clearLocalData).not.toHaveBeenCalled();
     release();
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/'));
-    expect(mocks.clearLocalData.mock.calls).toEqual([[second.id]]);
+    expect(cleared()).toEqual([second.id]);
     stop();
   });
 
@@ -551,15 +694,32 @@ describe('following other tabs', () => {
 
     it('is finished here, and not before that tab has closed', async () => {
       await begin();
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(15_000);
       expect(mocks.serverSignOut).not.toHaveBeenCalled();
       expect(mocks.clearLocalData).not.toHaveBeenCalled();
       close();
       await vi.advanceTimersByTimeAsync(2000);
       expect(mocks.serverSignOut).toHaveBeenCalledOnce();
-      expect(mocks.clearLocalData.mock.calls).toEqual([[second.id]]);
+      expect(cleared()).toEqual([second.id]);
       expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
       expect(assign).toHaveBeenCalledWith('/');
+    });
+
+    it('is finished here too when that tab is stuck', async () => {
+      await begin();
+      await vi.advanceTimersByTimeAsync(23_000);
+      expect(cleared()).toEqual([second.id]);
+      expect(assign).toHaveBeenCalledWith('/');
+    });
+
+    it('is dropped, not finished, when that tab is stuck counting', async () => {
+      await begin();
+      localStorage.setItem(mark, 'counting 1');
+      storageChanged();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(localStorage.getItem(mark)).toBeNull();
+      expect(mocks.clearLocalData).not.toHaveBeenCalled();
+      expect(assign).not.toHaveBeenCalled();
     });
 
     it('waits for an open draft', async () => {
@@ -570,11 +730,11 @@ describe('following other tabs', () => {
       expect(mocks.clearLocalData).not.toHaveBeenCalled();
       release();
       await vi.advanceTimersByTimeAsync(0);
-      expect(mocks.clearLocalData.mock.calls).toEqual([[second.id]]);
+      expect(cleared()).toEqual([second.id]);
     });
 
     it.each([
-      ['with Web Locks, however long it takes', true, 60_000],
+      ['with Web Locks, for as long as it is not stuck', true, 19_000],
       ['without them, for longer than one takes', false, 9000],
     ])('is not taken from a tab that is still slow at it, %s', async (_, withLocks, ms) => {
       await begin(withLocks);
@@ -587,7 +747,7 @@ describe('following other tabs', () => {
       storageChanged();
       await vi.advanceTimersByTimeAsync(20_000);
       expect(mocks.serverSignOut).not.toHaveBeenCalled();
-      expect(mocks.clearLocalData.mock.calls).toEqual([[second.id]]);
+      expect(cleared()).toEqual([second.id]);
       expect(assign.mock.calls).toEqual([['/']]);
     });
 
@@ -660,7 +820,7 @@ describe('following other tabs', () => {
       expect(mocks.serverSignOut).toHaveBeenCalledOnce();
       signIn('fresh-token', second);
       answer();
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1100);
       expect(mocks.clearLocalData).not.toHaveBeenCalled();
       // With its new session, and not as the other account.
       expect(assign.mock.calls).toEqual([['/u/2/']]);
@@ -685,7 +845,7 @@ describe('following other tabs', () => {
       await vi.advanceTimersByTimeAsync(9000);
       expect(mocks.clearLocalData).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(3000);
-      expect(mocks.clearLocalData.mock.calls).toEqual([[second.id]]);
+      expect(cleared()).toEqual([second.id]);
     });
 
     it('is tried again when it could not be finished', async () => {
@@ -699,7 +859,7 @@ describe('following other tabs', () => {
       expect(mocks.clearLocalData).not.toHaveBeenCalled();
       storageChanged();
       await vi.advanceTimersByTimeAsync(2000);
-      expect(mocks.clearLocalData.mock.calls).toEqual([[second.id]]);
+      expect(cleared()).toEqual([second.id]);
     });
   });
 

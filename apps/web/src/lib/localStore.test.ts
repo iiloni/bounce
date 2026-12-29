@@ -29,6 +29,8 @@ vi.mock('@tanstack/browser-db-sqlite-persistence', async (importOriginal) => ({
 
 afterEach(() => vi.restoreAllMocks());
 
+const goesOn = async () => true;
+
 function useSqlite() {
   const sqlite = new DatabaseSync(':memory:');
   mocks.open.mockImplementation(async () => ({
@@ -129,7 +131,7 @@ it('resyncs an upgraded collection without resetting other collections during le
       { collection_id: 'tags', schema_version: 2 },
     ]);
   } finally {
-    await local.destroy();
+    await local.destroy(goesOn);
   }
 });
 
@@ -362,7 +364,7 @@ describe('opening browser SQLite', () => {
     const tabs = await Promise.all([first, second]);
     expect(mocks.open).toHaveBeenCalledTimes(2);
     expect(tabs.every(Boolean)).toBe(true);
-    await Promise.all(tabs.map((tab) => tab?.destroy()));
+    await Promise.all(tabs.map((tab) => tab?.destroy(goesOn)));
   });
 
   it('retries a worker initialization race once', async () => {
@@ -371,7 +373,7 @@ describe('opening browser SQLite', () => {
     expect(tab).not.toBeNull();
     expect(mocks.open).toHaveBeenCalledTimes(2);
     expect(console.warn).not.toHaveBeenCalled();
-    await tab?.destroy();
+    await tab?.destroy(goesOn);
   });
 
   it('falls back if the second worker also fails', async () => {
@@ -391,7 +393,7 @@ describe('opening browser SQLite', () => {
     const tab = await openLocalDatabase('one');
     expect(tab).not.toBeNull();
     expect(mocks.open).toHaveBeenCalledOnce();
-    await tab?.destroy();
+    await tab?.destroy(goesOn);
   });
 
   it.each(['OPFS', 'Web Locks'])('skips the worker without %s', async (missing) => {
@@ -439,7 +441,7 @@ it('does not hold up a sign-out when the database never closes', async () => {
     const local = await openLocalDatabase('stuck-test');
     const gone = vi.fn();
     const failed = vi.fn();
-    void local?.destroy().then(gone, failed);
+    void local?.destroy(goesOn).then(gone, failed);
     await vi.advanceTimersByTimeAsync(4000);
     expect(failed).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1000);
@@ -478,7 +480,7 @@ describe('deleting a database whose files are partly in use', () => {
       ['bounce-ada.sqlite-journal', 'bounce-ada.sqlite-wal', 'bounce-ada.sqlite'],
       'bounce-ada.sqlite-journal',
     );
-    const error = await deleteLocalDatabase('ada').catch((reason: unknown) => reason);
+    const error = await deleteLocalDatabase('ada', goesOn).catch((reason: unknown) => reason);
     expect(isInUse(error)).toBe(true);
     expect([...files]).toEqual(['bounce-ada.sqlite-journal']);
   });
@@ -486,14 +488,20 @@ describe('deleting a database whose files are partly in use', () => {
   it('keeps the journals of a database that stays, which may need them', async () => {
     const names = ['bounce-ada.sqlite-wal', 'bounce-ada.sqlite-journal', 'bounce-ada.sqlite'];
     const files = storeFiles(names, 'bounce-ada.sqlite');
-    await expect(deleteLocalDatabase('ada')).rejects.toBe(inUse);
+    await expect(deleteLocalDatabase('ada', goesOn)).rejects.toBe(inUse);
     expect([...files]).toEqual(names);
+  });
+
+  it('leaves the rest once the account has signed in again', async () => {
+    const files = storeFiles(['bounce-ada.sqlite', 'bounce-ada.sqlite-journal']);
+    await deleteLocalDatabase('ada', async () => files.size === 2);
+    expect([...files]).toEqual(['bounce-ada.sqlite-journal']);
   });
 
   it('leaves alone an account whose name starts the same', async () => {
     const others = ['bounce-ada2.sqlite', 'bounce-ada2.sqlite-journal', 'bounce-ad.sqlite'];
     const files = storeFiles(['bounce-ada.sqlite', ...others]);
-    await deleteLocalDatabase('ada');
+    await deleteLocalDatabase('ada', goesOn);
     expect([...files]).toEqual(others);
   });
 });

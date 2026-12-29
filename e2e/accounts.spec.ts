@@ -2,14 +2,22 @@ import { type CDPSession, expect, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   addAccount,
+  addTag,
+  disconnect,
   expectHomeOf,
+  expectStored,
+  expectTags,
+  newSession,
   openAccounts,
+  openTags,
   settled,
   shapeRows,
   signIn,
   signOutAccount,
   signUp,
   switchAccount,
+  type TestAccount,
+  tag,
 } from './helpers';
 
 /** A swipe across the account's avatar: sideways with a mouse, or with a real finger. */
@@ -167,6 +175,186 @@ test('a page whose account signed out elsewhere does nothing as another', async 
   const homes = await shapeRows(page.request, 'homes', second);
   expect(homes).toMatchObject([{ time_zone: second.timeZone }]);
   await tab.close();
+});
+
+/**
+ * Opens a tab that stays in the middle of signing an account out until `letGo`: either waiting for the
+ * server, or in a step that deletes its data. The step itself is done by then, as what the tab does
+ * next is what matters.
+ */
+async function openStuckTab(page: Page, path: string, at: 'server' | 'deletion') {
+  const tab = await page.context().newPage();
+  await tab.addInitScript((at) => {
+    const freed = new Promise((resolve) => window.addEventListener('test-go-on', resolve));
+    const stop = () => {
+      Object.assign(window, { isStuck: true });
+      return freed;
+    };
+    if (at === 'deletion') {
+      const remove = FileSystemDirectoryHandle.prototype.removeEntry;
+      FileSystemDirectoryHandle.prototype.removeEntry = async function (...args) {
+        await remove.apply(this, args);
+        // The database's own library deletes files too.
+        if (args[0].startsWith('bounce-')) await stop();
+      };
+      return;
+    }
+    // The app gives up on the server after five seconds.
+    const start = window.setTimeout;
+    window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== 5000) return start(run, ms, ...rest);
+      void freed.then(run);
+      return 0;
+    }) as typeof window.setTimeout;
+    const send = window.fetch;
+    window.fetch = async (input, init) => {
+      const answer = await send(input, init);
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/api/auth/sign-out')) await stop();
+      return answer;
+    };
+  }, at);
+  await tab.goto(path);
+  return tab;
+}
+
+const untilStuck = (tab: Page) =>
+  expect
+    .poll(() => tab.evaluate(() => 'isStuck' in window), { timeout: APP_LOAD_TIMEOUT })
+    .toBe(true);
+
+const letGo = (tab: Page) => tab.evaluate(() => window.dispatchEvent(new Event('test-go-on')));
+
+const signOutHere = (page: Page) =>
+  page.getByRole('button', { name: 'Sign out', exact: true }).click({ timeout: APP_LOAD_TIMEOUT });
+
+/** Has `page` show the sign-in page, which has nothing of an account open. */
+async function openSignIn(page: Page) {
+  await page.goto('/login');
+  await expect(page.getByLabel('Email')).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+}
+
+/** How long signing in behind a stuck tab may take, and the page after it. */
+const PAST_STUCK_TIMEOUT = 25_000 + APP_LOAD_TIMEOUT;
+
+/**
+ * `tab` goes on, and what was changed on `page` since it signed in again is kept, and is sent. A tab that
+ * still has the outbox keeps `page` from storing a change to send later, so that one is sent at once.
+ */
+async function expectKept(page: Page, tab: Page, account: TestAccount, hasOutbox = false) {
+  const reconnect = hasOutbox ? async () => {} : await disconnect(page.context(), '**/api/tags**');
+  await addTag(page, 'Changed since');
+  const kept = () =>
+    page.evaluate((id) => {
+      const names = ['bounce-auth-token', `bounce-push:${id}`, `bounce-notes-draft:${id}:tracker`];
+      return names.map((name) => localStorage.getItem(name));
+    }, account.user.id);
+  await page.evaluate((id) => {
+    localStorage.setItem(`bounce-push:${id}`, 'true');
+    localStorage.setItem(`bounce-notes-draft:${id}:tracker`, '{}');
+  }, account.user.id);
+  const before = await kept();
+  await letGo(tab);
+  // Longer than the rest of a sign-out takes.
+  await page.waitForTimeout(4000);
+  expect(await kept()).toEqual(before);
+  await page.reload();
+  await openTags(page);
+  for (const name of ['Kitchen', 'Changed since'])
+    await expect(tag(page, name)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
+  await reconnect();
+  const session = await newSession(page.request, account);
+  await expectTags(page, session, ['Changed since', 'Kitchen']);
+}
+
+test('signing in again during a sign-out keeps what is changed from then on', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'What is kept does not depend on the layout.');
+  test.slow();
+  const account = await signUp(page);
+  await addTag(page, 'Kitchen');
+  await expectTags(page, account, ['Kitchen']);
+  await openSignIn(page);
+  const tab = await openStuckTab(page, '/settings/account', 'server');
+  await signOutHere(tab);
+  await untilStuck(tab);
+  await signIn(page, account);
+  await expectHomeOf(page, account);
+  await expectKept(page, tab, account, true);
+});
+
+for (const which of ['the account in use', 'another account'])
+  test(`signing in again does not wait for good for a tab stuck signing out ${which}`, async ({
+    page,
+    isMobile,
+  }) => {
+    const isOther = which === 'another account';
+    test.skip(isMobile && isOther, 'The one with the account in use runs on both layouts.');
+    test.slow();
+    const account = await signUp(page);
+    await addTag(page, 'Kitchen');
+    await expectTags(page, account, ['Kitchen']);
+    await expectStored(page, 'tags', 1);
+    // Its database can be deleted only once no other tab has it open.
+    await openSignIn(page);
+    const tab = await openStuckTab(page, isOther ? '/' : '/settings/account', 'deletion');
+    if (isOther) {
+      await expectHomeOf(tab, account);
+      await addAccount(tab);
+      const list = await openAccounts(tab);
+      await list.getByRole('button', { name: `Sign out ${account.email}`, exact: true }).click();
+      await signOutHere(tab);
+    } else await signOutHere(tab);
+    await untilStuck(tab);
+    await signIn(page, account);
+    await expect(page.getByRole('button', { name: 'Finishing sign-out…' })).toBeDisabled();
+    // It waits for 20 seconds.
+    await expect(page).not.toHaveURL(/\/login/, { timeout: PAST_STUCK_TIMEOUT });
+    await expectHomeOf(page, account);
+    await expectKept(page, tab, account);
+  });
+
+test('an account signed in past a stuck tab can be signed out again', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Signing out does not depend on the layout.');
+  test.slow();
+  const account = await signUp(page);
+  await expectStored(page, 'homes', 1);
+  await openSignIn(page);
+  const tab = await openStuckTab(page, '/settings/account', 'deletion');
+  await signOutHere(tab);
+  await untilStuck(tab);
+  await signIn(page, account);
+  await expect(page).not.toHaveURL(/\/login/, { timeout: PAST_STUCK_TIMEOUT });
+  await expectHomeOf(page, account);
+  await page.goto('/settings/account');
+  await signOutHere(page);
+  await expect(page).toHaveURL(/\/login$/, { timeout: APP_LOAD_TIMEOUT });
+  expect(await page.evaluate(() => localStorage.getItem('bounce-auth-token'))).toBeNull();
+});
+
+test('a page that is opened behind a stuck tab starts, and can sign in', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'Starting does not depend on the layout.');
+  test.slow();
+  const account = await signUp(page);
+  await addTag(page, 'Kitchen');
+  await expectTags(page, account, ['Kitchen']);
+  await openSignIn(page);
+  const tab = await openStuckTab(page, '/settings/account', 'deletion');
+  await signOutHere(tab);
+  await untilStuck(tab);
+  await page.goto('/login');
+  await expect(page.getByLabel('Email')).toBeVisible({ timeout: PAST_STUCK_TIMEOUT });
+  await signIn(page, account);
+  await expectHomeOf(page, account);
+  await expectKept(page, tab, account);
 });
 
 test('an address names its account, as a bookmark of it does', async ({ page, isMobile }) => {

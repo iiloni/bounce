@@ -15,6 +15,7 @@ import {
 import { onServerBack, serverGivesRows } from './compatibility';
 import { finishedWrites } from './finishedWrites';
 import { isPast, type LogPosition, logPosition, resumeState } from './shapeLog';
+import type { GoesOn } from './signOutMark';
 import { getSyncStatus, subscribeToSyncStatus } from './syncStatus';
 import { dropCategoryCache, migrateTagWrites } from './tagMigration';
 import type { SavedRows, TakenStore } from './takenWrites';
@@ -29,8 +30,8 @@ export type LocalDatabase = {
   rows: SavedRows;
   /** Settles as `work` on its rows does, or once the database has answered nothing for too long. */
   whileAnswering: (work: Promise<void>) => Promise<void>;
-  /** Closes and deletes the database. The page must reload afterwards. */
-  destroy: () => Promise<void>;
+  /** Closes the database, and deletes it if the sign-out `goesOn`. The page must reload afterwards. */
+  destroy: (goesOn: GoesOn) => Promise<void>;
 };
 
 const databaseName = (userId: string) => `bounce-${userId}`;
@@ -334,18 +335,19 @@ export async function countQueuedWrites(userId: string): Promise<number> {
 }
 
 /** Deletes the database of an account this page has not opened: one that is not in use. */
-export const deleteLocalDatabase = (userId: string) =>
+export const deleteLocalDatabase = (userId: string, goesOn: GoesOn) =>
   Capacitor.isNativePlatform()
-    ? removeNativeDatabase(databaseName(userId))
-    : removeBrowserDatabase(databaseName(userId));
+    ? removeNativeDatabase(databaseName(userId), goesOn)
+    : removeBrowserDatabase(databaseName(userId), goesOn);
 
 const databaseFile = (name: string) => `${name}.sqlite`;
 
 /**
  * The VFS keeps a database and its journals as files named after it. Rejects if any is left, as one
- * that a tab still has open is, once it has deleted what it can.
+ * that a tab still has open is, once it has deleted what it can. What is left once the sign-out no
+ * longer `goesOn` is the new session's.
  */
-async function removeBrowserDatabase(name: string) {
+async function removeBrowserDatabase(name: string, goesOn: GoesOn) {
   // Only offered to secure origins; without it there was never a database.
   const root = await navigator.storage?.getDirectory?.();
   if (!root) return;
@@ -357,6 +359,7 @@ async function removeBrowserDatabase(name: string) {
   // The database sorts before its journals. While it is there they stay too: its account may sign
   // in again and open it, and one cut off in the middle of a save is broken without its journal.
   for (const entry of files.sort()) {
+    if (!(await goesOn())) return;
     try {
       await root.removeEntry(entry, { recursive: true });
     } catch (error) {
@@ -755,7 +758,7 @@ function browserStore(
       },
     },
     ...device,
-    destroy: async () => {
+    destroy: async (goesOn) => {
       coordinator.dispose();
       // One that does not answer would keep the account from ever leaving. Its files cannot be
       // deleted then, which the next page does (`finishSignOuts`).
@@ -763,7 +766,7 @@ function browserStore(
         database.close?.(),
         new Promise((resolve) => setTimeout(resolve, CLOSE_MS)),
       ]);
-      await removeBrowserDatabase(name);
+      await removeBrowserDatabase(name, goesOn);
     },
   };
 }
@@ -813,21 +816,23 @@ async function openNativeConnection(name: string) {
  * Deletes a database, open or not. Gives up on one that does not answer, which would keep the
  * account from ever leaving: the next page tries again (`finishSignOuts`).
  */
-function removeNativeDatabase(name: string) {
+function removeNativeDatabase(name: string, goesOn: GoesOn) {
   return Promise.race([
-    deleteNativeDatabase(name),
+    deleteNativeDatabase(name, goesOn),
     new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error('The database did not answer.')), CLOSE_MS),
     ),
   ]);
 }
 
-async function deleteNativeDatabase(name: string) {
+async function deleteNativeDatabase(name: string, goesOn: GoesOn) {
   const sqlite = await nativeConnections();
   // Opening one that is gone would make it. Every start asks about signed-out accounts.
   const connected = (await sqlite.isConnection(name, false)).result;
   if (!connected && !(await sqlite.isDatabase(name)).result) return;
   const connection = await openNativeConnection(name);
+  // It can go on after its time is up, and the account sign in again.
+  if (!(await goesOn())) return;
   await connection.delete();
   await sqlite.closeConnection(name, false);
 }
@@ -857,7 +862,7 @@ async function openNativeDatabase(
   return {
     persistence: { ...persistence, resolvePersistenceForCollection: resolve },
     ...device,
-    destroy: () => removeNativeDatabase(name),
+    destroy: (goesOn) => removeNativeDatabase(name, goesOn),
   };
 }
 
