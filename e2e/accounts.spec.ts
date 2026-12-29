@@ -261,6 +261,9 @@ async function expectKept(page: Page, tab: Page, account: TestAccount, hasOutbox
   // Longer than the rest of a sign-out takes.
   await page.waitForTimeout(4000);
   expect(await kept()).toEqual(before);
+  // It shows the account again by now, and would take the outbox as this page loads. Only the tab that
+  // has it shows what is not sent yet.
+  await tab.close();
   await page.reload();
   await openTags(page);
   for (const name of ['Kitchen', 'Changed since'])

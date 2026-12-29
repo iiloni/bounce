@@ -497,6 +497,9 @@ can lose the lock that has only just taken it over. So the lock alone protects n
   makes a sign-out a second longer when the server is slow to answer.
 - The same goes for a sign-out that has yet to delete anything, as while it asks the server. The sign-in
   calls it off. The old session still ends on the server, and changes that were not deleted yet are sent.
+- A tab that has closed its database gives up its turn to save too (`inTurn` in `lib/localStore.ts`), even
+  in the middle of a read, which then never ends. The new session would otherwise wait for that
+  collection until the stuck tab is closed.
 - A sign-out that is done leaves its mark, but has forgotten the account, and its tab has let go of its
   other lock (`signOutLock`). Then the sign-in waits for nothing. Without Web Locks nothing says whether
   another tab deletes, so it waits a second whenever there is a mark.

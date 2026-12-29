@@ -742,11 +742,24 @@ function browserStore(
   // older rows over newer ones, and after missing a message show nothing for up to half a
   // minute while it asked a leader that may not be there.
   coordinator.publish = () => {};
-  const { resolve, ...device } = orderedAdapters(
-    persistence,
-    (id, save) => navigator.locks.request(`${name}:${id}:save`, save),
-    onUnread,
-  );
+  let letGo = () => {};
+  const closed = new Promise<void>((resolve) => {
+    letGo = resolve;
+  });
+  /**
+   * What closing the database cuts off never ends. It gives up its turn all the same: a tab that is
+   * stuck after that would keep the collection from every page of the account's next session.
+   */
+  const inTurn: SaveQueue = (id, save) =>
+    new Promise((resolve, reject) => {
+      const work = () => {
+        const saving = save();
+        saving.then(resolve, reject);
+        return Promise.race([saving, closed]);
+      };
+      navigator.locks.request(`${name}:${id}:save`, work).catch(reject);
+    });
+  const { resolve, ...device } = orderedAdapters(persistence, inTurn, onUnread);
   return {
     persistence: {
       ...persistence,
@@ -763,7 +776,8 @@ function browserStore(
       // One that does not answer would keep the account from ever leaving. Its files cannot be
       // deleted then, which the next page does (`finishSignOuts`).
       await Promise.race([
-        database.close?.(),
+        // Only then can this page save nothing more.
+        Promise.resolve(database.close?.()).then(letGo),
         new Promise((resolve) => setTimeout(resolve, CLOSE_MS)),
       ]);
       await removeBrowserDatabase(name, goesOn);
