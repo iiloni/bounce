@@ -72,6 +72,16 @@ const tokenOf = (userId: string) =>
 const pageToken = pageUser && tokenOf(pageUser.id);
 
 /**
+ * Whether an account that was signing out has a session other than that of `token`. While it still has
+ * its mark, another tab may only be halfway through forgetting it: the next account's token is then
+ * stored before the next account is.
+ */
+function hasNewSession(userId: string, token: string | null) {
+  const now = tokenOf(userId);
+  return !isLeaving(userId) && now !== null && now !== token;
+}
+
+/**
  * Signs an account out of this device: has the server let it go, then deletes what the device has of
  * it, its session last. From here on no tab saves or sends a change for it.
  *
@@ -104,7 +114,7 @@ async function leaveDevice(
       // In turn with a count in another tab, which would let go of this mark as its own.
       const unsent = await withAccountStorage(userId, () => {
         // It signed in again while this waited. Its user was not asked about that session.
-        if (![token, null].includes(tokenOf(userId))) return { pending: null };
+        if (hasNewSession(userId, token)) return { pending: null };
         if (agreed !== null) return countHeld(userId, agreed, () => unsyncedChanges({ user }));
         markLeaving(userId);
         return null;
@@ -193,7 +203,8 @@ export function followAccountChanges() {
     // It may have signed in again since.
     if (pageUser && !isLeaving(pageUser.id)) interrupted = false;
     wasGone ||=
-      pageAccountGone() || (wasLeaving && pageUser !== null && tokenOf(pageUser.id) !== pageToken);
+      pageAccountGone() ||
+      (wasLeaving && pageUser !== null && hasNewSession(pageUser.id, pageToken));
     if (leaving || !(interrupted || wasGone)) return;
     if (isUpdateReloadBlocked()) {
       stopWaiting ??= watchUpdateReloadBlocked(follow);

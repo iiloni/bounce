@@ -656,6 +656,31 @@ describe('an account that signs in again while a tab signs it out', () => {
       stop();
     });
 
+    it('leave it once it is forgotten, not halfway through that', async () => {
+      await signInBoth();
+      const stop = accounts.followAccountChanges();
+      localStorage.setItem(auth.removedKey(second.id), 'true');
+      changed();
+      // This tab hears of each of the writes by itself.
+      localStorage.setItem(
+        'bounce-accounts',
+        JSON.stringify([{ user: first, token: 'first-token' }]),
+      );
+      changed();
+      localStorage.setItem('bounce-auth-token', 'first-token');
+      changed();
+      expect(auth.getAccounts()).toContainEqual({ user: second, token: 'first-token' });
+      expect(reload).not.toHaveBeenCalled();
+      localStorage.setItem('bounce-user', JSON.stringify(first));
+      localStorage.setItem('bounce-active-account', first.id);
+      changed();
+      await pass(100);
+      expect(assign.mock.calls).toEqual([['/']]);
+      expect(cleared()).toEqual([second.id]);
+      expect(reload).not.toHaveBeenCalled();
+      stop();
+    });
+
     it('stay when it was never signed out', async () => {
       await signInBoth();
       const stop = accounts.followAccountChanges();
