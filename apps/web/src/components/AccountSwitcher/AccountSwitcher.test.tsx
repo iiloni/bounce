@@ -167,7 +167,8 @@ describe('AccountSwitcher', () => {
     fireEvent.click(signOut);
     expect(mocks.signOutAccount).toHaveBeenCalledExactlyOnceWith(bob, 1);
     await waitFor(() => expect(signOut).toBeEnabled());
-    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    // The focus moves in an effect, which can run after the buttons are back on.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus());
     fireEvent.click(signOut);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(mocks.signOutAccount).toHaveBeenLastCalledWith(bob, pending);
