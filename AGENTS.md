@@ -6,10 +6,14 @@ companion to [Catch](https://github.com/iiloni/catch) (notes) and
 its own repository, server, accounts and data. It ships as a web app and an installable PWA, with a
 Capacitor Android app from the same code.
 
-Read `docs/spec.md` before building a feature: it says what the product is and what is out
-of scope. Read `docs/decisions/` and `docs/data-model.md` before changing architecture. If a
-decision or the spec no longer holds, update it in the same change rather than working around
-it.
+Read `docs/spec.md` before building a feature: it says what the product is and what is out of
+scope. Read `docs/decisions/` and `docs/data-model.md` before changing architecture. If a decision
+or the spec no longer holds, update it in the same change rather than working around it.
+
+**If you orchestrate this project** instead of working on one task: at the start and after every
+compaction, when the conversation begins with a summary, read `PLAYBOOK.md`, `throw-mcp.md` and
+your project's file in the `orchestrator` repository beside this checkout before you do anything
+else.
 
 ## Layout
 
@@ -141,16 +145,14 @@ checkout's stack. Never hard-code container or project names.
 - After a push, wait until its CI run is listed before adding `merge on pass` or `run e2e`, or one
   run can cancel the other (`docs/ci.md`, step 2).
 - A change confined to documentation skips E2E but still needs `merge on pass`.
-- Once approved: run `./scripts/dev.sh down`, mark the PR ready, add the label, and watch the
-  latest commit's checks. Fix failures with the label left on. If a fix changes the approved
-  functionality or design, disable auto-merge, return the PR to draft, remove the label and ask
-  again.
+- Once approved: run `./scripts/dev.sh down`, mark the PR ready, add the label and watch the latest
+  commit's checks. Fix failures with the label left on. If a fix changes the approved functionality
+  or design, disable auto-merge, return the PR to draft, remove the label and ask again.
 - When `validation` passes, look at what reached `main` since you last took it in. If none of it
   touches your files or behavior, squash-merge as it is; otherwise merge `main` in, check how
   the two combine and push. Do not update a branch only because `main` moved.
-- The task ends when the PR is merged, local `main` is updated and the worktree is cleaned up.
-  Do not watch `main` afterwards. Report a failure that comes from `main`; do not fix it in an
-  unrelated PR.
+- The task ends when the PR is merged, local `main` is updated and the worktree is cleaned up. Do
+  not watch `main` afterwards. Report a failure from `main`; do not fix it in an unrelated PR.
 
 ## Reviews
 
@@ -166,9 +168,8 @@ checkout's stack. Never hard-code container or project names.
 
 ## Working in parallel
 
-- Work in the checkout or worktree you are started in. Do not create or switch to another
-  worktree unless the user explicitly asks. Run `./scripts/dev.sh down` when you are not using
-  the stack.
+- Work in the checkout or worktree you are started in. Do not create or switch to another worktree
+  unless the user explicitly asks. Run `./scripts/dev.sh down` when you are not using the stack.
 - Only one agent should change the database schema at a time (Drizzle migrations are
   numbered; see `WORKTREES.md`).
 - To merge a worktree into `main`, squash-merge its GitHub PR after the required checks pass, then
