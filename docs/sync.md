@@ -495,7 +495,9 @@ can lose the lock that has only just taken it over. So the lock alone protects n
   gone: no file, outbox, preference, notification or session. If its last look is more than two seconds
   old, the tab may just have woken up, so it first gives other tabs' changes a second to arrive. That
   makes a sign-out a second longer when the server is slow to answer. The browser can be late with every
-  timer of a hidden tab, so it waits three times at most before it looks.
+  timer of a hidden tab, so it waits three times at most. If the last wait was late too, it asks the
+  browser for a Web Lock before it looks (`hearOthers`): a timer that is overdue as a tab wakes can run
+  before the tab hears of what others did, and the answer comes after that.
 - The same goes for a sign-out that has yet to delete anything, as while it asks the server. The sign-in
   calls it off. The old session still ends on the server, and changes that were not deleted yet are sent.
 - A tab that has closed its database gives up its turn to save too (`inTurn` in `lib/localStore.ts`), even

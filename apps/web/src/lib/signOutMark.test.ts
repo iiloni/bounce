@@ -304,6 +304,28 @@ describe('signing in to an account', () => {
     },
   );
 
+  it('is seen by a tab that was asleep in its last wait, before it has heard of it', async () => {
+    mark();
+    const goesOn = stillMarked('ada');
+    vi.setSystemTime(Date.now() + 60_000);
+    const start = globalThis.setTimeout;
+    vi.stubGlobal('setTimeout', (run: () => void) => start(run, 60_000));
+    // As Chromium does: the overdue timer runs first, and the other tab's change is there by the time
+    // that the browser answers.
+    const { locks } = navigator;
+    const request = vi.fn((name: string, options: LockOptions, act: () => void) => {
+      localStorage.removeItem('mark:ada');
+      return locks.request(name, options, act);
+    });
+    vi.stubGlobal('navigator', { locks: { request } });
+    const asked = vi.fn();
+    void goesOn().then(asked);
+    await pass(170_000);
+    expect(request).not.toHaveBeenCalled();
+    await pass(20_000);
+    expect(asked).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
   it('leaves no stuck tab in the way of what comes after it', async () => {
     mark();
     holdStorage();
