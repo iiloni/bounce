@@ -270,6 +270,62 @@ describe('signing in to an account', () => {
     expect(await asked).toBe(SETTLE_MS);
   });
 
+  it('is seen by all steps of a tab that was asleep, which share one wait', async () => {
+    mark();
+    const goesOn = stillMarked('ada');
+    vi.setSystemTime(Date.now() + 10_000);
+    const answered = vi.fn();
+    void goesOn().then(answered);
+    await pass(SETTLE_MS / 2);
+    void goesOn().then(answered);
+    await pass(SETTLE_MS / 2 - 1);
+    expect(answered).not.toHaveBeenCalled();
+    localStorage.removeItem('mark:ada');
+    await pass(1);
+    expect(answered.mock.calls).toEqual([[false], [false]]);
+  });
+
+  it.each([true, false])(
+    'does not hold up for good a tab that gets its timers late, marked: %s',
+    async (isMarked) => {
+      mark();
+      const goesOn = stillMarked('ada');
+      vi.setSystemTime(Date.now() + 60_000);
+      // As in a tab that has been hidden for a while.
+      const start = globalThis.setTimeout;
+      vi.stubGlobal('setTimeout', (run: () => void) => start(run, 60_000));
+      const asked = vi.fn();
+      void goesOn().then(asked);
+      await pass(150_000);
+      // As late as in the last wait.
+      if (!isMarked) localStorage.removeItem('mark:ada');
+      await pass(40_000);
+      expect(asked).toHaveBeenCalledExactlyOnceWith(isMarked);
+    },
+  );
+
+  it('is seen by a tab that was asleep in its last wait, before it has heard of it', async () => {
+    mark();
+    const goesOn = stillMarked('ada');
+    vi.setSystemTime(Date.now() + 60_000);
+    const start = globalThis.setTimeout;
+    vi.stubGlobal('setTimeout', (run: () => void) => start(run, 60_000));
+    // As Chromium does: the overdue timer runs first, and the other tab's change is there by the time
+    // that the browser answers.
+    const { locks } = navigator;
+    const request = vi.fn((name: string, options: LockOptions, act: () => void) => {
+      localStorage.removeItem('mark:ada');
+      return locks.request(name, options, act);
+    });
+    vi.stubGlobal('navigator', { locks: { request } });
+    const asked = vi.fn();
+    void goesOn().then(asked);
+    await pass(170_000);
+    expect(request).not.toHaveBeenCalled();
+    await pass(20_000);
+    expect(asked).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
   it('leaves no stuck tab in the way of what comes after it', async () => {
     mark();
     holdStorage();

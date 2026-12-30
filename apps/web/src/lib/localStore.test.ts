@@ -453,39 +453,58 @@ it('does not hold up a sign-out when the database never closes', async () => {
   }
 });
 
-it('lets other tabs read a collection once it is closed, though its own read never ends', async () => {
-  const sqlite = useSqlite();
-  const database = await mocks.open();
-  mocks.open.mockResolvedValueOnce({
-    ...database,
-    // The worker is ended as the database closes, and answers nothing that it was asked before.
-    execute: (sql: string, params: readonly unknown[] = []) =>
-      sql.includes('FROM collection_metadata')
-        ? new Promise(() => {})
-        : database.execute(sql, params),
-    close: async () => {},
-  });
-  const homesOf = (local: Awaited<ReturnType<typeof openLocalDatabase>>) =>
-    local?.persistence.resolvePersistenceForCollection?.({
-      collectionId: 'homes',
-      mode: 'sync-present',
-    }).adapter ?? expect.unreachable();
-  const stuck = await openLocalDatabase('cut-off-test');
-  const cutOff = vi.fn();
-  // Makes the tables.
-  await homesOf(stuck).getStreamPosition?.('homes');
-  void homesOf(stuck).loadCollectionMetadata?.('homes').then(cutOff, cutOff);
-  const other = await openLocalDatabase('cut-off-test');
-  const read = vi.fn();
-  void homesOf(other).loadCollectionMetadata?.('homes').then(read);
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  expect(read).not.toHaveBeenCalled();
-  await stuck?.destroy(goesOn);
-  await vi.waitFor(() => expect(read).toHaveBeenCalledWith([]));
-  // The page that closed it is not told that the device has nothing: it would ask for all of it.
-  expect(cutOff).not.toHaveBeenCalled();
-  sqlite.close();
-});
+it.each([
+  ['closes', undefined],
+  // As SQLite says when a statement still runs. The package has ended its worker all the same.
+  ['fails to close', new Error('unable to close')],
+])(
+  'lets other tabs read a collection once it %s, though its own read never ends',
+  async (_, error) => {
+    const sqlite = useSqlite();
+    const database = await mocks.open();
+    let end = () => {};
+    mocks.open.mockResolvedValueOnce({
+      ...database,
+      // The worker is ended as the database closes, and answers nothing that it was asked before.
+      execute: (sql: string, params: readonly unknown[] = []) =>
+        sql.includes('FROM collection_metadata')
+          ? new Promise(() => {})
+          : database.execute(sql, params),
+      close: () =>
+        new Promise<void>((resolve, reject) => {
+          end = () => (error ? reject(error) : resolve());
+        }),
+    });
+    const homesOf = (local: Awaited<ReturnType<typeof openLocalDatabase>>) =>
+      local?.persistence.resolvePersistenceForCollection?.({
+        collectionId: 'homes',
+        mode: 'sync-present',
+      }).adapter ?? expect.unreachable();
+    const stuck = await openLocalDatabase('cut-off-test');
+    const cutOff = vi.fn();
+    // Makes the tables.
+    await homesOf(stuck).getStreamPosition?.('homes');
+    void homesOf(stuck).loadCollectionMetadata?.('homes').then(cutOff, cutOff);
+    const other = await openLocalDatabase('cut-off-test');
+    const read = vi.fn();
+    void homesOf(other).loadCollectionMetadata?.('homes').then(read);
+    const gone = vi.fn();
+    const failed = vi.fn();
+    const destroyed = stuck?.destroy(goesOn).then(gone, failed);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Until then it could still save.
+    expect(read).not.toHaveBeenCalled();
+    end();
+    await destroyed;
+    // The sign-out still hears of it.
+    if (error) expect(failed).toHaveBeenCalledExactlyOnceWith(error);
+    else expect(gone).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith([]));
+    // The page that closed it is not told that the device has nothing: it would ask for all of it.
+    expect(cutOff).not.toHaveBeenCalled();
+    sqlite.close();
+  },
+);
 
 describe('deleting a database whose files are partly in use', () => {
   const inUse = new DOMException('In use', 'NoModificationAllowedError');

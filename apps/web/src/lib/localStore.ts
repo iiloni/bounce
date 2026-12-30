@@ -776,8 +776,8 @@ function browserStore(
       // One that does not answer would keep the account from ever leaving. Its files cannot be
       // deleted then, which the next page does (`finishSignOuts`).
       await Promise.race([
-        // Only then can this page save nothing more.
-        Promise.resolve(database.close?.()).then(letGo),
+        // Only then can this page save nothing more, also if closing failed: its worker has ended.
+        Promise.resolve(database.close?.()).finally(letGo),
         new Promise((resolve) => setTimeout(resolve, CLOSE_MS)),
       ]);
       await removeBrowserDatabase(name, goesOn);
