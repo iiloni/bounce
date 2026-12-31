@@ -482,12 +482,14 @@ describe('stopping the server', () => {
     const look = deferred<void>();
     vi.mocked(dropLeftScratch).mockReturnValueOnce(look.promise);
     file = due('00:05');
-    startBackupSchedule();
+    const schedule = startBackupSchedule();
     await pause();
     // What `readSchedule` answers for both.
     file = { schedule: DEFAULT_BACKUP_SCHEDULE, lastRunDate: null };
     look.resolve();
     await vi.waitFor(() => expect(createBackup).toHaveBeenCalledTimes(1));
+    // The next test's would not begin while this one still finishes.
+    await schedule.stop();
     expect(writeSchedule).not.toHaveBeenCalled();
   });
 
@@ -495,7 +497,7 @@ describe('stopping the server', () => {
     const look = deferred<void>();
     vi.mocked(dropLeftScratch).mockReturnValueOnce(look.promise);
     file = due('00:07');
-    startBackupSchedule();
+    const schedule = startBackupSchedule();
     await pause();
     // It starts the next time that time comes.
     await saveSchedule({ ...due('00:08').schedule });
@@ -503,6 +505,7 @@ describe('stopping the server', () => {
     expect(moved.ran).toBe(false);
     look.resolve();
     await vi.waitFor(() => expect(createBackup).toHaveBeenCalledTimes(1));
+    await schedule.stop();
     expect(file).toBe(moved);
   });
 
