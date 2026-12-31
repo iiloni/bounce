@@ -500,6 +500,10 @@ can lose the lock that has only just taken it over. So the lock alone protects n
   a Web Lock before it looks (`hearOthers`): a timer that is overdue as a tab wakes can run before the tab
   hears of what others did, and the answer comes after that. Without Web Locks it cannot ask, and can
   still go by the old mark.
+- The browser's subscription is dropped by the same rule, after the wait for the service worker
+  (`dropPushSubscription` in `lib/push.ts`). It is one for all accounts: one that has really left is
+  enough to drop it, and the others get it back when the app next starts. One that another tab has
+  renewed meanwhile, without the account that left, stays.
 - The same goes for a sign-out that has yet to delete anything, as while it asks the server. The sign-in
   calls it off. The old session still ends on the server, and changes that were not deleted yet are sent.
 - A tab that has closed its database gives up its turn to save too (`inTurn` in `lib/localStore.ts`), even

@@ -67,6 +67,7 @@ import {
   askForPushOnReminder,
   disablePush,
   dropLeftSubscription,
+  dropPushSubscription,
   enablePush,
   leavePush,
   openPhoneSettings,
@@ -76,6 +77,7 @@ import {
   useExactAlarms,
   usePushState,
 } from './push';
+import { stillMarked } from './signOutMark';
 
 /** A browser's push manager, holding at most one subscription as a real one does. */
 function browser({ permission = 'granted' as NotificationPermission } = {}) {
@@ -103,10 +105,14 @@ function browser({ permission = 'granted' as NotificationPermission } = {}) {
     }),
   };
   const listeners = new Set<(event: MessageEvent) => void>();
+  let ready = Promise.resolve();
   vi.stubGlobal('navigator', {
     ...navigator,
     serviceWorker: {
-      getRegistration: async () => ({ pushManager, getNotifications: async () => shown }),
+      getRegistration: async () => {
+        await ready;
+        return { pushManager, getNotifications: async () => shown };
+      },
       addEventListener: (_type: string, listener: (event: MessageEvent) => void) =>
         listeners.add(listener),
       removeEventListener: (_type: string, listener: (event: MessageEvent) => void) =>
@@ -124,6 +130,14 @@ function browser({ permission = 'granted' as NotificationPermission } = {}) {
     notification,
     endpoint: () => current?.endpoint ?? null,
     current: () => current,
+    /** Has the browser keep back its service worker until the function it returns is called. */
+    holdWorker: () => {
+      let release = () => {};
+      ready = new Promise((resolve) => {
+        release = resolve;
+      });
+      return () => release();
+    },
     show: (data: unknown) => {
       const close = vi.fn();
       shown.push({ data, close });
@@ -490,10 +504,11 @@ describe('an account leaving the device', () => {
     const { endpoint } = browser();
     localStorage.setItem('bounce-push:ada', 'true');
     await syncPush();
-    await dropLeftSubscription();
+    // Bob's, which the page that finishes it has forgotten.
+    mocks.accounts = [ada];
+    await dropLeftSubscription(async () => true);
     expect(endpoint()).toBeNull();
     // The launch that follows makes a new one for those still here.
-    mocks.accounts = [ada];
     await syncPush();
     expect(endpoint()).toBe('https://push.example/2');
   });
@@ -531,6 +546,89 @@ describe('an account leaving the device', () => {
     expect(localStorage.getItem('bounce-push:bob')).toBe(steps === 0 ? 'true' : null);
     expect(mocks.remove).toHaveBeenCalledTimes(steps === 3 ? 1 : 0);
     expect(close).toHaveBeenCalledTimes(steps > 1 ? 1 : 0);
+  });
+
+  describe.each([
+    ['its sign-out drops the subscription', dropPushSubscription],
+    ['the next page finishes its sign-out', dropLeftSubscription],
+  ])('while %s', (_, drop) => {
+    const mark = 'bounce-account-removed:bob';
+    afterEach(() => vi.useRealTimers());
+
+    /** Begins to drop the subscription for Bob, in a tab that sleeps while it waits for the browser. */
+    async function sleepWhileDropping() {
+      const { endpoint, holdWorker } = browser();
+      localStorage.setItem('bounce-push:ada', 'true');
+      await syncPush();
+      vi.useFakeTimers();
+      localStorage.setItem(mark, 'true');
+      const wake = holdWorker();
+      const dropped = drop(stillMarked('bob'));
+      await vi.advanceTimersByTimeAsync(0);
+      vi.setSystemTime(Date.now() + 60_000);
+      return { endpoint, dropped, wake };
+    }
+
+    it('keeps the subscription if it signs in again', async () => {
+      const { endpoint, dropped, wake } = await sleepWhileDropping();
+      wake();
+      // Only now does the tab hear of that.
+      await vi.advanceTimersByTimeAsync(500);
+      localStorage.removeItem(mark);
+      await vi.advanceTimersByTimeAsync(1000);
+      await dropped;
+      expect(endpoint()).toBe('https://push.example/1');
+      expect(localStorage.getItem('bounce-push-owners')).toContain('https://push.example/1');
+    });
+
+    it('loses it if it has really left', async () => {
+      const { endpoint, dropped, wake } = await sleepWhileDropping();
+      wake();
+      await vi.advanceTimersByTimeAsync(1000);
+      await dropped;
+      expect(endpoint()).toBeNull();
+      expect(localStorage.getItem('bounce-push-owners')).toBeNull();
+    });
+  });
+
+  it('leaves alone a subscription that another tab renews before it is dropped', async () => {
+    const { endpoint, pushManager } = browser();
+    localStorage.setItem('bounce-push:ada', 'true');
+    await syncPush();
+    const old = await pushManager.getSubscription();
+    localStorage.setItem('bounce-account-removed:bob', 'true');
+    // A browser has one subscription, which an old object of it drops as well.
+    const drop = old?.unsubscribe;
+    await dropPushSubscription(async () => {
+      await syncPush();
+      drop?.mockClear();
+      return true;
+    });
+    expect(drop).not.toHaveBeenCalled();
+    expect(endpoint()).toBe('https://push.example/2');
+    expect(localStorage.getItem('bounce-push-owners')).toContain('https://push.example/2');
+  });
+
+  it('keeps the record of a subscription made while the old one was dropped', async () => {
+    const { current } = browser();
+    localStorage.setItem('bounce-push:ada', 'true');
+    await syncPush();
+    localStorage.setItem('bounce-account-removed:bob', 'true');
+    current()?.unsubscribe.mockImplementationOnce(async () => {
+      await syncPush();
+      return true;
+    });
+    await dropPushSubscription(async () => true);
+    expect(localStorage.getItem('bounce-push-owners')).toContain('https://push.example/2');
+  });
+
+  it('keeps one made since for accounts that all stay, as its sign-out is finished', async () => {
+    const { endpoint } = browser();
+    mocks.accounts = [ada];
+    localStorage.setItem('bounce-push:ada', 'true');
+    await syncPush();
+    await dropLeftSubscription(async () => true);
+    expect(endpoint()).toBe('https://push.example/1');
   });
 
   it('closes the notifications it left showing, and only those', async () => {

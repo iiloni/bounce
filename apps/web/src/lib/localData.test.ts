@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   /** The last to ask for each account's lock. */
   turns: new Map<string, Promise<unknown>>(),
   shown: undefined as string | undefined,
-  dropLeftSubscription: vi.fn(async () => {}),
+  dropLeftSubscription: vi.fn(async (_goesOn: () => Promise<boolean>) => {}),
   accounts: [] as { user: { id: string } }[],
   native: false,
   clearPhone: vi.fn(async (_userId: string | undefined) => {}),
@@ -184,6 +184,19 @@ describe('sign-outs left half done', () => {
     expect(mocks.forgetAccount.mock.calls).toEqual([['ada']]);
     // Nobody may have told the server to stop sending Ada's notifications here.
     expect(mocks.dropLeftSubscription).toHaveBeenCalledOnce();
+  });
+
+  it('drop the subscription for as long as one of the accounts has not signed in again', async () => {
+    const mark = (userId: string) => `bounce-account-removed:${userId}`;
+    mocks.accounts = [{ user: { id: 'ada' } }, { user: { id: 'bob' } }];
+    for (const { user } of mocks.accounts) localStorage.setItem(mark(user.id), 'true');
+    await localData.finishSignOuts();
+    const goesOn = mocks.dropLeftSubscription.mock.calls[0]?.[0];
+    expect(await goesOn?.()).toBe(true);
+    localStorage.removeItem(mark('ada'));
+    expect(await goesOn?.()).toBe(true);
+    localStorage.removeItem(mark('bob'));
+    expect(await goesOn?.()).toBe(false);
   });
 
   it('leave the subscription alone for a sign-out that had finished', async () => {

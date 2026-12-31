@@ -63,13 +63,14 @@ const TRY_AGAIN_MS = [100, 400, 1500];
 
 /**
  * Deletes what each account has left here, if it is still signing out or signed out. Returns those
- * with a database in use. It holds an account's lock no longer than that, or signing in would wait.
- * `wait` comes first, a time in which this tab can fall asleep and the account sign in again.
+ * with a database in use, and the `goesOn` of each that was still listed. It holds an account's lock no
+ * longer than that, or signing in would wait. `wait` comes first, a time in which this tab can fall
+ * asleep and the account sign in again.
  */
 async function deleteLeftData(userIds: string[], wait = 0) {
   const accounts = userIds.map((userId) => ({ userId, goesOn: stillMarked(userId) }));
   if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-  let finished = false;
+  const finished: GoesOn[] = [];
   const inUse: string[] = [];
   await Promise.all(
     accounts.map(async ({ userId, goesOn }) => {
@@ -80,7 +81,7 @@ async function deleteLeftData(userIds: string[], wait = 0) {
           await clearLocalData(userId, goesOn);
           if (!(await goesOn())) return;
           // Still listed: its sign-out stopped before the end, maybe before the server was told.
-          if (getAccounts().some(({ user }) => user.id === userId)) finished = true;
+          if (getAccounts().some(({ user }) => user.id === userId)) finished.push(goesOn);
           forgetAccount(userId);
         });
       } catch (error) {
@@ -108,7 +109,7 @@ export async function deleteOnceFree(userIds: string[]) {
     inUse = tried.inUse;
     // Its notifications are not dropped here: by now the launch's `syncPush` has renewed the
     // subscription without this account, and dropping that would silence those that stay.
-    if (tried.finished) leftLate.set(leftLate.get() + 1);
+    if (tried.finished.length > 0) leftLate.set(leftLate.get() + 1);
   }
   if (inUse.length > 0)
     console.warn("Some of a signed-out account's data is still on this device, in use.");
@@ -128,7 +129,9 @@ export async function finishSignOuts() {
     .filter((userId) => !userId.includes('/'));
   const { finished, inUse } = await deleteLeftData(userIds);
   // The server may not have been told to stop sending this browser the account's
-  // notifications. Not waited for: the page need not.
-  if (finished) void dropLeftSubscription().catch(() => undefined);
+  // notifications. Not waited for: the page need not. One that has really left is enough.
+  const anyGoesOn = async () =>
+    (await Promise.all(finished.map((goesOn) => goesOn()))).some((goes) => goes);
+  if (finished.length > 0) void dropLeftSubscription(anyGoesOn).catch(() => undefined);
   void deleteOnceFree(inUse);
 }
