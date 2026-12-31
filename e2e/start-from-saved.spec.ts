@@ -27,11 +27,21 @@ const TABLES = [
   'reminders',
 ] as const satisfies readonly Collection[];
 
-/** A row in each table of an account's home. */
-async function fill(request: APIRequestContext, { headers }: TestAccount, name: string) {
+const keyOf = ({ id, trackerId, tagId }: Record<string, unknown>) =>
+  String(id ?? `${trackerId}:${tagId}`);
+
+const serverKeys = async (request: APIRequestContext, account: TestAccount, table: Collection) =>
+  (await serverRows(request, account, table)).map(keyOf).sort();
+
+type Keys = Record<(typeof TABLES)[number], string[]>;
+
+/** Writes a row in each table of an account's home, and returns their keys and the home's. */
+async function fill(request: APIRequestContext, account: TestAccount, name: string): Promise<Keys> {
+  const { headers } = account;
   const post = async (path: string, data: object) =>
     expect((await request.post(`/api/${path}`, { headers, data })).status(), path).toBe(201);
   const [tagId, trackerId] = [crypto.randomUUID(), crypto.randomUUID()];
+  const [completionId, reminderId] = [crypto.randomUUID(), crypto.randomUUID()];
   await post('tags', { id: tagId, name, icon: null, color: null, position: 'a0' });
   await post('trackers', {
     id: trackerId,
@@ -48,7 +58,7 @@ async function fill(request: APIRequestContext, { headers }: TestAccount, name: 
   });
   await post(`trackers/${trackerId}/tags`, { tagId });
   await post(`trackers/${trackerId}/completions`, {
-    id: crypto.randomUUID(),
+    id: completionId,
     completedAt: '2026-11-01T12:00:00.000Z',
     timeKnown: true,
     completedOn: '2026-11-01',
@@ -57,14 +67,28 @@ async function fill(request: APIRequestContext, { headers }: TestAccount, name: 
     note: name,
   });
   await post('reminders', {
-    id: crypto.randomUUID(),
+    id: reminderId,
     trackerId,
     kind: 'once',
     localAt: '2030-01-01T09:00',
     timeZone: 'UTC',
     setOn: '2026-11-01',
   });
-  return tagId;
+  let homes: string[] = [];
+  await expect
+    .poll(async () => (homes = await serverKeys(request, account, 'homes')), {
+      message: 'homes',
+      timeout: SYNC_TIMEOUT,
+    })
+    .toHaveLength(1);
+  return {
+    homes,
+    tags: [tagId],
+    trackers: [trackerId],
+    trackerTags: [keyOf({ trackerId, tagId })],
+    completions: [completionId],
+    reminders: [reminderId],
+  };
 }
 
 const rename = async (
@@ -74,9 +98,6 @@ const rename = async (
   name: string,
 ) =>
   expect((await request.patch(`/api/tags/${id}`, { headers, data: { name } })).status()).toBe(200);
-
-const keyOf = ({ id, trackerId, tagId }: Record<string, unknown>) =>
-  String(id ?? `${trackerId}:${tagId}`);
 
 /** The keys of the rows in the page and in the device's database, by table. */
 async function rows(page: Page) {
@@ -92,11 +113,20 @@ async function rows(page: Page) {
   return found;
 }
 
-/** What `rows` finds once the page and the device have what the server gives the account. */
-async function rowsOf(request: APIRequestContext, account: TestAccount) {
+/**
+ * What `rows` finds once the page and the device have what the server gives the account. The server
+ * streams a row a moment after it was written, so this waits until it gives all those `written`.
+ */
+async function rowsOf(request: APIRequestContext, account: TestAccount, written: Keys) {
   const found: Awaited<ReturnType<typeof rows>> = {};
   for (const table of TABLES) {
-    const keys = (await serverRows(request, account, table)).map(keyOf).sort();
+    let keys: string[] = [];
+    await expect
+      .poll(async () => (keys = await serverKeys(request, account, table)), {
+        message: table,
+        timeout: SYNC_TIMEOUT,
+      })
+      .toEqual(expect.arrayContaining(written[table]));
     found[table] = { shown: keys, saved: keys };
   }
   return found;
@@ -120,27 +150,30 @@ async function expectAllAsked(asked: Record<string, string[]>) {
       .toBeGreaterThan(1);
 }
 
-/** Waits until all that the server has is on the device, and leaves the app, as closing it does. */
-async function leave(page: Page, account: TestAccount) {
-  const all = await rowsOf(page.request, account);
+/**
+ * Waits until all that the server has, with the rows `written`, is on the device, and leaves the
+ * app, as closing it does.
+ */
+async function leave(page: Page, account: TestAccount, written: Keys) {
+  const all = await rowsOf(page.request, account, written);
   await expect.poll(() => rows(page), { timeout: SYNC_TIMEOUT }).toEqual(all);
   await page.goto('about:blank');
 }
 
 test('a start asks only for what has changed since the last', async ({ page }) => {
   const account = await signUp(page);
-  const id = await fill(page.request, account, 'Kitchen');
-  await leave(page, account);
+  const written = await fill(page.request, account, 'Kitchen');
+  await leave(page, account, written);
   // The second start goes on from what the first saved, though little of it had changed.
   for (const name of ['Pantry', 'Larder']) {
-    await rename(page.request, account, id, name);
+    await rename(page.request, account, written.tags[0]!, name);
     const asked = askedFrom(page);
     await page.goto('/');
     await openTags(page);
     await expect(tag(page, name)).toBeVisible({ timeout: APP_LOAD_TIMEOUT });
     await expectAllAsked(asked);
     await expectAgreement(page, account, [...TABLES]);
-    await leave(page, account);
+    await leave(page, account, written);
     for (const table of TABLES) expect(asked[table], `${name}: ${table}`).not.toContain('-1');
   }
 });
@@ -173,18 +206,22 @@ test.describe('the rows of a home the user no longer belongs to', () => {
   /** A device with the rows of two homes. */
   async function visited(page: Page) {
     const account = await signUp(page);
-    await fill(page.request, account, 'Kitchen');
+    const kitchen = await fill(page.request, account, 'Kitchen');
     // From before: `serverRows` does not follow rows that move out.
-    const own = await rowsOf(page.request, account);
+    const own = await rowsOf(page.request, account, kitchen);
     const other = await createAccount(page.request);
-    await fill(page.request, other, 'Boathouse');
-    const [home] = await serverRows(page.request, other, 'homes');
-    const membership = `home_id = '${String(home?.id)}' AND user_id = '${account.user.id}'`;
-    sql(`INSERT INTO home_members (home_id, user_id) VALUES ('${home?.id}', '${account.user.id}')`);
+    const boathouse = await fill(page.request, other, 'Boathouse');
+    const [homeId] = boathouse.homes;
+    const membership = `home_id = '${homeId}' AND user_id = '${account.user.id}'`;
+    sql(`INSERT INTO home_members (home_id, user_id) VALUES ('${homeId}', '${account.user.id}')`);
     await expect
       .poll(async () => (await rows(page)).tags?.saved.length, { timeout: SYNC_TIMEOUT })
       .toBe(2);
-    await leave(page, account);
+    const both = { ...kitchen };
+    // A reminder is its user's own, so the other user's stays out.
+    for (const table of TABLES)
+      if (table !== 'reminders') both[table] = [...kitchen[table], ...boathouse[table]];
+    await leave(page, account, both);
     return { own, removeFromHome: () => sql(`DELETE FROM home_members WHERE ${membership}`) };
   }
 
