@@ -101,7 +101,7 @@ describe.skipIf(!testPostgres)('admin API against Postgres', { timeout: 30_000 }
   afterAll(async () => {
     await sql?.end();
     if (control) {
-      await control`DROP DATABASE IF EXISTS ${control(database)}`;
+      await control`DROP DATABASE IF EXISTS ${control(database)} WITH (FORCE)`;
       await control.end();
     }
     vi.unstubAllEnvs();

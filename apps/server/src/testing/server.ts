@@ -87,7 +87,9 @@ export async function startTestServer(name: string) {
 
   async function stop() {
     await sql.end();
-    await control`DROP DATABASE IF EXISTS ${control(database)}`;
+    // The `postgres` package can still open a connection after `end`: one that was cut off is opened
+    // again up to 20 seconds later, and `end` with a timeout doesn't call that off.
+    await control`DROP DATABASE IF EXISTS ${control(database)} WITH (FORCE)`;
     await control.end();
     vi.unstubAllEnvs();
   }
