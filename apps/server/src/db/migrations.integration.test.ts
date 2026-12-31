@@ -25,7 +25,7 @@ describe.skipIf(!url)('migrations', { timeout: 30_000 }, () => {
         await sql.end();
       }
     } finally {
-      await admin`DROP DATABASE ${admin(name)}`;
+      await admin`DROP DATABASE ${admin(name)} WITH (FORCE)`;
       await admin.end();
     }
   });
