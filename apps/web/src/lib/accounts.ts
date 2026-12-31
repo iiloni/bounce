@@ -310,8 +310,9 @@ async function leaveServer(
         () => false,
       )
     : false;
+  // Asked here too: after a slow server it takes a second, which `DROP_MS` does not allow for.
   if (!(await Promise.race([quiet, timeUp])) && (await goesOn()))
-    await Promise.race([dropPushSubscription().catch(() => undefined), after(DROP_MS)]);
+    await Promise.race([dropPushSubscription(goesOn).catch(() => undefined), after(DROP_MS)]);
   await Promise.race([endSession().catch(() => undefined), timeUp]);
 }
 

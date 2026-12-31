@@ -358,10 +358,15 @@ async function leavePhone(account: Account) {
   await reminders?.clear(staying ? account.user.id : undefined);
 }
 
-/** For a sign-out that knows no account to leave: the browser stops taking anyone's pushes. */
-export async function dropPushSubscription() {
+/**
+ * The browser stops taking anyone's pushes: for a sign-out that knows no account to leave, or whose
+ * account could not be taken off in time. Not once the sign-out no longer `goesOn`: the subscription
+ * can be the new session's by then.
+ */
+export async function dropPushSubscription(goesOn: GoesOn) {
   if (!supported()) return;
   const subscription = await (await registration())?.pushManager.getSubscription();
+  if (!(await goesOn())) return;
   await subscription?.unsubscribe().catch(() => {});
   localStorage.removeItem(OWNERS_KEY);
 }
@@ -369,10 +374,11 @@ export async function dropPushSubscription() {
 /**
  * For sign-outs a closed page left half done, whose accounts the server may still send this
  * browser's notifications: the subscription is dropped, after whatever push work is under way,
- * and the launch's `syncPush` makes it again for the accounts that stay.
+ * and the launch's `syncPush` makes it again for the accounts that stay. A page at sign-in runs no
+ * `syncPush`, so it must not drop that of an account which has signed in again in another tab.
  */
-export function dropLeftSubscription() {
-  return inTurn(dropPushSubscription);
+export function dropLeftSubscription(goesOn: GoesOn) {
+  return inTurn(() => dropPushSubscription(goesOn));
 }
 
 /**

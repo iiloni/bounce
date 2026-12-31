@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   assign: vi.fn((_url: string | URL) => {}),
   reload: vi.fn(() => {}),
   leavePush: vi.fn(async (_account: unknown, _goesOn?: () => Promise<boolean>) => {}),
-  dropPushSubscription: vi.fn(async () => {}),
+  dropPushSubscription: vi.fn(async (_goesOn: () => Promise<boolean>) => {}),
   syncPush: vi.fn(async () => {}),
 }));
 vi.mock('./serverUrl', () => ({ getServerUrl: () => 'http://server' }));
@@ -273,10 +273,16 @@ describe('notifications when signing out', () => {
     try {
       await signInBoth();
       mocks.leavePush.mockImplementationOnce(() => new Promise(() => {}));
+      const dropped = vi.fn();
+      mocks.dropPushSubscription.mockImplementationOnce(async (goesOn) => {
+        if (await goesOn()) dropped();
+      });
+      // The load ends the page, and with it whatever has not been dropped yet.
+      assign.mockImplementationOnce(() => expect(dropped).toHaveBeenCalledOnce());
       const leaving = accounts.signOutCurrentAccount();
       await vi.advanceTimersByTimeAsync(6000);
       await leaving;
-      expect(mocks.dropPushSubscription).toHaveBeenCalledOnce();
+      expect(assign).toHaveBeenCalledOnce();
       expect(auth.getAccounts()).toEqual([{ user: first, token: 'first-token' }]);
     } finally {
       vi.useRealTimers();
@@ -334,6 +340,7 @@ describe('notifications when signing out', () => {
     await accounts.signOutCurrentAccount();
     expect(mocks.leavePush).not.toHaveBeenCalled();
     expect(mocks.dropPushSubscription).toHaveBeenCalledOnce();
+    expect(await mocks.dropPushSubscription.mock.calls[0]?.[0]()).toBe(true);
   });
 });
 
@@ -552,6 +559,23 @@ describe('an account that signs in again while a tab signs it out', () => {
       expect(stored(user)).toBe('new-token');
       expect(await ask(mocks.leavePush.mock.calls[0]?.[1])).toBe(false);
       expect(mocks.dropPushSubscription).not.toHaveBeenCalled();
+      expect(cleared()).toEqual([]);
+    });
+
+    it('keeps its notifications when the tab was stuck as the browser dropped them', async () => {
+      const leave = await signOut();
+      mocks.leavePush.mockRejectedValueOnce(new Error('Offline'));
+      hang(mocks.dropPushSubscription);
+      void leave();
+      await pass(100);
+      const goesOn = mocks.dropPushSubscription.mock.calls[0]?.[0];
+      expect(cleared()).toEqual([]);
+      // In another tab, before this one has waited long enough for the browser.
+      localStorage.removeItem(auth.removedKey(user.id));
+      storeElsewhere(user);
+      expect(await ask(goesOn)).toBe(false);
+      await pass(5000);
+      expect(stored(user)).toBe('new-token');
       expect(cleared()).toEqual([]);
     });
 
