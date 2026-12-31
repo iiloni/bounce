@@ -111,8 +111,9 @@ export function stillMarked(userId: string, mark = LEAVING): GoesOn {
       });
       await settling;
     }
-    // The last wait was late too, and the tab may only just have woken up.
-    if (Date.now() - looked > 2 * SETTLE_MS) await hearOthers(userId);
+    // A new session is stored that long after the mark is gone, so there can be one by now. The last wait
+    // may have been late too, and the tab may only just have woken up.
+    if (Date.now() - looked > SETTLE_MS) await hearOthers(userId);
     looked = Date.now();
     return readMark(userId) === mark;
   };
