@@ -50,13 +50,17 @@ const deviceWantsPush = () => getAccounts().some(({ user }) => isEnabled(user.id
 const OWNERS_KEY = 'bounce-push-owners';
 const ownersSchema = z.object({ endpoint: z.string(), users: z.array(z.string()) });
 
-function owners(endpoint: string): string[] | null {
+function ownersRecord() {
   try {
-    const parsed = ownersSchema.safeParse(JSON.parse(localStorage.getItem(OWNERS_KEY) ?? ''));
-    return parsed.success && parsed.data.endpoint === endpoint ? parsed.data.users : null;
+    return ownersSchema.safeParse(JSON.parse(localStorage.getItem(OWNERS_KEY) ?? '')).data ?? null;
   } catch {
     return null;
   }
+}
+
+function owners(endpoint: string): string[] | null {
+  const record = ownersRecord();
+  return record?.endpoint === endpoint ? record.users : null;
 }
 
 function setOwners(endpoint: string, users: string[]) {
@@ -361,24 +365,33 @@ async function leavePhone(account: Account) {
 /**
  * The browser stops taking anyone's pushes: for a sign-out that knows no account to leave, or whose
  * account could not be taken off in time. Not once the sign-out no longer `goesOn`: the subscription
- * can be the new session's by then.
+ * can be the new session's by then. A sign-out does not wait for its turn here, so another tab can
+ * renew the subscription during each wait: that one, and the record of its owners, stay.
  */
 export async function dropPushSubscription(goesOn: GoesOn) {
   if (!supported()) return;
   const subscription = await (await registration())?.pushManager.getSubscription();
-  if (!(await goesOn())) return;
-  await subscription?.unsubscribe().catch(() => {});
-  localStorage.removeItem(OWNERS_KEY);
+  if (!subscription || !(await goesOn())) return;
+  // From the record, as asking the browser again would be one more wait.
+  const isRenewed = () =>
+    (ownersRecord()?.endpoint ?? subscription.endpoint) !== subscription.endpoint;
+  if (isRenewed()) return;
+  await subscription.unsubscribe().catch(() => {});
+  if (!isRenewed()) localStorage.removeItem(OWNERS_KEY);
 }
 
 /**
  * For sign-outs a closed page left half done, whose accounts the server may still send this
  * browser's notifications: the subscription is dropped, after whatever push work is under way,
  * and the launch's `syncPush` makes it again for the accounts that stay. A page at sign-in runs no
- * `syncPush`, so it must not drop that of an account which has signed in again in another tab.
+ * `syncPush`, so it must not drop one that another tab has made since for accounts that all stay.
  */
 export function dropLeftSubscription(goesOn: GoesOn) {
-  return inTurn(() => dropPushSubscription(goesOn));
+  const ringsForLeft = () => {
+    const ids = staying().map(({ user }) => user.id);
+    return ownersRecord()?.users.every((id) => ids.includes(id)) !== true;
+  };
+  return inTurn(() => dropPushSubscription(async () => (await goesOn()) && ringsForLeft()));
 }
 
 /**

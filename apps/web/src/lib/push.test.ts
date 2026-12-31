@@ -504,10 +504,11 @@ describe('an account leaving the device', () => {
     const { endpoint } = browser();
     localStorage.setItem('bounce-push:ada', 'true');
     await syncPush();
+    // Bob's, which the page that finishes it has forgotten.
+    mocks.accounts = [ada];
     await dropLeftSubscription(async () => true);
     expect(endpoint()).toBeNull();
     // The launch that follows makes a new one for those still here.
-    mocks.accounts = [ada];
     await syncPush();
     expect(endpoint()).toBe('https://push.example/2');
   });
@@ -588,6 +589,46 @@ describe('an account leaving the device', () => {
       expect(endpoint()).toBeNull();
       expect(localStorage.getItem('bounce-push-owners')).toBeNull();
     });
+  });
+
+  it('leaves alone a subscription that another tab renews before it is dropped', async () => {
+    const { endpoint, pushManager } = browser();
+    localStorage.setItem('bounce-push:ada', 'true');
+    await syncPush();
+    const old = await pushManager.getSubscription();
+    localStorage.setItem('bounce-account-removed:bob', 'true');
+    // A browser has one subscription, which an old object of it drops as well.
+    const drop = old?.unsubscribe;
+    await dropPushSubscription(async () => {
+      await syncPush();
+      drop?.mockClear();
+      return true;
+    });
+    expect(drop).not.toHaveBeenCalled();
+    expect(endpoint()).toBe('https://push.example/2');
+    expect(localStorage.getItem('bounce-push-owners')).toContain('https://push.example/2');
+  });
+
+  it('keeps the record of a subscription made while the old one was dropped', async () => {
+    const { current } = browser();
+    localStorage.setItem('bounce-push:ada', 'true');
+    await syncPush();
+    localStorage.setItem('bounce-account-removed:bob', 'true');
+    current()?.unsubscribe.mockImplementationOnce(async () => {
+      await syncPush();
+      return true;
+    });
+    await dropPushSubscription(async () => true);
+    expect(localStorage.getItem('bounce-push-owners')).toContain('https://push.example/2');
+  });
+
+  it('keeps one made since for accounts that all stay, as its sign-out is finished', async () => {
+    const { endpoint } = browser();
+    mocks.accounts = [ada];
+    localStorage.setItem('bounce-push:ada', 'true');
+    await syncPush();
+    await dropLeftSubscription(async () => true);
+    expect(endpoint()).toBe('https://push.example/1');
   });
 
   it('closes the notifications it left showing, and only those', async () => {
