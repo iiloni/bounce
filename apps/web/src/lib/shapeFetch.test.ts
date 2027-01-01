@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compatibleShapeFetch } from './compatibility';
 import { shapeFetch } from './shapeFetch';
 
-vi.mock('./compatibility', () => ({ compatibleShapeFetch: vi.fn() }));
+vi.mock('./compatibility', () => ({ compatibleShapeFetch: vi.fn(), canTellOfReturn: () => false }));
 const fetcher = vi.mocked(compatibleShapeFetch);
 const liveUrl = 'http://bounce.example/api/shapes/tags?live=true&handle=tags&offset=0_1';
 

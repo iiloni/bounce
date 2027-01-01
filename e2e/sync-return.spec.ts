@@ -1,7 +1,8 @@
-import { expect, type Page, test } from './fixtures';
+import { type BrowserContext, expect, type Page, test } from './fixtures';
 import {
   APP_LOAD_TIMEOUT,
   addTag,
+  type Collection,
   disconnect,
   expectTags,
   newSession,
@@ -59,6 +60,92 @@ test('changes are sent soon after the server is back, in the order they were mad
   await expectTags(page, account, ['Garden', 'Kitchen']);
   expect(writes.map(({ what }) => what)).toEqual(['POST Kitchen', 'POST Garden']);
   await expect(syncStatus(page)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
+});
+
+const TABLES: Collection[] = [
+  'completions',
+  'homes',
+  'reminders',
+  'tags',
+  'trackers',
+  'trackerTags',
+  'userSettings',
+];
+
+/**
+ * Has the server hold the tables' requests as in production, and lets its database go away: the tables
+ * and the changes then fail, while the compatibility check goes on working.
+ */
+async function withDatabase(context: BrowserContext) {
+  // The development app asks once a second instead, as HTTP/1.1 has too few connections to hold seven.
+  // Here the test makes the requests, so they take none of the browser's.
+  await context.route('**/src/lib/shapeFetch.ts*', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/"DEV": true/, '"DEV": false');
+    await route.fulfill({ response, body });
+  });
+  const noDatabase = { status: 500, headers: OWN_ANSWER, json: { error: 'No database' } };
+  const held = new Set<string>();
+  let isAway = false;
+  let cutOffAlready = false;
+  let cutOff = () => {};
+  const outage = new Promise<null>((resolve) => {
+    cutOff = () => resolve(null);
+  });
+  await context.route('**/api/shapes/**', async (route) => {
+    if (isAway) return route.fulfill(noDatabase);
+    const { pathname, searchParams } = new URL(route.request().url());
+    const table = pathname.split('/').at(-1) ?? '';
+    const isLive = searchParams.has('live');
+    if (isLive) held.add(table);
+    const asked = route.fetch({ timeout: 0 }).catch(() => null);
+    // Once it has been away and is back, the server alone says when it answers.
+    const response = await (cutOffAlready ? asked : Promise.race([asked, outage]));
+    if (isLive) held.delete(table);
+    // The page can have called the request off, or be closed.
+    await route.fulfill(response ? { response } : noDatabase).catch(() => {});
+  });
+  await context.route('**/api/tags', (route) =>
+    isAway ? route.fulfill(noDatabase) : route.fallback(),
+  );
+  return {
+    /** The tables whose request the server holds now. */
+    held,
+    goAway: () => {
+      isAway = cutOffAlready = true;
+      cutOff();
+    },
+    comeBack: () => {
+      isAway = false;
+    },
+  };
+}
+
+test('changes are sent soon after the server’s database is back, though the server never left', async ({
+  page,
+  context,
+}) => {
+  test.slow();
+  const database = await withDatabase(context);
+  const account = await signUp(page);
+  await openTags(page);
+  // A page that is still loading asks for its rows, which is answered at once. This is about one that is
+  // up to date.
+  await expect.poll(() => database.held, { timeout: APP_LOAD_TIMEOUT }).toEqual(new Set(TABLES));
+  database.goAway();
+  await addTag(page, 'Kitchen');
+  await addTag(page, 'Garden');
+  // By itself the outbox now waits another 16 seconds or more.
+  await expect.poll(() => tries(page, account.user.id), { timeout: 60_000 }).toBe(5);
+
+  const writes = watchWrites(context);
+  database.comeBack();
+  // The tables wait at most ten seconds between tries, and are then answered at once.
+  await expect.poll(() => writes.length, { timeout: 13_000, intervals: [50] }).toBeGreaterThan(0);
+  await expectTags(page, account, ['Garden', 'Kitchen']);
+  expect(writes.map(({ what }) => what)).toEqual(['POST Kitchen', 'POST Garden']);
+  await expect(syncStatus(page)).toHaveCount(0, { timeout: SYNC_TIMEOUT });
+  await context.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('a change that the server fails on is not sent over and over while a table fails', async ({

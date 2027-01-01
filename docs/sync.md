@@ -159,10 +159,12 @@ Then the server gives no rows, so a page goes on waiting for a slow device's own
 described above), and the app stays offline until a table is answered. A page that has asked for no table
 yet hears of the refusal from that question. It notes that, and any other failure, as the table's own
 request would, so it says "Offline" too. Rows in answer to it end nothing and are no return of the
-server: the table's own request follows, and tells. The server answers a table
-in which nothing changes only after 20 seconds, so a request that is held for two counts as let through
-as well. That ends "Offline" once no table is refused any more, unless one fails for another reason, a
-change waits or the device has no connection. It is no return of the server, as described next.
+server: the table's own request follows, and tells. The first request after a refusal leaves out `live`,
+as described next, so the server answers it at once. Not if the table was let through less than 30
+seconds before: then the server answers only after 20 seconds while nothing changes. So a request that
+is held for two counts as let through as well. That ends "Offline" once no table is refused any more,
+unless one fails for another reason, a change waits or the device has no connection. It is no return of
+the server, as described next.
 
 **When the server is back.** After each failed try the outbox waits twice as long, up to 78 seconds,
 and keeps that count over a reload. The connection returning or the app coming back ends the wait. So
@@ -172,15 +174,24 @@ a table that had failed gets through, as after the database was away and the che
 tables wait up to 10 seconds between tries, at random, so devices do not all return at once. A check
 that hangs takes up to 10 seconds more. The outbox adds no request to a server that is still away.
 
+A table that is up to date asks with `live`, which the server holds for some 20 seconds while nothing
+changes. Tried again like that after a failure, it would tell of the return only then. So the first request
+after a failure leaves out `live` and asks for what is there now (`canTellOfReturn`, `lib/shapeFetch.ts`),
+until this table, another or the check has told of the return. The next is held as usual. For 30 seconds,
+or until the outbox goes on to another change, a new failure of that table does not lead to another such
+request: if only its live ones failed, each answer would end the wait between tries, and it would be asked
+without end. As it is, such a table wakes the outbox every 30 seconds.
+
 - The outbox is woken once for each return, not once for each table. A table that synced all along
   does not wake it, or a blocked change would be sent over and over while another table keeps failing.
   While a change is blocked, only the check wakes it, as tables can also fail now and then.
 - The check wakes it every 30 seconds at most, and so do the tables, or a change that cannot get
   through would be sent each time that a server which comes and goes is back. A return too soon after
-  the last counts once that time is over: the check tells of it then if the server is still there, a
-  table at its next answer. Only a return while changes wait starts the time, and the first try
-  of the next change ends it, with any return still held back (`noteFirstTry`). Otherwise an earlier
-  return could delay what is sent after an outage. A change kept for a sign-out has not been tried yet.
+  the last counts once that time is over, unless the server is away again by then or, for a return that
+  a table told of, any table has failed since. Only a return while changes wait starts the time, and the
+  first try of the next change ends it, with any return still held back (`noteFirstTry`). Otherwise an
+  earlier return could delay what is sent after an outage. A change kept for a sign-out has not been
+  tried yet.
 - It does not make the tables try again, for the same reason. The check does that itself, once.
 - It does not say that the device is online: a change or a table that gets through does.
 - Only the tab with the outbox sends, first what is first in the queue. What a try has sent as the
@@ -638,7 +649,8 @@ Import `lib/collections` only from components the router loads lazily, never fro
 - `replays.integration.test.ts` and `e2e/sync-lost-answer.spec.ts` cover changes whose answer was
   lost, and that what the server names for them streams.
 - `e2e/sync-return.spec.ts` covers a server that is away for so long that the outbox waits, and comes
-  back without an `online` event, also during a sign-out, and one that fails on a change while a table
+  back without an `online` event, also during a sign-out, one whose database alone is away, with the
+  tables' requests held as in production, and one that fails on a change while a table
   fails now and then, or while it comes and goes itself. It also covers what waits while an account
   signs out, and that it is sent if the account stays.
 - `e2e/sync-accounts.spec.ts` covers signing out with several tabs and accounts: what it warns of and
