@@ -501,7 +501,9 @@ for it, as a page that starts does, and nobody waits for the same tab twice. Wit
 can lose the lock that has only just taken it over. So the lock alone protects nothing:
 
 - The sign-in takes the mark off first and stores the new session a second later. A tab that is late to
-  hear of it can only delete what is old.
+  hear of it can only delete what is old. The sign-in's own tab may have slept in that second, so it
+  asks for the Web Lock described next before it adds the session to the list of accounts, or it could
+  write an old list over a newer one.
 - Whoever deletes looks for the mark before each step (`stillMarked`), and deletes nothing more once it is
   gone: no file, outbox, preference, notification or session. If its last look is more than two seconds
   old, the tab may just have woken up, so it first gives other tabs' changes a second to arrive. That

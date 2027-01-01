@@ -364,6 +364,22 @@ describe('signing in to an account', () => {
       expect(counted).toHaveBeenCalledExactlyOnceWith({ pending: null });
       expect(isHeld('ada')).toBe(false);
     });
+
+    it('stores its session with what the others stored meanwhile', async () => {
+      localStorage.setItem('accounts', 'old');
+      hear.mockImplementation(() => localStorage.setItem('accounts', 'new'));
+      mark();
+      let list: string | null = null;
+      store.mockImplementation(() => {
+        list = localStorage.getItem('accounts');
+      });
+      haveTimersLate();
+      void storeSession('ada', store);
+      await pass(60_000);
+      await pass(1);
+      expect(store).toHaveBeenCalledOnce();
+      expect(list).toBe('new');
+    });
   });
 
   it('leaves no stuck tab in the way of what comes after it', async () => {

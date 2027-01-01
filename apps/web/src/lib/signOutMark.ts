@@ -155,6 +155,8 @@ export async function storeSession(userId: string, store: () => void) {
     await withLock(name, async () => {
       setMark(userId, null);
       await settle();
+      // It is added to the device's list of accounts, which another tab can have changed meanwhile.
+      await hearOthers(userId);
       store();
     });
   } finally {
