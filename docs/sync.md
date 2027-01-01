@@ -180,7 +180,8 @@ after a failure leaves out `live` and asks for what is there now (`canTellOfRetu
 until this table, another or the check has told of the return. The next is held as usual. For 30 seconds,
 or until the outbox goes on to another change, a new failure of that table does not lead to another such
 request: if only its live ones failed, each answer would end the wait between tries, and it would be asked
-without end. As it is, such a table wakes the outbox every 30 seconds.
+without end. As it is, such a table wakes the outbox every 30 seconds. What a table said while a change
+was blocked told the outbox nothing, so those 30 seconds end once none is.
 
 - The outbox is woken once for each return, not once for each table. A table that synced all along
   does not wake it, or a blocked change would be sent over and over while another table keeps failing.

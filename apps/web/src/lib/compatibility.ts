@@ -71,8 +71,11 @@ let heldBack: ReturnType<typeof setTimeout> | undefined;
 let tableHeldBack: ReturnType<typeof setTimeout> | undefined;
 /** A table has failed since that return. One whose request the server only holds has not. */
 let awaySinceHeldBack = false;
-/** When each table last got through after a failure, by path, since the outbox last went on. */
-const gotThroughAt = new Map<string, number>();
+/**
+ * When each table last got through after a failure, by path, since the outbox last went on, and whether
+ * a change was blocked then.
+ */
+const gotThrough = new Map<string, { at: number; whileBlocked: boolean }>();
 /** The changes that have left, past the check before them. */
 let changesSent = 0;
 const backListeners = new Set<() => void>();
@@ -111,7 +114,7 @@ export function watchChangesSent() {
 export function noteFirstTry() {
   clearTimeout(heldBack);
   clearTimeout(tableHeldBack);
-  gotThroughAt.clear();
+  gotThrough.clear();
   tableReturnedAt = checkReturnedAt = Number.NEGATIVE_INFINITY;
   for (const [table, isBack] of awayTables) if (isBack) awayTables.delete(table);
 }
@@ -122,8 +125,10 @@ export function noteFirstTry() {
  * tables that fail now and then must not hurry it.
  */
 function tableIsBack(table: string) {
-  if (canTellOfReturn(table)) gotThroughAt.set(table, performance.now());
-  if (getSyncStatus().blocked) awayTables.delete(table);
+  const isBlocked = getSyncStatus().blocked !== null;
+  if (canTellOfReturn(table))
+    gotThrough.set(table, { at: performance.now(), whileBlocked: isBlocked });
+  if (isBlocked) awayTables.delete(table);
   if (!awayTables.has(table)) return;
   awayTables.set(table, true);
   awaySinceHeldBack = false;
@@ -153,10 +158,14 @@ function tellOfTables() {
 /**
  * Whether the next answer to a table can tell of a return: its last request failed, and it has not just
  * been back. Otherwise one whose live requests alone fail would be asked for its rows over and over.
+ * While a change is blocked the outbox is told of nothing, so what a table said then no longer counts
+ * once none is. It is asked like this all the same, as its answer ends "Offline".
  */
 export function canTellOfReturn(table: string) {
-  const at = gotThroughAt.get(table) ?? Number.NEGATIVE_INFINITY;
-  return awayTables.has(table) && performance.now() >= at + RETURNS_APART_MS;
+  if (!awayTables.has(table)) return false;
+  const last = gotThrough.get(table);
+  if (!last || (last.whileBlocked && !getSyncStatus().blocked)) return true;
+  return performance.now() >= last.at + RETURNS_APART_MS;
 }
 
 /** The check works after it had not. It may never fail again, so one too soon is told of later. */
