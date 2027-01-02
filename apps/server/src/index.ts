@@ -48,9 +48,16 @@ const server = serve(
   {
     fetch: app.fetch,
     port: env.PORT,
-    // For a whole request, body included. Node's five minutes would cut off a large backup that
-    // is uploaded over a slow connection.
-    serverOptions: { requestTimeout: 60 * 60 * 1000 },
+    serverOptions: {
+      // For a whole request, body included. Node's five minutes would cut off a large backup that
+      // is uploaded over a slow connection.
+      requestTimeout: 60 * 60 * 1000,
+      // Longer than a proxy in front keeps an idle connection: 2 minutes in Caddy, 90 seconds in
+      // Traefik and 60 in nginx by default. After Node's 5 seconds, a proxy could send a request just
+      // as the server closed the connection. It can't know whether a POST arrived, so it answers 502
+      // instead of sending it again.
+      keepAliveTimeout: 3 * 60 * 1000,
+    },
   },
   (info) => {
     console.log(`Bounce server listening on http://localhost:${info.port}`);

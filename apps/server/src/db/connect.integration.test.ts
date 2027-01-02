@@ -251,6 +251,10 @@ describe.skipIf(!base)('the server on Postgres', () => {
           password: 'password123',
         });
         token = signedUp.headers.get('set-auth-token')!;
+        // Not about Postgres, but this is the real server. If it kept an idle connection for less time than
+        // a proxy does, it would close one just as the proxy sends a request. Caddy keeps one for 120 seconds.
+        const kept = signedUp.headers.get('keep-alive');
+        expect(Number(kept?.match(/^timeout=(\d+)/)?.[1])).toBeGreaterThan(120);
 
         const tracker = newTracker();
         armed = true;
