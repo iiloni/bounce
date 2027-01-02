@@ -19,7 +19,12 @@ beforeEach(() => {
   auth.token = null;
   vi.stubGlobal('fetch', fetcher);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 describe('client compatibility transport', () => {
   it('hears of an ended session from version discovery, but not of an old token’s', async () => {
@@ -291,6 +296,281 @@ describe('client compatibility transport', () => {
       answers.trackers = async () => rows();
       await Promise.all([ask(shape), ask(other)]);
       await ask(shape);
+      expect(back).toHaveBeenCalledOnce();
+    });
+
+    it('once its database is back, though it holds the tables’ live requests', async () => {
+      vi.stubEnv('DEV', false);
+      const { back } = await listen();
+      const { shapeFetch } = await import('./shapeFetch');
+      const live = `${shape}?cursor=7&handle=1&live=true&offset=0_1`;
+      let isAway = true;
+      const asked: string[] = [];
+      fetcher.mockImplementation(async (input: string | URL, init?: RequestInit) => {
+        const url = new URL(input);
+        if (url.pathname.endsWith('/compatibility')) return json(compatible);
+        // The browser's cache could say that a server is back which is away.
+        expect(init?.cache).toBe('no-store');
+        if (isAway) return json({ error: 'No database' }, 500);
+        asked.push(url.search);
+        return url.searchParams.has('live') ? new Promise<Response>(() => {}) : rows();
+      });
+      await shapeFetch(live);
+      await shapeFetch(live);
+      expect(back).not.toHaveBeenCalled();
+      isAway = false;
+      const answer = shapeFetch(live);
+      await vi.waitFor(() => expect(back).toHaveBeenCalledOnce());
+      // Electric's client takes no answer to a live request without it.
+      expect((await answer).headers.get('electric-cursor')).toBe('7');
+      // What follows is held again, or a table would ask without end.
+      void shapeFetch(live);
+      await vi.waitFor(() => expect(asked).toHaveLength(2));
+      expect(asked).toEqual(['?cursor=7&handle=1&offset=0_1', new URL(live).search]);
+      expect(back).toHaveBeenCalledOnce();
+    });
+
+    it('without asking over and over for a table whose live requests alone fail', async () => {
+      vi.stubEnv('DEV', false);
+      vi.useFakeTimers();
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      const { back } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      const { shapeFetch } = await import('./shapeFetch');
+      const { retryingShape } = await import('./shapeRetry');
+      const asked = { live: 0, now: 0 };
+      fetcher.mockImplementation(async (input: string | URL) => {
+        const url = new URL(input);
+        if (url.pathname.endsWith('/compatibility')) return json(compatible);
+        const isLive = url.searchParams.has('live');
+        asked[isLive ? 'live' : 'now'] += 1;
+        return isLive ? json({ error: 'Too many' }, 500) : rows();
+      });
+      const stopped = new AbortController();
+      const table = retryingShape(shapeFetch);
+      // As Electric's client does, which asks again after each answer.
+      const stream = (async () => {
+        for (;;) await table(`${shape}?live=true`, { signal: stopped.signal });
+      })().catch(() => {});
+      await vi.advanceTimersByTimeAsync(60_000);
+      stopped.abort();
+      await stream;
+      expect(asked.now).toBe(2);
+      expect(asked.live).toBeLessThan(25);
+      expect(back).toHaveBeenCalledTimes(2);
+    });
+
+    it('once a proxy lets a table through, at its answer and not while it is only held', async () => {
+      vi.stubEnv('DEV', false);
+      vi.useFakeTimers();
+      const { back } = await listen();
+      const { shapeFetch } = await import('./shapeFetch');
+      const { getSyncStatus } = await import('./syncStatus');
+      const live = `${shape}?live=true`;
+      const marked = { headers: { [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION) } };
+      let isRefusing = true;
+      let answerLive = () => {};
+      fetcher.mockImplementation(async (input: string | URL) => {
+        const url = new URL(input);
+        if (url.pathname.endsWith('/compatibility'))
+          return new Response(JSON.stringify(compatible), marked);
+        // The session itself has not ended.
+        if (url.pathname.endsWith('/get-session')) return json({ user: {} });
+        if (isRefusing) return new Response('Sign in', { status: 401 });
+        if (!url.searchParams.has('live')) return rows();
+        return new Promise<Response>((resolve) => {
+          answerLive = () => resolve(rows());
+        });
+      });
+      const ask = () => shapeFetch(live).catch(() => {});
+      await ask();
+      expect(getSyncStatus().offline).toBe(true);
+      isRefusing = false;
+      // Answered at once, so it need not be held for two seconds to end "Offline".
+      await ask();
+      expect(getSyncStatus().offline).toBe(false);
+      expect(back).toHaveBeenCalledOnce();
+
+      // Refused again so soon, it is asked for with `live`, and held.
+      isRefusing = true;
+      await ask();
+      expect(getSyncStatus().offline).toBe(true);
+      isRefusing = false;
+      const held = ask();
+      await vi.advanceTimersByTimeAsync(1900);
+      expect(getSyncStatus().offline).toBe(true);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(getSyncStatus().offline).toBe(false);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(back).toHaveBeenCalledOnce();
+      answerLive();
+      await held;
+      expect(back).toHaveBeenCalledTimes(2);
+    });
+
+    it('once 30 seconds are over when a table was back too soon and is held since', async () => {
+      vi.useFakeTimers();
+      const { answers, back, ask } = await listen();
+      const works: Answer = async () => rows();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      const comeBack = async () => {
+        answers.tags = serverError;
+        await ask(shape);
+        answers.tags = works;
+        await ask(shape);
+      };
+      await comeBack();
+      await vi.advanceTimersByTimeAsync(8000);
+      await comeBack();
+      expect(back).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect(back).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(back).toHaveBeenCalledTimes(2);
+
+      // Not while a table is away again, be it another, or the server.
+      await comeBack();
+      answers.trackers = serverError;
+      await ask(other);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(back).toHaveBeenCalledTimes(2);
+      answers.trackers = works;
+      await ask(other);
+      expect(back).toHaveBeenCalledTimes(3);
+      await comeBack();
+      answers.check = noAnswer;
+      const { checkCompatibility } = await import('./compatibility');
+      await checkCompatibility(true).catch(() => {});
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(back).toHaveBeenCalledTimes(3);
+    });
+
+    it('once 30 seconds are over though the server still holds the table that told of the last', async () => {
+      vi.stubEnv('DEV', false);
+      vi.useFakeTimers();
+      const { back } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      const { shapeFetch } = await import('./shapeFetch');
+      let isAway = true;
+      fetcher.mockImplementation(async (input: string | URL) => {
+        const url = new URL(input);
+        if (url.pathname.endsWith('/compatibility')) return json(compatible);
+        if (isAway) return json({ error: 'No database' }, 500);
+        return url.searchParams.has('live') ? new Promise<Response>(() => {}) : rows();
+      });
+      const ask = (url: string) => shapeFetch(`${url}?live=true`);
+      await ask(shape);
+      isAway = false;
+      await ask(shape);
+      expect(back).toHaveBeenCalledOnce();
+      isAway = true;
+      await Promise.all([ask(shape), ask(other)]);
+      await vi.advanceTimersByTimeAsync(15_000);
+      isAway = false;
+      // It told of a return just now, so it asks with `live`.
+      void ask(shape);
+      await ask(other);
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(back).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(back).toHaveBeenCalledTimes(2);
+    });
+
+    describe('with a change that something in front of the server had blocked', () => {
+      const blocked = { id: 'queued', label: 'Tag' };
+      const live = `${shape}?live=true`;
+      async function block(answer: (isLive: boolean) => Response | Promise<Response>) {
+        vi.stubEnv('DEV', false);
+        vi.useFakeTimers();
+        const { back } = await listen();
+        const { addPendingWrite, getSyncStatus, updateSyncStatus } = await import('./syncStatus');
+        addPendingWrite('queued');
+        updateSyncStatus({ blocked });
+        const { shapeFetch } = await import('./shapeFetch');
+        const marked = { headers: { [API_PROTOCOL_HEADER]: String(API_PROTOCOL_VERSION) } };
+        fetcher.mockImplementation(async (input: string | URL) => {
+          const url = new URL(input);
+          if (url.pathname.endsWith('/compatibility'))
+            return new Response(JSON.stringify(compatible), marked);
+          // The session itself has not ended.
+          if (url.pathname.endsWith('/get-session')) return json({ user: {} });
+          return answer(url.searchParams.has('live'));
+        });
+        return { back, getSyncStatus, updateSyncStatus, shapeFetch };
+      }
+
+      it('once a table gets through that had been back while it was blocked', async () => {
+        let isAway = true;
+        const { back, updateSyncStatus, shapeFetch } = await block((isLive) => {
+          if (isAway) return json({ error: 'No database' }, 500);
+          return isLive ? new Promise<Response>(() => {}) : rows();
+        });
+        await shapeFetch(live);
+        isAway = false;
+        await shapeFetch(live);
+        expect(back).not.toHaveBeenCalled();
+        // The same change reaches the server now, which fails on it.
+        updateSyncStatus({ blocked: null });
+        isAway = true;
+        await shapeFetch(live);
+        isAway = false;
+        void shapeFetch(live);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(back).toHaveBeenCalledOnce();
+      });
+
+      it('never while it is, nor asks over and over for a table whose live requests alone fail', async () => {
+        vi.spyOn(Math, 'random').mockReturnValue(0.5);
+        const asked = { live: 0, now: 0 };
+        const { back, shapeFetch } = await block((isLive) => {
+          asked[isLive ? 'live' : 'now'] += 1;
+          return isLive ? json({ error: 'Too many' }, 500) : rows();
+        });
+        const { retryingShape } = await import('./shapeRetry');
+        const stopped = new AbortController();
+        const table = retryingShape(shapeFetch);
+        const stream = (async () => {
+          for (;;) await table(live, { signal: stopped.signal });
+        })().catch(() => {});
+        await vi.advanceTimersByTimeAsync(60_000);
+        stopped.abort();
+        await stream;
+        expect(asked.now).toBe(2);
+        expect(asked.live).toBeLessThan(25);
+        expect(back).not.toHaveBeenCalled();
+      });
+
+      it('not, but ends "Offline" at once, as a proxy lets a table through', async () => {
+        let isRefusing = true;
+        const { back, getSyncStatus, shapeFetch } = await block((isLive) => {
+          if (isRefusing) return new Response('Sign in', { status: 401 });
+          return isLive ? new Promise<Response>(() => {}) : rows();
+        });
+        await shapeFetch(live).catch(() => {});
+        expect(getSyncStatus().offline).toBe(true);
+        isRefusing = false;
+        void shapeFetch(live);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(getSyncStatus().offline).toBe(false);
+        expect(back).not.toHaveBeenCalled();
+      });
+    });
+
+    it('not again later when the outbox got to another change while a table’s return was held back', async () => {
+      vi.useFakeTimers();
+      const { answers, back, ask } = await listen();
+      (await import('./syncStatus')).addPendingWrite('queued');
+      const { noteFirstTry } = await import('./compatibility');
+      const comeBack = async () => {
+        answers.tags = serverError;
+        await ask(shape);
+        answers.tags = async () => rows();
+        await ask(shape);
+      };
+      await comeBack();
+      await comeBack();
+      noteFirstTry();
+      await vi.advanceTimersByTimeAsync(60_000);
       expect(back).toHaveBeenCalledOnce();
     });
 

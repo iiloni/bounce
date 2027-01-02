@@ -62,6 +62,10 @@ and edits travel, the steps to add or change a collection, the known limits and 
   the outbox's changes, and nothing else, with `sendChange`. A return must not lead to `tryAgainSoon`
   or to `offline: false`: listen with `onConnection` (`lib/localStore.ts`) for those.
   `e2e/sync-return.spec.ts` checks it.
+- After a failure a table asks without `live` until something has told of the return
+  (`canTellOfReturn`), or the server would hold the request that could. It gets through like that once in
+  30 seconds, or a table whose live requests alone fail would be asked without end. Never take a request
+  that is held for a return.
 - Every request of a change goes through `sendUnlessHeld` (`lib/collections.ts`), which keeps it while
   its account is signing out. So whatever wakes the outbox needs no check of its own. Keep it waiting
   there: an error would count as a failed try, and split or undo the write.
