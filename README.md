@@ -77,7 +77,9 @@ stable version will follow. Every version is listed with its changes on the
 
 Bounce runs with Docker Compose on any machine that can stay on, such as a home server or a
 small VPS, and it can run beside Catch and Throw on one host. It needs a web address with
-HTTPS, from a reverse proxy in front of it.
+HTTPS, from a reverse proxy in front of it. If yours keeps idle connections to Bounce for 3 minutes
+or longer, which Caddy, Traefik and nginx don't by default, set a lower limit there, or a request now
+and then gets a 502.
 
 Copy `.env.example` to `.env` beside `docker-compose.yml` and fill it in. Until a stable version
 is out, set `BOUNCE_IMAGE=ghcr.io/iiloni/bounce:preview` there. Then start it with
